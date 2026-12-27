@@ -6,8 +6,8 @@
  * - Resolves the packaged binary at `<resourcesPath>/voice/persi-jarvis2-control` in release
  *   builds, or compiles on-demand from `native/jarvis2-control/*.swift` into a dev cache path
  *   when running from a source checkout.
- * - Speaks strictly bounded JSONL over stdin/stdout with request-ID correlation and unsolicited
- *   event dispatch (`takeover`, `transcript`, `speech_done`).
+ * - Passes a minimal environment (no app API keys), guards stdin against EPIPE crashes, refuses
+ *   to respawn after `stop()`, and notifies exit listeners immediately if the helper crashes.
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -26,10 +26,13 @@ import type { Jarvis2HelperPipeTransport } from "./Jarvis2HelperPipe.ts";
 const REQUEST_TIMEOUT_MS = 15_000;
 const SHUTDOWN_GRACE_MS = 500;
 const HELPER_NAME = "persi-jarvis2-control";
-const SWIFT_SOURCES = [
-  "Jarvis2LayoutSummary.swift",
+
+/** Matches `MAC_JARVIS2_CONTROL_SOURCES` in `scripts/lib/mac-live-control.ts`. */
+export const JARVIS2_SWIFT_SOURCES = [
   "Jarvis2Protocol.swift",
   "Jarvis2Permissions.swift",
+  "Jarvis2AppResolver.swift",
+  "Jarvis2LayoutSummary.swift",
   "Jarvis2CaptureAndAX.swift",
   "Jarvis2InputAndApps.swift",
   "Jarvis2Takeover.swift",
@@ -67,6 +70,19 @@ function newestMtimeMs(paths: readonly string[]): number {
   return latest;
 }
 
+function buildMinimalHelperEnv(
+  hostEnv?: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of ["PATH", "HOME", "USER", "TMPDIR", "LANG", "LC_ALL"] as const) {
+    const val = hostEnv?.[key];
+    if (typeof val === "string" && val.length > 0) {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
 /**
  * Resolves the `persi-jarvis2-control` binary path. In packaged builds, uses the bundled
  * `Resources/voice/persi-jarvis2-control`. In dev checkouts, compiles on demand if missing
@@ -88,7 +104,7 @@ export async function resolveJarvis2NativeBinary(
 
   if (!locations.repoRoot) return null;
   const sourceDir = NodePath.join(locations.repoRoot, "native", "jarvis2-control");
-  const sourceFiles = SWIFT_SOURCES.map((file) => NodePath.join(sourceDir, file));
+  const sourceFiles = JARVIS2_SWIFT_SOURCES.map((file) => NodePath.join(sourceDir, file));
   if (!sourceFiles.every((file) => NodeFS.existsSync(file))) {
     return null;
   }
@@ -108,8 +124,9 @@ export async function resolveJarvis2NativeBinary(
       "xcrun",
       [
         "swiftc",
+        "-swift-version",
+        "5",
         "-O",
-        "-parse-as-library",
         ...sourceFiles,
         "-framework",
         "AppKit",
@@ -143,10 +160,13 @@ export async function resolveJarvis2NativeBinary(
 }
 
 export type Jarvis2NativeEventListener = (event: Jarvis2NativeEvent) => void;
+export type Jarvis2NativeExitListener = (code: number | null) => void;
 
 export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
   private readonly binaryPath: string;
+  private readonly minimalEnv: Record<string, string>;
   private shutdownSeq = 0;
+  private stopped = false;
   private child: NodeChildProcess.ChildProcessWithoutNullStreams | null = null;
   private readonly pending = new Map<
     string,
@@ -157,13 +177,22 @@ export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
     }
   >();
   private readonly listeners = new Set<Jarvis2NativeEventListener>();
+  private readonly exitListeners = new Set<Jarvis2NativeExitListener>();
 
-  constructor(binaryPath: string) {
+  constructor(
+    binaryPath: string,
+    hostEnv?: Readonly<Record<string, string | undefined>>,
+  ) {
     this.binaryPath = binaryPath;
+    this.minimalEnv = buildMinimalHelperEnv(hostEnv);
   }
 
   get running(): boolean {
-    return this.child !== null && !this.child.killed && this.child.exitCode === null;
+    return !this.stopped && this.child !== null && !this.child.killed && this.child.exitCode === null;
+  }
+
+  get isStopped(): boolean {
+    return this.stopped;
   }
 
   onEvent(listener: Jarvis2NativeEventListener): () => void {
@@ -173,12 +202,28 @@ export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
     };
   }
 
+  onExit(listener: Jarvis2NativeExitListener): () => void {
+    this.exitListeners.add(listener);
+    return () => {
+      this.exitListeners.delete(listener);
+    };
+  }
+
   start(): void {
-    if (this.running) return;
+    if (this.stopped || this.running) return;
     const child = NodeChildProcess.spawn(this.binaryPath, ["--stdio"], {
       stdio: ["pipe", "pipe", "pipe"],
+      ...(Object.keys(this.minimalEnv).length > 0 ? { env: this.minimalEnv } : {}),
     });
     this.child = child;
+
+    // Guard stdin against async EPIPE if helper exits during a write.
+    child.stdin.on("error", (err) => {
+      this.rejectAllPending(new Error(`jarvis2_helper_stdin_error:${err.message}`));
+    });
+    child.stderr.on("data", () => {
+      // Drain stderr so helper never blocks on pipe buffer.
+    });
 
     const rl = NodeReadline.createInterface({ input: child.stdout });
     rl.on("line", (line) => {
@@ -212,31 +257,54 @@ export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
     });
 
     child.on("exit", (code) => {
-      this.child = null;
-      const err = new Error(`jarvis2_helper_exited:${code ?? "signal"}`);
-      for (const [id, entry] of this.pending.entries()) {
-        this.pending.delete(id);
-        clearTimeout(entry.timer);
-        entry.reject(err);
+      if (this.child === child) {
+        this.child = null;
+      }
+      this.rejectAllPending(new Error(`jarvis2_helper_exited:${code ?? "signal"}`));
+      for (const listener of Array.from(this.exitListeners)) {
+        try {
+          listener(code);
+        } catch {
+          // ignore
+        }
       }
     });
 
     child.on("error", (err) => {
-      this.child = null;
-      for (const [id, entry] of this.pending.entries()) {
-        this.pending.delete(id);
-        clearTimeout(entry.timer);
-        entry.reject(err);
+      if (this.child === child) {
+        this.child = null;
       }
+      this.rejectAllPending(err);
     });
   }
 
+  private rejectAllPending(err: Error): void {
+    for (const [id, entry] of this.pending.entries()) {
+      this.pending.delete(id);
+      clearTimeout(entry.timer);
+      entry.reject(err);
+    }
+  }
+
   async send(request: Jarvis2NativeRequest): Promise<Jarvis2NativeEvent> {
+    if (this.stopped) {
+      return {
+        event: "response",
+        id: request.id,
+        ok: false,
+        detail: "native_helper_stopped",
+      };
+    }
     if (!this.running) {
-      this.start();
+      return {
+        event: "response",
+        id: request.id,
+        ok: false,
+        detail: "native_helper_not_running",
+      };
     }
     const child = this.child;
-    if (!child) {
+    if (!child || child.stdin.destroyed) {
       return {
         event: "response",
         id: request.id,
@@ -263,13 +331,37 @@ export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
   }
 
   async stop(): Promise<void> {
+    this.stopped = true;
     const child = this.child;
     if (!child) return;
     try {
-      await Promise.race([
-        this.send({ id: `shutdown-${++this.shutdownSeq}`, op: "shutdown" }),
-        new Promise<void>((resolve) => setTimeout(resolve, SHUTDOWN_GRACE_MS)),
-      ]);
+      if (!child.killed && child.exitCode === null && !child.stdin.destroyed) {
+        const req: Jarvis2NativeRequest = { id: `shutdown-${++this.shutdownSeq}`, op: "shutdown" };
+        await Promise.race([
+          new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, SHUTDOWN_GRACE_MS);
+            this.pending.set(req.id, {
+              resolve: () => {
+                clearTimeout(timer);
+                resolve();
+              },
+              reject: () => {
+                clearTimeout(timer);
+                resolve();
+              },
+              timer,
+            });
+            try {
+              child.stdin.write(`${JSON.stringify(req)}\n`);
+            } catch {
+              this.pending.delete(req.id);
+              clearTimeout(timer);
+              resolve();
+            }
+          }),
+          new Promise<void>((resolve) => setTimeout(resolve, SHUTDOWN_GRACE_MS)),
+        ]);
+      }
     } catch {
       // Best-effort graceful shutdown.
     }
@@ -281,5 +373,6 @@ export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
       }
     }
     this.child = null;
+    this.rejectAllPending(new Error("jarvis2_helper_stopped"));
   }
 }

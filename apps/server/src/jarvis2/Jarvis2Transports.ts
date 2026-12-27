@@ -4,10 +4,12 @@
  * Live replaceable provider transports for Jarvis 2 (server-side, completely separate from liveAgent).
  *
  * - Planner providers: machine-chatgpt-codex (local codex app-server on user's ChatGPT plan,
- *   refusing API key billing), openai-api, openrouter, anthropic-api (refusing consumer Claude
- *   subscription tunneling), and local-openai-compatible (loopback Ollama/LM Studio/MLX only).
+ *   refusing API key billing, disabling user MCP servers/hooks/plugins/web search, guarding
+ *   stdin EPIPE, and failing on any unexpected tool item), openai-api, openrouter,
+ *   anthropic-api (refusing consumer Claude subscription tunneling), and
+ *   local-openai-compatible (loopback Ollama/LM Studio/MLX only).
  * - Voice cloud providers (opt-in only, isolated jarvis2-* secret slots, zero silent paid fallback):
- *   elevenlabs-tts, openai-tts, openai-transcribe.
+ *   elevenlabs-tts, openai-tts.
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeReadline from "node:readline";
@@ -24,9 +26,20 @@ const PLANNER_TIMEOUT_MS = 20_000;
 const DEFAULT_LOCAL_BASE_URL = "http://127.0.0.1:11434/v1";
 
 const JSON_RESPONSE_FORMAT_INSTRUCTIONS = [
-  'Return strictly valid JSON with shape: {"replyText": "<under 15 words>", "actions": [{"id": "s1", "kind": "open_app|focus_app|click|type_text|hotkey|scroll|send_message|delete_file|purchase_or_pay|submit_auth|change_system_setting", "targetApp": "...", "label": "...", "text": "...", "hotkey": "...", "x": 0, "y": 0, "deltaX": 0, "deltaY": 0}]}',
-  "Only emit actions grounded in the visible screenshot or AX summary. If no action is needed, return an empty actions array.",
+  'Return strictly valid JSON with shape: {"replyText": "<under 15 words>", "actions": [{"id": "s1", "kind": "open_app|focus_app|click|type_text|hotkey|scroll", "targetApp": "...", "label": "...", "text": "...", "hotkey": "...", "x": 0, "y": 0, "deltaX": 0, "deltaY": 0, "irreversibleHint": false}]}',
+  "Only emit executable Mac primitives grounded in the visible screenshot or AX summary. Always include a descriptive label on clicks, and set irreversibleHint=true for sending, deleting, paying, submitting auth, or changing settings. If no action is needed, return an empty actions array.",
 ].join("\n");
+
+const FORBIDDEN_CODEX_TOOL_ITEM_TYPES = new Set<string>([
+  "mcpToolCall",
+  "commandExecution",
+  "webSearch",
+  "fileChange",
+  "dynamicToolCall",
+  "collabToolCall",
+  "localShellCall",
+  "functionCall",
+]);
 
 function buildPlannerMessages(input: {
   readonly stablePrefix: string;
@@ -76,13 +89,14 @@ export async function probeLocalCodexBinary(
       ["--version"],
       { timeout: 3_000, ...(Object.keys(env).length > 0 ? { env } : {}) },
       (err, stdout) => {
-      if (err) {
-        resolve({ installed: false, version: null });
-        return;
-      }
-      const line = String(stdout).trim().split(/\r?\n/)[0] ?? "";
-      resolve({ installed: line.length > 0, version: line || null });
-    });
+        if (err) {
+          resolve({ installed: false, version: null });
+          return;
+        }
+        const line = String(stdout).trim().split(/\r?\n/)[0] ?? "";
+        resolve({ installed: line.length > 0, version: line || null });
+      },
+    );
   });
 }
 
@@ -198,24 +212,36 @@ async function runAnthropicMessages(input: {
   }
 }
 
-const CODEX_READ_ONLY_ARGS = [
+export const CODEX_READ_ONLY_ARGS = [
   "app-server",
   "--listen",
   "stdio://",
+  "--disable",
+  "hooks",
+  "--disable",
+  "apps",
+  "--disable",
+  "plugins",
+  "--disable",
+  "remote_plugin",
+  "--disable",
+  "shell_tool",
+  "--disable",
+  "unified_exec",
+  "--disable",
+  "js_repl",
+  "--disable",
+  "code_mode",
+  "--disable",
+  "computer_use",
+  "--disable",
+  "browser_use",
+  "--disable",
+  "view_image",
+  "--enable",
+  "skip_host_skill_discovery",
   "-c",
-  "features.shell_tool=false",
-  "-c",
-  "features.unified_exec=false",
-  "-c",
-  "features.js_repl=false",
-  "-c",
-  "features.code_mode=false",
-  "-c",
-  "features.computer_use=false",
-  "-c",
-  "features.browser_use=false",
-  "-c",
-  "features.view_image=false",
+  'web_search="disabled"',
   "-c",
   "analytics.enabled=false",
   "-c",
@@ -231,7 +257,8 @@ const CODEX_READ_ONLY_ARGS = [
 /**
  * Runs one isolated ephemeral read-only planning turn through the user's machine-connected
  * ChatGPT / Codex CLI sign-in. Explicitly verifies ChatGPT subscription auth (refuses API-key
- * billing to guarantee zero silent paid fallback) and terminates the child immediately after.
+ * billing), disables user MCP servers, hooks, plugins, and web search, guards stdin against
+ * EPIPE crashes, rejects any unexpected tool execution item, and terminates immediately after.
  */
 async function runCodexSubscriptionTurn(input: {
   readonly binary: string;
@@ -254,7 +281,10 @@ async function runCodexSubscriptionTurn(input: {
     let reqId = 0;
     let threadId = "";
     let collectedText = "";
-    const pending = new Map<number, { resolve: (val: unknown) => void; reject: (err: Error) => void }>();
+    const pending = new Map<
+      number,
+      { resolve: (val: unknown) => void; reject: (err: Error) => void }
+    >();
 
     const cleanup = () => {
       try {
@@ -262,13 +292,19 @@ async function runCodexSubscriptionTurn(input: {
       } catch {
         // ignore
       }
-      child.kill("SIGTERM");
+      if (!child.killed && child.exitCode === null) {
+        child.kill("SIGTERM");
+      }
     };
 
     const fail = (err: Error) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      for (const [id, entry] of pending.entries()) {
+        pending.delete(id);
+        entry.reject(err);
+      }
       cleanup();
       reject(err);
     };
@@ -281,15 +317,32 @@ async function runCodexSubscriptionTurn(input: {
       resolve(text);
     };
 
+    // Guard stdin against async EPIPE if Codex exits while a large screenshot is being written.
+    child.stdin.on("error", (err) => {
+      fail(new Error(`codex_stdin_error:${err.message}`));
+    });
+    child.stderr.on("data", () => {
+      // Drain stderr so child never blocks on pipe buffer.
+    });
+
     const timer = setTimeout(() => {
       fail(new Error("codex_plan_timeout"));
     }, PLANNER_TIMEOUT_MS);
 
     const sendRpc = (method: string, params: Record<string, unknown>) =>
       new Promise<unknown>((res, rej) => {
+        if (settled || child.killed || child.exitCode !== null || child.stdin.destroyed) {
+          rej(new Error("codex_process_closed"));
+          return;
+        }
         const id = ++reqId;
         pending.set(id, { resolve: res, reject: rej });
-        child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+        try {
+          child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+        } catch (err) {
+          pending.delete(id);
+          rej(err instanceof Error ? err : new Error(String(err)));
+        }
       });
 
     const rl = NodeReadline.createInterface({ input: child.stdout });
@@ -317,12 +370,53 @@ async function runCodexSubscriptionTurn(input: {
           : {};
       if (method === "item/agentMessage/delta" && typeof params.delta === "string") {
         collectedText += params.delta;
-      } else if (method === "item/completed") {
+      } else if (method === "item/started" || method === "item/completed") {
         const item = params.item as { type?: string; text?: string } | undefined;
-        if (item?.type === "agentMessage" && typeof item.text === "string" && item.text.length > 0) {
+        if (typeof item?.type === "string" && FORBIDDEN_CODEX_TOOL_ITEM_TYPES.has(item.type)) {
+          fail(new Error(`codex_unexpected_tool_item:${item.type}`));
+          return;
+        }
+        if (
+          method === "item/completed" &&
+          item?.type === "agentMessage" &&
+          typeof item.text === "string" &&
+          item.text.length > 0
+        ) {
           collectedText = item.text;
         }
       } else if (method === "turn/completed") {
+        const turn = params.turn as
+          | {
+              readonly status?: string;
+              readonly error?: unknown;
+              readonly items?: ReadonlyArray<{ readonly type?: string; readonly text?: string }>;
+            }
+          | undefined;
+        if (
+          turn?.error !== undefined &&
+          turn.error !== null
+        ) {
+          fail(new Error(`codex_turn_error:${JSON.stringify(turn.error)}`));
+          return;
+        }
+        if (
+          typeof turn?.status === "string" &&
+          turn.status !== "completed"
+        ) {
+          fail(new Error(`codex_turn_${turn.status}`));
+          return;
+        }
+        if (collectedText.trim().length === 0 && Array.isArray(turn?.items)) {
+          for (const item of turn.items) {
+            if (item.type === "agentMessage" && typeof item.text === "string" && item.text.length > 0) {
+              collectedText = item.text;
+            }
+          }
+        }
+        if (collectedText.trim().length === 0) {
+          fail(new Error("codex_empty_reply"));
+          return;
+        }
         succeed(collectedText);
       }
     });
@@ -340,18 +434,40 @@ async function runCodexSubscriptionTurn(input: {
           clientInfo: { name: "persi-jarvis2", version: "0.2.0-preview" },
           capabilities: { experimentalApi: true },
         });
-        const acct = (await sendRpc("account/read", {})) as {
-          readonly account?: { readonly type?: string };
-        };
+        const [acct, cfg] = await Promise.all([
+          sendRpc("account/read", {}) as Promise<{
+            readonly account?: { readonly type?: string };
+          }>,
+          sendRpc("config/read", { includeLayers: false })
+            .then(
+              (v) =>
+                v as {
+                  readonly config?: {
+                    readonly mcp_servers?: Readonly<Record<string, unknown>>;
+                  };
+                } | null,
+            )
+            .catch(() => null),
+        ]);
         if (acct.account?.type !== "chatgpt") {
           fail(new Error("codex_requires_chatgpt_plan_signin"));
           return;
+        }
+        const configOverrides: Record<string, unknown> = {
+          web_search: "disabled",
+        };
+        const mcpServers = cfg?.config?.mcp_servers;
+        if (mcpServers && typeof mcpServers === "object") {
+          for (const name of Object.keys(mcpServers)) {
+            configOverrides[`mcp_servers.${name}.enabled`] = false;
+          }
         }
         const started = (await sendRpc("thread/start", {
           model: input.model,
           sandbox: "read-only",
           approvalPolicy: "never",
           ephemeral: true,
+          config: configOverrides,
           baseInstructions: input.system,
           ...(input.speedMode === "ultra-fast" ? { serviceTier: "fast" } : {}),
         })) as { readonly thread?: { readonly id?: string } };
@@ -369,6 +485,7 @@ async function runCodexSubscriptionTurn(input: {
         }
         await sendRpc("turn/start", {
           threadId,
+          effort: "low",
           input: turnInput,
         });
       } catch (err) {
@@ -476,7 +593,10 @@ export async function synthesizeJarvis2CloudVoice(input: {
   readonly voiceName: string | null;
   readonly readSecret: (slot: Jarvis2SecretSlot) => Promise<string | null>;
   readonly fetchImpl?: typeof fetch;
-}): Promise<{ readonly ok: true; readonly mimeType: string; readonly audioBase64: string } | { readonly ok: false; readonly error: string }> {
+}): Promise<
+  | { readonly ok: true; readonly mimeType: string; readonly audioBase64: string }
+  | { readonly ok: false; readonly error: string }
+> {
   const fetchImpl = input.fetchImpl ?? fetch;
   if (input.provider === "openai-tts") {
     const key = await input.readSecret("jarvis2-openai-tts");
@@ -500,13 +620,16 @@ export async function synthesizeJarvis2CloudVoice(input: {
   const key = await input.readSecret("jarvis2-elevenlabs-tts");
   if (!key) return { ok: false, error: "missing_secret:jarvis2-elevenlabs-tts" };
   const voiceId = input.voiceName || "21m00Tcm4TlvDq8ikWAM";
-  const res = await fetchImpl(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "xi-api-key": key },
-    redirect: "error",
-    credentials: "omit",
-    body: JSON.stringify({ text: input.text, model_id: "eleven_flash_v2_5" }),
-  });
+  const res = await fetchImpl(
+    `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "xi-api-key": key },
+      redirect: "error",
+      credentials: "omit",
+      body: JSON.stringify({ text: input.text, model_id: "eleven_flash_v2_5" }),
+    },
+  );
   if (!res.ok) return { ok: false, error: `elevenlabs_http_${res.status}` };
   const buf = Buffer.from(await res.arrayBuffer());
   return { ok: true, mimeType: "audio/mpeg", audioBase64: buf.toString("base64") };

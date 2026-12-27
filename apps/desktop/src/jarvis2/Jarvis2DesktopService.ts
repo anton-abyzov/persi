@@ -1,17 +1,23 @@
-// @effect-diagnostics globalFetch:off globalFetchInEffect:off globalTimers:off -- Loopback requests to this Mac's own server and bounded approval timeout.
+// @effect-diagnostics globalFetch:off globalFetchInEffect:off globalTimers:off nodeBuiltinImport:off -- Loopback requests to this Mac's own server, bounded approval timeout, and afplay playback for cloud TTS.
 /**
  * Desktop main-process service for Jarvis 2 (optional Mac preview, off by default).
  *
  * - Completely isolated from legacy `liveAgent`: zero imports from `liveAgent`, separate config
  *   file (`jarvis2-config.json`), separate secret slots (`jarvis2-*`), separate native binary
  *   (`persi-jarvis2-control`).
- * - Shares `liveControlGate` mutual-exclusion lock (`"jarvis2"` vs `"agent"`) so old Jarvis and
- *   Jarvis 2 can never hold control at the same time.
+ * - Shares `liveControlGate` mutual-exclusion lock (`"jarvis2"` vs `"agent"`) via owned session
+ *   leases so old Jarvis and Jarvis 2 can never hold control at once and a stale turn can never
+ *   release a newer session's lock.
  * - Off by default (`previewEnabled: false`): registers zero global hotkeys, opens zero HUD
- *   windows, spawns zero native helpers until the user explicitly turns on the preview and starts
- *   a session or runs a preview turn.
+ *   windows, spawns zero native helpers (not even for permission probes) until the user explicitly
+ *   enables the preview.
  * - Never triggers macOS TCC permission prompts automatically.
  */
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import type { DesktopJarvis2Event, DesktopJarvis2Result } from "@specweave-studio/contracts";
 import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { DESKTOP_OWNER_PROOF_HEADER } from "@specweave-studio/shared/httpObservability";
@@ -25,9 +31,9 @@ import {
   type Jarvis2Config,
   type Jarvis2PlatformRollout,
 } from "@specweave-studio/shared/jarvis2/protocol";
-import type {
-  Jarvis2PermissionSnapshot,
-  Jarvis2ProposedAction,
+import {
+  decodeJarvis2ServerPlanResponse,
+  type Jarvis2PermissionSnapshot,
 } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -46,8 +52,10 @@ import { createMacHelperAdapter, type Jarvis2PlatformAdapter } from "./Jarvis2He
 import { Jarvis2NativeProcess, resolveJarvis2NativeBinary } from "./Jarvis2NativeProcess.ts";
 import {
   Jarvis2TurnEngine,
+  type Jarvis2ControlLease,
   type Jarvis2ControlLock,
   type Jarvis2PhysicalApprovalResult,
+  type Jarvis2TurnPlan,
 } from "./Jarvis2TurnEngine.ts";
 import { Jarvis2VoiceCoordinator } from "./Jarvis2VoiceCoordinator.ts";
 
@@ -67,11 +75,14 @@ export interface Jarvis2DesktopStatus {
 }
 
 export interface Jarvis2LiveControlGateLock extends Jarvis2ControlLock {
+  acquireLease(requester: "legacy" | "jarvis2"): Jarvis2ControlLease | null;
   releaseAll(): void;
 }
 
 export function createLiveControlGateLock(): Jarvis2LiveControlGateLock {
   let jarvis2Depth = 0;
+  let activeGeneration = 0;
+
   return {
     acquire(requester) {
       if (requester === "jarvis2") {
@@ -81,25 +92,68 @@ export function createLiveControlGateLock(): Jarvis2LiveControlGateLock {
         }
         jarvis2Depth = 0;
         const ok = liveControlGate.begin("jarvis2");
-        if (ok) jarvis2Depth = 1;
+        if (ok) {
+          jarvis2Depth = 1;
+          activeGeneration++;
+        }
         return ok;
       }
-      return liveControlGate.begin("agent");
+      const ok = liveControlGate.begin("agent");
+      if (ok) activeGeneration++;
+      return ok;
     },
     release(requester) {
       if (requester === "jarvis2") {
         if (jarvis2Depth <= 0) return;
         jarvis2Depth--;
         if (jarvis2Depth === 0 && liveControlGate.jarvis2Running) {
+          activeGeneration++;
           liveControlGate.end();
         }
       } else if (requester === "legacy" && liveControlGate.agentRunning) {
+        activeGeneration++;
         liveControlGate.end();
       }
+    },
+    acquireLease(requester) {
+      if (requester === "jarvis2") {
+        if (jarvis2Depth > 0 || liveControlGate.jarvis2Running) return null;
+        if (!liveControlGate.begin("jarvis2")) return null;
+        jarvis2Depth = 1;
+        const token = ++activeGeneration;
+        let released = false;
+        return {
+          requester,
+          release: () => {
+            if (released) return;
+            released = true;
+            if (activeGeneration === token && liveControlGate.jarvis2Running) {
+              jarvis2Depth = 0;
+              activeGeneration++;
+              liveControlGate.end();
+            }
+          },
+        };
+      }
+      if (!liveControlGate.begin("agent")) return null;
+      const token = ++activeGeneration;
+      let released = false;
+      return {
+        requester,
+        release: () => {
+          if (released) return;
+          released = true;
+          if (activeGeneration === token && liveControlGate.agentRunning) {
+            activeGeneration++;
+            liveControlGate.end();
+          }
+        },
+      };
     },
     releaseAll() {
       jarvis2Depth = 0;
       if (liveControlGate.jarvis2Running) {
+        activeGeneration++;
         liveControlGate.end();
       }
     },
@@ -108,6 +162,37 @@ export function createLiveControlGateLock(): Jarvis2LiveControlGateLock {
       if (liveControlGate.agentRunning) return "legacy";
       return "none";
     },
+  };
+}
+
+/**
+ * Decodes and unwraps a `/api/jarvis2/turn` server response into the flat `Jarvis2TurnPlan`
+ * shape consumed by `Jarvis2TurnEngine` (`actions` are unwrapped from `{ action, safety }[]`).
+ */
+export function decodeServerTurnResultToPlan(res: DesktopJarvis2Result): Jarvis2TurnPlan {
+  if (!res.ok) {
+    if (res.error === "consent_required") {
+      return {
+        replyText:
+          "Explicit recipient consent is required before sending screen or audio data. Approve recipients in Jarvis 2 Settings first.",
+        actions: [],
+      };
+    }
+    return { replyText: `Planner unavailable (${res.error}).`, actions: [] };
+  }
+  const decoded = decodeJarvis2ServerPlanResponse(res.value);
+  if (decoded === null) {
+    return { replyText: "Planner returned an unexpected response format.", actions: [] };
+  }
+  if (!decoded.ok) {
+    return {
+      replyText: decoded.refusedReason ?? decoded.error ?? "Planner refused turn.",
+      actions: [],
+    };
+  }
+  return {
+    replyText: decoded.replyText ?? "",
+    actions: (decoded.actions ?? []).map((item) => item.action),
   };
 }
 
@@ -129,20 +214,26 @@ async function callLocalServerJson(input: {
   readonly method: "GET" | "POST";
   readonly path: string;
   readonly body?: unknown;
+  readonly signal?: AbortSignal;
 }): Promise<DesktopJarvis2Result> {
   if (!isThisMachineServiceUrl(input.place.httpBaseUrl)) {
     return { ok: false, error: "not_this_machine" };
+  }
+  if (input.signal?.aborted) {
+    return { ok: false, error: "aborted" };
   }
   try {
     const headers: Record<string, string> = {
       authorization: `Bearer ${input.bearerToken}`,
       [DESKTOP_OWNER_PROOF_HEADER]: input.place.proof,
     };
+    const timeoutSignal = AbortSignal.timeout(LOCAL_SERVER_TIMEOUT_MS);
+    const signal = input.signal ? AbortSignal.any([timeoutSignal, input.signal]) : timeoutSignal;
     const init: RequestInit = {
       method: input.method,
       headers,
       redirect: "error",
-      signal: AbortSignal.timeout(LOCAL_SERVER_TIMEOUT_MS),
+      signal,
     };
     if (input.body !== undefined) {
       headers["content-type"] = "application/json";
@@ -151,17 +242,25 @@ async function callLocalServerJson(input: {
     const res = await fetch(new URL(input.path, input.place.httpBaseUrl), init);
     const parsed: unknown = await res.json().catch(() => null);
     if (!res.ok) {
+      const obj =
+        typeof parsed === "object" && parsed !== null
+          ? (parsed as { error?: unknown; refusedReason?: unknown; message?: unknown })
+          : null;
       const errCode =
-        typeof parsed === "object" &&
-        parsed !== null &&
-        "error" in parsed &&
-        typeof (parsed as { error?: unknown }).error === "string"
-          ? (parsed as { error: string }).error
-          : `http_${res.status}`;
+        typeof obj?.error === "string" && obj.error.length > 0
+          ? obj.error
+          : typeof obj?.refusedReason === "string" && obj.refusedReason.length > 0
+            ? obj.refusedReason
+            : typeof obj?.message === "string" && obj.message.length > 0
+              ? obj.message
+              : `http_${res.status}`;
       return { ok: false, error: errCode };
     }
     return { ok: true, value: parsed };
   } catch (err) {
+    if (input.signal?.aborted) {
+      return { ok: false, error: "aborted" };
+    }
     return { ok: false, error: err instanceof Error ? err.message : "server_unreachable" };
   }
 }
@@ -190,26 +289,54 @@ const make = Effect.gen(function* () {
 
   let previewEnabledCached = envEnabled;
   let sessionRunning = false;
+  let activeSessionLease: Jarvis2ControlLease | null = null;
   let helperProcess: Jarvis2NativeProcess | null = null;
   let helperAdapter: Jarvis2PlatformAdapter | null = null;
   let voiceCoordinator: Jarvis2VoiceCoordinator | null = null;
   let turnEngine: Jarvis2TurnEngine | null = null;
   let speechDoneWaiter: (() => void) | null = null;
+  let activeAudioChild: NodeChildProcess.ChildProcess | null = null;
+  let stopInFlight: Promise<void> | null = null;
   let approvalSeq = 0;
+  let audioSeq = 0;
 
   const pendingApprovals = new Map<
     string,
     {
       readonly resolve: (result: Jarvis2PhysicalApprovalResult) => void;
       readonly timer: ReturnType<typeof setTimeout>;
+      readonly cleanup: () => void;
     }
   >();
 
+  const resolvePendingApproval = (
+    approvalId: string,
+    result: Jarvis2PhysicalApprovalResult,
+  ): boolean => {
+    const entry = pendingApprovals.get(approvalId);
+    if (!entry) return false;
+    pendingApprovals.delete(approvalId);
+    clearTimeout(entry.timer);
+    entry.cleanup();
+    entry.resolve(result);
+    return true;
+  };
+
   const cancelAllPendingApprovals = () => {
-    for (const [id, entry] of pendingApprovals.entries()) {
-      pendingApprovals.delete(id);
-      clearTimeout(entry.timer);
-      entry.resolve({ approved: false, method: "cancelled" });
+    for (const id of Array.from(pendingApprovals.keys())) {
+      resolvePendingApproval(id, { approved: false, method: "cancelled" });
+    }
+  };
+
+  const stopCloudAudioPlayback = () => {
+    const child = activeAudioChild;
+    activeAudioChild = null;
+    if (child && !child.killed) {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
     }
   };
 
@@ -235,6 +362,7 @@ const make = Effect.gen(function* () {
     method: "GET" | "POST",
     path: string,
     body?: unknown,
+    signal?: AbortSignal,
   ): Effect.Effect<DesktopJarvis2Result> =>
     Effect.gen(function* () {
       if (hardDisabled) return { ok: false, error: "jarvis2_disabled" } as const;
@@ -243,7 +371,14 @@ const make = Effect.gen(function* () {
       const bearerToken = yield* localAuth.getBearerToken.pipe(Effect.orElseSucceed(() => null));
       if (bearerToken === null) return { ok: false, error: "local_auth_unavailable" } as const;
       return yield* Effect.promise(() =>
-        callLocalServerJson({ place: found, bearerToken, method, path, body }),
+        callLocalServerJson({
+          place: found,
+          bearerToken,
+          method,
+          path,
+          body,
+          ...(signal !== undefined ? { signal } : {}),
+        }),
       );
     });
 
@@ -273,48 +408,116 @@ const make = Effect.gen(function* () {
       overridePath: hostEnv.JARVIS2_HELPER_PATH,
     });
 
-  const stopSessionAsync = async (reason?: string): Promise<void> => {
-    cancelAllPendingApprovals();
-    sessionRunning = false;
-    if (speechDoneWaiter !== null) {
-      const done = speechDoneWaiter;
-      speechDoneWaiter = null;
-      done();
-    }
+  const playCloudAudioBase64 = async (audioBase64: string, mimeType: string): Promise<void> => {
+    const ext = mimeType.includes("wav") ? "wav" : "mp3";
+    const tmpPath = NodePath.join(
+      NodeOS.tmpdir(),
+      `persi-jarvis2-tts-${process.pid}-${++audioSeq}.${ext}`,
+    );
+    await NodeFSP.writeFile(tmpPath, Buffer.from(audioBase64, "base64"), { mode: 0o600 });
     try {
-      await voiceCoordinator?.stopAll();
-    } catch {
-      // ignore
+      await new Promise<void>((resolve) => {
+        const child = NodeChildProcess.spawn("/usr/bin/afplay", [tmpPath], {
+          stdio: "ignore",
+        });
+        activeAudioChild = child;
+        const finish = () => {
+          if (activeAudioChild === child) activeAudioChild = null;
+          resolve();
+        };
+        child.once("exit", finish);
+        child.once("error", finish);
+      });
+    } finally {
+      await NodeFSP.unlink(tmpPath).catch(() => {});
     }
-    try {
-      await helperAdapter?.stopTakeoverMonitor?.();
-      await helperAdapter?.hideHud?.();
-    } catch {
-      // ignore
+  };
+
+  const stopSessionAsync = async (
+    reason?: string,
+    options?: { readonly skipEngineTakeover?: boolean },
+  ): Promise<void> => {
+    if (stopInFlight !== null) {
+      await stopInFlight;
+      return;
     }
-    try {
-      await helperProcess?.stop();
-    } catch {
-      // ignore
-    }
-    helperProcess = null;
-    helperAdapter = null;
-    voiceCoordinator = null;
-    turnEngine = null;
-    gateLock.releaseAll();
-    emitEvent("status", reason ?? "Jarvis 2 preview stopped.");
+
+    const doStop = async () => {
+      const engine = turnEngine;
+      const proc = helperProcess;
+      const adapter = helperAdapter;
+      const voice = voiceCoordinator;
+      const lease = activeSessionLease;
+
+      // Clear session references immediately so concurrent turns or callbacks see stopped state.
+      sessionRunning = false;
+      turnEngine = null;
+      helperProcess = null;
+      helperAdapter = null;
+      voiceCoordinator = null;
+      activeSessionLease = null;
+
+      cancelAllPendingApprovals();
+      stopCloudAudioPlayback();
+      if (speechDoneWaiter !== null) {
+        const done = speechDoneWaiter;
+        speechDoneWaiter = null;
+        done();
+      }
+
+      // Abort any in-flight turn/planner call BEFORE stopping the native helper.
+      if (!options?.skipEngineTakeover && engine) {
+        try {
+          await engine.triggerTakeover("stop_button");
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        await voice?.stopAll();
+      } catch {
+        // ignore
+      }
+      if (proc?.running) {
+        try {
+          await adapter?.hideApproval?.();
+          await adapter?.stopTakeoverMonitor?.();
+          await adapter?.hideHud?.();
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        await proc?.stop();
+      } catch {
+        // ignore
+      }
+
+      // Release ONLY this session's lease so a late stop can never free a newer session's gate.
+      lease?.release();
+      emitEvent("status", reason ?? "Jarvis 2 preview stopped.");
+    };
+
+    stopInFlight = doStop().finally(() => {
+      stopInFlight = null;
+    });
+    await stopInFlight;
   };
 
   const buildDesktopRuntime = async (
     config: Jarvis2Config,
-    runServerTurn: (payload: Record<string, unknown>) => Promise<DesktopJarvis2Result>,
+    runServerTurn: (
+      payload: Record<string, unknown>,
+      signal: AbortSignal,
+    ) => Promise<DesktopJarvis2Result>,
+    runServerSpeak: (payload: Record<string, unknown>) => Promise<DesktopJarvis2Result>,
   ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> => {
     const binPath = await ensureHelperBinary();
     if (!binPath) {
       return { ok: false, error: "jarvis2_native_helper_missing" };
     }
 
-    const proc = new Jarvis2NativeProcess(binPath);
+    const proc = new Jarvis2NativeProcess(binPath, hostEnv);
     proc.start();
     const adapter = createMacHelperAdapter(proc, { nowMs });
 
@@ -329,7 +532,37 @@ const make = Effect.gen(function* () {
         stopListening: async () => {
           await proc.send({ id: `listen-off-${nowMs()}`, op: "stop_listening" });
         },
-        speak: async (_engine, text, voiceName) => {
+        speak: async (engineId, text, voiceName) => {
+          if (engineId === "local-neural-tts") {
+            emitEvent(
+              "error",
+              "Local neural TTS weights are not installed on this Mac. Switch Output Voice to macOS AVSpeech or configure a cloud voice.",
+            );
+            return;
+          }
+          if (engineId === "elevenlabs-tts" || engineId === "openai-tts") {
+            const synth = await runServerSpeak({
+              text,
+              ...(voiceName ? { voiceName } : {}),
+            });
+            if (!synth.ok) {
+              emitEvent("error", `Cloud voice unavailable (${synth.error}).`);
+              return;
+            }
+            const payload = synth.value as {
+              readonly ok?: boolean;
+              readonly audioBase64?: string;
+              readonly mimeType?: string;
+              readonly error?: string;
+            };
+            if (!payload.ok || typeof payload.audioBase64 !== "string") {
+              emitEvent("error", `Cloud voice synthesis failed (${payload.error ?? "unknown"}).`);
+              return;
+            }
+            await playCloudAudioBase64(payload.audioBase64, payload.mimeType ?? "audio/mpeg");
+            return;
+          }
+
           const waitDone = new Promise<void>((resolve) => {
             const fallbackTimer = setTimeout(() => {
               if (speechDoneWaiter === finish) speechDoneWaiter = null;
@@ -350,12 +583,15 @@ const make = Effect.gen(function* () {
           await waitDone;
         },
         stopSpeaking: async () => {
+          stopCloudAudioPlayback();
           if (speechDoneWaiter !== null) {
             const done = speechDoneWaiter;
             speechDoneWaiter = null;
             done();
           }
-          await proc.send({ id: `stop-speak-${nowMs()}`, op: "stop_speaking" });
+          if (proc.running) {
+            await proc.send({ id: `stop-speak-${nowMs()}`, op: "stop_speaking" });
+          }
         },
       },
       speechEngine: config.speechInput,
@@ -368,55 +604,72 @@ const make = Effect.gen(function* () {
       adapter,
       voice,
       lock: gateLock,
+      sessionOwnedLock: true,
+      textParser: config.textParser,
+      speakReplies: config.speakReplies,
       nowMs,
-      requestPlan: async ({ transcript, look }) => {
+      onSessionStop: (reason) => {
+        if (turnEngine === engine) {
+          void stopSessionAsync(`Halted by ${reason}.`, { skipEngineTakeover: true });
+        }
+      },
+      requestPlan: async ({ transcript, look, cachedLayout, signal }) => {
         emitEvent(
           "look",
           `Looked at ${look.appName}${look.windowTitle ? ` (${look.windowTitle})` : ""} in ${look.captureMs ?? 0}ms`,
         );
-        const res = await runServerTurn({
-          transcript,
-          activeApp: look.appName,
-          windowTitle: look.windowTitle,
-          axSummary: look.axSummary,
-          hasScreenshot: look.hasScreenshot,
-          ...(look.screenshotBase64 ? { screenshotBase64: look.screenshotBase64 } : {}),
-        });
-        if (!res.ok) {
-          return { replyText: `Planner unavailable (${res.error}).`, actions: [] };
-        }
-        const value = res.value as {
-          readonly ok?: boolean;
-          readonly replyText?: string;
-          readonly refusedReason?: string;
-          readonly actions?: readonly Jarvis2ProposedAction[];
-        };
-        if (value.ok === false) {
-          return {
-            replyText: value.refusedReason ?? "Planner refused turn.",
-            actions: [],
-          };
-        }
-        return {
-          replyText: value.replyText ?? "",
-          actions: value.actions ?? [],
-        };
+        const res = await runServerTurn(
+          {
+            transcript,
+            activeApp: look.appName,
+            bundleId: look.bundleId,
+            windowTitle: look.windowTitle,
+            axSummary: look.axSummary,
+            ...(cachedLayout ? { layoutSummary: cachedLayout.summary } : {}),
+            hasScreenshot: look.hasScreenshot,
+            ...(look.screenshotBase64 ? { screenshotBase64: look.screenshotBase64 } : {}),
+            viewportWidth: look.viewportWidth,
+            viewportHeight: look.viewportHeight,
+            ...(look.imageWidth !== undefined ? { imageWidth: look.imageWidth } : {}),
+            ...(look.imageHeight !== undefined ? { imageHeight: look.imageHeight } : {}),
+          },
+          signal,
+        );
+        return decodeServerTurnResultToPlan(res);
       },
-      awaitPhysicalApproval: async (action, reason) =>
-        await new Promise<Jarvis2PhysicalApprovalResult>((resolve) => {
+      awaitPhysicalApproval: async (action, reason, signal) => {
+        if (signal.aborted) {
+          return { approved: false, method: "cancelled" };
+        }
+        return await new Promise<Jarvis2PhysicalApprovalResult>((resolve) => {
           const id = `j2-approve-${++approvalSeq}`;
-          const timer = setTimeout(() => {
-            pendingApprovals.delete(id);
-            resolve({ approved: false, method: "timeout" });
-          }, APPROVAL_TIMEOUT_MS);
-          pendingApprovals.set(id, { resolve, timer });
           const summary = [action.kind, action.targetApp, action.label ?? action.text]
             .filter(Boolean)
-            .join(" — ");
+            .join(" - ");
+          const onAbort = () => {
+            resolvePendingApproval(id, { approved: false, method: "cancelled" });
+          };
+          const cleanup = () => {
+            signal.removeEventListener("abort", onAbort);
+            if (proc.running) {
+              void adapter.hideApproval?.().catch(() => {});
+            }
+          };
+          const timer = setTimeout(() => {
+            resolvePendingApproval(id, { approved: false, method: "timeout" });
+          }, APPROVAL_TIMEOUT_MS);
+          pendingApprovals.set(id, { resolve, timer, cleanup });
+          signal.addEventListener("abort", onAbort, { once: true });
+
+          // Prefer the non-activating floating HUD so target app focus never changes.
+          if (proc.running) {
+            void adapter.showApproval?.(id, summary, reason).catch(() => {});
+          }
           emitEvent("approval_needed", reason, {
             approval: { id, actionKind: action.kind, summary, reason },
           });
-        }),
+        });
+      },
     });
 
     proc.onEvent((nativeEvent) => {
@@ -428,11 +681,16 @@ const make = Effect.gen(function* () {
         }
         return;
       }
+      if (nativeEvent.event === "approval_response") {
+        resolvePendingApproval(nativeEvent.approvalId, {
+          approved: nativeEvent.approved,
+          method: nativeEvent.approved ? "physical_click" : "cancelled",
+        });
+        return;
+      }
       if (nativeEvent.event === "takeover") {
         emitEvent("takeover", `User takeover (${nativeEvent.reason}): halted immediately.`);
-        void engine
-          .triggerTakeover(nativeEvent.reason)
-          .finally(() => stopSessionAsync(`Halted by ${nativeEvent.reason}.`));
+        void engine.triggerTakeover(nativeEvent.reason);
         return;
       }
       if (nativeEvent.event === "transcript") {
@@ -442,6 +700,14 @@ const make = Effect.gen(function* () {
             emitEvent("turn_result", `${outcome.status}: ${outcome.replyText}`);
           });
         }
+      }
+    });
+
+    proc.onExit((code) => {
+      if (helperProcess === proc) {
+        void stopSessionAsync(
+          `Native helper exited unexpectedly (code=${code ?? "null"}).`,
+        );
       }
     });
 
@@ -468,8 +734,10 @@ const make = Effect.gen(function* () {
 
   if (platform.platform === "macos" && !hardDisabled) {
     const context = yield* Effect.context<never>();
-    const runServerTurnAsync = (payload: Record<string, unknown>) =>
-      Effect.runPromiseWith(context)(serverRequest("POST", JARVIS2_ROUTES.turn, payload));
+    const runServerTurnAsync = (payload: Record<string, unknown>, signal: AbortSignal) =>
+      Effect.runPromiseWith(context)(serverRequest("POST", JARVIS2_ROUTES.turn, payload, signal));
+    const runServerSpeakAsync = (payload: Record<string, unknown>) =>
+      Effect.runPromiseWith(context)(serverRequest("POST", JARVIS2_ROUTES.speak, payload));
 
     yield* ipc.handle({
       channel: IpcChannels.JARVIS2_STATUS_CHANNEL,
@@ -518,27 +786,34 @@ const make = Effect.gen(function* () {
     yield* ipc.handle({
       channel: IpcChannels.JARVIS2_PERMISSIONS_CHANNEL,
       handler: () =>
-        Effect.promise(async (): Promise<DesktopJarvis2Result> => {
-          if (helperAdapter?.permissions) {
-            const perms = await helperAdapter.permissions();
-            return perms
-              ? { ok: true, value: perms }
-              : { ok: false, error: "permissions_unavailable" };
+        Effect.gen(function* () {
+          const { config } = yield* readConfigSnapshot();
+          if (!config.previewEnabled && !envEnabled) {
+            return { ok: false, error: "jarvis2_preview_disabled" } satisfies DesktopJarvis2Result;
           }
-          // Non-prompting one-shot probe without keeping a helper process running.
-          const binPath = await ensureHelperBinary();
-          if (!binPath) return { ok: false, error: "jarvis2_native_helper_missing" };
-          const probe = new Jarvis2NativeProcess(binPath);
-          probe.start();
-          try {
-            const adapter = createMacHelperAdapter(probe, { nowMs });
-            const perms: Jarvis2PermissionSnapshot | null = (await adapter.permissions?.()) ?? null;
-            return perms
-              ? { ok: true, value: perms }
-              : { ok: false, error: "permissions_unavailable" };
-          } finally {
-            await probe.stop();
-          }
+          return yield* Effect.promise(async (): Promise<DesktopJarvis2Result> => {
+            if (helperAdapter?.permissions) {
+              const perms = await helperAdapter.permissions();
+              return perms
+                ? { ok: true, value: perms }
+                : { ok: false, error: "permissions_unavailable" };
+            }
+            // Non-prompting one-shot probe without keeping a helper process running.
+            const binPath = await ensureHelperBinary();
+            if (!binPath) return { ok: false, error: "jarvis2_native_helper_missing" };
+            const probe = new Jarvis2NativeProcess(binPath, hostEnv);
+            probe.start();
+            try {
+              const adapter = createMacHelperAdapter(probe, { nowMs });
+              const perms: Jarvis2PermissionSnapshot | null =
+                (await adapter.permissions?.()) ?? null;
+              return perms
+                ? { ok: true, value: perms }
+                : { ok: false, error: "permissions_unavailable" };
+            } finally {
+              await probe.stop();
+            }
+          });
         }),
     });
 
@@ -553,12 +828,14 @@ const make = Effect.gen(function* () {
           if (sessionRunning) {
             return { ok: true, value: getStatusSync() } satisfies DesktopJarvis2Result;
           }
-          if (!gateLock.acquire("jarvis2")) {
+          const lease = gateLock.acquireLease("jarvis2");
+          if (lease === null) {
             return {
               ok: false,
               error: liveControlGate.agentRunning ? "old_jarvis_running" : "live_control_busy",
             } satisfies DesktopJarvis2Result;
           }
+          activeSessionLease = lease;
 
           const listenRequested =
             typeof raw === "object" &&
@@ -566,40 +843,49 @@ const make = Effect.gen(function* () {
             "listen" in raw &&
             (raw as { listen?: unknown }).listen === true;
 
-          const built = yield* Effect.promise(() =>
-            buildDesktopRuntime(config, runServerTurnAsync),
-          );
-          if (!built.ok) {
-            gateLock.release("jarvis2");
-            return { ok: false, error: built.error } satisfies DesktopJarvis2Result;
-          }
-
-          sessionRunning = true;
-          yield* Effect.promise(async () => {
-            await helperAdapter?.startTakeoverMonitor?.();
-            let hudLabel = "Jarvis 2 Preview — Ready";
-            if (listenRequested) {
-              const perms = await helperAdapter?.permissions?.();
-              // Strict rule: never trigger a macOS TCC prompt automatically.
-              if (perms?.microphone === "granted" && perms?.speechRecognition === "granted") {
-                try {
-                  await voiceCoordinator?.startSession();
-                  hudLabel = "Jarvis 2 Preview — Listening";
-                } catch {
-                  hudLabel = "Jarvis 2 Preview — Ready (mic unavailable)";
-                }
-              } else {
-                emitEvent(
-                  "status",
-                  "Microphone/Speech permission not yet granted on this Mac; started in text-turn mode without prompting.",
-                );
+          return yield* Effect.promise(async (): Promise<DesktopJarvis2Result> => {
+            try {
+              const built = await buildDesktopRuntime(
+                config,
+                runServerTurnAsync,
+                runServerSpeakAsync,
+              );
+              if (!built.ok) {
+                activeSessionLease = null;
+                lease.release();
+                return { ok: false, error: built.error };
               }
+              sessionRunning = true;
+              await helperAdapter?.startTakeoverMonitor?.();
+              let hudLabel = "Jarvis 2 Preview - Ready";
+              if (listenRequested) {
+                const perms = await helperAdapter?.permissions?.();
+                // Strict rule: never trigger a macOS TCC prompt automatically.
+                if (perms?.microphone === "granted" && perms?.speechRecognition === "granted") {
+                  try {
+                    await voiceCoordinator?.startSession();
+                    hudLabel = "Jarvis 2 Preview - Listening";
+                  } catch {
+                    hudLabel = "Jarvis 2 Preview - Ready (mic unavailable)";
+                  }
+                } else {
+                  emitEvent(
+                    "status",
+                    "Microphone/Speech permission not yet granted on this Mac; started in text-turn mode without prompting.",
+                  );
+                }
+              }
+              await helperAdapter?.showHud?.(hudLabel);
+              emitEvent("status", "Jarvis 2 preview active.");
+              return { ok: true, value: getStatusSync() };
+            } catch (err) {
+              await stopSessionAsync("Failed to start Jarvis 2 preview.");
+              return {
+                ok: false,
+                error: err instanceof Error ? err.message : "start_failed",
+              };
             }
-            await helperAdapter?.showHud?.(hudLabel);
           });
-
-          emitEvent("status", "Jarvis 2 preview active.");
-          return { ok: true, value: getStatusSync() } satisfies DesktopJarvis2Result;
         }),
     });
 
@@ -632,39 +918,54 @@ const make = Effect.gen(function* () {
           }
 
           const temporarySession = !sessionRunning;
+          let tempLease: Jarvis2ControlLease | null = null;
           if (temporarySession) {
-            if (!gateLock.acquire("jarvis2")) {
+            tempLease = gateLock.acquireLease("jarvis2");
+            if (tempLease === null) {
               return {
                 ok: false,
                 error: liveControlGate.agentRunning ? "old_jarvis_running" : "live_control_busy",
               } satisfies DesktopJarvis2Result;
             }
-            const built = yield* Effect.promise(() =>
-              buildDesktopRuntime(config, runServerTurnAsync),
-            );
-            if (!built.ok) {
-              gateLock.release("jarvis2");
-              return { ok: false, error: built.error } satisfies DesktopJarvis2Result;
-            }
-            sessionRunning = true;
-            yield* Effect.promise(async () => {
-              await helperAdapter?.startTakeoverMonitor?.();
-              await helperAdapter?.showHud?.("Jarvis 2 Preview — Working");
-            });
+            activeSessionLease = tempLease;
           }
 
-          const engine = turnEngine;
-          if (!engine) {
-            return { ok: false, error: "engine_not_ready" } satisfies DesktopJarvis2Result;
-          }
-          const outcome = yield* Effect.promise(() =>
-            engine.handleUtterance(transcript, { isPartial: false }),
-          );
-          emitEvent("turn_result", `${outcome.status}: ${outcome.replyText}`);
-          if (temporarySession) {
-            yield* Effect.promise(() => stopSessionAsync("Turn complete."));
-          }
-          return { ok: true, value: outcome } satisfies DesktopJarvis2Result;
+          return yield* Effect.promise(async (): Promise<DesktopJarvis2Result> => {
+            try {
+              if (temporarySession) {
+                const built = await buildDesktopRuntime(
+                  config,
+                  runServerTurnAsync,
+                  runServerSpeakAsync,
+                );
+                if (!built.ok) {
+                  activeSessionLease = null;
+                  tempLease?.release();
+                  return { ok: false, error: built.error };
+                }
+                sessionRunning = true;
+                await helperAdapter?.startTakeoverMonitor?.();
+                await helperAdapter?.showHud?.("Jarvis 2 Preview - Working");
+              }
+
+              const engine = turnEngine;
+              if (!engine) {
+                return { ok: false, error: "engine_not_ready" };
+              }
+              const outcome = await engine.handleUtterance(transcript, { isPartial: false });
+              emitEvent("turn_result", `${outcome.status}: ${outcome.replyText}`);
+              return { ok: true, value: outcome };
+            } catch (err) {
+              return {
+                ok: false,
+                error: err instanceof Error ? err.message : "turn_failed",
+              };
+            } finally {
+              if (temporarySession) {
+                await stopSessionAsync("Turn complete.");
+              }
+            }
+          });
         }),
     });
 
@@ -684,17 +985,13 @@ const make = Effect.gen(function* () {
             raw !== null &&
             "approved" in raw &&
             (raw as { approved?: unknown }).approved === true;
-          const entry = pendingApprovals.get(approvalId);
-          if (!entry) {
-            return { ok: false, error: "approval_not_found" };
-          }
-          pendingApprovals.delete(approvalId);
-          clearTimeout(entry.timer);
-          // Strict invariant: only this explicit UI click path grants physical_click approval.
-          entry.resolve({
+          const found = resolvePendingApproval(approvalId, {
             approved,
             method: approved ? "physical_click" : "cancelled",
           });
+          if (!found) {
+            return { ok: false, error: "approval_not_found" };
+          }
           return { ok: true, value: { approvalId, approved } };
         }),
     });

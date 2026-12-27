@@ -1,12 +1,24 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Reads native/jarvis2-control Swift source list in unit test.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
 import { describe, expect, it } from "vite-plus/test";
 import { Jarvis2LayoutCache } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
 import {
   createMacHelperAdapter,
   createPlatformAdapterForHost,
 } from "./Jarvis2HelperPipe.ts";
-import { Jarvis2EngineLock, Jarvis2TurnEngine } from "./Jarvis2TurnEngine.ts";
+import { JARVIS2_SWIFT_SOURCES, Jarvis2NativeProcess } from "./Jarvis2NativeProcess.ts";
+import {
+  Jarvis2EngineLock,
+  Jarvis2TurnEngine,
+  scaleClickActionToDisplayPoints,
+} from "./Jarvis2TurnEngine.ts";
 import { Jarvis2VoiceCoordinator } from "./Jarvis2VoiceCoordinator.ts";
-import { createLiveControlGateLock } from "./Jarvis2DesktopService.ts";
+import {
+  createLiveControlGateLock,
+  decodeServerTurnResultToPlan,
+} from "./Jarvis2DesktopService.ts";
 import { liveControlGate } from "../window/liveControlGate.ts";
 
 function makeVoiceHarness() {
@@ -75,6 +87,92 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
     expect(coordinator.state.mic).toBe("listening");
   });
 
+  it("unwraps real server { action, safety }[] plan responses and executes scaled clicks end-to-end", async () => {
+    const { coordinator } = makeVoiceHarness();
+    const executedActions: Array<{ id: string; x?: number | undefined; y?: number | undefined }> = [];
+
+    const adapter = createMacHelperAdapter(
+      {
+        send: async (req) => ({ event: "response", id: req.id, ok: true, detail: "ok" }),
+      },
+      {
+        captureLook: async () => ({
+          bundleId: "org.blenderfoundation.blender",
+          appName: "Blender",
+          windowTitle: "Scene.blend",
+          viewportWidth: 1512,
+          viewportHeight: 982,
+          displayOriginX: 100,
+          displayOriginY: 20,
+          imageWidth: 1280,
+          imageHeight: 831,
+          axSummary: "AXButton Add Cube",
+          hasScreenshot: true,
+          screenHash: "hash1111",
+          layoutOrientation: null,
+        }),
+        screenFingerprint: async () => ({
+          bundleId: "org.blenderfoundation.blender",
+          appName: "Blender",
+          windowTitle: "Scene.blend",
+          screenHash: "hash1111",
+        }),
+        elementAtPoint: async () => "Add Cube",
+        executeAction: async (action) => {
+          executedActions.push({ id: action.id, x: action.x, y: action.y });
+          return { ok: true, detail: "clicked" };
+        },
+      },
+    );
+
+    const serverWireResponse = {
+      ok: true as const,
+      value: {
+        ok: true,
+        replyText: "Clicking Add Cube.",
+        actions: [
+          {
+            action: { id: "click-1", kind: "click", x: 640, y: 415.5, label: "Add Cube" },
+            safety: {
+              decision: "harmless_immediate",
+              reason: "Reversible UI click.",
+              voiceApprovalAllowed: true,
+            },
+          },
+        ],
+      },
+    };
+
+    const engine = new Jarvis2TurnEngine({
+      adapter,
+      voice: coordinator,
+      lock: new Jarvis2EngineLock(),
+      nowMs: () => 5_000,
+      requestPlan: async () => decodeServerTurnResultToPlan(serverWireResponse),
+      awaitPhysicalApproval: async () => ({ approved: false, method: "cancelled" }),
+    });
+
+    const outcome = await engine.handleUtterance("Click Add Cube in Blender");
+    expect(outcome.status).toBe("completed_planned");
+    expect(outcome.executedActionIds).toEqual(["click-1"]);
+    // 100 + (640 * 1512 / 1280) = 856, 20 + (415.5 * 982 / 831) = 511
+    expect(executedActions).toEqual([{ id: "click-1", x: 856, y: 511 }]);
+
+    // Direct scaling helper check.
+    const scaled = scaleClickActionToDisplayPoints(
+      { id: "s1", kind: "click", x: 640, y: 415.5, label: "Add" },
+      {
+        viewportWidth: 1512,
+        viewportHeight: 982,
+        displayOriginX: 100,
+        displayOriginY: 20,
+        imageWidth: 1280,
+        imageHeight: 831,
+      },
+    );
+    expect(scaled).toMatchObject({ x: 856, y: 511 });
+  });
+
   it("caches unfamiliar app visual layouts across turns and enforces physical-click approval", async () => {
     const { coordinator } = makeVoiceHarness();
     const cache = new Jarvis2LayoutCache({ ttlMs: 60_000 });
@@ -93,8 +191,16 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
           viewportHeight: 982,
           axSummary: "custom OpenGL viewport",
           hasScreenshot: true,
+          screenHash: "blender-1",
           layoutOrientation: null,
         }),
+        screenFingerprint: async () => ({
+          bundleId: "org.blenderfoundation.blender",
+          appName: "Blender",
+          windowTitle: "Scene.blend",
+          screenHash: "blender-1",
+        }),
+        elementAtPoint: async () => "Add Cube",
         executeAction: async (action) => {
           executed.push(action.id);
           return { ok: true, detail: "done" };
@@ -151,20 +257,48 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
     expect(executed).toEqual(["step-1", "step-2"]);
   });
 
-  it("halts immediately on Esc-Esc takeover and prevents lock collision with legacy Jarvis", async () => {
-    const { coordinator, log } = makeVoiceHarness();
+  it("aborts in-flight planner turns on Stop, blocks concurrent overlapping turns, and never respawns stopped helper", async () => {
+    const { coordinator } = makeVoiceHarness();
     const lock = new Jarvis2EngineLock();
-    const adapter = createMacHelperAdapter({
-      send: async (req) => ({ event: "response", id: req.id, ok: true, detail: "ok" }),
-    });
+    const adapter = createMacHelperAdapter(
+      {
+        send: async (req) => ({ event: "response", id: req.id, ok: true, detail: "ok" }),
+      },
+      {
+        captureLook: async () => ({
+          bundleId: "com.apple.Notes",
+          appName: "Notes",
+          windowTitle: "Note 1",
+          viewportWidth: 1440,
+          viewportHeight: 900,
+          axSummary: "",
+          hasScreenshot: true,
+          screenHash: "notes-1",
+          layoutOrientation: null,
+        }),
+      },
+    );
 
+    const plannerRef: { signal: AbortSignal | null; release: (() => void) | null } = {
+      signal: null,
+      release: null,
+    };
+    let markPlannerStarted: (() => void) | null = null;
+    const plannerStarted = new Promise<void>((resolve) => {
+      markPlannerStarted = resolve;
+    });
     const engine = new Jarvis2TurnEngine({
       adapter,
       voice: coordinator,
       lock,
       nowMs: () => 1_000,
-      requestPlan: async () => {
-        await engine.triggerTakeover("esc_double_tap");
+      requestPlan: async ({ signal }) => {
+        plannerRef.signal = signal;
+        markPlannerStarted?.();
+        await new Promise<void>((resolve) => {
+          plannerRef.release = resolve;
+          signal.addEventListener("abort", () => resolve(), { once: true });
+        });
         return {
           replyText: "should not speak",
           actions: [{ id: "never-run", kind: "click", targetApp: "Notes", label: "New" }],
@@ -173,17 +307,165 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
       awaitPhysicalApproval: async () => ({ approved: false, method: "cancelled" }),
     });
 
-    const halted = await engine.handleUtterance("Create a new note in Notes");
-    expect(halted.status).toBe("halted_takeover");
-    expect(halted.takeoverReason).toBe("esc_double_tap");
-    expect(halted.executedActionIds).toEqual([]);
-    expect(log.some((entry) => entry.includes("should not speak"))).toBe(false);
+    const firstPromise = engine.handleUtterance("Create a new note in Notes");
+    await plannerStarted;
 
-    // Mutual-exclusion lock against legacy Jarvis.
-    expect(lock.acquire("legacy")).toBe(true);
-    const blocked = await engine.handleUtterance("Open Calculator");
-    expect(blocked.status).toBe("blocked_lock");
-    lock.release("legacy");
+    // Concurrent second turn while first is in flight returns busy immediately.
+    const second = await engine.handleUtterance("Click another button");
+    expect(second.status).toBe("busy");
+
+    // Trigger takeover (Stop): aborts in-flight AbortSignal immediately.
+    await engine.triggerTakeover("stop_button");
+    expect(plannerRef.signal?.aborted).toBe(true);
+    plannerRef.release?.();
+
+    const halted = await firstPromise;
+    expect(halted.status).toBe("halted_takeover");
+    expect(halted.executedActionIds).toEqual([]);
+
+    // Stopped Jarvis2NativeProcess refuses to respawn on subsequent sends.
+    const proc = new Jarvis2NativeProcess("/nonexistent/binary");
+    await proc.stop();
+    expect(await proc.send({ id: "after-stop", op: "ping" })).toEqual({
+      event: "response",
+      id: "after-stop",
+      ok: false,
+      detail: "native_helper_stopped",
+    });
+    expect(proc.running).toBe(false);
+  });
+
+  it("stops batch fail-fast when focus_app fails and honors planner-direct + speakReplies: false", async () => {
+    const { coordinator, log } = makeVoiceHarness();
+    const executed: string[] = [];
+
+    const adapter = createMacHelperAdapter(
+      {
+        send: async (req) => ({ event: "response", id: req.id, ok: true, detail: "ok" }),
+      },
+      {
+        captureLook: async () => ({
+          bundleId: "com.apple.Notes",
+          appName: "Notes",
+          windowTitle: "Draft",
+          viewportWidth: 1440,
+          viewportHeight: 900,
+          axSummary: "",
+          hasScreenshot: true,
+          screenHash: "notes-failfast",
+          layoutOrientation: null,
+        }),
+        screenFingerprint: async () => ({
+          bundleId: "com.apple.Notes",
+          appName: "Notes",
+          windowTitle: "Draft",
+          screenHash: "notes-failfast",
+        }),
+        executeAction: async (action) => {
+          executed.push(action.id);
+          if (action.kind === "focus_app") {
+            return { ok: false, detail: "app_not_running" };
+          }
+          return { ok: true, detail: "ok" };
+        },
+      },
+    );
+
+    let plannerCalls = 0;
+    const engine = new Jarvis2TurnEngine({
+      adapter,
+      voice: coordinator,
+      lock: new Jarvis2EngineLock(),
+      textParser: "planner-direct",
+      speakReplies: false,
+      nowMs: () => 2_000,
+      requestPlan: async () => {
+        plannerCalls++;
+        return {
+          replyText: "Focused and typed.",
+          actions: [
+            { id: "focus-1", kind: "focus_app", targetApp: "MissingApp" },
+            { id: "type-2", kind: "type_text", targetApp: "MissingApp", text: "must not run" },
+          ],
+        };
+      },
+      awaitPhysicalApproval: async () => ({ approved: true, method: "physical_click" }),
+    });
+
+    // Even "Open Notes" routes to planner when textParser is planner-direct!
+    const outcome = await engine.handleUtterance("Open Notes");
+    expect(plannerCalls).toBe(1);
+    expect(outcome.status).toBe("action_failed");
+    expect(executed).toEqual(["focus-1"]);
+    // speakReplies: false suppressed TTS.
+    expect(log.some((entry) => entry.startsWith("tts:speak:"))).toBe(false);
+  });
+
+  it("cancels remaining actions on screen change using cancelTurn (not haltExecution) and treats null fingerprint as changed", async () => {
+    const { coordinator } = makeVoiceHarness();
+    const sentOps: string[] = [];
+    const executed: string[] = [];
+    let currentWindow: {
+      bundleId: string;
+      appName: string;
+      windowTitle: string;
+      screenHash: string;
+    } | null = {
+      bundleId: "com.apple.Notes",
+      appName: "Notes",
+      windowTitle: "Draft 1",
+      screenHash: "aaaa1111",
+    };
+
+    const adapter = createMacHelperAdapter(
+      {
+        send: async (req) => {
+          sentOps.push(req.op);
+          return { event: "response", id: req.id, ok: true, detail: "ok" };
+        },
+      },
+      {
+        captureLook: async () => ({
+          bundleId: "com.apple.Notes",
+          appName: "Notes",
+          windowTitle: "Draft 1",
+          viewportWidth: 1440,
+          viewportHeight: 900,
+          axSummary: "AXTextArea",
+          hasScreenshot: true,
+          screenHash: "aaaa1111-img9999",
+          layoutOrientation: null,
+        }),
+        screenFingerprint: async () => currentWindow,
+        executeAction: async (action) => {
+          executed.push(action.id);
+          return { ok: true, detail: "done" };
+        },
+      },
+    );
+
+    const engine = new Jarvis2TurnEngine({
+      adapter,
+      voice: coordinator,
+      lock: new Jarvis2EngineLock(),
+      nowMs: () => 2_000,
+      requestPlan: async () => {
+        // Null fingerprint (e.g. helper could not verify window) must fail closed as screen changed.
+        currentWindow = null;
+        return {
+          replyText: "Typed note.",
+          actions: [{ id: "type-1", kind: "type_text", targetApp: "Notes", text: "secret" }],
+        };
+      },
+      awaitPhysicalApproval: async () => ({ approved: true, method: "physical_click" }),
+    });
+
+    const outcome = await engine.handleUtterance("Write a note");
+    expect(outcome.status).toBe("cancelled_screen_changed");
+    expect(outcome.executedActionIds).toEqual([]);
+    expect(executed).toEqual([]);
+    expect(sentOps).toContain("cancel_turn");
+    expect(sentOps).not.toContain("halt_execution");
   });
 
   it("supports swapping speech and output voice engines and reports Windows/Linux rollout stubs", async () => {
@@ -210,96 +492,47 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
     expect((await linux.openApp("Files")).ok).toBe(false);
   });
 
-  it("cancels remaining actions immediately when the screen changes mid-turn or during approval", async () => {
-    const { coordinator } = makeVoiceHarness();
-    const executed: string[] = [];
-    let currentWindow = {
-      bundleId: "com.apple.Notes",
-      appName: "Notes",
-      windowTitle: "Draft 1",
-      screenHash: "aaaa1111",
-    };
-
-    const adapter = createMacHelperAdapter(
-      {
-        send: async (req) => ({ event: "response", id: req.id, ok: true, detail: "ok" }),
-      },
-      {
-        captureLook: async () => ({
-          bundleId: currentWindow.bundleId,
-          appName: currentWindow.appName,
-          windowTitle: currentWindow.windowTitle,
-          viewportWidth: 1440,
-          viewportHeight: 900,
-          axSummary: "AXTextArea",
-          hasScreenshot: true,
-          screenHash: `${currentWindow.screenHash}-img9999`,
-          layoutOrientation: null,
-        }),
-        screenFingerprint: async () => currentWindow,
-        executeAction: async (action) => {
-          executed.push(action.id);
-          return { ok: true, detail: "done" };
-        },
-      },
-    );
-
-    const engine = new Jarvis2TurnEngine({
-      adapter,
-      voice: coordinator,
-      lock: new Jarvis2EngineLock(),
-      nowMs: () => 2_000,
-      requestPlan: async () => {
-        // Simulate user or OS switching to a different app while planner was running.
-        currentWindow = {
-          bundleId: "com.apple.Safari",
-          appName: "Safari",
-          windowTitle: "Bank Login",
-          screenHash: "bbbb2222",
-        };
-        return {
-          replyText: "Typed note.",
-          actions: [{ id: "type-1", kind: "type_text", targetApp: "Notes", text: "secret" }],
-        };
-      },
-      awaitPhysicalApproval: async () => ({ approved: true, method: "physical_click" }),
-    });
-
-    const outcome = await engine.handleUtterance("Write a note");
-    expect(outcome.status).toBe("cancelled_screen_changed");
-    expect(outcome.executedActionIds).toEqual([]);
-    expect(executed).toEqual([]);
-  });
-
-  it("enforces real liveControlGate mutual exclusion between old Jarvis (agent) and Jarvis 2", async () => {
+  it("enforces owned session leases on real liveControlGate and exposes voiceAgentRunning", async () => {
     const gateLock = createLiveControlGateLock();
     try {
       // Old Jarvis holding the gate blocks Jarvis 2.
       expect(liveControlGate.begin("agent")).toBe(true);
-      expect(gateLock.acquire("jarvis2")).toBe(false);
+      expect(liveControlGate.voiceAgentRunning).toBe(true);
+      expect(gateLock.acquireLease("jarvis2")).toBeNull();
       expect(gateLock.currentOwner).toBe("legacy");
       liveControlGate.end();
+      expect(liveControlGate.voiceAgentRunning).toBe(false);
 
-      // Jarvis 2 holding the gate blocks old Jarvis, remote viewers, and computer-use actions.
-      expect(gateLock.acquire("jarvis2")).toBe(true);
+      // Session 1 acquires lease.
+      const lease1 = gateLock.acquireLease("jarvis2");
+      expect(lease1).not.toBeNull();
       expect(liveControlGate.jarvis2Running).toBe(true);
+      expect(liveControlGate.voiceAgentRunning).toBe(true);
       expect(liveControlGate.begin("agent")).toBe(false);
       expect(liveControlGate.admitViewer()).toBeNull();
       await expect(liveControlGate.withAgent(async () => "nope")).rejects.toThrow("Stop Jarvis 2");
 
-      // Nested turn permit inside an active Jarvis 2 session keeps the gate held until outer release.
-      expect(gateLock.acquire("jarvis2")).toBe(true);
-      gateLock.release("jarvis2");
-      expect(liveControlGate.jarvis2Running).toBe(true);
-      gateLock.release("jarvis2");
+      // Release session 1, start session 2, then call stale lease1.release() -> session 2 stays held!
+      lease1!.release();
       expect(liveControlGate.jarvis2Running).toBe(false);
+      const lease2 = gateLock.acquireLease("jarvis2");
+      expect(lease2).not.toBeNull();
+      lease1!.release();
+      expect(liveControlGate.jarvis2Running).toBe(true);
 
-      // Once released, old Jarvis can acquire cleanly.
-      expect(liveControlGate.begin("agent")).toBe(true);
-      liveControlGate.end();
+      lease2!.release();
+      expect(liveControlGate.jarvis2Running).toBe(false);
     } finally {
       gateLock.releaseAll();
       if (liveControlGate.active) liveControlGate.end();
     }
+  });
+
+  it("keeps JARVIS2_SWIFT_SOURCES in sync with every Swift source file in native/jarvis2-control", () => {
+    const nativeDir = NodePath.resolve(import.meta.dirname, "../../../../native/jarvis2-control");
+    const diskSwiftFiles = NodeFS.readdirSync(nativeDir)
+      .filter((name) => name.endsWith(".swift"))
+      .sort();
+    expect([...JARVIS2_SWIFT_SOURCES].sort()).toEqual(diskSwiftFiles);
   });
 });

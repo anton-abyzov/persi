@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import Foundation
 
 enum Jarvis2TakeoverReason: String, Equatable {
@@ -8,14 +9,15 @@ enum Jarvis2TakeoverReason: String, Equatable {
 }
 
 /// Hardware-priority user takeover detector matching Skydive's public stop controls:
-/// Escape pressed twice within 1.0 s, intentional user mouse movement beyond jitter threshold,
-/// or pressing the Stop button. Pure state machine; never injects input or opens TCC prompts.
+/// Escape pressed twice within 1.0 s, intentional user mouse movement beyond jitter threshold
+/// (in top-left CoreGraphics display coordinates), or pressing the Stop button.
 final class Jarvis2TakeoverDetector {
     private let escWindowMs: Int64
     private let mouseThresholdPx: Double
     private var lastEscAtMs: Int64?
     private var anchorX: Double?
     private var anchorY: Double?
+    private var mouseTakeoverPaused = false
     private let lock = NSLock()
 
     init(escWindowMs: Int64 = 1_000, mouseThresholdPx: Double = 24.0) {
@@ -28,6 +30,17 @@ final class Jarvis2TakeoverDetector {
         lastEscAtMs = nil
         anchorX = nil
         anchorY = nil
+        mouseTakeoverPaused = false
+        lock.unlock()
+    }
+
+    func setMouseTakeoverPaused(_ paused: Bool) {
+        lock.lock()
+        mouseTakeoverPaused = paused
+        if !paused {
+            anchorX = nil
+            anchorY = nil
+        }
         lock.unlock()
     }
 
@@ -46,6 +59,11 @@ final class Jarvis2TakeoverDetector {
         lock.lock()
         defer { lock.unlock() }
         if generatedByAgent {
+            anchorX = x
+            anchorY = y
+            return nil
+        }
+        if mouseTakeoverPaused {
             anchorX = x
             anchorY = y
             return nil
@@ -69,15 +87,23 @@ final class Jarvis2TakeoverDetector {
     }
 }
 
-/// Live macOS takeover monitor (global Esc-Esc and mouse move) plus a lightweight non-activating
-/// floating Stop HUD so a live Jarvis 2 session is always visible and stoppable in 1 click.
+/// Live macOS takeover monitor (global Esc-Esc and top-left CG mouse move, ignoring Jarvis's
+/// tagged synthetic CGEvents) plus a non-activating floating HUD panel that also renders
+/// physical-click approval prompts without activating Persi or changing the frontmost app.
 final class Jarvis2LiveTakeoverAndHud: NSObject {
     let detector = Jarvis2TakeoverDetector()
     private var keyMonitor: Any?
     private var mouseMonitor: Any?
     private var panel: NSPanel?
     private var statusLabel: NSTextField?
+    private var stopButton: NSButton?
+    private var approvalContainer: NSView?
+    private var approvalTitleLabel: NSTextField?
+    private var approvalReasonLabel: NSTextField?
+    private var pendingApprovalId: String?
     private var onTakeover: ((Jarvis2TakeoverReason) -> Void)?
+    private var onStopButton: (() -> Void)?
+    private var onApprovalDecision: ((String, Bool) -> Void)?
 
     func startMonitoring(onTakeover: @escaping (Jarvis2TakeoverReason) -> Void) {
         self.onTakeover = onTakeover
@@ -87,15 +113,22 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
             self.stopMonitoringSync()
             self.keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, event.keyCode == 53 else { return }
+                if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == Jarvis2InputAndApps.agentEventUserDataTag {
+                    return
+                }
                 let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
                 if let reason = self.detector.recordEscapePress(atMs: nowMs) {
                     self.onTakeover?(reason)
                 }
             }
-            self.mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
+            self.mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
                 guard let self else { return }
-                let loc = NSEvent.mouseLocation
-                if let reason = self.detector.recordPointerPosition(x: Double(loc.x), y: Double(loc.y), generatedByAgent: false) {
+                if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == Jarvis2InputAndApps.agentEventUserDataTag {
+                    return
+                }
+                // Use top-left CoreGraphics coordinate space so click anchors and pointer reads match.
+                let cgLoc = event.cgEvent?.location ?? CGEvent(source: nil)?.location ?? CGPoint.zero
+                if let reason = self.detector.recordPointerPosition(x: Double(cgLoc.x), y: Double(cgLoc.y), generatedByAgent: false) {
                     self.onTakeover?(reason)
                 }
             }
@@ -113,63 +146,172 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
         if let mm = mouseMonitor { NSEvent.removeMonitor(mm); mouseMonitor = nil }
     }
 
+    private func ensurePanel(status: String) {
+        if self.panel != nil { return }
+        let width: CGFloat = 380
+        let height: CGFloat = 44
+        let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let rect = CGRect(
+            x: screen.midX - width / 2,
+            y: screen.maxY - height - 12,
+            width: width,
+            height: height
+        )
+        let p = NSPanel(
+            contentRect: rect,
+            styleMask: [.nonactivatingPanel, .borderless],
+            backing: .buffered,
+            defer: false
+        )
+        p.level = .floating
+        p.isOpaque = false
+        p.backgroundColor = NSColor(calibratedWhite: 0.1, alpha: 0.94)
+        p.hasShadow = true
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.contentView?.wantsLayer = true
+        p.contentView?.layer?.cornerRadius = 12
+
+        let label = NSTextField(labelWithString: status)
+        label.frame = CGRect(x: 14, y: 12, width: 280, height: 20)
+        label.textColor = .white
+        label.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        label.lineBreakMode = .byTruncatingTail
+
+        let stopBtn = NSButton(title: "Stop", target: self, action: #selector(self.stopClicked))
+        stopBtn.frame = CGRect(x: 304, y: 8, width: 64, height: 28)
+        stopBtn.bezelStyle = .rounded
+        stopBtn.contentTintColor = .systemRed
+
+        let approvalView = NSView(frame: CGRect(x: 14, y: 10, width: 352, height: 92))
+        approvalView.isHidden = true
+
+        let titleLbl = NSTextField(labelWithString: "")
+        titleLbl.frame = CGRect(x: 0, y: 68, width: 352, height: 20)
+        titleLbl.textColor = .systemYellow
+        titleLbl.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        titleLbl.lineBreakMode = .byTruncatingTail
+
+        let reasonLbl = NSTextField(labelWithString: "")
+        reasonLbl.frame = CGRect(x: 0, y: 38, width: 352, height: 28)
+        reasonLbl.textColor = NSColor(calibratedWhite: 0.85, alpha: 1.0)
+        reasonLbl.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        reasonLbl.lineBreakMode = .byTruncatingTail
+        reasonLbl.maximumNumberOfLines = 2
+
+        let approveBtn = NSButton(title: "Approve (Click)", target: self, action: #selector(self.approveClicked))
+        approveBtn.frame = CGRect(x: 0, y: 4, width: 140, height: 28)
+        approveBtn.bezelStyle = .rounded
+        approveBtn.contentTintColor = .systemGreen
+
+        let cancelBtn = NSButton(title: "Cancel", target: self, action: #selector(self.cancelApprovalClicked))
+        cancelBtn.frame = CGRect(x: 150, y: 4, width: 84, height: 28)
+        cancelBtn.bezelStyle = .rounded
+
+        approvalView.addSubview(titleLbl)
+        approvalView.addSubview(reasonLbl)
+        approvalView.addSubview(approveBtn)
+        approvalView.addSubview(cancelBtn)
+
+        p.contentView?.addSubview(label)
+        p.contentView?.addSubview(stopBtn)
+        p.contentView?.addSubview(approvalView)
+
+        self.panel = p
+        self.statusLabel = label
+        self.stopButton = stopBtn
+        self.approvalContainer = approvalView
+        self.approvalTitleLabel = titleLbl
+        self.approvalReasonLabel = reasonLbl
+    }
+
+    private func layoutPanel(expanded: Bool) {
+        guard let p = self.panel else { return }
+        let width: CGFloat = 380
+        let height: CGFloat = expanded ? 148 : 44
+        let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let rect = CGRect(
+            x: screen.midX - width / 2,
+            y: screen.maxY - height - 12,
+            width: width,
+            height: height
+        )
+        p.setFrame(rect, display: true)
+        self.statusLabel?.frame = CGRect(x: 14, y: height - 32, width: 280, height: 20)
+        self.stopButton?.frame = CGRect(x: 304, y: height - 36, width: 64, height: 28)
+        self.approvalContainer?.isHidden = !expanded
+    }
+
     func showHud(status: String, onStop: @escaping () -> Void) {
-        self.onTakeover = { _ in onStop() }
+        self.onStopButton = onStop
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            if self.panel == nil {
-                let width: CGFloat = 340
-                let height: CGFloat = 44
-                let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-                let rect = CGRect(
-                    x: screen.midX - width / 2,
-                    y: screen.maxY - height - 12,
-                    width: width,
-                    height: height
-                )
-                let p = NSPanel(
-                    contentRect: rect,
-                    styleMask: [.nonactivatingPanel, .borderless],
-                    backing: .buffered,
-                    defer: false
-                )
-                p.level = .floating
-                p.isOpaque = false
-                p.backgroundColor = NSColor(calibratedWhite: 0.1, alpha: 0.92)
-                p.hasShadow = true
-                p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-                p.contentView?.wantsLayer = true
-                p.contentView?.layer?.cornerRadius = 12
-
-                let label = NSTextField(labelWithString: status)
-                label.frame = CGRect(x: 14, y: 12, width: 235, height: 20)
-                label.textColor = .white
-                label.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-                label.lineBreakMode = .byTruncatingTail
-
-                let stopBtn = NSButton(title: "Stop", target: self, action: #selector(self.stopClicked))
-                stopBtn.frame = CGRect(x: 262, y: 8, width: 64, height: 28)
-                stopBtn.bezelStyle = .rounded
-                stopBtn.contentTintColor = .systemRed
-
-                p.contentView?.addSubview(label)
-                p.contentView?.addSubview(stopBtn)
-                self.panel = p
-                self.statusLabel = label
-            }
+            self.ensurePanel(status: status)
             self.statusLabel?.stringValue = status
+            self.layoutPanel(expanded: self.pendingApprovalId != nil)
             self.panel?.orderFrontRegardless()
         }
     }
 
-    func hideHud() {
+    func showApproval(
+        approvalId: String,
+        summary: String,
+        reason: String,
+        onDecision: @escaping (String, Bool) -> Void
+    ) {
+        self.onApprovalDecision = onDecision
+        self.detector.setMouseTakeoverPaused(true)
         DispatchQueue.main.async { [weak self] in
-            self?.panel?.orderOut(nil)
+            guard let self else { return }
+            self.pendingApprovalId = approvalId
+            self.ensurePanel(status: "Jarvis 2 — Physical Click Required")
+            self.statusLabel?.stringValue = "Jarvis 2 — Physical Click Required"
+            self.approvalTitleLabel?.stringValue = "Approve: \(summary)"
+            self.approvalReasonLabel?.stringValue = reason
+            self.layoutPanel(expanded: true)
+            self.panel?.orderFrontRegardless()
+        }
+    }
+
+    func hideApproval() {
+        self.detector.setMouseTakeoverPaused(false)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pendingApprovalId = nil
+            self.layoutPanel(expanded: false)
+        }
+    }
+
+    func hideHud() {
+        self.detector.setMouseTakeoverPaused(false)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pendingApprovalId = nil
+            self.panel?.orderOut(nil)
         }
     }
 
     @objc private func stopClicked() {
         let reason = detector.recordStopButton()
-        onTakeover?(reason)
+        if let stopFn = onStopButton {
+            stopFn()
+        } else {
+            onTakeover?(reason)
+        }
+    }
+
+    @objc private func approveClicked() {
+        guard let id = pendingApprovalId else { return }
+        pendingApprovalId = nil
+        detector.setMouseTakeoverPaused(false)
+        layoutPanel(expanded: false)
+        onApprovalDecision?(id, true)
+    }
+
+    @objc private func cancelApprovalClicked() {
+        guard let id = pendingApprovalId else { return }
+        pendingApprovalId = nil
+        detector.setMouseTakeoverPaused(false)
+        layoutPanel(expanded: false)
+        onApprovalDecision?(id, false)
     }
 }

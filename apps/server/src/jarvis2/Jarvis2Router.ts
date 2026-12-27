@@ -1,8 +1,9 @@
 /**
  * Jarvis 2 server router: evaluates honest capabilities across all four modular slots
  * (voice input, text/intent parser, planner model, output voice), enforces zero silent paid
- * fallback, builds stable-prefix Mac system prompts for unfamiliar apps, and executes turns
- * through an injectable planner transport (offline-testable with zero live paid API calls).
+ * fallback, builds stable-prefix Mac system prompts for unfamiliar apps (including screenshot
+ * coordinate dimensions and cached layout summaries), and executes turns through an injectable
+ * planner transport (offline-testable with zero live paid API calls).
  */
 import {
   JARVIS2_MODEL_CATALOG,
@@ -51,11 +52,17 @@ export interface Jarvis2SystemPromptPacket {
 export interface Jarvis2TurnInput {
   readonly transcript: string;
   readonly activeApp: string;
+  readonly bundleId?: string | undefined;
   readonly windowTitle: string;
   readonly axSummary: string;
   readonly layoutOrientation: Jarvis2LayoutOrientation | null;
+  readonly layoutSummary?: string | undefined;
   readonly hasScreenshot: boolean;
   readonly screenshotBase64?: string | undefined;
+  readonly viewportWidth?: number | undefined;
+  readonly viewportHeight?: number | undefined;
+  readonly imageWidth?: number | undefined;
+  readonly imageHeight?: number | undefined;
 }
 
 export interface Jarvis2CheckedAction {
@@ -65,6 +72,7 @@ export interface Jarvis2CheckedAction {
 
 export interface Jarvis2TurnPlanResult {
   readonly ok: boolean;
+  readonly error?: string;
   readonly provider: Jarvis2ModelProviderId;
   readonly model: string;
   readonly fallbackAttempted: false;
@@ -206,19 +214,29 @@ export function buildMacSystemPrompt(input: Jarvis2TurnInput): Jarvis2SystemProm
     "You are Persi Jarvis 2 operating on macOS.",
     "Prioritize fast, direct Mac actions: open apps via OS launch, batch harmless UI steps, and keep spoken replies under 15 words.",
     "For unfamiliar apps with sparse Accessibility trees, orient on visual zones (menu_bar, toolbar, sidebar, canvas, inspector, modal) from the screenshot.",
-    "Never execute irreversible actions (send, pay, delete, auth, system settings) without emitting them explicitly so the safety gate pauses for a physical click.",
+    "Never target Persi's own windows. Always set label accurately on every click, and set irreversibleHint=true on any step that sends, deletes, pays, submits auth, or changes system settings.",
   ].join("\n");
 
-  const layoutLine =
+  const resolvedLayoutSummary =
     input.layoutOrientation !== null
       ? `Cached Layout (${input.layoutOrientation.appName}): ${input.layoutOrientation.summary}`
-      : "Cached Layout: none (first look; orient visual zones if app is unfamiliar).";
+      : input.layoutSummary && input.layoutSummary.trim().length > 0
+        ? `Cached Layout (${input.activeApp}): ${input.layoutSummary.trim()}`
+        : "Cached Layout: none (first look; orient visual zones if app is unfamiliar).";
+
+  const coordLine =
+    input.hasScreenshot && input.imageWidth && input.imageHeight
+      ? `Screenshot Coordinates: ${Math.round(input.imageWidth)}x${Math.round(input.imageHeight)} px (display points: ${Math.round(input.viewportWidth ?? input.imageWidth)}x${Math.round(input.viewportHeight ?? input.imageHeight)}). Give click x, y in screenshot pixel coordinates.`
+      : input.viewportWidth && input.viewportHeight
+        ? `Display Points: ${Math.round(input.viewportWidth)}x${Math.round(input.viewportHeight)}`
+        : null;
 
   const dynamicContext = [
-    `Active App: ${input.activeApp}`,
+    `Active App: ${input.activeApp}${input.bundleId ? ` (${input.bundleId})` : ""}`,
     `Window Title: ${input.windowTitle}`,
     `Screenshot Attached: ${input.hasScreenshot ? "yes" : "no"}`,
-    layoutLine,
+    ...(coordLine ? [coordLine] : []),
+    resolvedLayoutSummary,
     `AX Summary: ${input.axSummary || "empty"}`,
   ].join("\n");
 
@@ -232,7 +250,8 @@ export function buildMacSystemPrompt(input: Jarvis2TurnInput): Jarvis2SystemProm
 
 /**
  * Enforces subscription/key isolation (zero silent paid fallback) and runs every planner-returned
- * action through the deterministic safety gate before returning to the desktop executor.
+ * action through the deterministic safety gate with the real OS foreground app context before
+ * returning to the desktop executor.
  */
 export async function executeJarvis2PlanTurn(input: {
   readonly config: Jarvis2Config;
@@ -246,6 +265,7 @@ export async function executeJarvis2PlanTurn(input: {
   if (report.planner.readiness === "blocked_tos" || report.planner.readiness === "missing_key") {
     return {
       ok: false,
+      error: report.planner.readiness,
       provider: input.config.modelProvider,
       model: input.config.modelName,
       fallbackAttempted: false,
@@ -271,7 +291,10 @@ export async function executeJarvis2PlanTurn(input: {
 
   const checked: Jarvis2CheckedAction[] = raw.actions.map((action) => ({
     action,
-    safety: classifyJarvis2Action(action),
+    safety: classifyJarvis2Action(action, {
+      frontmostApp: input.turn.activeApp,
+      frontmostBundleId: input.turn.bundleId,
+    }),
   }));
 
   return {

@@ -19,7 +19,6 @@ export const JARVIS2_ROUTES = {
   instant: `${JARVIS2_ROUTE_PREFIX}/instant`,
   turn: `${JARVIS2_ROUTE_PREFIX}/turn`,
   speak: `${JARVIS2_ROUTE_PREFIX}/speak`,
-  transcribe: `${JARVIS2_ROUTE_PREFIX}/transcribe`,
 } as const;
 
 export const JARVIS2_SECRET_SLOTS = {
@@ -502,7 +501,11 @@ export function jarvis2ConsentValid(config: Jarvis2Config): boolean {
 
 export type Jarvis2PatchResult =
   | { readonly ok: true; readonly config: Jarvis2Config; readonly warnings: readonly string[] }
-  | { readonly ok: false; readonly code: "blocked_tos" | "invalid_base_url" | "invalid_bypass"; readonly message: string };
+  | {
+      readonly ok: false;
+      readonly code: "blocked_tos" | "invalid_base_url" | "invalid_bypass" | "storage_write_failed";
+      readonly message: string;
+    };
 
 const LOCALHOST_PREFIXES = ["http://127.0.0.1", "http://localhost", "http://[::1]"] as const;
 

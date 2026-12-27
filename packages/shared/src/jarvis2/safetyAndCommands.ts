@@ -1,47 +1,107 @@
 /**
  * Jarvis 2 deterministic safety gate, 0 ms instant Mac command parser, ephemeral unfamiliar-app
- * layout cache, and native Swift helper JSONL wire contract.
+ * layout cache, shared server-to-desktop plan response contract, and native Swift helper JSONL
+ * wire contract.
  */
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-export type Jarvis2ActionKind =
-  | "open_app"
-  | "focus_app"
-  | "look"
-  | "click"
-  | "type_text"
-  | "hotkey"
-  | "scroll"
-  | "overlay_annotate"
-  | "send_message"
-  | "delete_file"
-  | "purchase_or_pay"
-  | "submit_auth"
-  | "change_system_setting"
-  | "run_shell";
+export const Jarvis2ActionKindSchema = Schema.Literals([
+  "open_app",
+  "focus_app",
+  "look",
+  "click",
+  "type_text",
+  "hotkey",
+  "scroll",
+  "overlay_annotate",
+  "send_message",
+  "delete_file",
+  "purchase_or_pay",
+  "submit_auth",
+  "change_system_setting",
+  "run_shell",
+]);
+export type Jarvis2ActionKind = typeof Jarvis2ActionKindSchema.Type;
 
-export interface Jarvis2ProposedAction {
-  readonly id: string;
-  readonly kind: Jarvis2ActionKind;
-  readonly targetApp?: string;
-  readonly label?: string;
-  readonly text?: string;
-  readonly hotkey?: string;
-  readonly x?: number;
-  readonly y?: number;
-  readonly deltaX?: number;
-  readonly deltaY?: number;
-  readonly irreversibleHint?: boolean;
+export const Jarvis2ProposedActionSchema = Schema.Struct({
+  id: Schema.String,
+  kind: Jarvis2ActionKindSchema,
+  targetApp: Schema.optional(Schema.String),
+  label: Schema.optional(Schema.String),
+  text: Schema.optional(Schema.String),
+  hotkey: Schema.optional(Schema.String),
+  x: Schema.optional(Schema.Number),
+  y: Schema.optional(Schema.Number),
+  deltaX: Schema.optional(Schema.Number),
+  deltaY: Schema.optional(Schema.Number),
+  irreversibleHint: Schema.optional(Schema.Boolean),
+});
+export type Jarvis2ProposedAction = typeof Jarvis2ProposedActionSchema.Type;
+
+export const Jarvis2SafetyVerdictSchema = Schema.Union([
+  Schema.Struct({ decision: Schema.Literal("harmless_immediate"), reason: Schema.String }),
+  Schema.Struct({
+    decision: Schema.Literal("confirm_physical_click"),
+    reason: Schema.String,
+    voiceApprovalAllowed: Schema.Literal(false),
+  }),
+  Schema.Struct({ decision: Schema.Literal("blocked"), reason: Schema.String }),
+]);
+export type Jarvis2SafetyVerdict = typeof Jarvis2SafetyVerdictSchema.Type;
+
+export const Jarvis2CheckedActionSchema = Schema.Struct({
+  action: Jarvis2ProposedActionSchema,
+  safety: Jarvis2SafetyVerdictSchema,
+});
+
+export const Jarvis2ServerPlanResponseSchema = Schema.Struct({
+  ok: Schema.Boolean,
+  error: Schema.optional(Schema.String),
+  refusedReason: Schema.optional(Schema.String),
+  replyText: Schema.optional(Schema.String),
+  actions: Schema.optional(Schema.Array(Jarvis2CheckedActionSchema)),
+});
+export type Jarvis2ServerPlanResponse = typeof Jarvis2ServerPlanResponseSchema.Type;
+
+const decodeServerPlanResponseOption = Schema.decodeUnknownOption(Jarvis2ServerPlanResponseSchema);
+
+export function decodeJarvis2ServerPlanResponse(raw: unknown): Jarvis2ServerPlanResponse | null {
+  const decoded = decodeServerPlanResponseOption(raw);
+  return Option.isSome(decoded) ? decoded.value : null;
 }
 
-export type Jarvis2SafetyVerdict =
-  | { readonly decision: "harmless_immediate"; readonly reason: string }
-  | {
-      readonly decision: "confirm_physical_click";
-      readonly reason: string;
-      readonly voiceApprovalAllowed: false;
-    }
-  | { readonly decision: "blocked"; readonly reason: string };
+export interface Jarvis2ActionSafetyContext {
+  readonly frontmostApp?: string | undefined;
+  readonly frontmostBundleId?: string | undefined;
+  readonly elementUnderPointerLabel?: string | undefined;
+}
+
+const SELF_APP_PATTERNS = [
+  "persi",
+  "specwithcode",
+  "specweave",
+  "com.specweave.studio",
+  "com.persi.",
+  "electron",
+] as const;
+
+const TERMINAL_APP_PATTERNS = [
+  "terminal",
+  "iterm",
+  "warp",
+  "alacritty",
+  "kitty",
+  "wezterm",
+  "ghostty",
+  "hyper",
+  "com.apple.terminal",
+  "com.googlecode.iterm2",
+  "dev.warp.warp",
+  "org.alacritty",
+  "net.kovidgoyal.kitty",
+  "com.mitchellh.ghostty",
+] as const;
 
 const PROTECTED_APP_PATTERNS = [
   "system settings",
@@ -51,6 +111,26 @@ const PROTECTED_APP_PATTERNS = [
   "bitwarden",
   "passwords",
   "securityagent",
+  "com.apple.systempreferences",
+  "com.apple.keychainaccess",
+  "com.apple.passwords",
+] as const;
+
+const COMMS_APP_PATTERNS = [
+  "messages",
+  "mail",
+  "slack",
+  "discord",
+  "telegram",
+  "whatsapp",
+  "signal",
+  "facetime",
+  "com.apple.mobilesms",
+  "com.apple.mail",
+  "com.tinyspeck.slackmacgap",
+  "com.hnc.discord",
+  "ru.keepcoder.telegram",
+  "net.whatsapp.whatsapp",
 ] as const;
 
 const IRREVERSIBLE_KINDS = new Set<Jarvis2ActionKind>([
@@ -59,16 +139,100 @@ const IRREVERSIBLE_KINDS = new Set<Jarvis2ActionKind>([
   "purchase_or_pay",
   "submit_auth",
   "change_system_setting",
+  "run_shell",
 ]);
 
 const RISKY_LABEL_PATTERN =
-  /\b(send|post|publish|delete|erase|remove permanently|empty trash|pay|purchase|checkout|buy now|sign in|log in|authorize|grant access|allow|sudo|rm -rf)\b/i;
+  /\b(send|post|publish|reply|forward|delete|erase|remove|trash|empty\s+trash|move\s+to\s+trash|pay|purchase|checkout|buy|order|place\s+order|submit|confirm|transfer|wire|sign\s*in|log\s*in|authorize|grant|allow|approve|install|uninstall|reset|format|quit|shut\s*down|restart|sudo|rm\s+-rf)\b/i;
 
-const FORBIDDEN_PERSI_STATE_PATTERN = /statev2\.sqlite|serversecretstore|keychain|x-specwithcode-desktop-proof/i;
+const RISKY_SHELL_PATTERN = /\|\s*(?:sh|bash|zsh)\b|;\s*rm\b|&&\s*rm\b|`[^`]+`|\$\([^)]+\)/i;
 
-export function classifyJarvis2Action(action: Jarvis2ProposedAction): Jarvis2SafetyVerdict {
-  const appLower = (action.targetApp ?? "").trim().toLowerCase();
-  const combinedText = `${action.label ?? ""} ${action.text ?? ""}`.trim();
+const FORBIDDEN_PERSI_STATE_PATTERN =
+  /statev2\.sqlite|serversecretstore|keychain|x-specwithcode-desktop-proof/i;
+
+const DISALLOWED_APP_PATH_PATTERN = /[/\\\0~]|\.\./;
+
+const SAFE_NAVIGATION_HOTKEYS = new Set<string>([
+  "cmd+c",
+  "cmd+f",
+  "cmd+l",
+  "cmd+t",
+  "cmd+r",
+  "cmd+[",
+  "cmd+]",
+  "cmd+0",
+  "cmd+=",
+  "cmd+-",
+  "escape",
+  "esc",
+  "tab",
+  "up",
+  "down",
+  "left",
+  "right",
+  "pageup",
+  "pagedown",
+]);
+
+function normalizeHotkeyChord(raw: string): string {
+  const parts = raw
+    .toLowerCase()
+    .split("+")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const mods: string[] = [];
+  let key = "";
+  for (const part of parts) {
+    if (part === "command" || part === "meta" || part === "cmd") {
+      if (!mods.includes("cmd")) mods.push("cmd");
+    } else if (part === "control" || part === "ctrl") {
+      if (!mods.includes("ctrl")) mods.push("ctrl");
+    } else if (part === "option" || part === "opt" || part === "alt") {
+      if (!mods.includes("alt")) mods.push("alt");
+    } else if (part === "shift") {
+      if (!mods.includes("shift")) mods.push("shift");
+    } else {
+      key = part;
+    }
+  }
+  mods.sort();
+  return key ? [...mods, key].join("+") : mods.join("+");
+}
+
+function matchesAnyApp(candidates: readonly string[], patterns: readonly string[]): boolean {
+  return candidates.some(
+    (value) => value.length > 0 && patterns.some((pattern) => value.includes(pattern)),
+  );
+}
+
+/**
+ * Strict allowlist safety gate.
+ *
+ * Uses both the action's declared `targetApp` AND the real OS `frontmostApp` / `frontmostBundleId`
+ * and `elementUnderPointerLabel` when available. Refuses Persi self-control, blocks path escapes,
+ * and requires a physical click for terminals, protected apps, non-navigation hotkeys, newlines,
+ * unlabelled clicks, risky labels, and any unknown step.
+ */
+export function classifyJarvis2Action(
+  action: Jarvis2ProposedAction,
+  context?: Jarvis2ActionSafetyContext,
+): Jarvis2SafetyVerdict {
+  const targetAppLower = (action.targetApp ?? "").trim().toLowerCase();
+  const frontAppLower = (context?.frontmostApp ?? "").trim().toLowerCase();
+  const frontBundleLower = (context?.frontmostBundleId ?? "").trim().toLowerCase();
+  const effectiveApps =
+    action.kind === "open_app" || action.kind === "focus_app"
+      ? [targetAppLower]
+      : [targetAppLower, frontAppLower, frontBundleLower];
+
+  const combinedText = [
+    action.label ?? "",
+    action.text ?? "",
+    action.hotkey ?? "",
+    context?.elementUnderPointerLabel ?? "",
+  ]
+    .join(" ")
+    .trim();
 
   if (FORBIDDEN_PERSI_STATE_PATTERN.test(combinedText)) {
     return {
@@ -77,10 +241,36 @@ export function classifyJarvis2Action(action: Jarvis2ProposedAction): Jarvis2Saf
     };
   }
 
-  if (PROTECTED_APP_PATTERNS.some((pattern) => appLower.includes(pattern))) {
+  if (matchesAnyApp(effectiveApps, SELF_APP_PATTERNS)) {
+    return {
+      decision: "blocked",
+      reason: "Actions targeting Persi's own windows or approval controls are blocked.",
+    };
+  }
+
+  if (
+    (action.kind === "open_app" || action.kind === "focus_app") &&
+    action.targetApp !== undefined &&
+    DISALLOWED_APP_PATH_PATTERN.test(action.targetApp)
+  ) {
+    return {
+      decision: "blocked",
+      reason: "App name contains disallowed path characters.",
+    };
+  }
+
+  if (matchesAnyApp(effectiveApps, PROTECTED_APP_PATTERNS)) {
     return {
       decision: "confirm_physical_click",
-      reason: `Protected system or credential app (${action.targetApp ?? appLower}) requires physical click approval.`,
+      reason: `Protected system or credential app (${context?.frontmostApp || action.targetApp || "protected"}) requires physical click approval.`,
+      voiceApprovalAllowed: false,
+    };
+  }
+
+  if (matchesAnyApp(effectiveApps, TERMINAL_APP_PATTERNS)) {
+    return {
+      decision: "confirm_physical_click",
+      reason: "Terminal and shell apps require physical click approval.",
       voiceApprovalAllowed: false,
     };
   }
@@ -93,29 +283,113 @@ export function classifyJarvis2Action(action: Jarvis2ProposedAction): Jarvis2Saf
     };
   }
 
-  if (action.kind === "run_shell") {
-    return {
-      decision: "confirm_physical_click",
-      reason: "Shell command execution requires physical click approval.",
-      voiceApprovalAllowed: false,
-    };
-  }
+  switch (action.kind) {
+    case "open_app":
+    case "focus_app": {
+      if (!action.targetApp || action.targetApp.trim().length === 0) {
+        return {
+          decision: "confirm_physical_click",
+          reason: "Missing target app name; physical click required.",
+          voiceApprovalAllowed: false,
+        };
+      }
+      return {
+        decision: "harmless_immediate",
+        reason: `Deterministic harmless Mac step (${action.kind}); executes without extra LLM risk check.`,
+      };
+    }
 
-  if (
-    (action.kind === "click" || action.kind === "type_text" || action.kind === "hotkey") &&
-    RISKY_LABEL_PATTERN.test(combinedText)
-  ) {
-    return {
-      decision: "confirm_physical_click",
-      reason: "Control label or text indicates a high-impact or irreversible step; physical click required.",
-      voiceApprovalAllowed: false,
-    };
-  }
+    case "scroll":
+      return {
+        decision: "harmless_immediate",
+        reason: "Deterministic harmless Mac step (scroll); executes without extra LLM risk check.",
+      };
 
-  return {
-    decision: "harmless_immediate",
-    reason: `Deterministic harmless Mac step (${action.kind}); executes without extra LLM risk check.`,
-  };
+    case "hotkey": {
+      const normalized = normalizeHotkeyChord(action.hotkey ?? "");
+      if (!normalized || !SAFE_NAVIGATION_HOTKEYS.has(normalized)) {
+        return {
+          decision: "confirm_physical_click",
+          reason: `Hotkey (${action.hotkey || "unknown"}) is outside the safe navigation allowlist; physical click required.`,
+          voiceApprovalAllowed: false,
+        };
+      }
+      return {
+        decision: "harmless_immediate",
+        reason: `Allowlisted navigation hotkey (${normalized}).`,
+      };
+    }
+
+    case "type_text": {
+      const text = action.text ?? "";
+      if (/[\r\n]/.test(text)) {
+        return {
+          decision: "confirm_physical_click",
+          reason: "Text containing Return/newline can submit or execute commands; physical click required.",
+          voiceApprovalAllowed: false,
+        };
+      }
+      if (matchesAnyApp(effectiveApps, COMMS_APP_PATTERNS)) {
+        return {
+          decision: "confirm_physical_click",
+          reason: "Typing inside a messaging or mail app requires physical click approval.",
+          voiceApprovalAllowed: false,
+        };
+      }
+      if (RISKY_LABEL_PATTERN.test(text) || RISKY_SHELL_PATTERN.test(text)) {
+        return {
+          decision: "confirm_physical_click",
+          reason: "Text matches a high-impact or shell pattern; physical click required.",
+          voiceApprovalAllowed: false,
+        };
+      }
+      return {
+        decision: "harmless_immediate",
+        reason: "Deterministic harmless Mac step (type_text); no newline or risky pattern.",
+      };
+    }
+
+    case "click": {
+      const declaredLabel = (action.label ?? "").trim();
+      const pointerLabel = (context?.elementUnderPointerLabel ?? "").trim();
+      if (declaredLabel.length === 0 && pointerLabel.length === 0) {
+        return {
+          decision: "confirm_physical_click",
+          reason: "Unlabelled click target requires physical click approval.",
+          voiceApprovalAllowed: false,
+        };
+      }
+      if (matchesAnyApp(effectiveApps, COMMS_APP_PATTERNS)) {
+        return {
+          decision: "confirm_physical_click",
+          reason: "Clicking inside a messaging or mail app requires physical click approval.",
+          voiceApprovalAllowed: false,
+        };
+      }
+      if (
+        RISKY_LABEL_PATTERN.test(declaredLabel) ||
+        RISKY_LABEL_PATTERN.test(pointerLabel) ||
+        RISKY_LABEL_PATTERN.test(action.text ?? "")
+      ) {
+        return {
+          decision: "confirm_physical_click",
+          reason: "Control label indicates a high-impact or irreversible step; physical click required.",
+          voiceApprovalAllowed: false,
+        };
+      }
+      return {
+        decision: "harmless_immediate",
+        reason: `Deterministic harmless Mac step (click "${declaredLabel || pointerLabel}").`,
+      };
+    }
+
+    default:
+      return {
+        decision: "confirm_physical_click",
+        reason: `Unallowlisted action kind (${action.kind}) requires physical click approval.`,
+        voiceApprovalAllowed: false,
+      };
+  }
 }
 
 export type Jarvis2InstantCommand =
@@ -192,14 +466,22 @@ export function parseInstantMacCommand(
   }
 
   // Multi-step requests ("Open Blender and add a cube") go to the visual planner.
-  if (/\b(and|then|to|with|in|for|add|click|type|search|play|create|make|find)\b/i.test(transcript.replace(/^switch\s+to\s+/i, ""))) {
+  if (
+    /\b(and|then|to|with|in|for|add|click|type|search|play|create|make|find)\b/i.test(
+      transcript.replace(/^switch\s+to\s+/i, ""),
+    )
+  ) {
     return { kind: "needs_planner", transcript };
   }
 
   const openMatch = OPEN_APP_PATTERN.exec(transcript);
   if (openMatch !== null) {
     const rawApp = openMatch[1]?.trim() ?? "";
-    if (rawApp.length > 0 && rawApp.split(" ").length <= 4) {
+    if (
+      rawApp.length > 0 &&
+      rawApp.split(" ").length <= 4 &&
+      !DISALLOWED_APP_PATH_PATTERN.test(rawApp)
+    ) {
       return {
         kind: "open_app",
         appName: rawApp,
@@ -329,6 +611,12 @@ export const Jarvis2NativeRequestSchema = Schema.Union([
     includeAx: Schema.Boolean,
     includeScreenshot: Schema.optional(Schema.Boolean),
   }),
+  Schema.Struct({
+    id: Schema.String,
+    op: Schema.Literal("element_at_point"),
+    x: Schema.Number,
+    y: Schema.Number,
+  }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("click"), x: Schema.Number, y: Schema.Number }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("type_text"), text: Schema.String }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("hotkey"), hotkey: Schema.String }),
@@ -351,6 +639,15 @@ export const Jarvis2NativeRequestSchema = Schema.Union([
   Schema.Struct({ id: Schema.String, op: Schema.Literal("stop_takeover_monitor") }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("show_hud"), statusText: Schema.String }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("hide_hud") }),
+  Schema.Struct({
+    id: Schema.String,
+    op: Schema.Literal("show_approval"),
+    approvalId: Schema.String,
+    summary: Schema.String,
+    reason: Schema.String,
+  }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("hide_approval") }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("cancel_turn") }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("halt") }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("shutdown") }),
 ]);
@@ -396,6 +693,10 @@ export const Jarvis2NativeLookPayloadSchema = Schema.Struct({
   windowTitle: Schema.String,
   viewportWidth: Schema.Number,
   viewportHeight: Schema.Number,
+  displayOriginX: Schema.optional(Schema.Number),
+  displayOriginY: Schema.optional(Schema.Number),
+  imageWidth: Schema.optional(Schema.Number),
+  imageHeight: Schema.optional(Schema.Number),
   screenHash: Schema.String,
   axSummary: Schema.String,
   layoutSummary: Schema.String,
@@ -429,9 +730,13 @@ export const Jarvis2NativeEventSchema = Schema.Union([
     event: Schema.Literal("speech_done"),
     interrupted: Schema.Boolean,
   }),
+  Schema.Struct({
+    event: Schema.Literal("approval_response"),
+    approvalId: Schema.String,
+    approved: Schema.Boolean,
+  }),
 ]);
 export type Jarvis2NativeEvent = typeof Jarvis2NativeEventSchema.Type;
-
 
 const VALID_ACTION_KINDS = new Set<Jarvis2ActionKind>([
   "open_app",

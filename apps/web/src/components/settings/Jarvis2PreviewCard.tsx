@@ -3,9 +3,11 @@
  *
  * - Off by default (`previewEnabled: false`); legacy Persi Jarvis stays the working fallback.
  * - Completely isolated from `LiveAgentSettings.tsx` (zero imports from `liveAgent`).
+ * - Spawns zero native helpers while preview is off (never calls `permissions()` when off).
  * - Exposes replaceable Model / Speech Input / Text Parser / Output Voice selectors with honest
- *   capability badges, non-prompting macOS permission chips, visible live event stream, Start/Stop
- *   controls, and physical-click-only approval for irreversible actions.
+ *   capability badges, explicit recipient consent approval, non-prompting macOS permission chips,
+ *   visible live event stream, always-clickable Stop control, and physical-click-only approval
+ *   for irreversible actions.
  */
 import type { DesktopJarvis2Bridge, DesktopJarvis2Event } from "@specweave-studio/contracts";
 import {
@@ -41,7 +43,8 @@ interface Jarvis2PermissionSnapshot {
 interface Jarvis2ConfigResponse {
   readonly config: Jarvis2Config;
   readonly keys: Readonly<Record<Jarvis2SecretSlot, boolean>>;
-  readonly consentValid: boolean;
+  readonly consentValid?: boolean;
+  readonly recipients?: readonly string[];
 }
 
 interface Jarvis2RuntimeStatus {
@@ -104,9 +107,13 @@ export function Jarvis2PreviewCard({
   const bridge = bridgeOverride ?? getJarvis2Bridge();
   const [config, setConfig] = useState<Jarvis2Config>(JARVIS2_DEFAULT_CONFIG);
   const [keys, setKeys] = useState<Readonly<Record<Jarvis2SecretSlot, boolean>> | null>(null);
+  const [consentValid, setConsentValid] = useState(true);
+  const [recipients, setRecipients] = useState<readonly string[]>([]);
   const [status, setStatus] = useState<Jarvis2RuntimeStatus | null>(null);
   const [permissions, setPermissions] = useState<Jarvis2PermissionSnapshot | null>(null);
-  const [events, setEvents] = useState<readonly { readonly seqId: number; readonly event: DesktopJarvis2Event }[]>([]);
+  const [events, setEvents] = useState<
+    readonly { readonly seqId: number; readonly event: DesktopJarvis2Event }[]
+  >([]);
   const eventSeqRef = useRef(0);
   const [pendingApproval, setPendingApproval] = useState<DesktopJarvis2Event["approval"] | null>(
     null,
@@ -114,23 +121,33 @@ export function Jarvis2PreviewCard({
   const [turnInput, setTurnInput] = useState("");
   const [apiKeyDraft, setApiKeyDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [turnRunning, setTurnRunning] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     if (!bridge || !onThisMac) return;
-    const [cfgRes, statusRes, permRes] = await Promise.all([
-      bridge.getConfig(),
-      bridge.status(),
-      bridge.permissions(),
-    ]);
+    const [cfgRes, statusRes] = await Promise.all([bridge.getConfig(), bridge.status()]);
+    let previewOn = false;
     if (cfgRes.ok && typeof cfgRes.value === "object" && cfgRes.value !== null) {
       const parsed = cfgRes.value as Jarvis2ConfigResponse;
-      if (parsed.config) setConfig(parsed.config);
+      if (parsed.config) {
+        setConfig(parsed.config);
+        previewOn = parsed.config.previewEnabled;
+      }
       if (parsed.keys) setKeys(parsed.keys);
+      setConsentValid(parsed.consentValid ?? true);
+      setRecipients(Array.isArray(parsed.recipients) ? parsed.recipients : []);
     }
     if (statusRes.ok && typeof statusRes.value === "object" && statusRes.value !== null) {
-      setStatus(statusRes.value as Jarvis2RuntimeStatus);
+      const parsedStatus = statusRes.value as Jarvis2RuntimeStatus;
+      setStatus(parsedStatus);
+      if (parsedStatus.previewEnabled) previewOn = true;
     }
+    if (!previewOn) {
+      setPermissions(null);
+      return;
+    }
+    const permRes = await bridge.permissions();
     if (permRes.ok && typeof permRes.value === "object" && permRes.value !== null) {
       setPermissions(permRes.value as Jarvis2PermissionSnapshot);
     }
@@ -243,14 +260,14 @@ export function Jarvis2PreviewCard({
   };
 
   const handleStop = async () => {
-    setBusy(true);
     setErrorMsg(null);
     try {
       await bridge.stop();
       setPendingApproval(null);
+      setTurnRunning(false);
       await loadAll();
-    } finally {
-      setBusy(false);
+    } catch {
+      // Stop is best-effort and always clickable.
     }
   };
 
@@ -258,6 +275,7 @@ export function Jarvis2PreviewCard({
     const text = turnInput.trim();
     if (!text) return;
     setBusy(true);
+    setTurnRunning(true);
     setErrorMsg(null);
     try {
       const res = await bridge.runTurn(text);
@@ -268,6 +286,7 @@ export function Jarvis2PreviewCard({
         await loadAll();
       }
     } finally {
+      setTurnRunning(false);
       setBusy(false);
     }
   };
@@ -280,6 +299,7 @@ export function Jarvis2PreviewCard({
   };
 
   const isRunning = status?.running === true;
+  const showStopControl = isRunning || turnRunning;
 
   return (
     <SettingsSection
@@ -316,6 +336,33 @@ export function Jarvis2PreviewCard({
 
       {config.previewEnabled ? (
         <>
+          {!consentValid && recipients.length > 0 ? (
+            <div
+              role="region"
+              aria-label="Jarvis 2 recipient consent"
+              className="mx-3 mb-2 rounded-lg border border-warning/50 bg-warning/10 p-3 text-xs sm:mx-4"
+            >
+              <div className="font-medium text-foreground">
+                Approve Screen &amp; Audio Data Recipients
+              </div>
+              <div className="mt-1 text-muted-foreground">
+                Visual turns and cloud voice send screenshots or audio only when you trigger a turn
+                to: <span className="font-medium text-foreground">{recipients.join(", ")}</span>.
+                Switching to a new provider clears approval and asks again.
+              </div>
+              <div className="mt-2">
+                <Button
+                  size="sm"
+                  variant="default"
+                  disabled={busy}
+                  onClick={() => void patchConfig({ agreeRecipients: true })}
+                >
+                  Approve Screen &amp; Audio Recipients
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
           <SettingsRow
             title="Planner Model (Replaceable)"
             description={selectedModelDesc.notes}
@@ -521,7 +568,7 @@ export function Jarvis2PreviewCard({
             description="Esc twice, moving the mouse, or clicking Stop halts immediately. Actions cancel automatically if the screen changes."
             control={
               <div className="flex flex-wrap items-center gap-1.5">
-                {!isRunning ? (
+                {!showStopControl ? (
                   <>
                     <Button
                       size="sm"
@@ -541,12 +588,7 @@ export function Jarvis2PreviewCard({
                     </Button>
                   </>
                 ) : (
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    disabled={busy}
-                    onClick={() => void handleStop()}
-                  >
+                  <Button size="sm" variant="destructive" onClick={() => void handleStop()}>
                     Stop Jarvis 2
                   </Button>
                 )}

@@ -27,22 +27,40 @@ afterEach(() => {
   container.remove();
 });
 
-function makeMockBridge(previewEnabled: boolean) {
+function makeMockBridge(
+  previewEnabled: boolean,
+  options?: {
+    readonly consentValid?: boolean;
+    readonly recipients?: readonly string[];
+    readonly running?: boolean;
+    readonly runTurn?: () => Promise<{ readonly ok: true; readonly value: unknown }>;
+  },
+) {
   let listener: ((event: DesktopJarvis2Event) => void) | null = null;
   const saveConfig = vi.fn(async () => ({ ok: true as const, value: {} }));
   const approveAction = vi.fn(async () => ({ ok: true as const, value: {} }));
+  const permissions = vi.fn(async () => ({
+    ok: true as const,
+    value: {
+      accessibility: "granted",
+      screenRecording: "granted",
+      microphone: "not_determined",
+      speechRecognition: "not_determined",
+    },
+  }));
   const start = vi.fn(async () => ({ ok: true as const, value: {} }));
   const stop = vi.fn(async () => ({ ok: true as const, value: {} }));
+  const runTurn = vi.fn(options?.runTurn ?? (async () => ({ ok: true as const, value: {} })));
   const bridge: DesktopJarvis2Bridge = {
     status: vi.fn(async () => ({
       ok: true as const,
       value: {
         enabled: previewEnabled,
         previewEnabled,
-        running: false,
+        running: options?.running ?? false,
         listening: false,
         speaking: false,
-        lockOwner: "none",
+        lockOwner: options?.running ? "jarvis2" : "none",
       },
     })),
     getConfig: vi.fn(async () => ({
@@ -57,24 +75,17 @@ function makeMockBridge(previewEnabled: boolean) {
           [JARVIS2_SECRET_SLOTS.openaiTts]: false,
           [JARVIS2_SECRET_SLOTS.elevenlabsTts]: false,
         },
-        consentValid: true,
+        consentValid: options?.consentValid ?? true,
+        recipients: options?.recipients ?? ["OpenAI (ChatGPT Plan)"],
       },
     })),
     saveConfig,
     setKey: vi.fn(async () => ({ ok: true as const, value: {} })),
     capabilities: vi.fn(async () => ({ ok: true as const, value: {} })),
-    permissions: vi.fn(async () => ({
-      ok: true as const,
-      value: {
-        accessibility: "granted",
-        screenRecording: "granted",
-        microphone: "not_determined",
-        speechRecognition: "not_determined",
-      },
-    })),
+    permissions,
     start,
     stop,
-    runTurn: vi.fn(async () => ({ ok: true as const, value: {} })),
+    runTurn,
     approveAction,
     onEvent: (cb) => {
       listener = cb;
@@ -87,13 +98,16 @@ function makeMockBridge(previewEnabled: boolean) {
     bridge,
     saveConfig,
     approveAction,
+    permissions,
+    stop,
+    runTurn,
     emit: (ev: DesktopJarvis2Event) => listener?.(ev),
   };
 }
 
 describe("Jarvis2PreviewCard", () => {
-  it("renders off by default beside legacy Persi Jarvis and toggles preview via saveConfig", async () => {
-    const { bridge, saveConfig } = makeMockBridge(false);
+  it("renders off by default without probing permissions, and toggles preview via saveConfig", async () => {
+    const { bridge, saveConfig, permissions } = makeMockBridge(false);
     await act(async () => {
       root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
     });
@@ -101,6 +115,8 @@ describe("Jarvis2PreviewCard", () => {
     expect(container.textContent).toContain("Jarvis 2 (Mac Preview)");
     expect(container.textContent).toContain("Off");
     expect(container.querySelector('select[aria-label="Jarvis 2 planner model provider"]')).toBeNull();
+    // Critical off-by-default invariant: zero native helper probes while preview is off.
+    expect(permissions).not.toHaveBeenCalled();
 
     const toggle = container.querySelector<HTMLButtonElement>(
       '[aria-label="Enable Jarvis 2 Preview"]',
@@ -113,11 +129,12 @@ describe("Jarvis2PreviewCard", () => {
   });
 
   it("shows replaceable selectors, read-only permissions, and physical-click approval bar when enabled", async () => {
-    const { bridge, approveAction, emit } = makeMockBridge(true);
+    const { bridge, approveAction, permissions, emit } = makeMockBridge(true);
     await act(async () => {
       root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
     });
 
+    expect(permissions).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain("Accessibility: granted");
     expect(container.textContent).toContain("Screen: granted");
     expect(container.textContent).toContain("Mic: not_determined");
@@ -131,7 +148,7 @@ describe("Jarvis2PreviewCard", () => {
         approval: {
           id: "j2-approve-1",
           actionKind: "delete_file",
-          summary: "delete_file — Finder — Delete",
+          summary: "delete_file - Finder - Delete",
           reason: "Irreversible action requires physical click.",
         },
       });
@@ -146,5 +163,78 @@ describe("Jarvis2PreviewCard", () => {
       approveBtn!.click();
     });
     expect(approveAction).toHaveBeenCalledWith("j2-approve-1", true);
+  });
+
+  it("shows explicit recipient consent banner when consentValid is false and saves approval on click", async () => {
+    const { bridge, saveConfig } = makeMockBridge(true, {
+      consentValid: false,
+      recipients: ["OpenAI (ChatGPT Plan)", "ElevenLabs API"],
+    });
+    await act(async () => {
+      root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
+    });
+
+    expect(container.textContent).toContain("Approve Screen & Audio Data Recipients");
+    expect(container.textContent).toContain("OpenAI (ChatGPT Plan), ElevenLabs API");
+    const consentBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Approve Screen & Audio Recipients"),
+    );
+    expect(consentBtn).toBeDefined();
+    await act(async () => {
+      consentBtn!.click();
+    });
+    expect(saveConfig).toHaveBeenCalledWith({ agreeRecipients: true });
+  });
+
+  it("keeps Stop Jarvis 2 visible and clickable while a command turn is in flight", async () => {
+    let finishTurn: ((val: { readonly ok: true; readonly value: unknown }) => void) | null = null;
+    const { bridge, stop } = makeMockBridge(true, {
+      running: false,
+      runTurn: () =>
+        new Promise((resolve) => {
+          finishTurn = resolve;
+        }),
+    });
+    await act(async () => {
+      root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
+    });
+
+    const input = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Jarvis 2 command input"]',
+    );
+    expect(input).not.toBeNull();
+    const nativeInputSetter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    await act(async () => {
+      nativeInputSetter?.call(input, "Click Add Cube");
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const runBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent === "Run",
+    );
+    expect(runBtn).toBeDefined();
+
+    // Start the turn without awaiting completion.
+    act(() => {
+      runBtn!.click();
+    });
+
+    const stopBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Stop Jarvis 2"),
+    );
+    expect(stopBtn).toBeDefined();
+    expect(stopBtn!.disabled).toBe(false);
+
+    await act(async () => {
+      stopBtn!.click();
+    });
+    expect(stop).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      finishTurn?.({ ok: true, value: {} });
+    });
   });
 });

@@ -4,10 +4,13 @@
  * - Optional Mac preview, off by default (`previewEnabled: false` in `jarvis2-config.json`):
  *   - Hard-disabled (`JARVIS_2_ENABLED=0`) returns 404 `jarvis2_disabled` on every route.
  *   - Config/status/capabilities routes are desktop-only (`isOwnApp` + desktop owner proof +
- *     `AuthOrchestrationOperateScope`) so Settings > Persi Jarvis can display and toggle the
- *     optional Mac preview without disturbing old Persi Jarvis (`liveAgent`).
+ *     `AuthOrchestrationOperateScope`, refusing requests with `cookie` or `origin` headers) so
+ *     Settings > Persi Jarvis can display and toggle the optional Mac preview without disturbing
+ *     old Persi Jarvis (`liveAgent`).
  *   - Execution routes (`/instant`, `/turn`, `/speak`) refuse with 409 `jarvis2_preview_disabled`
- *     until `previewEnabled` is explicitly turned on (or `JARVIS_2_ENABLED=1`).
+ *     until `previewEnabled` is explicitly turned on (or `JARVIS_2_ENABLED=1`), and `/turn` and
+ *     `/speak` enforce explicit recipient consent (`409 consent_required`) before sending screen
+ *     or audio data to any cloud provider.
  */
 import { AuthOrchestrationOperateScope } from "@specweave-studio/contracts";
 import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
@@ -64,10 +67,16 @@ const decodeInstantRequest = Schema.decodeUnknownEffect(InstantRequestSchema);
 const TurnRequestSchema = Schema.Struct({
   transcript: Schema.String,
   activeApp: Schema.String,
+  bundleId: Schema.optional(Schema.String),
   windowTitle: Schema.String,
   axSummary: Schema.optional(Schema.String),
+  layoutSummary: Schema.optional(Schema.String),
   hasScreenshot: Schema.optional(Schema.Boolean),
   screenshotBase64: Schema.optional(Schema.String),
+  viewportWidth: Schema.optional(Schema.Number),
+  viewportHeight: Schema.optional(Schema.Number),
+  imageWidth: Schema.optional(Schema.Number),
+  imageHeight: Schema.optional(Schema.Number),
 });
 const decodeTurnRequest = Schema.decodeUnknownEffect(TurnRequestSchema);
 
@@ -86,6 +95,7 @@ export interface Jarvis2HttpDecisionInput {
   readonly ownApp: boolean;
   readonly proofHolds: boolean;
   readonly canOperate: boolean;
+  readonly hasCookieOrOrigin?: boolean;
 }
 
 export function checkJarvis2HttpGate(
@@ -93,6 +103,9 @@ export function checkJarvis2HttpGate(
 ): { readonly ok: true } | { readonly ok: false; readonly status: number; readonly error: string } {
   if (!input.enabled) {
     return { ok: false, status: 404, error: "jarvis2_disabled" };
+  }
+  if (input.hasCookieOrOrigin === true) {
+    return { ok: false, status: 403, error: "forbidden" };
   }
   if (!input.ownApp || !input.proofHolds || !input.canOperate) {
     return { ok: false, status: 403, error: "forbidden" };
@@ -117,6 +130,11 @@ const routeLayer = HttpRouter.use(
         return { ok: false as const, status: 404, error: "jarvis2_disabled" };
       }
       const request = yield* HttpServerRequest.HttpServerRequest;
+      const hasCookieOrOrigin =
+        request.headers.cookie !== undefined || request.headers.origin !== undefined;
+      if (hasCookieOrOrigin) {
+        return { ok: false as const, status: 403, error: "forbidden" };
+      }
       const auth = yield* EnvironmentAuth.EnvironmentAuth;
       const session = yield* auth.authenticateHttpRequest(request).pipe(Effect.option);
       if (Option.isNone(session)) {
@@ -139,6 +157,7 @@ const routeLayer = HttpRouter.use(
         ownApp: isOwnApp(session.value, request),
         proofHolds: proof !== null,
         canOperate: session.value.scopes.includes(AuthOrchestrationOperateScope),
+        hasCookieOrOrigin,
       });
     });
 
@@ -173,6 +192,7 @@ const routeLayer = HttpRouter.use(
           platform: platformRolloutFor(hostPlatform),
           configVersion: snapshot.config.version,
           consentValid: snapshot.consentValid,
+          recipients: snapshot.recipients,
         });
       }),
     );
@@ -214,7 +234,10 @@ const routeLayer = HttpRouter.use(
         }
         const applied = yield* store.patch(decoded.value);
         if (!applied.ok) {
-          return jsonResponse({ error: applied.code, message: applied.message }, 422);
+          return jsonResponse(
+            { error: applied.code, message: applied.message },
+            applied.code === "storage_write_failed" ? 500 : 422,
+          );
         }
         return jsonResponse(applied);
       }),
@@ -233,7 +256,13 @@ const routeLayer = HttpRouter.use(
         }
         const ok = yield* store.setKey(decoded.value.slot as Jarvis2SecretSlot, decoded.value.apiKey);
         const snapshot = yield* store.read;
-        return jsonResponse({ ok, keys: snapshot.keys });
+        if (!ok) {
+          return jsonResponse(
+            { ok: false, error: "secret_store_write_failed", keys: snapshot.keys },
+            500,
+          );
+        }
+        return jsonResponse({ ok: true, keys: snapshot.keys });
       }),
     );
 
@@ -273,6 +302,17 @@ const routeLayer = HttpRouter.use(
         if (!snapshot.config.previewEnabled && !isJarvis2Enabled(hostEnv)) {
           return jsonResponse({ error: "jarvis2_preview_disabled" }, 409);
         }
+        if (!snapshot.consentValid) {
+          return jsonResponse(
+            {
+              ok: false,
+              error: "consent_required",
+              refusedReason: `Explicit recipient consent is required before sending screen or audio data to: ${snapshot.recipients.join(", ")}.`,
+              recipients: snapshot.recipients,
+            },
+            409,
+          );
+        }
         const rawBody = yield* readJsonBody;
         const decoded = yield* decodeTurnRequest(rawBody).pipe(Effect.option);
         if (Option.isNone(decoded)) {
@@ -286,31 +326,58 @@ const routeLayer = HttpRouter.use(
             turn: {
               transcript: decoded.value.transcript,
               activeApp: decoded.value.activeApp,
+              ...(decoded.value.bundleId !== undefined ? { bundleId: decoded.value.bundleId } : {}),
               windowTitle: decoded.value.windowTitle,
               axSummary: decoded.value.axSummary ?? "",
               layoutOrientation: null,
+              ...(decoded.value.layoutSummary !== undefined
+                ? { layoutSummary: decoded.value.layoutSummary }
+                : {}),
               hasScreenshot: decoded.value.hasScreenshot ?? false,
               ...(decoded.value.screenshotBase64 !== undefined
                 ? { screenshotBase64: decoded.value.screenshotBase64 }
+                : {}),
+              ...(decoded.value.viewportWidth !== undefined
+                ? { viewportWidth: decoded.value.viewportWidth }
+                : {}),
+              ...(decoded.value.viewportHeight !== undefined
+                ? { viewportHeight: decoded.value.viewportHeight }
+                : {}),
+              ...(decoded.value.imageWidth !== undefined
+                ? { imageWidth: decoded.value.imageWidth }
+                : {}),
+              ...(decoded.value.imageHeight !== undefined
+                ? { imageHeight: decoded.value.imageHeight }
                 : {}),
             },
             transport: liveTransport,
           }),
         ).pipe(
-          Effect.catch((err) =>
-            Effect.succeed({
+          Effect.catch((err) => {
+            const msg = err instanceof Error ? err.message : String(err);
+            return Effect.succeed({
               ok: false,
+              error: msg,
               provider: snapshot.config.modelProvider,
               model: snapshot.config.modelName,
               fallbackAttempted: false as const,
-              refusedReason: err instanceof Error ? err.message : String(err),
+              refusedReason: msg,
               replyText: "",
               actions: [],
               prompt: { stablePrefix: "", dynamicContext: "", promptHypothesisNote: "" },
-            }),
-          ),
+            });
+          }),
         );
-        return jsonResponse(result, result.ok ? 200 : 422);
+        if (!result.ok) {
+          return jsonResponse(
+            {
+              ...result,
+              error: result.error ?? result.refusedReason ?? "turn_refused",
+            },
+            422,
+          );
+        }
+        return jsonResponse(result, 200);
       }),
     );
 
@@ -324,6 +391,16 @@ const routeLayer = HttpRouter.use(
         const snapshot = yield* store.read;
         if (!snapshot.config.previewEnabled && !isJarvis2Enabled(hostEnv)) {
           return jsonResponse({ error: "jarvis2_preview_disabled" }, 409);
+        }
+        if (!snapshot.consentValid) {
+          return jsonResponse(
+            {
+              ok: false,
+              error: "consent_required",
+              recipients: snapshot.recipients,
+            },
+            409,
+          );
         }
         const rawBody = yield* readJsonBody;
         const decoded = yield* decodeSpeakRequest(rawBody).pipe(Effect.option);

@@ -14,6 +14,9 @@ struct Jarvis2NativeRequest: Decodable {
     let deltaY: Double?
     let hotkey: String?
     let statusText: String?
+    let approvalId: String?
+    let summary: String?
+    let reason: String?
 }
 
 struct Jarvis2PermissionSnapshot: Encodable {
@@ -29,6 +32,10 @@ struct Jarvis2LookPayload: Encodable {
     let windowTitle: String
     let viewportWidth: Double
     let viewportHeight: Double
+    let displayOriginX: Double?
+    let displayOriginY: Double?
+    let imageWidth: Double?
+    let imageHeight: Double?
     let screenHash: String
     let axSummary: String
     let layoutSummary: String
@@ -90,6 +97,18 @@ struct Jarvis2SpeechDoneEvent: Encodable {
     init(interrupted: Bool) {
         self.event = "speech_done"
         self.interrupted = interrupted
+    }
+}
+
+struct Jarvis2ApprovalResponseEvent: Encodable {
+    let event: String
+    let approvalId: String
+    let approved: Bool
+
+    init(approvalId: String, approved: Bool) {
+        self.event = "approval_response"
+        self.approvalId = approvalId
+        self.approved = approved
     }
 }
 

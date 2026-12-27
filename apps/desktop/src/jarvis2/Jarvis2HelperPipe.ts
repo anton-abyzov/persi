@@ -23,6 +23,10 @@ export interface Jarvis2ScreenLook {
   readonly windowTitle: string;
   readonly viewportWidth: number;
   readonly viewportHeight: number;
+  readonly displayOriginX?: number;
+  readonly displayOriginY?: number;
+  readonly imageWidth?: number;
+  readonly imageHeight?: number;
   readonly axSummary: string;
   readonly hasScreenshot: boolean;
   readonly layoutOrientation: Jarvis2LayoutOrientation | null;
@@ -51,11 +55,15 @@ export interface Jarvis2PlatformAdapter {
     options?: { readonly includeScreenshot?: boolean },
   ) => Promise<Jarvis2ScreenLook>;
   readonly screenFingerprint?: () => Promise<Jarvis2ScreenFingerprint | null>;
+  readonly elementAtPoint?: (x: number, y: number) => Promise<string | null>;
   readonly permissions?: () => Promise<Jarvis2PermissionSnapshot | null>;
   readonly executeAction: (action: Jarvis2ProposedAction) => Promise<Jarvis2ExecutionReceipt>;
+  readonly cancelTurn?: () => Promise<void>;
   readonly haltExecution: () => Promise<void>;
   readonly showHud?: (statusText: string) => Promise<void>;
   readonly hideHud?: () => Promise<void>;
+  readonly showApproval?: (approvalId: string, summary: string, reason: string) => Promise<void>;
+  readonly hideApproval?: () => Promise<void>;
   readonly startTakeoverMonitor?: () => Promise<void>;
   readonly stopTakeoverMonitor?: () => Promise<void>;
 }
@@ -79,6 +87,7 @@ export function createMacHelperAdapter(
       opts?: { readonly includeScreenshot?: boolean },
     ) => Promise<Jarvis2ScreenLook>;
     readonly screenFingerprint?: () => Promise<Jarvis2ScreenFingerprint | null>;
+    readonly elementAtPoint?: (x: number, y: number) => Promise<string | null>;
     readonly executeAction?: (action: Jarvis2ProposedAction) => Promise<Jarvis2ExecutionReceipt>;
     readonly nowMs?: () => number;
   },
@@ -136,6 +145,10 @@ export function createMacHelperAdapter(
           windowTitle: payload.windowTitle,
           viewportWidth: payload.viewportWidth,
           viewportHeight: payload.viewportHeight,
+          ...(payload.displayOriginX !== undefined ? { displayOriginX: payload.displayOriginX } : {}),
+          ...(payload.displayOriginY !== undefined ? { displayOriginY: payload.displayOriginY } : {}),
+          ...(payload.imageWidth !== undefined ? { imageWidth: payload.imageWidth } : {}),
+          ...(payload.imageHeight !== undefined ? { imageHeight: payload.imageHeight } : {}),
           axSummary: payload.axSummary,
           hasScreenshot: typeof payload.screenshotBase64 === "string" && payload.screenshotBase64.length > 0,
           layoutOrientation,
@@ -151,7 +164,7 @@ export function createMacHelperAdapter(
         viewportWidth: 0,
         viewportHeight: 0,
         axSummary: event.event === "response" ? event.detail : "",
-        hasScreenshot: event.event === "response" && event.ok,
+        hasScreenshot: false,
         layoutOrientation: null,
       };
     },
@@ -163,13 +176,28 @@ export function createMacHelperAdapter(
         id: nextId(),
         op: "screen_fingerprint",
       });
-      if (event.event === "response" && event.look !== undefined && event.look !== null) {
+      if (event.event === "response" && event.ok && event.look !== undefined && event.look !== null) {
         return {
           bundleId: event.look.bundleId,
           appName: event.look.appName,
           windowTitle: event.look.windowTitle,
           screenHash: event.look.screenHash,
         };
+      }
+      return null;
+    },
+    elementAtPoint: async (x, y) => {
+      if (options?.elementAtPoint !== undefined) {
+        return options.elementAtPoint(x, y);
+      }
+      const event = await transport.send({
+        id: nextId(),
+        op: "element_at_point",
+        x,
+        y,
+      });
+      if (event.event === "response" && event.ok) {
+        return event.detail || null;
       }
       return null;
     },
@@ -228,6 +256,9 @@ export function createMacHelperAdapter(
           return { ok: false, detail: `mac_helper_action_unwired:${action.kind}` };
       }
     },
+    cancelTurn: async () => {
+      await transport.send({ id: nextId(), op: "cancel_turn" });
+    },
     haltExecution: async () => {
       await transport.send({ id: nextId(), op: "halt" });
     },
@@ -236,6 +267,12 @@ export function createMacHelperAdapter(
     },
     hideHud: async () => {
       await transport.send({ id: nextId(), op: "hide_hud" });
+    },
+    showApproval: async (approvalId, summary, reason) => {
+      await transport.send({ id: nextId(), op: "show_approval", approvalId, summary, reason });
+    },
+    hideApproval: async () => {
+      await transport.send({ id: nextId(), op: "hide_approval" });
     },
     startTakeoverMonitor: async () => {
       await transport.send({ id: nextId(), op: "start_takeover_monitor" });

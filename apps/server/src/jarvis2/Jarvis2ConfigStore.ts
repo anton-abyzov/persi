@@ -5,6 +5,7 @@
  *   `ServerSecretStore`. Never reads, mutates, or shares legacy `liveAgent` config or secrets.
  * - Never falls back to environment variables (`OPENAI_API_KEY`, etc.) or other providers' keys.
  * - Read snapshots expose only boolean `hasKey` presence per slot, never secret values.
+ * - Reports storage write/remove failures explicitly instead of claiming success.
  */
 import {
   JARVIS2_CONFIG_FILE,
@@ -79,12 +80,13 @@ const make = Effect.gen(function* () {
     return Option.isSome(decoded) ? decoded.value : JARVIS2_DEFAULT_CONFIG;
   });
 
-  const saveConfig = (config: Jarvis2Config) =>
+  const saveConfig = (config: Jarvis2Config): Effect.Effect<boolean> =>
     Effect.gen(function* () {
       const encoded = yield* encodeConfigJson(config);
       yield* fs.makeDirectory(serverConfig.stateDir, { recursive: true });
       yield* fs.writeFileString(filePath, `${encoded}\n`);
-    }).pipe(Effect.ignore);
+      return true;
+    }).pipe(Effect.orElseSucceed(() => false));
 
   const checkSlot = (slot: Jarvis2SecretSlot) =>
     secrets.get(slot).pipe(
@@ -124,7 +126,14 @@ const make = Effect.gen(function* () {
         const nowMs = yield* Clock.currentTimeMillis;
         const applied = applyJarvis2ConfigPatch(current, input, nowMs);
         if (!applied.ok) return applied;
-        yield* saveConfig(applied.config);
+        const saved = yield* saveConfig(applied.config);
+        if (!saved) {
+          return {
+            ok: false as const,
+            code: "storage_write_failed" as const,
+            message: "Could not write Jarvis 2 configuration file.",
+          };
+        }
         const snapshot = yield* makeSnapshot(applied.config);
         return { ok: true as const, snapshot, warnings: applied.warnings };
       }),
@@ -135,8 +144,10 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const trimmed = rawKey?.trim() ?? "";
         if (trimmed.length === 0) {
-          yield* secrets.remove(slot).pipe(Effect.ignore);
-          return true;
+          return yield* secrets.remove(slot).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
         }
         const bytes = new TextEncoder().encode(trimmed);
         return yield* secrets.set(slot, bytes).pipe(

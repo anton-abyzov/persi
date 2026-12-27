@@ -4,12 +4,41 @@ import CoreGraphics
 import Foundation
 
 /// Real macOS application launching/focusing and CGEvent input injection.
-/// Marks agent pointer coordinates on the takeover detector before moving so agent motion
-/// never triggers false user mouse-move takeover.
+/// Tags every synthetic CGEvent with `agentEventUserDataTag` and records top-left CG coordinates
+/// on the takeover detector so agent motion never triggers false user mouse-move takeover.
 enum Jarvis2InputAndApps {
+    static let agentEventUserDataTag: Int64 = 0x4A32_5632
+
+    static func isSafeAppName(_ name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 80 else { return false }
+        if trimmed.contains("/") || trimmed.contains("\\") || trimmed.contains("..") || trimmed.contains("~") || trimmed.contains("\0") {
+            return false
+        }
+        return true
+    }
+
+    private static func isInsideAllowedAppDirectory(_ path: String) -> Bool {
+        let std = URL(fileURLWithPath: path).standardizedFileURL.path
+        let homeApps = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Applications").standardizedFileURL.path + "/"
+        let prefixes = [
+            "/Applications/",
+            "/System/Applications/",
+            "/System/Library/CoreServices/",
+            homeApps,
+        ]
+        return prefixes.contains { std.hasPrefix($0) }
+    }
+
     static func openOrFocusApp(named rawName: String) -> (ok: Bool, detail: String) {
+        guard isSafeAppName(rawName) else {
+            return (false, "invalid_app_name")
+        }
         let resolved = Jarvis2AppResolver.resolve(rawName)
         let targetName = resolved.canonicalName
+        guard isSafeAppName(targetName) else {
+            return (false, "invalid_app_name")
+        }
         let ws = NSWorkspace.shared
 
         if let running = ws.runningApplications.first(where: { app in
@@ -26,10 +55,10 @@ enum Jarvis2InputAndApps {
             "/System/Applications/Utilities/\(targetName).app",
             NSHomeDirectory() + "/Applications/\(targetName).app",
             targetName.caseInsensitiveCompare("Finder") == .orderedSame ? "/System/Library/CoreServices/Finder.app" : "",
-        ].filter { !$0.isEmpty }
+        ].filter { !$0.isEmpty && isInsideAllowedAppDirectory($0) }
 
         if let path = candidates.first(where: { FileManager.default.fileExists(atPath: $0) }) {
-            let url = URL(fileURLWithPath: path)
+            let url = URL(fileURLWithPath: path).standardizedFileURL
             let cfg = NSWorkspace.OpenConfiguration()
             cfg.activates = true
             let sem = DispatchSemaphore(value: 0)
@@ -44,7 +73,9 @@ enum Jarvis2InputAndApps {
             return launchOk ? (true, "opened:\(targetName)") : (false, "open_failed:\(launchErr)")
         }
 
-        if let hint = resolved.bundleIdHint, let url = ws.urlForApplication(withBundleIdentifier: hint) {
+        if let hint = resolved.bundleIdHint,
+           let url = ws.urlForApplication(withBundleIdentifier: hint),
+           isInsideAllowedAppDirectory(url.path) {
             let cfg = NSWorkspace.OpenConfiguration()
             cfg.activates = true
             let sem = DispatchSemaphore(value: 0)
@@ -70,6 +101,9 @@ enum Jarvis2InputAndApps {
         else {
             return (false, "cgevent_create_failed")
         }
+        move.setIntegerValueField(.eventSourceUserData, value: agentEventUserDataTag)
+        down.setIntegerValueField(.eventSourceUserData, value: agentEventUserDataTag)
+        up.setIntegerValueField(.eventSourceUserData, value: agentEventUserDataTag)
         move.post(tap: .cghidEventTap)
         usleep(12_000)
         down.post(tap: .cghidEventTap)
@@ -90,6 +124,7 @@ enum Jarvis2InputAndApps {
         ) else {
             return (false, "cgevent_scroll_failed")
         }
+        ev.setIntegerValueField(.eventSourceUserData, value: agentEventUserDataTag)
         ev.post(tap: .cghidEventTap)
         return (true, "scrolled:\(Int(deltaX)),\(Int(deltaY))")
     }
@@ -102,6 +137,8 @@ enum Jarvis2InputAndApps {
         else {
             return (false, "cgevent_type_failed")
         }
+        down.setIntegerValueField(.eventSourceUserData, value: agentEventUserDataTag)
+        up.setIntegerValueField(.eventSourceUserData, value: agentEventUserDataTag)
         down.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
         up.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
         down.post(tap: .cghidEventTap)
@@ -132,6 +169,8 @@ enum Jarvis2InputAndApps {
         else {
             return (false, "cgevent_hotkey_failed")
         }
+        down.setIntegerValueField(.eventSourceUserData, value: agentEventUserDataTag)
+        up.setIntegerValueField(.eventSourceUserData, value: agentEventUserDataTag)
         down.flags = flags
         up.flags = flags
         down.post(tap: .cghidEventTap)

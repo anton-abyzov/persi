@@ -24,7 +24,7 @@ private func runSelfTest() -> Int32 {
         }
     }
 
-    // 1. Fast app resolution
+    // 1. Fast app resolution and path-traversal rejection
     let chrome = Jarvis2AppResolver.resolve("  chrome ")
     assertEq(chrome.canonicalName, "Google Chrome", "resolve chrome")
     assertEq(chrome.bundleIdHint, "com.google.Chrome", "chrome bundle hint")
@@ -33,6 +33,9 @@ private func runSelfTest() -> Int32 {
     assertEq(blender.bundleIdHint, "org.blenderfoundation.blender", "blender bundle hint")
     let custom = Jarvis2AppResolver.resolve("my unfamiliar tool")
     assertEq(custom.canonicalName, "My Unfamiliar Tool", "resolve unknown app")
+    assertEq(Jarvis2InputAndApps.isSafeAppName("../System/Applications/Calculator"), false, "reject path escape")
+    assertEq(Jarvis2InputAndApps.isSafeAppName("../../tmp/Evil"), false, "reject tmp escape")
+    assertEq(Jarvis2InputAndApps.isSafeAppName("Calculator"), true, "allow safe app name")
 
     // 2. Unfamiliar app layout summarizer
     let elems = [
@@ -61,7 +64,7 @@ private func runSelfTest() -> Int32 {
     )
     assertEq(sparse.summary.contains("screenshot vision"), true, "sparse AX fallback hint")
 
-    // 3. Hardware-priority takeover state machine (Esc-Esc <= 1 s, mouse move >= 24 px)
+    // 3. Hardware-priority takeover state machine (Esc-Esc <= 1 s, mouse move >= 24 px, approval pause)
     let takeover = Jarvis2TakeoverDetector(escWindowMs: 1_000, mouseThresholdPx: 24.0)
     assertEq(takeover.recordEscapePress(atMs: 1_000), nil, "single esc does not halt")
     assertEq(takeover.recordEscapePress(atMs: 2_500), nil, "slow second esc resets window")
@@ -70,6 +73,9 @@ private func runSelfTest() -> Int32 {
     assertEq(takeover.recordPointerPosition(x: 100, y: 100, generatedByAgent: true), nil, "agent pointer sets anchor")
     assertEq(takeover.recordPointerPosition(x: 110, y: 105, generatedByAgent: false), nil, "small jitter ignored")
     assertEq(takeover.recordPointerPosition(x: 140, y: 100, generatedByAgent: false), .mouseMove, "intentional mouse move halts")
+    takeover.setMouseTakeoverPaused(true)
+    assertEq(takeover.recordPointerPosition(x: 500, y: 500, generatedByAgent: false), nil, "mouse takeover paused during approval")
+    takeover.setMouseTakeoverPaused(false)
     assertEq(takeover.recordStopButton(), .stopButton, "stop button halts")
 
     // 4. Real non-prompting voice capability probe
@@ -84,6 +90,10 @@ private func runSelfTest() -> Int32 {
     assertEq(decoded?.id, "req-1", "decode jsonl id")
     assertEq(decoded?.op, "resolve_app", "decode jsonl op")
     assertEq(decoded?.appName, "notes", "decode jsonl appName")
+
+    let decodedApproval = Jarvis2Json.decodeRequest("{\"id\":\"req-2\",\"op\":\"show_approval\",\"approvalId\":\"ap-1\",\"summary\":\"Click Send\",\"reason\":\"Irreversible\"}")
+    assertEq(decodedApproval?.approvalId, "ap-1", "decode approvalId")
+    assertEq(decodedApproval?.summary, "Click Send", "decode summary")
 
     if failures.isEmpty {
         print("jarvis2-control self-test: PASS (all pure-logic checks green; 0 windows, 0 TCC prompts, 0 downloads)")
@@ -105,6 +115,7 @@ private func runStdioLoop() -> Int32 {
     let handleTakeover: (Jarvis2TakeoverReason) -> Void = { reason in
         voice.stopListening()
         voice.stopSpeaking()
+        hud.stopMonitoring()
         hud.hideHud()
         Jarvis2Json.emit(Jarvis2TakeoverEvent(reason: reason))
     }
@@ -127,9 +138,14 @@ private func runStdioLoop() -> Int32 {
                 let snap = Jarvis2Permissions.snapshot()
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "permissions", permissions: snap))
             case "resolve_app":
-                let resolved = Jarvis2AppResolver.resolve(req.appName ?? "")
-                let installed = Jarvis2AppResolver.applicationBundleExists(named: resolved.canonicalName)
-                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "\(resolved.canonicalName)|installed=\(installed)"))
+                let raw = req.appName ?? ""
+                if !Jarvis2InputAndApps.isSafeAppName(raw) {
+                    Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: false, detail: "invalid_app_name"))
+                } else {
+                    let resolved = Jarvis2AppResolver.resolve(raw)
+                    let installed = Jarvis2AppResolver.applicationBundleExists(named: resolved.canonicalName)
+                    Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "\(resolved.canonicalName)|installed=\(installed)"))
+                }
             case "open_app", "focus_app":
                 let res = Jarvis2InputAndApps.openOrFocusApp(named: req.appName ?? "")
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
@@ -139,8 +155,12 @@ private func runStdioLoop() -> Int32 {
                     bundleId: fp.bundleId,
                     appName: fp.appName,
                     windowTitle: fp.windowTitle,
-                    viewportWidth: fp.width,
-                    viewportHeight: fp.height,
+                    viewportWidth: fp.display.width,
+                    viewportHeight: fp.display.height,
+                    displayOriginX: fp.display.originX,
+                    displayOriginY: fp.display.originY,
+                    imageWidth: nil,
+                    imageHeight: nil,
                     screenHash: fp.hash,
                     axSummary: "",
                     layoutSummary: "",
@@ -155,6 +175,9 @@ private func runStdioLoop() -> Int32 {
                     includeScreenshot: req.includeScreenshot ?? true
                 )
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: look.layoutSummary, look: look))
+            case "element_at_point":
+                let res = Jarvis2CaptureAndAX.elementLabelAtPoint(x: req.x ?? 0, y: req.y ?? 0)
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
             case "click":
                 let res = Jarvis2InputAndApps.click(x: req.x ?? 0, y: req.y ?? 0, takeover: hud.detector)
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
@@ -193,6 +216,22 @@ private func runStdioLoop() -> Int32 {
             case "hide_hud":
                 hud.hideHud()
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "hud_hidden"))
+            case "show_approval":
+                hud.showApproval(
+                    approvalId: req.approvalId ?? "",
+                    summary: req.summary ?? "",
+                    reason: req.reason ?? ""
+                ) { approvalId, approved in
+                    Jarvis2Json.emit(Jarvis2ApprovalResponseEvent(approvalId: approvalId, approved: approved))
+                }
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "approval_shown"))
+            case "hide_approval":
+                hud.hideApproval()
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "approval_hidden"))
+            case "cancel_turn":
+                voice.stopSpeaking()
+                hud.hideApproval()
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "turn_cancelled"))
             case "halt":
                 voice.stopListening()
                 voice.stopSpeaking()

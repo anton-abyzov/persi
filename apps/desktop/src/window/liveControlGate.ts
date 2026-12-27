@@ -74,6 +74,11 @@ class LiveControlGate {
     return this.overlay === "jarvis2";
   }
 
+  /** Either Ask Persi or Jarvis 2 holds exclusive desktop control (blocks remote screen viewers). */
+  get voiceAgentRunning(): boolean {
+    return this.overlay === "agent" || this.overlay === "jarvis2";
+  }
+
   /** A device views this Mac, counting a view still opening and one still tearing down. */
   get viewing(): boolean {
     return this.viewers !== 0;
@@ -124,8 +129,8 @@ class LiveControlGate {
   }
 
   /**
-   * Called after Ask Persi takes or gives back the gate, so screen sharing can tell its server
-   * that this Mac is busy for viewers. Returns the unsubscribe.
+   * Called after Ask Persi or Jarvis 2 takes or gives back the gate, so screen sharing can tell
+   * its server that this Mac is busy for viewers. Returns the unsubscribe.
    */
   onAgentChange(listener: () => void): () => void {
     this.agentListeners.add(listener);
@@ -159,7 +164,7 @@ class LiveControlGate {
 
   /**
    * A device viewing this Mac takes this when its session opens and before anything awaits, and
-   * gives it back once the session and its helpers are gone. Null while Ask Persi runs.
+   * gives it back once the session and its helpers are gone. Null while Ask Persi or Jarvis 2 runs.
    */
   admitViewer(): (() => void) | null {
     if (this.overlay === "agent" || this.overlay === "jarvis2") return null;
