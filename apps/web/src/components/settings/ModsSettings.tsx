@@ -8,7 +8,7 @@ import {
   squashAtomCommandFailure,
 } from "@specweave-studio/client-runtime/state/runtime";
 import { PuzzleIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useModsList, useModsSupport } from "../../mods/ModsHost";
 import { ModApproveAction, modApproveBlocked } from "../../mods/ModApproveAction";
@@ -134,7 +134,20 @@ export function ModsSettingsPanel() {
   // Who the machine says this window's session is; only a person's may approve.
   const approveBlocked = modApproveBlocked(useEnvironmentCardAnswerPresence(environmentId));
   const [reviewing, setReviewing] = useState<ModEntry | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const reviewOpenRef = useRef(false);
   const [busy, setBusy] = useState<string | null>(null);
+
+  const openReview = (mod: ModEntry) => {
+    reviewOpenRef.current = true;
+    setReviewing(mod);
+    setReviewOpen(true);
+  };
+
+  const closeReview = () => {
+    reviewOpenRef.current = false;
+    setReviewOpen(false);
+  };
 
   const run = async (name: string, action: () => ReturnType<typeof approveMod>) => {
     setBusy(name);
@@ -160,7 +173,7 @@ export function ModsSettingsPanel() {
     mod,
     canWrite: canWrite && environmentId !== null,
     busy: busy !== null,
-    onReview: () => setReviewing(mod),
+    onReview: () => openReview(mod),
     onDisable: () => {
       if (environmentId === null) return;
       void run(mod.name, () => disableMod({ environmentId, input: { name: mod.name } }));
@@ -248,63 +261,70 @@ export function ModsSettingsPanel() {
           ))}
       </SettingsSection>
       <AlertDialog
-        open={reviewing !== null}
+        open={reviewOpen && reviewing !== null}
         onOpenChange={(open) => {
-          if (!open) setReviewing(null);
+          if (!open) closeReview();
+        }}
+        onOpenChangeComplete={(open) => {
+          if (!open && !reviewOpenRef.current) setReviewing(null);
         }}
       >
         <AlertDialogPopup className="max-h-[90dvh] overflow-y-auto">
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {renderRich(tx("Approve {name}?"), { name: reviewing?.name })}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {reviewing?.starter
-                ? tx(
-                    "This starter comes with Persi. Approval runs this exact version in every window connected to this host. A change to its contents requires another review.",
-                  )
-                : renderRich(
-                    tx(
-                      "Read the files in {value}/{name} first. This approves exactly the contents with this fingerprint; the CLI's validate command prints the same one.",
-                    ),
-                    { value: data?.modsDir ?? "the mods folder", name: reviewing?.name },
+          {reviewing ? (
+            <>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  {renderRich(tx("Approve {name}?"), { name: reviewing.name })}
+                </AlertDialogTitle>
+                <AlertDialogDescription>
+                  {reviewing.starter
+                    ? tx(
+                        "This starter comes with Persi. Approval runs this exact version in every window connected to this host. A change to its contents requires another review.",
+                      )
+                    : renderRich(
+                        tx(
+                          "Read the files in {value}/{name} first. This approves exactly the contents with this fingerprint; the CLI's validate command prints the same one.",
+                        ),
+                        { value: data?.modsDir ?? "the mods folder", name: reviewing.name },
+                      )}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <div className="flex flex-col gap-2 px-6 text-sm">
+                <span className="break-all font-mono text-xs">{reviewing.sha256}</span>
+                {reviewing.permissions.length > 0 ? (
+                  <ul className="list-disc pl-5">
+                    {reviewing.permissions.map((permission) => (
+                      <li key={permission}>{PERMISSION_COPY[permission]}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span>{tx("It asks for no permissions beyond drawing its own UI.")}</span>
+                )}
+                <span className="text-muted-foreground text-xs">
+                  {tx(
+                    "A mod can never answer approvals, grant folders, choose accounts or start a turn.",
                   )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className="flex flex-col gap-2 px-6 text-sm">
-            <span className="break-all font-mono text-xs">{reviewing?.sha256}</span>
-            {reviewing && reviewing.permissions.length > 0 ? (
-              <ul className="list-disc pl-5">
-                {reviewing.permissions.map((permission) => (
-                  <li key={permission}>{PERMISSION_COPY[permission]}</li>
-                ))}
-              </ul>
-            ) : (
-              <span>{tx("It asks for no permissions beyond drawing its own UI.")}</span>
-            )}
-            <span className="text-muted-foreground text-xs">
-              {tx(
-                "A mod can never answer approvals, grant folders, choose accounts or start a turn.",
-              )}
-            </span>
-          </div>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
-              {tx("Cancel")}
-            </AlertDialogClose>
-            <ModApproveAction
-              blocked={approveBlocked}
-              onApprove={() => {
-                const mod = reviewing;
-                setReviewing(null);
-                if (mod === null || environmentId === null || mod.sha256 === undefined) return;
-                const sha256 = mod.sha256;
-                void run(mod.name, () =>
-                  approveMod({ environmentId, input: { name: mod.name, sha256 } }),
-                );
-              }}
-            />
-          </AlertDialogFooter>
+                </span>
+              </div>
+              <AlertDialogFooter>
+                <AlertDialogClose render={<Button variant="outline" />}>
+                  {tx("Cancel")}
+                </AlertDialogClose>
+                <ModApproveAction
+                  blocked={approveBlocked}
+                  onApprove={() => {
+                    const mod = reviewOpenRef.current ? reviewing : null;
+                    closeReview();
+                    if (mod === null || environmentId === null || mod.sha256 === undefined) return;
+                    const sha256 = mod.sha256;
+                    void run(mod.name, () =>
+                      approveMod({ environmentId, input: { name: mod.name, sha256 } }),
+                    );
+                  }}
+                />
+              </AlertDialogFooter>
+            </>
+          ) : null}
         </AlertDialogPopup>
       </AlertDialog>
     </SettingsPageContainer>
