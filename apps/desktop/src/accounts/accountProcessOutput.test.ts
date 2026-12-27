@@ -1168,6 +1168,160 @@ describe("an account process's error output", () => {
       hidden: [],
       shown: ["Listening on localhost"],
     },
+    {
+      name: "a labelled block named on the last, unfinished line of a large dropped chunk",
+      steps: [
+        `${`info line ${"x".repeat(90)}\n`.repeat(3_000)}ERR password: |`,
+        "\nERR drop_end_r1\nERR drop_end_more_r2\nERR user: visible\n",
+      ],
+      hidden: ["drop_end_r1", "drop_end_more_r2"],
+      shown: ["ERR user: visible"],
+    },
+    {
+      name: "a marker on its own line at the end of a large dropped chunk",
+      steps: [
+        `${`info line ${"x".repeat(90)}\n`.repeat(3_000)}password:\n  |`,
+        "\n  drop_bare_r3\n  drop_bare_more_r4\nuser: visible\n",
+      ],
+      hidden: ["drop_bare_r3", "drop_bare_more_r4"],
+      shown: ["user: visible"],
+    },
+    {
+      name: "a labelled block line split by a flush and ended by a dropped chunk",
+      pendingBytes: 100,
+      steps: [
+        "ERR pass",
+        FLUSH,
+        `word: |\n${"ERR in_drop_r5\n".repeat(10)}`,
+        "ERR drop_split_r6\nERR drop_split_more_r7\nERR user: visible\n",
+      ],
+      hidden: ["in_drop_r5", "drop_split_r6", "drop_split_more_r7"],
+      shown: ["ERR user: visible"],
+    },
+    {
+      name: "a long signed token after a scheme, continued",
+      steps: [`Authorization: Bearer ${"e".repeat(600)}\\\n  .long_scheme_r8\nshown\n`],
+      hidden: ["long_scheme_r8"],
+      shown: ["shown"],
+    },
+    {
+      name: "a long key, continued",
+      steps: [`API_KEY=${"k".repeat(600)}\\\n  long_key_r9\nshown\n`],
+      hidden: ["long_key_r9"],
+      shown: ["shown"],
+    },
+    {
+      name: "a long value and a blank before the backslash",
+      steps: [`token = ${"k".repeat(600)} \\\n  long_apart_r10\nshown\n`],
+      hidden: ["long_apart_r10"],
+      shown: ["shown"],
+    },
+    {
+      name: "a long key that is cut, continued",
+      pendingBytes: 300,
+      steps: [
+        `API_KEY=${"k".repeat(290)}`,
+        `${"k".repeat(290)}`,
+        `${"k".repeat(100)}\\\n`,
+        "  long_cut_r11\n",
+        "shown\n",
+      ],
+      hidden: ["long_cut_r11"],
+      shown: ["shown"],
+    },
+    {
+      name: "a long flag value in a command that goes on",
+      steps: [`Running: app --session=${"s".repeat(600)} \\\n  --port 3003 \\\n  --quiet\n`],
+      hidden: [],
+      shown: ["  --port 3003 \\\n  --quiet"],
+    },
+    {
+      name: "a quoted name split by a flush after a labelled block, with a quoted value over lines",
+      steps: [
+        "ERR password: |\n",
+        'ERR "next_key',
+        FLUSH,
+        '": "quoted_after_r12\nquoted_after_more_r13\n"\nERR ordinary after\n',
+      ],
+      hidden: ["quoted_after_r12", "quoted_after_more_r13"],
+      shown: ["ERR ordinary after"],
+    },
+    {
+      name: "a quoted name split by a flush after a labelled block",
+      steps: [
+        "ERR password: |\n",
+        'ERR "user',
+        FLUSH,
+        '": visible\nERR ordinary 1\nERR ordinary 2\n',
+      ],
+      hidden: [],
+      shown: ["ERR ordinary 1\nERR ordinary 2"],
+    },
+    {
+      name: "a labelled block line that ends in an equals sign",
+      steps: ["ERR password: |\nERR dXNlcjpwYXNzr14=\nERR after_equals_r15\nERR user: visible\n"],
+      hidden: ["dXNlcjpwYXNzr14=", "after_equals_r15"],
+      shown: ["ERR user: visible"],
+    },
+    {
+      name: "a labelled block line split by a flush right after a colon",
+      steps: [
+        "ERR password: |\n",
+        "ERR raw_r16_9f8e7d6c:",
+        FLUSH,
+        "part2_r17\nERR after_colon_r18\nERR user: visible\n",
+      ],
+      hidden: ["raw_r16_9f8e7d6c", "part2_r17", "after_colon_r18"],
+      shown: ["ERR user: visible"],
+    },
+    {
+      name: "many control codes before a labelled block name, split by a flush",
+      steps: [
+        `${"\u001b[0m".repeat(130)}ERR password: |`,
+        FLUSH,
+        "\nERR codes_label_r19\nERR codes_label_more_r20\nERR user: visible\n",
+      ],
+      hidden: ["codes_label_r19", "codes_label_more_r20"],
+      shown: ["ERR user: visible"],
+    },
+    {
+      name: "a quote opened on the line that looks like a block name",
+      steps: ['msg = "hello password: |\n  end"\nordinary line 1\nordinary line 2\n'],
+      hidden: [],
+      shown: ["ordinary line 1\nordinary line 2"],
+    },
+    {
+      name: "a quote closed on the line that names a block",
+      steps: [
+        'msg = "hello\n  end" password: |\n    after_quote_r21\n    after_quote_more_r22\nuser: visible\n',
+      ],
+      hidden: ["after_quote_r21", "after_quote_more_r22"],
+      shown: ["user: visible"],
+    },
+    {
+      name: "a folder named like a scheme at the end of a path",
+      steps: [
+        "C:\\apps\\tool\\token\\\nordinary after the token path\nC:\\Program Files\\Basic\\\nordinary after the basic path\n",
+      ],
+      hidden: [],
+      shown: ["ordinary after the token path", "ordinary after the basic path"],
+    },
+    {
+      name: "a quoted header in a command that goes on",
+      steps: ['curl -H "Authorization: Bearer abc" \\\n  --retry 3 \\\n  https://example.test/\n'],
+      hidden: [],
+      shown: ["  --retry 3 \\\n  https://example.test/"],
+    },
+    {
+      name: "a window title with an apostrophe split by a flush",
+      steps: [
+        "\u001b]0;Someone",
+        FLUSH,
+        "'s shell\u0007Starting\nordinary line 1\nordinary line 2\n",
+      ],
+      hidden: [],
+      shown: ["ordinary line 2"],
+    },
   ];
   it.each(hidesAndShows.map((entry) => [entry.name, entry] as const))(
     "hides the value and shows the rest: %s",
