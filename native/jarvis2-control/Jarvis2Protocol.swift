@@ -44,6 +44,13 @@ struct Jarvis2LookPayload: Encodable {
     let captureMs: Int
 }
 
+struct Jarvis2ElementInfo: Encodable {
+    let role: String?
+    let title: String?
+    let ownerAppName: String?
+    let ownerBundleId: String?
+}
+
 struct Jarvis2NativeResponse: Encodable {
     let event: String
     let id: String
@@ -51,13 +58,15 @@ struct Jarvis2NativeResponse: Encodable {
     let detail: String
     let look: Jarvis2LookPayload?
     let permissions: Jarvis2PermissionSnapshot?
+    let element: Jarvis2ElementInfo?
 
     init(
         id: String,
         ok: Bool,
         detail: String,
         look: Jarvis2LookPayload? = nil,
-        permissions: Jarvis2PermissionSnapshot? = nil
+        permissions: Jarvis2PermissionSnapshot? = nil,
+        element: Jarvis2ElementInfo? = nil
     ) {
         self.event = "response"
         self.id = id
@@ -65,6 +74,7 @@ struct Jarvis2NativeResponse: Encodable {
         self.detail = detail
         self.look = look
         self.permissions = permissions
+        self.element = element
     }
 }
 
@@ -109,6 +119,18 @@ struct Jarvis2ApprovalResponseEvent: Encodable {
         self.event = "approval_response"
         self.approvalId = approvalId
         self.approved = approved
+    }
+}
+
+struct Jarvis2MicStateEvent: Encodable {
+    let event: String
+    let listening: Bool
+    let reason: String?
+
+    init(listening: Bool, reason: String? = nil) {
+        self.event = "mic_state"
+        self.listening = listening
+        self.reason = reason
     }
 }
 

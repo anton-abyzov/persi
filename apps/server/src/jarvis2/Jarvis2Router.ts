@@ -226,9 +226,9 @@ export function buildMacSystemPrompt(input: Jarvis2TurnInput): Jarvis2SystemProm
 
   const coordLine =
     input.hasScreenshot && input.imageWidth && input.imageHeight
-      ? `Screenshot Coordinates: ${Math.round(input.imageWidth)}x${Math.round(input.imageHeight)} px (display points: ${Math.round(input.viewportWidth ?? input.imageWidth)}x${Math.round(input.viewportHeight ?? input.imageHeight)}). Give click x, y in screenshot pixel coordinates.`
+      ? `Screenshot Coordinates: ${Math.round(input.imageWidth)}x${Math.round(input.imageHeight)} px (display points: ${Math.round(input.viewportWidth ?? input.imageWidth)}x${Math.round(input.viewportHeight ?? input.imageHeight)}). Both the screenshot and AX @(x,y,wxh) frames use screenshot pixel coordinates; give click x, y in screenshot pixels.`
       : input.viewportWidth && input.viewportHeight
-        ? `Display Points: ${Math.round(input.viewportWidth)}x${Math.round(input.viewportHeight)}`
+        ? `Active Display Local Points: ${Math.round(input.viewportWidth)}x${Math.round(input.viewportHeight)} pt. AX @(x,y,wxh) frames are in active-display-local points (origin 0,0); give click x, y in active-display-local points.`
         : null;
 
   const dynamicContext = [

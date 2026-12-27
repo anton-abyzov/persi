@@ -18,7 +18,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as Jarvis2ConfigStoreLayer from "./Jarvis2ConfigStore.ts";
-import { checkJarvis2HttpGate } from "./Jarvis2Http.ts";
+import { checkJarvis2HttpGate, runJarvis2PlannerEffect } from "./Jarvis2Http.ts";
 import {
   buildMacSystemPrompt,
   evaluateJarvis2Capabilities,
@@ -190,7 +190,20 @@ describe("Jarvis 2 isolated config store and router", () => {
     expect(prompt.stablePrefix).toContain("macOS");
     expect(prompt.dynamicContext).toContain("3D Viewport center");
     expect(prompt.dynamicContext).toContain("1280x831");
+    expect(prompt.dynamicContext).toContain("AX @(x,y,wxh) frames use screenshot pixel coordinates");
     expect(prompt.promptHypothesisNote).toContain("unknown");
+
+    const axOnlyPrompt = buildMacSystemPrompt({
+      transcript: "Click Refresh",
+      activeApp: "Safari",
+      windowTitle: "Docs",
+      axSummary: '[coords: display-local points 1920x1080] AXButton "Refresh"@(188,200,80x30)',
+      layoutOrientation: null,
+      hasScreenshot: false,
+      viewportWidth: 1920,
+      viewportHeight: 1080,
+    });
+    expect(axOnlyPrompt.dynamicContext).toContain("active-display-local points");
 
     const plan = await executeJarvis2PlanTurn({
       config: JARVIS2_DEFAULT_CONFIG,
@@ -379,6 +392,108 @@ rl.on("line", (line) => {
         }),
       ).rejects.toThrow("codex_turn_error:");
 
+      // 3b. config/read failure fails closed and NEVER calls thread/start.
+      const cfgFailPath = NodePath.join(tmpDir, "cfg-fail-started.txt");
+      const cfgFailCodex = makeFakeCodexScript(
+        tmpDir,
+        "fake-codex-cfgfail.js",
+        `
+const fs = require("node:fs");
+const rl = require("node:readline").createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") console.log(JSON.stringify({ id: msg.id, result: {} }));
+  else if (msg.method === "account/read") console.log(JSON.stringify({ id: msg.id, result: { account: { type: "chatgpt" } } }));
+  else if (msg.method === "config/read") console.log(JSON.stringify({ id: msg.id, error: { code: -32000, message: "disk_err" } }));
+  else if (msg.method === "thread/start") {
+    fs.writeFileSync(${JSON.stringify(cfgFailPath)}, "STARTED");
+    console.log(JSON.stringify({ id: msg.id, result: { thread: { id: "thr-bad" } } }));
+  }
+});
+`,
+      );
+      const cfgFailTransport = createLiveJarvis2Transport({
+        readSecret: async () => null,
+        codexBinary: cfgFailCodex,
+      });
+      await expect(
+        cfgFailTransport({
+          provider: "machine-chatgpt-codex",
+          model: "gpt-6.2-sol",
+          speedMode: "balanced",
+          baseUrl: null,
+          hasScreenshot: false,
+          prompt,
+          transcript: "Run",
+        }),
+      ).rejects.toThrow("codex_config_read_failed:");
+      expect(NodeFS.existsSync(cfgFailPath)).toBe(false);
+
+      // 3c. MCP server name containing a dot fails with clear message before thread/start.
+      const dotCodex = makeFakeCodexScript(
+        tmpDir,
+        "fake-codex-dot.js",
+        `
+const rl = require("node:readline").createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") console.log(JSON.stringify({ id: msg.id, result: {} }));
+  else if (msg.method === "account/read") console.log(JSON.stringify({ id: msg.id, result: { account: { type: "chatgpt" } } }));
+  else if (msg.method === "config/read") console.log(JSON.stringify({ id: msg.id, result: { config: { mcp_servers: { "my.server": {} } } } }));
+});
+`,
+      );
+      const dotTransport = createLiveJarvis2Transport({
+        readSecret: async () => null,
+        codexBinary: dotCodex,
+      });
+      await expect(
+        dotTransport({
+          provider: "machine-chatgpt-codex",
+          model: "gpt-6.2-sol",
+          speedMode: "balanced",
+          baseUrl: null,
+          hasScreenshot: false,
+          prompt,
+          transcript: "Run",
+        }),
+      ).rejects.toThrow("codex_mcp_server_name_contains_dot:my.server");
+
+      // 3d. Strict allowlist rejects any unknown future tool item type.
+      const unknownItemCodex = makeFakeCodexScript(
+        tmpDir,
+        "fake-codex-unknown-item.js",
+        `
+const rl = require("node:readline").createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") console.log(JSON.stringify({ id: msg.id, result: {} }));
+  else if (msg.method === "account/read") console.log(JSON.stringify({ id: msg.id, result: { account: { type: "chatgpt" } } }));
+  else if (msg.method === "config/read") console.log(JSON.stringify({ id: msg.id, result: { config: {} } }));
+  else if (msg.method === "thread/start") console.log(JSON.stringify({ id: msg.id, result: { thread: { id: "thr-u" } } }));
+  else if (msg.method === "turn/start") {
+    console.log(JSON.stringify({ id: msg.id, result: { turn: { id: "turn-u" } } }));
+    console.log(JSON.stringify({ method: "item/started", params: { item: { type: "futureSystemTool" } } }));
+  }
+});
+`,
+      );
+      const unknownItemTransport = createLiveJarvis2Transport({
+        readSecret: async () => null,
+        codexBinary: unknownItemCodex,
+      });
+      await expect(
+        unknownItemTransport({
+          provider: "machine-chatgpt-codex",
+          model: "gpt-6.2-sol",
+          speedMode: "balanced",
+          baseUrl: null,
+          hasScreenshot: false,
+          prompt,
+          transcript: "Run",
+        }),
+      ).rejects.toThrow("codex_unexpected_tool_item:futureSystemTool");
+
       // 4. Immediate process exit (stdin EPIPE) rejects without crashing the server.
       const crashCodex = makeFakeCodexScript(tmpDir, "fake-codex-crash.js", "process.exit(1);");
       const crashTransport = createLiveJarvis2Transport({
@@ -482,4 +597,13 @@ rl.on("line", (line) => {
     });
     expect(voiceMissing).toEqual({ ok: false, error: "missing_secret:jarvis2-elevenlabs-tts" });
   });
+
+  effectIt.effect("preserves original planner error message through runJarvis2PlannerEffect", () =>
+    Effect.gen(function* () {
+      const msg = yield* runJarvis2PlannerEffect(() =>
+        Promise.reject(new Error("codex_requires_chatgpt_plan_signin")),
+      ).pipe(Effect.flip);
+      expect(msg).toBe("codex_requires_chatgpt_plan_signin");
+    }),
+  );
 });

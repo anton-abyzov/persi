@@ -101,6 +101,7 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
     private var approvalTitleLabel: NSTextField?
     private var approvalReasonLabel: NSTextField?
     private var pendingApprovalId: String?
+    private var lastHudStatus: String = "Jarvis 2 Active"
     private var onTakeover: ((Jarvis2TakeoverReason) -> Void)?
     private var onStopButton: (() -> Void)?
     private var onApprovalDecision: ((String, Bool) -> Void)?
@@ -245,8 +246,11 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
         self.onStopButton = onStop
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            self.lastHudStatus = status
             self.ensurePanel(status: status)
-            self.statusLabel?.stringValue = status
+            if self.pendingApprovalId == nil {
+                self.statusLabel?.stringValue = status
+            }
             self.layoutPanel(expanded: self.pendingApprovalId != nil)
             self.panel?.orderFrontRegardless()
         }
@@ -277,6 +281,7 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.pendingApprovalId = nil
+            self.statusLabel?.stringValue = self.lastHudStatus
             self.layoutPanel(expanded: false)
         }
     }
@@ -303,6 +308,7 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
         guard let id = pendingApprovalId else { return }
         pendingApprovalId = nil
         detector.setMouseTakeoverPaused(false)
+        statusLabel?.stringValue = lastHudStatus
         layoutPanel(expanded: false)
         onApprovalDecision?(id, true)
     }
@@ -311,6 +317,7 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
         guard let id = pendingApprovalId else { return }
         pendingApprovalId = nil
         detector.setMouseTakeoverPaused(false)
+        statusLabel?.stringValue = lastHudStatus
         layoutPanel(expanded: false)
         onApprovalDecision?(id, false)
     }

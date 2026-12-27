@@ -98,6 +98,15 @@ export interface Jarvis2HttpDecisionInput {
   readonly hasCookieOrOrigin?: boolean;
 }
 
+export function runJarvis2PlannerEffect<A>(
+  run: () => Promise<A>,
+): Effect.Effect<A, string> {
+  return Effect.tryPromise({
+    try: run,
+    catch: (err) => (err instanceof Error ? err.message : String(err)),
+  });
+}
+
 export function checkJarvis2HttpGate(
   input: Jarvis2HttpDecisionInput,
 ): { readonly ok: true } | { readonly ok: false; readonly status: number; readonly error: string } {
@@ -319,7 +328,7 @@ const routeLayer = HttpRouter.use(
           return jsonResponse({ error: "bad_request" }, 400);
         }
         const liveTransport = createLiveJarvis2Transport({ readSecret: readSecretAsync, hostEnv });
-        const result = yield* Effect.tryPromise(() =>
+        const result = yield* runJarvis2PlannerEffect(() =>
           executeJarvis2PlanTurn({
             config: snapshot.config,
             keys: snapshot.keys,
@@ -353,9 +362,8 @@ const routeLayer = HttpRouter.use(
             transport: liveTransport,
           }),
         ).pipe(
-          Effect.catch((err) => {
-            const msg = err instanceof Error ? err.message : String(err);
-            return Effect.succeed({
+          Effect.catch((msg) =>
+            Effect.succeed({
               ok: false,
               error: msg,
               provider: snapshot.config.modelProvider,
@@ -365,8 +373,8 @@ const routeLayer = HttpRouter.use(
               replyText: "",
               actions: [],
               prompt: { stablePrefix: "", dynamicContext: "", promptHypothesisNote: "" },
-            });
-          }),
+            }),
+          ),
         );
         if (!result.ok) {
           return jsonResponse(

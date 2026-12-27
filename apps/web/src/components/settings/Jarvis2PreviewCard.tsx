@@ -605,12 +605,11 @@ export function Jarvis2PreviewCard({
                 Physical Click Required: {pendingApproval.summary}
               </div>
               <div className="mt-1 text-muted-foreground">
-                {pendingApproval.reason} Voice approval is disabled for irreversible actions.
+                {pendingApproval.reason} Click Approve on the floating Jarvis 2 HUD panel at the top
+                of the screen so the active app keeps focus. Voice approval is disabled for
+                irreversible actions.
               </div>
               <div className="mt-2 flex items-center gap-2">
-                <Button size="sm" variant="destructive" onClick={() => void handleApproval(true)}>
-                  Approve (Physical Click)
-                </Button>
                 <Button size="sm" variant="outline" onClick={() => void handleApproval(false)}>
                   Cancel Action
                 </Button>

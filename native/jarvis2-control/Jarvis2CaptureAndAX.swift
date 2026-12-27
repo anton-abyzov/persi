@@ -109,32 +109,90 @@ enum Jarvis2CaptureAndAX {
         )
     }
 
-    static func elementLabelAtPoint(x: Double, y: Double) -> (ok: Bool, detail: String) {
-        guard AXIsProcessTrusted() else { return (false, "permission_required:accessibility") }
+    static func elementAtPoint(x: Double, y: Double) -> (ok: Bool, detail: String, element: Jarvis2ElementInfo?) {
+        guard AXIsProcessTrusted() else { return (false, "permission_required:accessibility", nil) }
         let systemWide = AXUIElementCreateSystemWide()
         var elementRef: AXUIElement?
         let err = AXUIElementCopyElementAtPosition(systemWide, Float(x), Float(y), &elementRef)
         guard err == .success, let el = elementRef else {
-            return (true, "")
+            return (true, "", nil)
         }
         var roleRef: CFTypeRef?
         var titleRef: CFTypeRef?
         var descRef: CFTypeRef?
         var valRef: CFTypeRef?
-        let role = (AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef) == .success ? (roleRef as? String) : nil) ?? ""
-        let title = (AXUIElementCopyAttributeValue(el, kAXTitleAttribute as CFString, &titleRef) == .success ? (titleRef as? String) : nil) ?? ""
-        let desc = (AXUIElementCopyAttributeValue(el, kAXDescriptionAttribute as CFString, &descRef) == .success ? (descRef as? String) : nil) ?? ""
-        let val = (AXUIElementCopyAttributeValue(el, kAXValueAttribute as CFString, &valRef) == .success ? (valRef as? String) : nil) ?? ""
-        let best = [title, desc, val].first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? ""
-        if best.isEmpty {
-            return (true, role)
+        let role = ((AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef) == .success ? (roleRef as? String) : nil) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = ((AXUIElementCopyAttributeValue(el, kAXTitleAttribute as CFString, &titleRef) == .success ? (titleRef as? String) : nil) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let desc = ((AXUIElementCopyAttributeValue(el, kAXDescriptionAttribute as CFString, &descRef) == .success ? (descRef as? String) : nil) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let val = ((AXUIElementCopyAttributeValue(el, kAXValueAttribute as CFString, &valRef) == .success ? (valRef as? String) : nil) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let bestTitle = [title, desc, val].first { !$0.isEmpty }.map { String($0.prefix(80)) }
+
+        var pid: pid_t = 0
+        let ownerApp: NSRunningApplication? = (AXUIElementGetPid(el, &pid) == .success && pid > 0)
+            ? NSRunningApplication(processIdentifier: pid)
+            : nil
+        let info = Jarvis2ElementInfo(
+            role: role.isEmpty ? nil : role,
+            title: bestTitle,
+            ownerAppName: ownerApp?.localizedName,
+            ownerBundleId: ownerApp?.bundleIdentifier
+        )
+        // Never return a bare AX role as a clickable label; detail carries title only when present.
+        let detail: String
+        if let bestTitle {
+            detail = role.isEmpty ? bestTitle : "\(role):\(bestTitle)"
+        } else {
+            detail = ""
         }
-        return (true, "\(role):\(best.prefix(80))")
+        return (true, detail, info)
+    }
+
+    static func formatAxSummary(
+        elements: [Jarvis2RawElement],
+        display: DisplayInfo,
+        imageWidth: Double?,
+        imageHeight: Double?
+    ) -> String {
+        guard !elements.isEmpty else { return "" }
+        let useScreenshotPixels = (imageWidth ?? 0) > 0 && (imageHeight ?? 0) > 0
+        let sx = useScreenshotPixels ? (imageWidth! / max(1.0, display.width)) : 1.0
+        let sy = useScreenshotPixels ? (imageHeight! / max(1.0, display.height)) : 1.0
+        let header = useScreenshotPixels
+            ? "[coords: screenshot pixels \(Int(imageWidth!))x\(Int(imageHeight!))] "
+            : "[coords: display-local points \(Int(display.width))x\(Int(display.height))] "
+        let items = elements.prefix(28).map { elem in
+            let lbl = elem.label.isEmpty ? "" : " \"\(elem.label.prefix(40))\""
+            let x = Int(((elem.frame.x - display.originX) * sx).rounded())
+            let y = Int(((elem.frame.y - display.originY) * sy).rounded())
+            let w = Int((elem.frame.width * sx).rounded())
+            let h = Int((elem.frame.height * sy).rounded())
+            return "\(elem.role)\(lbl)@(\(x),\(y),\(w)x\(h))"
+        }.joined(separator: "; ")
+        return header + items
     }
 
     static func captureLook(includeAx: Bool, includeScreenshot: Bool) -> Jarvis2LookPayload {
         let start = DispatchTime.now().uptimeNanoseconds
         let fp = screenFingerprint()
+
+        var screenshotBase64: String? = nil
+        var imageWidth: Double? = nil
+        var imageHeight: Double? = nil
+        var screenHash = fp.hash
+        if includeScreenshot && CGPreflightScreenCaptureAccess() {
+            if let captured = captureDisplayJpeg(displayId: fp.display.displayId, maxWidth: 1280, quality: 0.65) {
+                screenshotBase64 = captured.data.base64EncodedString()
+                imageWidth = Double(captured.width)
+                imageHeight = Double(captured.height)
+                let imgDigest = SHA256.hash(data: captured.data).prefix(8).map { String(format: "%02x", $0) }.joined()
+                screenHash = "\(fp.hash)-\(imgDigest)"
+            }
+        }
+
         var rawElements: [Jarvis2RawElement] = []
         if includeAx, AXIsProcessTrusted(), let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier {
             let appEl = AXUIElementCreateApplication(pid)
@@ -155,24 +213,12 @@ enum Jarvis2CaptureAndAX {
             viewportWidth: fp.display.width,
             viewportHeight: fp.display.height
         )
-        let axSummary = rawElements.prefix(28).map { elem in
-            let lbl = elem.label.isEmpty ? "" : " \"\(elem.label.prefix(40))\""
-            return "\(elem.role)\(lbl)@(\(Int(elem.frame.x)),\(Int(elem.frame.y)),\(Int(elem.frame.width))x\(Int(elem.frame.height)))"
-        }.joined(separator: "; ")
-
-        var screenshotBase64: String? = nil
-        var imageWidth: Double? = nil
-        var imageHeight: Double? = nil
-        var screenHash = fp.hash
-        if includeScreenshot && CGPreflightScreenCaptureAccess() {
-            if let captured = captureDisplayJpeg(displayId: fp.display.displayId, maxWidth: 1280, quality: 0.65) {
-                screenshotBase64 = captured.data.base64EncodedString()
-                imageWidth = Double(captured.width)
-                imageHeight = Double(captured.height)
-                let imgDigest = SHA256.hash(data: captured.data).prefix(8).map { String(format: "%02x", $0) }.joined()
-                screenHash = "\(fp.hash)-\(imgDigest)"
-            }
-        }
+        let axSummary = formatAxSummary(
+            elements: rawElements,
+            display: fp.display,
+            imageWidth: imageWidth,
+            imageHeight: imageHeight
+        )
 
         let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
         return Jarvis2LookPayload(

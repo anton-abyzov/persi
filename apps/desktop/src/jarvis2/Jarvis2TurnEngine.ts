@@ -18,8 +18,11 @@ import type { Jarvis2TextParserId } from "@specweave-studio/shared/jarvis2/proto
 import {
   Jarvis2LayoutCache,
   classifyJarvis2Action,
+  formatJarvis2ApprovalSummary,
   parseInstantMacCommand,
+  type Jarvis2ActionSafetyContext,
   type Jarvis2LayoutOrientation,
+  type Jarvis2NativeElementInfo,
   type Jarvis2ProposedAction,
   type Jarvis2TakeoverReason,
 } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
@@ -92,6 +95,7 @@ export interface Jarvis2TurnPlan {
   readonly replyText: string;
   readonly actions: readonly Jarvis2ProposedAction[];
   readonly discoveredLayout?: Jarvis2LayoutOrientation | undefined;
+  readonly planError?: string | undefined;
 }
 
 export interface Jarvis2TurnOutcome {
@@ -104,6 +108,7 @@ export interface Jarvis2TurnOutcome {
     | "blocked_lock"
     | "denied_approval"
     | "action_failed"
+    | "planner_error"
     | "cancelled_screen_changed";
   readonly executedActionIds: readonly string[];
   readonly usedLayoutCache: boolean;
@@ -229,6 +234,7 @@ export class Jarvis2TurnEngine {
     action: Jarvis2ProposedAction,
     reason: string,
     signal: AbortSignal,
+    summary?: string,
   ) => Promise<Jarvis2PhysicalApprovalResult>;
 
   private activeTurnController: AbortController | null = null;
@@ -256,6 +262,7 @@ export class Jarvis2TurnEngine {
       action: Jarvis2ProposedAction,
       reason: string,
       signal: AbortSignal,
+      summary?: string,
     ) => Promise<Jarvis2PhysicalApprovalResult>;
   }) {
     this.adapter = options.adapter;
@@ -275,9 +282,11 @@ export class Jarvis2TurnEngine {
     return this.sessionHalted;
   }
 
-  private async maybeSpeak(text: string): Promise<void> {
-    if (!this.speakReplies || text.trim().length === 0) return;
-    await this.voice.speakReply(text);
+  private async maybeSpeak(text: string, signal?: AbortSignal): Promise<void> {
+    if (!this.speakReplies || text.trim().length === 0 || signal?.aborted || this.sessionHalted) {
+      return;
+    }
+    await this.voice.speakReply(text, signal);
   }
 
   async triggerTakeover(reason: Jarvis2TakeoverReason): Promise<void> {
@@ -428,10 +437,16 @@ export class Jarvis2TurnEngine {
           };
         }
         if (instantVerdict.decision === "confirm_physical_click") {
+          const openAction: Jarvis2ProposedAction = {
+            id: `instant-open-${instant.canonicalApp}`,
+            kind: "open_app",
+            targetApp: instant.canonicalApp,
+          };
           const decision = await this.awaitPhysicalApproval(
-            { id: `instant-open-${instant.canonicalApp}`, kind: "open_app", targetApp: instant.canonicalApp },
+            openAction,
             instantVerdict.reason,
             turnController.signal,
+            formatJarvis2ApprovalSummary(openAction),
           );
           if (isAborted()) return haltedOutcome([], false, 0, 0);
           if (!decision.approved || decision.method !== "physical_click") {
@@ -449,7 +464,7 @@ export class Jarvis2TurnEngine {
         const reply = opened.ok
           ? `Opened ${instant.canonicalApp}.`
           : `Could not open ${instant.canonicalApp}: ${opened.detail}`;
-        await this.maybeSpeak(reply);
+        await this.maybeSpeak(reply, turnController.signal);
         return {
           status: opened.ok ? "completed_instant" : "action_failed",
           executedActionIds: opened.ok ? [`instant-open-${instant.canonicalApp}`] : [],
@@ -502,6 +517,21 @@ export class Jarvis2TurnEngine {
         return haltedOutcome([], usedLayoutCache, captureMs, plannerMs);
       }
 
+      if (plan.planError !== undefined && plan.planError.length > 0 && plan.actions.length === 0) {
+        const errReply = plan.replyText || plan.planError;
+        await this.maybeSpeak(errReply, turnController.signal);
+        if (isAborted()) {
+          return haltedOutcome([], usedLayoutCache, captureMs, plannerMs);
+        }
+        return {
+          status: "planner_error",
+          executedActionIds: [],
+          usedLayoutCache,
+          replyText: errReply,
+          timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+        };
+      }
+
       if (plan.discoveredLayout !== undefined) {
         this.layoutCache.put(plan.discoveredLayout, this.nowMs());
       }
@@ -521,7 +551,7 @@ export class Jarvis2TurnEngine {
           await this.adapter.cancelTurn();
         }
         if (!isAborted()) {
-          await this.maybeSpeak(msg);
+          await this.maybeSpeak(msg, turnController.signal);
         }
         return {
           status: "cancelled_screen_changed",
@@ -573,24 +603,36 @@ export class Jarvis2TurnEngine {
           }
         }
 
-        let elementUnderPointerLabel: string | undefined;
+        let elementUnderPointerChecked = false;
+        let elementInfo: Jarvis2NativeElementInfo | null = null;
         if (
           action.kind === "click" &&
           action.x !== undefined &&
           action.y !== undefined &&
           this.adapter.elementAtPoint !== undefined
         ) {
-          elementUnderPointerLabel = (await this.adapter.elementAtPoint(action.x, action.y)) ?? undefined;
+          elementUnderPointerChecked = true;
+          elementInfo = await this.adapter.elementAtPoint(action.x, action.y);
           if (isAborted()) {
             return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
           }
         }
 
-        const verdict = classifyJarvis2Action(action, {
+        const safetyContext: Jarvis2ActionSafetyContext = {
           frontmostApp: baseline.appName,
           frontmostBundleId: baseline.bundleId,
-          elementUnderPointerLabel,
-        });
+          ...(elementUnderPointerChecked ? { elementUnderPointerChecked: true } : {}),
+          ...(elementInfo?.role ? { elementUnderPointerRole: elementInfo.role } : {}),
+          ...(elementInfo?.title ? { elementUnderPointerTitle: elementInfo.title } : {}),
+          ...(elementInfo?.ownerAppName
+            ? { elementUnderPointerOwnerApp: elementInfo.ownerAppName }
+            : {}),
+          ...(elementInfo?.ownerBundleId
+            ? { elementUnderPointerOwnerBundleId: elementInfo.ownerBundleId }
+            : {}),
+        };
+
+        const verdict = classifyJarvis2Action(action, safetyContext);
         if (verdict.decision === "blocked") {
           return {
             status: "denied_approval",
@@ -602,10 +644,12 @@ export class Jarvis2TurnEngine {
         }
 
         if (verdict.decision === "confirm_physical_click") {
+          const approvalSummary = formatJarvis2ApprovalSummary(action, safetyContext);
           const decision = await this.awaitPhysicalApproval(
             action,
             verdict.reason,
             turnController.signal,
+            approvalSummary,
           );
           if (isAborted()) {
             return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
@@ -644,7 +688,7 @@ export class Jarvis2TurnEngine {
         }
         if (!receipt.ok) {
           const failMsg = `Stopped because ${action.kind} failed: ${receipt.detail}`;
-          await this.maybeSpeak(failMsg);
+          await this.maybeSpeak(failMsg, turnController.signal);
           return {
             status: "action_failed",
             executedActionIds,
@@ -656,6 +700,27 @@ export class Jarvis2TurnEngine {
         executedActionIds.push(action.id);
         if ((action.kind === "open_app" || action.kind === "focus_app") && action.targetApp) {
           expectedSwitchedApp = action.targetApp;
+        } else if (this.adapter.screenFingerprint !== undefined) {
+          // Refresh baseline after our own step when still in the same app so an intentional
+          // window-title change caused by this step does not cancel the remaining plan steps.
+          const postFp = await this.adapter.screenFingerprint();
+          if (isAborted()) {
+            return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+          }
+          if (
+            postFp !== null &&
+            (baseline.bundleId === "" ||
+              baseline.bundleId === "unknown" ||
+              postFp.bundleId === baseline.bundleId)
+          ) {
+            baseline = {
+              bundleId: postFp.bundleId,
+              appName: postFp.appName,
+              windowTitle: postFp.windowTitle,
+              fullHash: postFp.screenHash,
+              baseHash: baseScreenHashOf(postFp.screenHash),
+            };
+          }
         }
       }
 
@@ -663,7 +728,7 @@ export class Jarvis2TurnEngine {
         return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
       }
 
-      await this.maybeSpeak(plan.replyText);
+      await this.maybeSpeak(plan.replyText, turnController.signal);
       return {
         status: "completed_planned",
         executedActionIds,

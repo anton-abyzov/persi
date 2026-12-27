@@ -30,16 +30,8 @@ const JSON_RESPONSE_FORMAT_INSTRUCTIONS = [
   "Only emit executable Mac primitives grounded in the visible screenshot or AX summary. Always include a descriptive label on clicks, and set irreversibleHint=true for sending, deleting, paying, submitting auth, or changing settings. If no action is needed, return an empty actions array.",
 ].join("\n");
 
-const FORBIDDEN_CODEX_TOOL_ITEM_TYPES = new Set<string>([
-  "mcpToolCall",
-  "commandExecution",
-  "webSearch",
-  "fileChange",
-  "dynamicToolCall",
-  "collabToolCall",
-  "localShellCall",
-  "functionCall",
-]);
+// Strict item allowlist (matching legacy read-only guard): any tool/command/MCP item fails immediately.
+const ALLOWED_CODEX_ITEM_TYPES = new Set<string>(["userMessage", "agentMessage", "reasoning"]);
 
 function buildPlannerMessages(input: {
   readonly stablePrefix: string;
@@ -372,7 +364,7 @@ async function runCodexSubscriptionTurn(input: {
         collectedText += params.delta;
       } else if (method === "item/started" || method === "item/completed") {
         const item = params.item as { type?: string; text?: string } | undefined;
-        if (typeof item?.type === "string" && FORBIDDEN_CODEX_TOOL_ITEM_TYPES.has(item.type)) {
+        if (typeof item?.type === "string" && !ALLOWED_CODEX_ITEM_TYPES.has(item.type)) {
           fail(new Error(`codex_unexpected_tool_item:${item.type}`));
           return;
         }
@@ -406,9 +398,18 @@ async function runCodexSubscriptionTurn(input: {
           fail(new Error(`codex_turn_${turn.status}`));
           return;
         }
-        if (collectedText.trim().length === 0 && Array.isArray(turn?.items)) {
+        if (Array.isArray(turn?.items)) {
           for (const item of turn.items) {
-            if (item.type === "agentMessage" && typeof item.text === "string" && item.text.length > 0) {
+            if (typeof item.type === "string" && !ALLOWED_CODEX_ITEM_TYPES.has(item.type)) {
+              fail(new Error(`codex_unexpected_tool_item:${item.type}`));
+              return;
+            }
+            if (
+              collectedText.trim().length === 0 &&
+              item.type === "agentMessage" &&
+              typeof item.text === "string" &&
+              item.text.length > 0
+            ) {
               collectedText = item.text;
             }
           }
@@ -438,27 +439,42 @@ async function runCodexSubscriptionTurn(input: {
           sendRpc("account/read", {}) as Promise<{
             readonly account?: { readonly type?: string };
           }>,
-          sendRpc("config/read", { includeLayers: false })
-            .then(
-              (v) =>
-                v as {
-                  readonly config?: {
-                    readonly mcp_servers?: Readonly<Record<string, unknown>>;
-                  };
-                } | null,
-            )
-            .catch(() => null),
+          sendRpc("config/read", { includeLayers: false }).then(
+            (v) =>
+              v as {
+                readonly config?: {
+                  readonly mcp_servers?: Readonly<Record<string, unknown>>;
+                };
+              } | null,
+            (err) => {
+              throw new Error(
+                `codex_config_read_failed:${err instanceof Error ? err.message : String(err)}`,
+              );
+            },
+          ),
         ]);
         if (acct.account?.type !== "chatgpt") {
           fail(new Error("codex_requires_chatgpt_plan_signin"));
           return;
         }
+        if (cfg === null || cfg === undefined || typeof cfg !== "object") {
+          fail(new Error("codex_config_read_failed:empty_config"));
+          return;
+        }
         const configOverrides: Record<string, unknown> = {
           web_search: "disabled",
         };
-        const mcpServers = cfg?.config?.mcp_servers;
+        const mcpServers = cfg.config?.mcp_servers;
         if (mcpServers && typeof mcpServers === "object") {
           for (const name of Object.keys(mcpServers)) {
+            if (name.includes(".")) {
+              fail(
+                new Error(
+                  `codex_mcp_server_name_contains_dot:${name}:rename this MCP server in ~/.codex/config.toml to remove dots before using Jarvis 2`,
+                ),
+              );
+              return;
+            }
             configOverrides[`mcp_servers.${name}.enabled`] = false;
           }
         }

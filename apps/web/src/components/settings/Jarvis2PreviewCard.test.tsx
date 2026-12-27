@@ -155,14 +155,20 @@ describe("Jarvis2PreviewCard", () => {
     });
 
     expect(container.textContent).toContain("Physical Click Required");
+    expect(container.textContent).toContain("floating Jarvis 2 HUD panel");
     const approveBtn = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Approve (Physical Click)"),
     );
-    expect(approveBtn).toBeDefined();
+    // In-window approve button is intentionally omitted because clicking Persi steals focus.
+    expect(approveBtn).toBeUndefined();
+    const cancelBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Cancel Action"),
+    );
+    expect(cancelBtn).toBeDefined();
     await act(async () => {
-      approveBtn!.click();
+      cancelBtn!.click();
     });
-    expect(approveAction).toHaveBeenCalledWith("j2-approve-1", true);
+    expect(approveAction).toHaveBeenCalledWith("j2-approve-1", false);
   });
 
   it("shows explicit recipient consent banner when consentValid is false and saves approval on click", async () => {

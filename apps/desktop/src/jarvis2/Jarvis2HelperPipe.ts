@@ -11,6 +11,7 @@ import {
 } from "@specweave-studio/shared/jarvis2/protocol";
 import type {
   Jarvis2LayoutOrientation,
+  Jarvis2NativeElementInfo,
   Jarvis2NativeEvent,
   Jarvis2NativeRequest,
   Jarvis2PermissionSnapshot,
@@ -55,7 +56,7 @@ export interface Jarvis2PlatformAdapter {
     options?: { readonly includeScreenshot?: boolean },
   ) => Promise<Jarvis2ScreenLook>;
   readonly screenFingerprint?: () => Promise<Jarvis2ScreenFingerprint | null>;
-  readonly elementAtPoint?: (x: number, y: number) => Promise<string | null>;
+  readonly elementAtPoint?: (x: number, y: number) => Promise<Jarvis2NativeElementInfo | null>;
   readonly permissions?: () => Promise<Jarvis2PermissionSnapshot | null>;
   readonly executeAction: (action: Jarvis2ProposedAction) => Promise<Jarvis2ExecutionReceipt>;
   readonly cancelTurn?: () => Promise<void>;
@@ -87,7 +88,7 @@ export function createMacHelperAdapter(
       opts?: { readonly includeScreenshot?: boolean },
     ) => Promise<Jarvis2ScreenLook>;
     readonly screenFingerprint?: () => Promise<Jarvis2ScreenFingerprint | null>;
-    readonly elementAtPoint?: (x: number, y: number) => Promise<string | null>;
+    readonly elementAtPoint?: (x: number, y: number) => Promise<Jarvis2NativeElementInfo | null>;
     readonly executeAction?: (action: Jarvis2ProposedAction) => Promise<Jarvis2ExecutionReceipt>;
     readonly nowMs?: () => number;
   },
@@ -196,8 +197,8 @@ export function createMacHelperAdapter(
         x,
         y,
       });
-      if (event.event === "response" && event.ok) {
-        return event.detail || null;
+      if (event.event === "response" && event.ok && event.element !== undefined && event.element !== null) {
+        return event.element;
       }
       return null;
     },

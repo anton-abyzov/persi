@@ -21,8 +21,11 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
     private var recognitionTask: SFSpeechRecognitionTask?
     private var listenGeneration: UInt64 = 0
     private var silenceTimer: DispatchWorkItem?
+    private var restartTimer: DispatchWorkItem?
     private var lastPartialText = ""
     private var isSpeaking = false
+    private var keepListening = false
+    private var micOpen = false
 
     override init() {
         super.init()
@@ -33,7 +36,12 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
         return queue.sync {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return (true, "empty_noop") }
-            stopListeningLocked()
+            keepListening = false
+            let wasOpen = micOpen
+            teardownRecognitionLocked()
+            if wasOpen {
+                Jarvis2Json.emit(Jarvis2MicStateEvent(listening: false, reason: "muted_for_tts"))
+            }
             if synthesizer.isSpeaking {
                 synthesizer.stopSpeaking(at: .immediate)
             }
@@ -76,79 +84,121 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
 
     func startListening() -> (ok: Bool, detail: String) {
         return queue.sync {
-            // Never trigger macOS TCC permission prompts automatically.
-            let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
-            guard micStatus == .authorized else {
-                return (false, "permission_required:microphone")
+            keepListening = true
+            let res = beginRecognitionLocked()
+            if !res.ok {
+                keepListening = false
+                Jarvis2Json.emit(Jarvis2MicStateEvent(listening: false, reason: res.detail))
+            } else {
+                Jarvis2Json.emit(Jarvis2MicStateEvent(listening: true, reason: "started"))
             }
-            let speechStatus = SFSpeechRecognizer.authorizationStatus()
-            guard speechStatus == .authorized else {
-                return (false, "permission_required:speech")
-            }
-            guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")), recognizer.isAvailable else {
-                return (false, "speech_recognizer_unavailable")
-            }
-
-            stopListeningLocked()
-            listenGeneration &+= 1
-            let generation = listenGeneration
-            lastPartialText = ""
-
-            let engine = AVAudioEngine()
-            let request = SFSpeechAudioBufferRecognitionRequest()
-            request.shouldReportPartialResults = true
-            if recognizer.supportsOnDeviceRecognition {
-                request.requiresOnDeviceRecognition = true
-            }
-
-            let inputNode = engine.inputNode
-            let format = inputNode.outputFormat(forBus: 0)
-            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-                request.append(buffer)
-            }
-
-            do {
-                engine.prepare()
-                try engine.start()
-            } catch {
-                inputNode.removeTap(onBus: 0)
-                return (false, "audio_engine_start_failed:\(error.localizedDescription)")
-            }
-
-            self.audioEngine = engine
-            self.recognitionRequest = request
-            self.recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
-                guard let self else { return }
-                self.queue.async {
-                    guard self.listenGeneration == generation else { return }
-                    if let result {
-                        let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !text.isEmpty {
-                            self.lastPartialText = text
-                            Jarvis2Json.emit(
-                                Jarvis2TranscriptEvent(
-                                    isFinal: result.isFinal,
-                                    text: text
-                                )
-                            )
-                            if !result.isFinal {
-                                self.scheduleSilenceEndpointLocked(generation: generation)
-                            }
-                        }
-                    }
-                    if error != nil || (result?.isFinal ?? false) {
-                        self.stopListeningLocked()
-                    }
-                }
-            }
-            return (true, "listening:apple-speech")
+            return res
         }
     }
 
     func stopListening() {
         queue.sync {
-            stopListeningLocked()
+            let wasActive = keepListening || micOpen
+            keepListening = false
+            teardownRecognitionLocked()
+            if wasActive {
+                Jarvis2Json.emit(Jarvis2MicStateEvent(listening: false, reason: "stopped"))
+            }
         }
+    }
+
+    private func beginRecognitionLocked() -> (ok: Bool, detail: String) {
+        // Never trigger macOS TCC permission prompts automatically.
+        let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+        guard micStatus == .authorized else {
+            return (false, "permission_required:microphone")
+        }
+        let speechStatus = SFSpeechRecognizer.authorizationStatus()
+        guard speechStatus == .authorized else {
+            return (false, "permission_required:speech")
+        }
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")), recognizer.isAvailable else {
+            return (false, "speech_recognizer_unavailable")
+        }
+
+        teardownRecognitionLocked()
+        listenGeneration &+= 1
+        let generation = listenGeneration
+        lastPartialText = ""
+
+        let engine = AVAudioEngine()
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        if recognizer.supportsOnDeviceRecognition {
+            request.requiresOnDeviceRecognition = true
+        }
+
+        let inputNode = engine.inputNode
+        let format = inputNode.outputFormat(forBus: 0)
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            request.append(buffer)
+        }
+
+        do {
+            engine.prepare()
+            try engine.start()
+        } catch {
+            inputNode.removeTap(onBus: 0)
+            return (false, "audio_engine_start_failed:\(error.localizedDescription)")
+        }
+
+        self.audioEngine = engine
+        self.recognitionRequest = request
+        self.micOpen = true
+        self.recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            guard let self else { return }
+            self.queue.async {
+                guard self.listenGeneration == generation else { return }
+                if let result {
+                    let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty {
+                        self.lastPartialText = text
+                        Jarvis2Json.emit(
+                            Jarvis2TranscriptEvent(
+                                isFinal: result.isFinal,
+                                text: text
+                            )
+                        )
+                        if !result.isFinal {
+                            self.scheduleSilenceEndpointLocked(generation: generation)
+                        }
+                    }
+                }
+                if error != nil || (result?.isFinal ?? false) {
+                    self.teardownRecognitionLocked()
+                    if self.keepListening && !self.isSpeaking {
+                        self.scheduleRestartLocked(generation: self.listenGeneration)
+                    } else {
+                        let reason = error != nil ? "recognizer_error" : "final_stopped"
+                        Jarvis2Json.emit(Jarvis2MicStateEvent(listening: false, reason: reason))
+                    }
+                }
+            }
+        }
+        return (true, "listening:apple-speech")
+    }
+
+    private func scheduleRestartLocked(generation: UInt64) {
+        restartTimer?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.listenGeneration == generation else { return }
+            guard self.keepListening && !self.isSpeaking else {
+                Jarvis2Json.emit(Jarvis2MicStateEvent(listening: false, reason: "restart_skipped"))
+                return
+            }
+            let res = self.beginRecognitionLocked()
+            if !res.ok {
+                self.keepListening = false
+                Jarvis2Json.emit(Jarvis2MicStateEvent(listening: false, reason: res.detail))
+            }
+        }
+        restartTimer = item
+        queue.asyncAfter(deadline: .now() + 0.15, execute: item)
     }
 
     private func scheduleSilenceEndpointLocked(generation: UInt64) {
@@ -161,11 +211,14 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
         queue.asyncAfter(deadline: .now() + 1.4, execute: item)
     }
 
-    private func stopListeningLocked() {
+    private func teardownRecognitionLocked() {
         listenGeneration &+= 1
         silenceTimer?.cancel()
         silenceTimer = nil
+        restartTimer?.cancel()
+        restartTimer = nil
         lastPartialText = ""
+        micOpen = false
         recognitionRequest?.endAudio()
         recognitionRequest = nil
         recognitionTask?.cancel()

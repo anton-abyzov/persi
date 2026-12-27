@@ -33,6 +33,7 @@ import {
 } from "@specweave-studio/shared/jarvis2/protocol";
 import {
   decodeJarvis2ServerPlanResponse,
+  formatJarvis2ApprovalSummary,
   type Jarvis2PermissionSnapshot,
 } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
 import * as Clock from "effect/Clock";
@@ -176,18 +177,28 @@ export function decodeServerTurnResultToPlan(res: DesktopJarvis2Result): Jarvis2
         replyText:
           "Explicit recipient consent is required before sending screen or audio data. Approve recipients in Jarvis 2 Settings first.",
         actions: [],
+        planError: "consent_required",
       };
     }
-    return { replyText: `Planner unavailable (${res.error}).`, actions: [] };
+    return {
+      replyText: `Planner unavailable (${res.error}).`,
+      actions: [],
+      planError: res.error,
+    };
   }
   const decoded = decodeJarvis2ServerPlanResponse(res.value);
   if (decoded === null) {
-    return { replyText: "Planner returned an unexpected response format.", actions: [] };
+    return {
+      replyText: "Planner returned an unexpected response format.",
+      actions: [],
+      planError: "invalid_planner_response",
+    };
   }
   if (!decoded.ok) {
     return {
       replyText: decoded.refusedReason ?? decoded.error ?? "Planner refused turn.",
       actions: [],
+      planError: decoded.error ?? decoded.refusedReason ?? "turn_refused",
     };
   }
   return {
@@ -289,6 +300,7 @@ const make = Effect.gen(function* () {
 
   let previewEnabledCached = envEnabled;
   let sessionRunning = false;
+  let activeSessionToken = 0;
   let activeSessionLease: Jarvis2ControlLease | null = null;
   let helperProcess: Jarvis2NativeProcess | null = null;
   let helperAdapter: Jarvis2PlatformAdapter | null = null;
@@ -408,7 +420,12 @@ const make = Effect.gen(function* () {
       overridePath: hostEnv.JARVIS2_HELPER_PATH,
     });
 
-  const playCloudAudioBase64 = async (audioBase64: string, mimeType: string): Promise<void> => {
+  const playCloudAudioBase64 = async (
+    audioBase64: string,
+    mimeType: string,
+    signal?: AbortSignal,
+  ): Promise<void> => {
+    if (signal?.aborted) return;
     const ext = mimeType.includes("wav") ? "wav" : "mp3";
     const tmpPath = NodePath.join(
       NodeOS.tmpdir(),
@@ -416,15 +433,21 @@ const make = Effect.gen(function* () {
     );
     await NodeFSP.writeFile(tmpPath, Buffer.from(audioBase64, "base64"), { mode: 0o600 });
     try {
+      if (signal?.aborted) return;
       await new Promise<void>((resolve) => {
         const child = NodeChildProcess.spawn("/usr/bin/afplay", [tmpPath], {
           stdio: "ignore",
         });
         activeAudioChild = child;
+        const onAbort = () => {
+          stopCloudAudioPlayback();
+        };
         const finish = () => {
+          signal?.removeEventListener("abort", onAbort);
           if (activeAudioChild === child) activeAudioChild = null;
           resolve();
         };
+        signal?.addEventListener("abort", onAbort, { once: true });
         child.once("exit", finish);
         child.once("error", finish);
       });
@@ -435,12 +458,21 @@ const make = Effect.gen(function* () {
 
   const stopSessionAsync = async (
     reason?: string,
-    options?: { readonly skipEngineTakeover?: boolean },
+    options?: { readonly skipEngineTakeover?: boolean; readonly expectedSessionToken?: number },
   ): Promise<void> => {
+    if (
+      options?.expectedSessionToken !== undefined &&
+      options.expectedSessionToken !== activeSessionToken
+    ) {
+      return;
+    }
     if (stopInFlight !== null) {
       await stopInFlight;
       return;
     }
+
+    // Advance session token immediately so any in-flight startup build or cloud TTS reply is invalidated.
+    activeSessionToken += 1;
 
     const doStop = async () => {
       const engine = turnEngine;
@@ -506,15 +538,22 @@ const make = Effect.gen(function* () {
 
   const buildDesktopRuntime = async (
     config: Jarvis2Config,
+    sessionToken: number,
     runServerTurn: (
       payload: Record<string, unknown>,
       signal: AbortSignal,
     ) => Promise<DesktopJarvis2Result>,
-    runServerSpeak: (payload: Record<string, unknown>) => Promise<DesktopJarvis2Result>,
+    runServerSpeak: (
+      payload: Record<string, unknown>,
+      signal?: AbortSignal,
+    ) => Promise<DesktopJarvis2Result>,
   ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> => {
     const binPath = await ensureHelperBinary();
     if (!binPath) {
       return { ok: false, error: "jarvis2_native_helper_missing" };
+    }
+    if (sessionToken !== activeSessionToken || !previewEnabledCached) {
+      return { ok: false, error: "cancelled_during_startup" };
     }
 
     const proc = new Jarvis2NativeProcess(binPath, hostEnv);
@@ -523,7 +562,12 @@ const make = Effect.gen(function* () {
 
     const voice = new Jarvis2VoiceCoordinator({
       transport: {
-        startListening: async () => {
+        startListening: async (engineId) => {
+          if (engineId !== "apple-speech") {
+            const msg = `Speech input engine "${engineId}" is not wired on this Mac yet. Switch Speech Input to Apple Speech in Jarvis 2 Settings.`;
+            emitEvent("error", msg);
+            throw new Error(`speech_input_unavailable:${engineId}`);
+          }
           const res = await proc.send({ id: `listen-on-${nowMs()}`, op: "start_listening" });
           if (res.event === "response" && !res.ok) {
             throw new Error(res.detail);
@@ -532,7 +576,10 @@ const make = Effect.gen(function* () {
         stopListening: async () => {
           await proc.send({ id: `listen-off-${nowMs()}`, op: "stop_listening" });
         },
-        speak: async (engineId, text, voiceName) => {
+        speak: async (engineId, text, voiceName, signal) => {
+          if (signal?.aborted || sessionToken !== activeSessionToken || !sessionRunning) {
+            return;
+          }
           if (engineId === "local-neural-tts") {
             emitEvent(
               "error",
@@ -541,10 +588,16 @@ const make = Effect.gen(function* () {
             return;
           }
           if (engineId === "elevenlabs-tts" || engineId === "openai-tts") {
-            const synth = await runServerSpeak({
-              text,
-              ...(voiceName ? { voiceName } : {}),
-            });
+            const synth = await runServerSpeak(
+              {
+                text,
+                ...(voiceName ? { voiceName } : {}),
+              },
+              signal,
+            );
+            if (signal?.aborted || sessionToken !== activeSessionToken || !sessionRunning) {
+              return;
+            }
             if (!synth.ok) {
               emitEvent("error", `Cloud voice unavailable (${synth.error}).`);
               return;
@@ -559,10 +612,20 @@ const make = Effect.gen(function* () {
               emitEvent("error", `Cloud voice synthesis failed (${payload.error ?? "unknown"}).`);
               return;
             }
-            await playCloudAudioBase64(payload.audioBase64, payload.mimeType ?? "audio/mpeg");
+            if (signal?.aborted || sessionToken !== activeSessionToken || !sessionRunning) {
+              return;
+            }
+            await playCloudAudioBase64(
+              payload.audioBase64,
+              payload.mimeType ?? "audio/mpeg",
+              signal,
+            );
             return;
           }
 
+          if (signal?.aborted || sessionToken !== activeSessionToken || !sessionRunning) {
+            return;
+          }
           const waitDone = new Promise<void>((resolve) => {
             const fallbackTimer = setTimeout(() => {
               if (speechDoneWaiter === finish) speechDoneWaiter = null;
@@ -610,7 +673,7 @@ const make = Effect.gen(function* () {
       nowMs,
       onSessionStop: (reason) => {
         if (turnEngine === engine) {
-          void stopSessionAsync(`Halted by ${reason}.`, { skipEngineTakeover: true });
+          void stopSessionAsync(`Halted by ${reason}.`, { skipEngineTakeover: true, expectedSessionToken: sessionToken });
         }
       },
       requestPlan: async ({ transcript, look, cachedLayout, signal }) => {
@@ -637,15 +700,13 @@ const make = Effect.gen(function* () {
         );
         return decodeServerTurnResultToPlan(res);
       },
-      awaitPhysicalApproval: async (action, reason, signal) => {
+      awaitPhysicalApproval: async (action, reason, signal, providedSummary) => {
         if (signal.aborted) {
           return { approved: false, method: "cancelled" };
         }
         return await new Promise<Jarvis2PhysicalApprovalResult>((resolve) => {
           const id = `j2-approve-${++approvalSeq}`;
-          const summary = [action.kind, action.targetApp, action.label ?? action.text]
-            .filter(Boolean)
-            .join(" - ");
+          const summary = providedSummary ?? formatJarvis2ApprovalSummary(action);
           const onAbort = () => {
             resolvePendingApproval(id, { approved: false, method: "cancelled" });
           };
@@ -693,12 +754,31 @@ const make = Effect.gen(function* () {
         void engine.triggerTakeover(nativeEvent.reason);
         return;
       }
+      if (nativeEvent.event === "mic_state") {
+        if (nativeEvent.listening) {
+          voice.markMicOpen();
+        } else {
+          voice.markMicClosed();
+        }
+        emitEvent(
+          "status",
+          nativeEvent.listening
+            ? "Microphone listening."
+            : `Microphone closed (${nativeEvent.reason ?? "stopped"}).`,
+        );
+        return;
+      }
       if (nativeEvent.event === "transcript") {
         emitEvent("transcript", nativeEvent.text);
-        if (nativeEvent.isFinal && nativeEvent.text.trim().length > 0) {
-          void engine.handleUtterance(nativeEvent.text, { isPartial: false }).then((outcome) => {
-            emitEvent("turn_result", `${outcome.status}: ${outcome.replyText}`);
-          });
+        if (nativeEvent.text.trim().length > 0) {
+          if (nativeEvent.isFinal) {
+            void engine.handleUtterance(nativeEvent.text, { isPartial: false }).then((outcome) => {
+              emitEvent("turn_result", `${outcome.status}: ${outcome.replyText}`);
+            });
+          } else {
+            // Forward partials so spoken "stop" / "cancel" / "halt" interrupts in-flight turns immediately.
+            void engine.handleUtterance(nativeEvent.text, { isPartial: true });
+          }
         }
       }
     });
@@ -707,6 +787,7 @@ const make = Effect.gen(function* () {
       if (helperProcess === proc) {
         void stopSessionAsync(
           `Native helper exited unexpectedly (code=${code ?? "null"}).`,
+          { expectedSessionToken: sessionToken },
         );
       }
     });
@@ -736,8 +817,8 @@ const make = Effect.gen(function* () {
     const context = yield* Effect.context<never>();
     const runServerTurnAsync = (payload: Record<string, unknown>, signal: AbortSignal) =>
       Effect.runPromiseWith(context)(serverRequest("POST", JARVIS2_ROUTES.turn, payload, signal));
-    const runServerSpeakAsync = (payload: Record<string, unknown>) =>
-      Effect.runPromiseWith(context)(serverRequest("POST", JARVIS2_ROUTES.speak, payload));
+    const runServerSpeakAsync = (payload: Record<string, unknown>, signal?: AbortSignal) =>
+      Effect.runPromiseWith(context)(serverRequest("POST", JARVIS2_ROUTES.speak, payload, signal));
 
     yield* ipc.handle({
       channel: IpcChannels.JARVIS2_STATUS_CHANNEL,
@@ -765,7 +846,7 @@ const make = Effect.gen(function* () {
           const res = yield* serverRequest("POST", JARVIS2_ROUTES.config, raw);
           if (res.ok) {
             const { config } = yield* readConfigSnapshot();
-            if (!config.previewEnabled && sessionRunning) {
+            if (!config.previewEnabled && (sessionRunning || activeSessionLease !== null)) {
               yield* Effect.promise(() => stopSessionAsync("Preview switched off."));
             }
           }
@@ -835,6 +916,7 @@ const make = Effect.gen(function* () {
               error: liveControlGate.agentRunning ? "old_jarvis_running" : "live_control_busy",
             } satisfies DesktopJarvis2Result;
           }
+          const mySessionToken = ++activeSessionToken;
           activeSessionLease = lease;
 
           const listenRequested =
@@ -847,13 +929,17 @@ const make = Effect.gen(function* () {
             try {
               const built = await buildDesktopRuntime(
                 config,
+                mySessionToken,
                 runServerTurnAsync,
                 runServerSpeakAsync,
               );
-              if (!built.ok) {
-                activeSessionLease = null;
+              if (!built.ok || mySessionToken !== activeSessionToken || !previewEnabledCached) {
+                if (activeSessionLease === lease) activeSessionLease = null;
                 lease.release();
-                return { ok: false, error: built.error };
+                if (built.ok) {
+                  await stopSessionAsync("Cancelled during startup.");
+                }
+                return { ok: false, error: built.ok ? "cancelled_during_startup" : built.error };
               }
               sessionRunning = true;
               await helperAdapter?.startTakeoverMonitor?.();
@@ -879,7 +965,7 @@ const make = Effect.gen(function* () {
               emitEvent("status", "Jarvis 2 preview active.");
               return { ok: true, value: getStatusSync() };
             } catch (err) {
-              await stopSessionAsync("Failed to start Jarvis 2 preview.");
+              await stopSessionAsync("Failed to start Jarvis 2 preview.", { expectedSessionToken: mySessionToken });
               return {
                 ok: false,
                 error: err instanceof Error ? err.message : "start_failed",
@@ -919,6 +1005,7 @@ const make = Effect.gen(function* () {
 
           const temporarySession = !sessionRunning;
           let tempLease: Jarvis2ControlLease | null = null;
+          let mySessionToken = activeSessionToken;
           if (temporarySession) {
             tempLease = gateLock.acquireLease("jarvis2");
             if (tempLease === null) {
@@ -927,6 +1014,7 @@ const make = Effect.gen(function* () {
                 error: liveControlGate.agentRunning ? "old_jarvis_running" : "live_control_busy",
               } satisfies DesktopJarvis2Result;
             }
+            mySessionToken = ++activeSessionToken;
             activeSessionLease = tempLease;
           }
 
@@ -935,13 +1023,17 @@ const make = Effect.gen(function* () {
               if (temporarySession) {
                 const built = await buildDesktopRuntime(
                   config,
+                  mySessionToken,
                   runServerTurnAsync,
                   runServerSpeakAsync,
                 );
-                if (!built.ok) {
-                  activeSessionLease = null;
+                if (!built.ok || mySessionToken !== activeSessionToken || !previewEnabledCached) {
+                  if (activeSessionLease === tempLease) activeSessionLease = null;
                   tempLease?.release();
-                  return { ok: false, error: built.error };
+                  if (built.ok) {
+                    await stopSessionAsync("Cancelled during startup.");
+                  }
+                  return { ok: false, error: built.ok ? "cancelled_during_startup" : built.error };
                 }
                 sessionRunning = true;
                 await helperAdapter?.startTakeoverMonitor?.();
@@ -962,7 +1054,7 @@ const make = Effect.gen(function* () {
               };
             } finally {
               if (temporarySession) {
-                await stopSessionAsync("Turn complete.");
+                await stopSessionAsync("Turn complete.", { expectedSessionToken: mySessionToken });
               }
             }
           });

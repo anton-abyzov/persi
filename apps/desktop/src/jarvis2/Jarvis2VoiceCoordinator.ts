@@ -23,6 +23,7 @@ export interface Jarvis2VoiceTransport {
     engine: Jarvis2VoiceOutputId,
     text: string,
     voiceName: string | null,
+    signal?: AbortSignal,
   ) => Promise<void>;
   readonly stopSpeaking: () => Promise<void>;
 }
@@ -83,24 +84,45 @@ export class Jarvis2VoiceCoordinator {
     this.micState = "listening";
   }
 
-  async speakReply(text: string): Promise<void> {
+  markMicOpen(): void {
+    if (this.micState === "idle") {
+      this.micState = "listening";
+    }
+  }
+
+  markMicClosed(): void {
+    if (this.micState === "listening") {
+      this.micState = "idle";
+    }
+  }
+
+  private isMicStopped(): boolean {
+    return this.micState === "stopped";
+  }
+
+  async speakReply(text: string, signal?: AbortSignal): Promise<void> {
     const trimmed = text.trim();
-    if (trimmed.length === 0) return;
+    if (trimmed.length === 0 || signal?.aborted || this.isMicStopped()) return;
 
     const wasListening = this.micState === "listening";
     if (wasListening && this.halfDuplexEchoSafe) {
       await this.transport.stopListening();
+      if (this.isMicStopped()) return;
       this.micState = "muted_for_tts";
     }
 
     this.ttsState = "speaking";
     try {
-      await this.transport.speak(this.voiceOutput, trimmed, this.voiceName);
+      await this.transport.speak(this.voiceOutput, trimmed, this.voiceName, signal);
     } finally {
       this.ttsState = "idle";
-      if (wasListening && this.micState === "muted_for_tts") {
-        await this.transport.startListening(this.speechEngine);
-        this.micState = "listening";
+      if (wasListening && this.micState === "muted_for_tts" && !signal?.aborted) {
+        try {
+          await this.transport.startListening(this.speechEngine);
+          this.micState = "listening";
+        } catch {
+          this.micState = "idle";
+        }
       }
     }
   }

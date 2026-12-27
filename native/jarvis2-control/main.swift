@@ -95,6 +95,19 @@ private func runSelfTest() -> Int32 {
     assertEq(decodedApproval?.approvalId, "ap-1", "decode approvalId")
     assertEq(decodedApproval?.summary, "Click Send", "decode summary")
 
+    // 6. AX coordinate space alignment (screenshot pixels vs secondary-display local points)
+    let primaryDisplay = Jarvis2CaptureAndAX.DisplayInfo(displayId: 1, originX: 0, originY: 0, width: 1512, height: 982)
+    let axBtn = [Jarvis2RawElement(role: "AXButton", label: "Refresh", frame: Jarvis2Rect(x: 1000, y: 491, width: 100, height: 40))]
+    let axPx = Jarvis2CaptureAndAX.formatAxSummary(elements: axBtn, display: primaryDisplay, imageWidth: 1280, imageHeight: 831)
+    assertEq(axPx.contains("[coords: screenshot pixels 1280x831]"), true, "ax summary screenshot header")
+    assertEq(axPx.contains("@(847,416,85x34)"), true, "ax summary scales to screenshot pixels")
+
+    let secondDisplay = Jarvis2CaptureAndAX.DisplayInfo(displayId: 2, originX: 1512, originY: 0, width: 1920, height: 1080)
+    let axSec = [Jarvis2RawElement(role: "AXButton", label: "Refresh", frame: Jarvis2Rect(x: 1700, y: 200, width: 80, height: 30))]
+    let axLocal = Jarvis2CaptureAndAX.formatAxSummary(elements: axSec, display: secondDisplay, imageWidth: nil, imageHeight: nil)
+    assertEq(axLocal.contains("[coords: display-local points 1920x1080]"), true, "ax summary display-local header")
+    assertEq(axLocal.contains("@(188,200,80x30)"), true, "ax summary subtracts secondary display origin")
+
     if failures.isEmpty {
         print("jarvis2-control self-test: PASS (all pure-logic checks green; 0 windows, 0 TCC prompts, 0 downloads)")
         return 0
@@ -176,8 +189,8 @@ private func runStdioLoop() -> Int32 {
                 )
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: look.layoutSummary, look: look))
             case "element_at_point":
-                let res = Jarvis2CaptureAndAX.elementLabelAtPoint(x: req.x ?? 0, y: req.y ?? 0)
-                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
+                let res = Jarvis2CaptureAndAX.elementAtPoint(x: req.x ?? 0, y: req.y ?? 0)
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail, element: res.element))
             case "click":
                 let res = Jarvis2InputAndApps.click(x: req.x ?? 0, y: req.y ?? 0, takeover: hud.detector)
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))

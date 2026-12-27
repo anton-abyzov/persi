@@ -74,6 +74,11 @@ export function decodeJarvis2ServerPlanResponse(raw: unknown): Jarvis2ServerPlan
 export interface Jarvis2ActionSafetyContext {
   readonly frontmostApp?: string | undefined;
   readonly frontmostBundleId?: string | undefined;
+  readonly elementUnderPointerChecked?: boolean | undefined;
+  readonly elementUnderPointerRole?: string | undefined;
+  readonly elementUnderPointerTitle?: string | undefined;
+  readonly elementUnderPointerOwnerApp?: string | undefined;
+  readonly elementUnderPointerOwnerBundleId?: string | undefined;
   readonly elementUnderPointerLabel?: string | undefined;
 }
 
@@ -174,6 +179,28 @@ const SAFE_NAVIGATION_HOTKEYS = new Set<string>([
   "pagedown",
 ]);
 
+const BARE_AX_ROLE_PATTERN = /^AX[A-Z][A-Za-z0-9]*$/;
+
+const SAFE_FOCUS_ONLY_ROLES = new Set<string>([
+  "AXTextField",
+  "AXTextArea",
+  "AXSearchField",
+  "AXScrollBar",
+  "AXDisclosureTriangle",
+]);
+
+const SAFE_NAVIGATION_ROLES = new Set<string>([
+  "AXTab",
+  "AXOutlineRow",
+  "AXRow",
+  "AXCell",
+  "AXMenuBarItem",
+  "AXLink",
+]);
+
+const SAFE_BUTTON_LABEL_ALLOWLIST =
+  /^(add(?:\s+[a-z0-9_-]+){0,2}|new(?:\s+[a-z0-9_-]+){0,2}|open(?:\s+[a-z0-9_-]+){0,2}|close|cancel|back|next|previous|prev|refresh|reload|search|filter|sort|view|zoom(?:\s+(?:in|out))?|expand|collapse|show(?:\s+[a-z0-9_-]+){0,2}|hide(?:\s+[a-z0-9_-]+){0,2}|play|pause|mute|unmute|undo|redo|copy|duplicate|edit|details|info|help|home|inbox|drafts|today|calendar|notes|finder|menu|tab|\d+|[+\-*/=.]|clear|ac|c)$/i;
+
 function normalizeHotkeyChord(raw: string): string {
   const parts = raw
     .toLowerCase()
@@ -220,15 +247,18 @@ export function classifyJarvis2Action(
   const targetAppLower = (action.targetApp ?? "").trim().toLowerCase();
   const frontAppLower = (context?.frontmostApp ?? "").trim().toLowerCase();
   const frontBundleLower = (context?.frontmostBundleId ?? "").trim().toLowerCase();
+  const ownerAppLower = (context?.elementUnderPointerOwnerApp ?? "").trim().toLowerCase();
+  const ownerBundleLower = (context?.elementUnderPointerOwnerBundleId ?? "").trim().toLowerCase();
   const effectiveApps =
     action.kind === "open_app" || action.kind === "focus_app"
       ? [targetAppLower]
-      : [targetAppLower, frontAppLower, frontBundleLower];
+      : [targetAppLower, frontAppLower, frontBundleLower, ownerAppLower, ownerBundleLower];
 
   const combinedText = [
     action.label ?? "",
     action.text ?? "",
     action.hotkey ?? "",
+    context?.elementUnderPointerTitle ?? "",
     context?.elementUnderPointerLabel ?? "",
   ]
     .join(" ")
@@ -262,7 +292,7 @@ export function classifyJarvis2Action(
   if (matchesAnyApp(effectiveApps, PROTECTED_APP_PATTERNS)) {
     return {
       decision: "confirm_physical_click",
-      reason: `Protected system or credential app (${context?.frontmostApp || action.targetApp || "protected"}) requires physical click approval.`,
+      reason: `Protected system or credential app (${context?.elementUnderPointerOwnerApp || context?.frontmostApp || action.targetApp || "protected"}) requires physical click approval.`,
       voiceApprovalAllowed: false,
     };
   }
@@ -351,14 +381,16 @@ export function classifyJarvis2Action(
 
     case "click": {
       const declaredLabel = (action.label ?? "").trim();
-      const pointerLabel = (context?.elementUnderPointerLabel ?? "").trim();
-      if (declaredLabel.length === 0 && pointerLabel.length === 0) {
-        return {
-          decision: "confirm_physical_click",
-          reason: "Unlabelled click target requires physical click approval.",
-          voiceApprovalAllowed: false,
-        };
-      }
+      const role = (context?.elementUnderPointerRole ?? "").trim();
+      const rawPointerTitle = (context?.elementUnderPointerTitle ?? "").trim();
+      const rawPointerLabel = (context?.elementUnderPointerLabel ?? "").trim();
+      const cleanPointerTitle =
+        rawPointerTitle.length > 0 && !BARE_AX_ROLE_PATTERN.test(rawPointerTitle)
+          ? rawPointerTitle
+          : rawPointerLabel.length > 0 && !BARE_AX_ROLE_PATTERN.test(rawPointerLabel)
+            ? rawPointerLabel
+            : "";
+
       if (matchesAnyApp(effectiveApps, COMMS_APP_PATTERNS)) {
         return {
           decision: "confirm_physical_click",
@@ -368,7 +400,7 @@ export function classifyJarvis2Action(
       }
       if (
         RISKY_LABEL_PATTERN.test(declaredLabel) ||
-        RISKY_LABEL_PATTERN.test(pointerLabel) ||
+        RISKY_LABEL_PATTERN.test(cleanPointerTitle) ||
         RISKY_LABEL_PATTERN.test(action.text ?? "")
       ) {
         return {
@@ -377,9 +409,70 @@ export function classifyJarvis2Action(
           voiceApprovalAllowed: false,
         };
       }
+
+      if (context?.elementUnderPointerChecked === true) {
+        if (role.length === 0 && cleanPointerTitle.length === 0) {
+          return {
+            decision: "confirm_physical_click",
+            reason: "No verified Accessibility control at click coordinates; physical click required.",
+            voiceApprovalAllowed: false,
+          };
+        }
+        if (SAFE_FOCUS_ONLY_ROLES.has(role)) {
+          return {
+            decision: "harmless_immediate",
+            reason: `Allowlisted focus/disclosure control (${role}).`,
+          };
+        }
+        if (SAFE_NAVIGATION_ROLES.has(role) && cleanPointerTitle.length > 0) {
+          return {
+            decision: "harmless_immediate",
+            reason: `Allowlisted navigation control (${role} "${cleanPointerTitle}").`,
+          };
+        }
+        if (cleanPointerTitle.length > 0 && SAFE_BUTTON_LABEL_ALLOWLIST.test(cleanPointerTitle)) {
+          return {
+            decision: "harmless_immediate",
+            reason: `Allowlisted harmless button ("${cleanPointerTitle}").`,
+          };
+        }
+        return {
+          decision: "confirm_physical_click",
+          reason: `Click target (${role || "unknown"}${cleanPointerTitle ? ` "${cleanPointerTitle}"` : " (unlabelled)"}) is outside the safe click allowlist; physical click required.`,
+          voiceApprovalAllowed: false,
+        };
+      }
+
+      const effectiveLabel = cleanPointerTitle || declaredLabel;
+      if (effectiveLabel.length === 0 || BARE_AX_ROLE_PATTERN.test(effectiveLabel)) {
+        return {
+          decision: "confirm_physical_click",
+          reason: "Unlabelled or bare-role click target requires physical click approval.",
+          voiceApprovalAllowed: false,
+        };
+      }
+      if (SAFE_FOCUS_ONLY_ROLES.has(role)) {
+        return {
+          decision: "harmless_immediate",
+          reason: `Allowlisted focus/disclosure control (${role}).`,
+        };
+      }
+      if (SAFE_NAVIGATION_ROLES.has(role)) {
+        return {
+          decision: "harmless_immediate",
+          reason: `Allowlisted navigation control (${role} "${effectiveLabel}").`,
+        };
+      }
+      if (SAFE_BUTTON_LABEL_ALLOWLIST.test(effectiveLabel)) {
+        return {
+          decision: "harmless_immediate",
+          reason: `Allowlisted harmless click ("${effectiveLabel}").`,
+        };
+      }
       return {
-        decision: "harmless_immediate",
-        reason: `Deterministic harmless Mac step (click "${declaredLabel || pointerLabel}").`,
+        decision: "confirm_physical_click",
+        reason: `Click target ("${effectiveLabel}") is outside the safe click allowlist; physical click required.`,
+        voiceApprovalAllowed: false,
       };
     }
 
@@ -390,6 +483,55 @@ export function classifyJarvis2Action(
         voiceApprovalAllowed: false,
       };
   }
+}
+
+/**
+ * Formats the real action payload for the physical-click approval prompt so a planner-supplied
+ * harmless `label` can never conceal typed shell commands, hotkeys, or real button titles.
+ */
+export function formatJarvis2ApprovalSummary(
+  action: Jarvis2ProposedAction,
+  context?: Jarvis2ActionSafetyContext,
+): string {
+  const realApp =
+    context?.elementUnderPointerOwnerApp?.trim() ||
+    context?.frontmostApp?.trim() ||
+    action.targetApp?.trim() ||
+    "active app";
+  const plannerNote = action.label?.trim();
+
+  if (action.kind === "type_text") {
+    const raw = (action.text ?? "").replace(/\r\n|\r|\n/g, "\\n");
+    const clipped = raw.length > 160 ? `${raw.slice(0, 157)}...` : raw;
+    const base = `type_text in ${realApp}: "${clipped}"`;
+    return plannerNote && plannerNote !== raw ? `${base} (note: ${plannerNote})` : base;
+  }
+  if (action.kind === "hotkey") {
+    const chord = action.hotkey?.trim() || "(unknown key)";
+    const base = `hotkey in ${realApp}: ${chord}`;
+    return plannerNote && plannerNote !== chord ? `${base} (note: ${plannerNote})` : base;
+  }
+  if (action.kind === "click") {
+    const realTitle = context?.elementUnderPointerTitle?.trim();
+    const realRole = context?.elementUnderPointerRole?.trim();
+    const realTarget =
+      realTitle && realRole
+        ? `${realRole} "${realTitle}"`
+        : realTitle
+          ? `"${realTitle}"`
+          : realRole
+            ? `${realRole} (unlabelled)`
+            : "(unknown element)";
+    const coords =
+      action.x !== undefined && action.y !== undefined
+        ? ` at (${Math.round(action.x)}, ${Math.round(action.y)})`
+        : "";
+    const base = `click in ${realApp}${coords}: ${realTarget}`;
+    return plannerNote && plannerNote !== realTitle ? `${base} (note: ${plannerNote})` : base;
+  }
+  const target = action.targetApp?.trim() || realApp;
+  const extra = action.text?.trim() || action.hotkey?.trim() || plannerNote || "";
+  return extra ? `${action.kind} (${target}): ${extra}` : `${action.kind} (${target})`;
 }
 
 export type Jarvis2InstantCommand =
@@ -706,6 +848,14 @@ export const Jarvis2NativeLookPayloadSchema = Schema.Struct({
 });
 export type Jarvis2NativeLookPayload = typeof Jarvis2NativeLookPayloadSchema.Type;
 
+export const Jarvis2NativeElementInfoSchema = Schema.Struct({
+  role: Schema.optional(Schema.NullOr(Schema.String)),
+  title: Schema.optional(Schema.NullOr(Schema.String)),
+  ownerAppName: Schema.optional(Schema.NullOr(Schema.String)),
+  ownerBundleId: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type Jarvis2NativeElementInfo = typeof Jarvis2NativeElementInfoSchema.Type;
+
 export const Jarvis2NativeEventSchema = Schema.Union([
   Schema.Struct({
     event: Schema.Literal("response"),
@@ -714,6 +864,7 @@ export const Jarvis2NativeEventSchema = Schema.Union([
     detail: Schema.String,
     look: Schema.optional(Schema.NullOr(Jarvis2NativeLookPayloadSchema)),
     permissions: Schema.optional(Schema.NullOr(Jarvis2PermissionSnapshotSchema)),
+    element: Schema.optional(Schema.NullOr(Jarvis2NativeElementInfoSchema)),
   }),
   Schema.Struct({
     event: Schema.Literal("takeover"),
@@ -734,6 +885,11 @@ export const Jarvis2NativeEventSchema = Schema.Union([
     event: Schema.Literal("approval_response"),
     approvalId: Schema.String,
     approved: Schema.Boolean,
+  }),
+  Schema.Struct({
+    event: Schema.Literal("mic_state"),
+    listening: Schema.Boolean,
+    reason: Schema.optional(Schema.NullOr(Schema.String)),
   }),
 ]);
 export type Jarvis2NativeEvent = typeof Jarvis2NativeEventSchema.Type;
