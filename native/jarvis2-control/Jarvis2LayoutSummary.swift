@@ -1,6 +1,6 @@
 import Foundation
 
-struct Jarvis2Rect: Equatable {
+struct Jarvis2Rect: Equatable, Encodable {
     let x: Double
     let y: Double
     let width: Double
@@ -13,7 +13,7 @@ struct Jarvis2RawElement: Equatable {
     let frame: Jarvis2Rect
 }
 
-enum Jarvis2LayoutZone: String, Equatable {
+enum Jarvis2LayoutZone: String, Equatable, Encodable {
     case menuBar = "menu_bar"
     case toolbar = "toolbar"
     case sidebar = "sidebar"
@@ -23,7 +23,7 @@ enum Jarvis2LayoutZone: String, Equatable {
     case statusBar = "status_bar"
 }
 
-struct Jarvis2ClassifiedZone: Equatable {
+struct Jarvis2ClassifiedZone: Equatable, Encodable {
     let zone: Jarvis2LayoutZone
     let label: String
     let frame: Jarvis2Rect

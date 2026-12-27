@@ -53,6 +53,7 @@ import {
 } from "./lib/cli-external-packages.ts";
 import { loadRepoEnv } from "./lib/public-config.ts";
 import {
+  MAC_JARVIS2_CONTROL_NAME,
   MAC_LIVE_CONTROL_NAME,
   MAC_LOCAL_SPEECH_CPU,
   MAC_LOCAL_SPEECH_PINS,
@@ -1326,7 +1327,7 @@ export const MAC_VOICE_EXTRA_RESOURCES = [
   {
     from: "apps/desktop/prod-resources/voice",
     to: "voice",
-    filter: [MAC_VOICE_HELPER_EXECUTABLE_NAME, MAC_LIVE_CONTROL_NAME],
+    filter: [MAC_VOICE_HELPER_EXECUTABLE_NAME, MAC_LIVE_CONTROL_NAME, MAC_JARVIS2_CONTROL_NAME],
   },
 ] as const;
 // Speech recognition for the Linux app: whisper.cpp at a pinned commit. Piper and

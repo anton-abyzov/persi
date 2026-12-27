@@ -329,7 +329,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.deepInclude(mac.extraResources as ReadonlyArray<unknown>, {
         from: "apps/desktop/prod-resources/voice",
         to: "voice",
-        filter: ["studio-voice", "persi-live-control"],
+        filter: ["studio-voice", "persi-live-control", "persi-jarvis2-control"],
       });
       assert.deepInclude(mac.extraResources as ReadonlyArray<unknown>, {
         from: "apps/desktop/prod-resources/studio-updater",

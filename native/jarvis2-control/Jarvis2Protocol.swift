@@ -5,8 +5,36 @@ struct Jarvis2NativeRequest: Decodable {
     let op: String
     let appName: String?
     let includeAx: Bool?
+    let includeScreenshot: Bool?
     let text: String?
     let voiceName: String?
+    let x: Double?
+    let y: Double?
+    let deltaX: Double?
+    let deltaY: Double?
+    let hotkey: String?
+    let statusText: String?
+}
+
+struct Jarvis2PermissionSnapshot: Encodable {
+    let accessibility: String
+    let screenRecording: String
+    let microphone: String
+    let speechRecognition: String
+}
+
+struct Jarvis2LookPayload: Encodable {
+    let bundleId: String
+    let appName: String
+    let windowTitle: String
+    let viewportWidth: Double
+    let viewportHeight: Double
+    let screenHash: String
+    let axSummary: String
+    let layoutSummary: String
+    let zones: [Jarvis2ClassifiedZone]
+    let screenshotBase64: String?
+    let captureMs: Int
 }
 
 struct Jarvis2NativeResponse: Encodable {
@@ -14,12 +42,54 @@ struct Jarvis2NativeResponse: Encodable {
     let id: String
     let ok: Bool
     let detail: String
+    let look: Jarvis2LookPayload?
+    let permissions: Jarvis2PermissionSnapshot?
 
-    init(id: String, ok: Bool, detail: String) {
+    init(
+        id: String,
+        ok: Bool,
+        detail: String,
+        look: Jarvis2LookPayload? = nil,
+        permissions: Jarvis2PermissionSnapshot? = nil
+    ) {
         self.event = "response"
         self.id = id
         self.ok = ok
         self.detail = detail
+        self.look = look
+        self.permissions = permissions
+    }
+}
+
+struct Jarvis2TranscriptEvent: Encodable {
+    let event: String
+    let isFinal: Bool
+    let text: String
+
+    init(isFinal: Bool, text: String) {
+        self.event = "transcript"
+        self.isFinal = isFinal
+        self.text = text
+    }
+}
+
+struct Jarvis2TakeoverEvent: Encodable {
+    let event: String
+    let reason: String
+
+    init(reason: Jarvis2TakeoverReason) {
+        self.event = "takeover"
+        self.reason = reason.rawValue
+    }
+}
+
+struct Jarvis2SpeechDoneEvent: Encodable {
+    let event: String
+    let interrupted: Bool
+
+    init(interrupted: Bool) {
+        self.event = "speech_done"
+        self.interrupted = interrupted
     }
 }
 
@@ -30,10 +100,13 @@ struct Jarvis2CapabilitiesPayload: Encodable {
     let separateFromLiveControl: Bool
     let speechInputEngines: [String: String]
     let voiceOutputEngines: [String: String]
+    let availableVoices: [String]
     let takeoverTriggers: [String]
 }
 
 enum Jarvis2Json {
+    private static let stdoutLock = NSLock()
+
     static func encodeLine<T: Encodable>(_ value: T) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -43,6 +116,14 @@ enum Jarvis2Json {
             return "{\"event\":\"response\",\"id\":\"encode-error\",\"ok\":false,\"detail\":\"json_encode_failed\"}"
         }
         return text
+    }
+
+    static func emit<T: Encodable>(_ value: T) {
+        let line = encodeLine(value)
+        stdoutLock.lock()
+        print(line)
+        fflush(stdout)
+        stdoutLock.unlock()
     }
 
     static func decodeRequest(_ line: String) -> Jarvis2NativeRequest? {

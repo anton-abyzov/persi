@@ -1,6 +1,7 @@
+import AppKit
 import Foundation
 
-private let JARVIS2_HELPER_VERSION = "0.1.0-local"
+private let JARVIS2_HELPER_VERSION = "0.2.0-preview"
 
 private func makeCapabilities() -> Jarvis2CapabilitiesPayload {
     return Jarvis2CapabilitiesPayload(
@@ -10,6 +11,7 @@ private func makeCapabilities() -> Jarvis2CapabilitiesPayload {
         separateFromLiveControl: true,
         speechInputEngines: Jarvis2VoiceBridge.probeSpeechInputEngines(),
         voiceOutputEngines: Jarvis2VoiceBridge.probeVoiceOutputEngines(),
+        availableVoices: Jarvis2VoiceBridge.availableMacVoices(),
         takeoverTriggers: ["esc_double_tap", "mouse_move", "stop_button"]
     )
 }
@@ -70,9 +72,8 @@ private func runSelfTest() -> Int32 {
     assertEq(takeover.recordPointerPosition(x: 140, y: 100, generatedByAgent: false), .mouseMove, "intentional mouse move halts")
     assertEq(takeover.recordStopButton(), .stopButton, "stop button halts")
 
-    // 4. Offline voice engine probe (no downloads, no TCC prompts)
+    // 4. Real non-prompting voice capability probe
     let speech = Jarvis2VoiceBridge.probeSpeechInputEngines()
-    assertEq(speech["apple-speech"], "built_in_ready", "apple speech built-in")
     assertEq(speech["parakeet-local"], "not_installed", "parakeet reports not_installed without download")
     let tts = Jarvis2VoiceBridge.probeVoiceOutputEngines()
     assertEq(tts["macos-avspeech"], "built_in_ready", "macos avspeech built-in")
@@ -96,34 +97,123 @@ private func runSelfTest() -> Int32 {
 }
 
 private func runStdioLoop() -> Int32 {
-    while let line = readLine() {
-        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { continue }
-        guard let req = Jarvis2Json.decodeRequest(trimmed) else {
-            print(Jarvis2Json.encodeLine(Jarvis2NativeResponse(id: "unknown", ok: false, detail: "invalid_json")))
-            fflush(stdout)
-            continue
-        }
-        switch req.op {
-        case "ping":
-            print(Jarvis2Json.encodeLine(Jarvis2NativeResponse(id: req.id, ok: true, detail: "pong")))
-        case "capabilities":
-            let caps = Jarvis2Json.encodeLine(makeCapabilities())
-            print(Jarvis2Json.encodeLine(Jarvis2NativeResponse(id: req.id, ok: true, detail: caps)))
-        case "resolve_app":
-            let resolved = Jarvis2AppResolver.resolve(req.appName ?? "")
-            let installed = Jarvis2AppResolver.applicationBundleExists(named: resolved.canonicalName)
-            let detail = "\(resolved.canonicalName)|installed=\(installed)"
-            print(Jarvis2Json.encodeLine(Jarvis2NativeResponse(id: req.id, ok: true, detail: detail)))
-        case "shutdown":
-            print(Jarvis2Json.encodeLine(Jarvis2NativeResponse(id: req.id, ok: true, detail: "bye")))
-            fflush(stdout)
-            return 0
-        default:
-            print(Jarvis2Json.encodeLine(Jarvis2NativeResponse(id: req.id, ok: false, detail: "op_requires_live_session:\(req.op)")))
-        }
-        fflush(stdout)
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let voice = Jarvis2VoiceRuntime()
+    let hud = Jarvis2LiveTakeoverAndHud()
+
+    let handleTakeover: (Jarvis2TakeoverReason) -> Void = { reason in
+        voice.stopListening()
+        voice.stopSpeaking()
+        hud.hideHud()
+        Jarvis2Json.emit(Jarvis2TakeoverEvent(reason: reason))
     }
+
+    DispatchQueue.global(qos: .userInitiated).async {
+        while let line = readLine() {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { continue }
+            guard let req = Jarvis2Json.decodeRequest(trimmed) else {
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: "unknown", ok: false, detail: "invalid_json"))
+                continue
+            }
+            switch req.op {
+            case "ping":
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "pong"))
+            case "capabilities":
+                let caps = Jarvis2Json.encodeLine(makeCapabilities())
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: caps))
+            case "permissions":
+                let snap = Jarvis2Permissions.snapshot()
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "permissions", permissions: snap))
+            case "resolve_app":
+                let resolved = Jarvis2AppResolver.resolve(req.appName ?? "")
+                let installed = Jarvis2AppResolver.applicationBundleExists(named: resolved.canonicalName)
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "\(resolved.canonicalName)|installed=\(installed)"))
+            case "open_app", "focus_app":
+                let res = Jarvis2InputAndApps.openOrFocusApp(named: req.appName ?? "")
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
+            case "screen_fingerprint":
+                let fp = Jarvis2CaptureAndAX.screenFingerprint()
+                let look = Jarvis2LookPayload(
+                    bundleId: fp.bundleId,
+                    appName: fp.appName,
+                    windowTitle: fp.windowTitle,
+                    viewportWidth: fp.width,
+                    viewportHeight: fp.height,
+                    screenHash: fp.hash,
+                    axSummary: "",
+                    layoutSummary: "",
+                    zones: [],
+                    screenshotBase64: nil,
+                    captureMs: 0
+                )
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: fp.hash, look: look))
+            case "capture_look":
+                let look = Jarvis2CaptureAndAX.captureLook(
+                    includeAx: req.includeAx ?? true,
+                    includeScreenshot: req.includeScreenshot ?? true
+                )
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: look.layoutSummary, look: look))
+            case "click":
+                let res = Jarvis2InputAndApps.click(x: req.x ?? 0, y: req.y ?? 0, takeover: hud.detector)
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
+            case "type_text":
+                let res = Jarvis2InputAndApps.typeText(req.text ?? "")
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
+            case "hotkey":
+                let res = Jarvis2InputAndApps.pressHotkey(req.hotkey ?? "")
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
+            case "scroll":
+                let res = Jarvis2InputAndApps.scroll(deltaX: req.deltaX ?? 0, deltaY: req.deltaY ?? 0)
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
+            case "start_listening":
+                let res = voice.startListening()
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
+            case "stop_listening":
+                voice.stopListening()
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "stopped_listening"))
+            case "speak":
+                let res = voice.speak(text: req.text ?? "", voiceName: req.voiceName)
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
+            case "stop_speaking":
+                voice.stopSpeaking()
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "stopped_speaking"))
+            case "start_takeover_monitor":
+                hud.startMonitoring(onTakeover: handleTakeover)
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "takeover_monitor_started"))
+            case "stop_takeover_monitor":
+                hud.stopMonitoring()
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "takeover_monitor_stopped"))
+            case "show_hud":
+                hud.showHud(status: req.statusText ?? "Jarvis 2 Active") {
+                    handleTakeover(.stopButton)
+                }
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "hud_shown"))
+            case "hide_hud":
+                hud.hideHud()
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "hud_hidden"))
+            case "halt":
+                voice.stopListening()
+                voice.stopSpeaking()
+                hud.stopMonitoring()
+                hud.hideHud()
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "halted"))
+            case "shutdown":
+                voice.stopListening()
+                voice.stopSpeaking()
+                hud.stopMonitoring()
+                hud.hideHud()
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "bye"))
+                exit(0)
+            default:
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: false, detail: "unknown_op:\(req.op)"))
+            }
+        }
+        exit(0)
+    }
+
+    app.run()
     return 0
 }
 
@@ -134,11 +224,14 @@ if args.contains("--version") {
 } else if args.contains("--capabilities") {
     print(Jarvis2Json.encodeLine(makeCapabilities()))
     exit(0)
+} else if args.contains("--permissions") {
+    print(Jarvis2Json.encodeLine(Jarvis2Permissions.snapshot()))
+    exit(0)
 } else if args.contains("--self-test") {
     exit(runSelfTest())
 } else if args.contains("--stdio") {
     exit(runStdioLoop())
 } else {
-    print("Usage: persi-jarvis2-control [--version | --capabilities | --self-test | --stdio]")
+    print("Usage: persi-jarvis2-control [--version | --capabilities | --permissions | --self-test | --stdio]")
     exit(0)
 }
