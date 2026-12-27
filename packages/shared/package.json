@@ -112,6 +112,10 @@
       "types": "./src/projectFavicon.ts",
       "import": "./src/projectFavicon.ts"
     },
+    "./projectMark": {
+      "types": "./src/projectMark.ts",
+      "import": "./src/projectMark.ts"
+    },
     "./projectIconLegacy": {
       "types": "./src/projectIconLegacy.ts",
       "import": "./src/projectIconLegacy.ts"
