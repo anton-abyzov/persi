@@ -286,11 +286,7 @@ describe("readIncrementReviews", () => {
     report("review.md", round1, Date.parse(first) - 30_000);
     report("reviews/review-claude-opus-5-5-1.md", stamp(FIRST, first) + round1, Date.parse(first));
     report("review-fix-744a8d0.md", round2, Date.parse(second) - 20_000);
-    report(
-      "reviews/review-claude-opus-5-5-2.md",
-      stamp(SECOND, second) + round2,
-      Date.parse(second),
-    );
+    report("reviews/review-claude-opus-5-5-2.md", stamp(SECOND, second) + round2, Date.parse(second));
     report("review-claude-opus-5-5.md", stamp(SECOND, second) + round2, Date.parse(second));
     NodeFS.writeFileSync(
       NodePath.join(folder, "ledger.jsonl"),

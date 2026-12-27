@@ -9,11 +9,7 @@ import * as Path from "effect/Path";
 import * as ServerConfig from "../../../config.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../../vcs/VcsProcess.ts";
-import {
-  placeInRepository,
-  projectFolderIsTracked,
-  withRealFolder,
-} from "./addToMachineTracked.ts";
+import { placeInRepository, projectFolderIsTracked, withRealFolder } from "./addToMachineTracked.ts";
 
 const layer = GitVcsDriver.layer.pipe(
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "studio-tracked-folder-" })),

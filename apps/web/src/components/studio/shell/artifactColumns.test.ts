@@ -38,6 +38,7 @@ describe("parseArtifactColumnWidths", () => {
     // JSON.stringify writes NaN as null.
     expect(parseJson('{"thread":null}').thread).toBe(150);
   });
+
 });
 
 describe("serializeArtifactColumnWidths", () => {

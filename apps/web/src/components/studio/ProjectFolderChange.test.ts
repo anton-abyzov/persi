@@ -57,6 +57,7 @@ describe("folder check summaries", () => {
       'Other projects overlap this folder: "Umb" (contains it). They keep their own folders and threads.',
     );
   });
+
 });
 
 describe("repositorySummary", () => {

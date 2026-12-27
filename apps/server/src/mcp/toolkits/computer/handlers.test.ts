@@ -134,8 +134,7 @@ const harness = (input: {
                 : { backgroundFieldSelected: input.backgroundFieldSelected }),
             };
             if (action.kind === "appInfo") {
-              const name =
-                input.resolvedName ?? (input.appInfoName ?? ((n) => n))(action.application);
+              const name = input.resolvedName ?? (input.appInfoName ?? ((n) => n))(action.application);
               return Effect.succeed({
                 ...front,
                 application: {

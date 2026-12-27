@@ -108,10 +108,7 @@ export async function readTeamRulesFolder(
   if (config.code === 1) return { kind: "read", remotes: [], repository: undefined };
   if (config.code !== 0) {
     if (FOLDER_MISSING.test(config.stderr))
-      return {
-        kind: "failed",
-        reason: "This folder is not there, so its rules could not be read.",
-      };
+      return { kind: "failed", reason: "This folder is not there, so its rules could not be read." };
     return NOT_A_REPOSITORY.test(config.stderr)
       ? { kind: "read", remotes: [], repository: undefined }
       : { kind: "failed", reason: "Git could not read this folder." };

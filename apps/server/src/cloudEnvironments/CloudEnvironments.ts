@@ -112,21 +112,21 @@ export const layer = Layer.effect(
     /** Full access for this machine's workers on a VM it created (1724). */
     const allowFullAccess = (fleetMachineId: string) =>
       grants.allow({ machineId: fleetMachineId, access: "full-access" }).pipe(
-        Effect.flatMap((workers) =>
-          workers.status === "allowed" || workers.status === "expiring"
-            ? Effect.succeed("allowed" as const)
-            : Effect.fail(
-                workers.problem === null
-                  ? "the machine did not grant access yet."
-                  : `the machine answered ${workers.problem.replaceAll("_", " ")}.`,
-              ),
-        ),
-        Effect.catchTag("FleetWorkerGrantError", (error) =>
-          error.reason === "rate_limited"
-            ? Effect.succeed("later" as const)
-            : Effect.fail(error.message),
-        ),
-      );
+            Effect.flatMap((workers) =>
+              workers.status === "allowed" || workers.status === "expiring"
+                ? Effect.succeed("allowed" as const)
+                : Effect.fail(
+                    workers.problem === null
+                      ? "the machine did not grant access yet."
+                      : `the machine answered ${workers.problem.replaceAll("_", " ")}.`,
+                  ),
+            ),
+            Effect.catchTag("FleetWorkerGrantError", (error) =>
+              error.reason === "rate_limited"
+                ? Effect.succeed("later" as const)
+                : Effect.fail(error.message),
+            ),
+          );
 
     const path = yield* Path.Path;
     const storePath = path.join(config.stateDir, STORE_FILE);
@@ -309,15 +309,13 @@ export const layer = Layer.effect(
           // allow steps aside for good. A Stop removes the grant, so a Stop inside the
           // first 10 minutes after the join, before the sweep sees a manual Allow, can be
           // allowed again; the retry window ends there (reviewed as acceptable, 1724).
-          grants
-            .status(fleetMachineId)
-            .pipe(
-              Effect.flatMap((current) =>
-                current.status !== "not_allowed"
-                  ? Effect.succeed("allowed" as const)
-                  : allowFullAccess(fleetMachineId),
-              ),
+          grants.status(fleetMachineId).pipe(
+            Effect.flatMap((current) =>
+              current.status !== "not_allowed"
+                ? Effect.succeed("allowed" as const)
+                : allowFullAccess(fleetMachineId),
             ),
+          ),
         remove: (fleetMachineId) =>
           Effect.tryPromise(() =>
             removeFleetMachineEverywhere({
