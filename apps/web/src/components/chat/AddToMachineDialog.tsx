@@ -985,7 +985,7 @@ function AddToMachineBody({
         destName={destName}
         error={{ kind: copyState.reason, message: copyState.message }}
         busy={busy}
-        onRetry={connected ? () => setDiscoveryRound((round) => round + 1) : undefined}
+        {...(connected ? { onRetry: () => setDiscoveryRound((round) => round + 1) } : {})}
         onCancel={close}
       />
     );

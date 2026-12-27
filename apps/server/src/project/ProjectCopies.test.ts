@@ -13,9 +13,9 @@ import {
 } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { afterEach, describe, expect } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -260,194 +260,213 @@ function makeHarness(options: HarnessOptions) {
 }
 
 describe("ProjectCopies discovery and guarded adoption (1543)", () => {
-  it("finds an unregistered checkout at a different path, matches SSH/HTTPS, strips credentials, and runs zero Git network commands", async () => {
-    const root = await makeTempDir("pc-discover-");
-    const homeDir = NodePath.join(root, "home");
-    const projectsRoot = NodePath.join(homeDir, "Projects");
-    const stateDir = NodePath.join(root, "state");
-    await NodeFSP.mkdir(projectsRoot, { recursive: true });
-    await NodeFSP.mkdir(stateDir, { recursive: true });
-
-    const actualClone = NodePath.join(projectsRoot, "team", "fortnite-3js-alt");
-    const head = await initGitRepo(actualClone, {
-      remoteUrl: "https://user:super-secret-token@github.com/Acme/Fortnite-3JS.git",
-    });
-    // Also place a secret file inside the checkout to verify it is untouched and never leaked.
-    const envPath = NodePath.join(actualClone, ".env");
-    await NodeFSP.writeFile(envPath, "API_KEY=do-not-leak-me\n", "utf8");
-
-    const gitCalls: Array<ReadonlyArray<string>> = [];
-    const recordingGit: SyncGit = (cwd, args, opts) => {
-      gitCalls.push(args);
-      return runGit(cwd, args, opts);
-    };
-
-    const harness = makeHarness({
-      homeDir,
-      stateDir,
-      searchRoots: [projectsRoot],
-      git: recordingGit,
-    });
-
-    const result = await Effect.runPromise(
+  it.effect(
+    "discovers an unregistered external clone at another path without fetching, cloning, or registering",
+    () =>
       Effect.gen(function* () {
-        const copies = yield* ProjectCopies.ProjectCopies;
-        return yield* copies.discover(
-          {
-            sourceRepositoryIdentity: makeSourceIdentity(
-              "github.com/acme/fortnite-3js",
-              "git@github.com:acme/fortnite-3js.git",
-            ),
-            sourceProjectRelativePath: "",
-            suggestedPath: NodePath.join(projectsRoot, "fortnite-3js"),
-          },
-          harness.caller,
+        const root = yield* Effect.promise(() => makeTempDir("pc-discover-"));
+        const homeDir = NodePath.join(root, "home");
+        const projectsRoot = NodePath.join(homeDir, "Projects");
+        const stateDir = NodePath.join(root, "state");
+        yield* Effect.promise(() => NodeFSP.mkdir(projectsRoot, { recursive: true }));
+
+        const actualClone = NodePath.join(projectsRoot, "team", "fortnite-3js-alt");
+        const head = yield* Effect.promise(() =>
+          initGitRepo(actualClone, {
+            remoteUrl: "https://user:super-secret-token@github.com/Acme/Fortnite-3JS.git",
+          }),
         );
-      }).pipe(Effect.provide(harness.makeLayer())),
-    );
+        // Also place a secret file inside the checkout to verify it is untouched and never leaked.
+        const envPath = NodePath.join(actualClone, ".env");
+        yield* Effect.promise(() => NodeFSP.writeFile(envPath, "API_KEY=do-not-leak-me\n", "utf8"));
 
-    expect(result.identitySupported).toBe(true);
-    expect(result.complete).toBe(true);
-    expect(result.limitedBy).toBeNull();
-    expect(result.checkedRoots).toEqual([projectsRoot]);
-    expect(result.suggestedPath).toEqual({
-      path: NodePath.join(projectsRoot, "fortnite-3js"),
-      status: "missing",
-    });
-    expect(result.candidates).toHaveLength(1);
-    const candidate = result.candidates[0]!;
-    expect(candidate.canonicalPath).toBe(actualClone);
-    expect(candidate.registration).toBe("unregistered");
-    expect(candidate.confidence).toBe("exact");
-    expect(candidate.repositoryKey).toBe("github.com/acme/fortnite-3js");
-    expect(candidate.inspectionHandle).toBeTruthy();
-    expect(candidate.repositories[0]?.head).toBe(head);
-    expect(candidate.repositories[0]?.branch).toBe("main");
-    // Secret contents and remote credentials never appear in discovery results.
-    const serialized = JSON.stringify(result);
-    expect(serialized).not.toContain("super-secret-token");
-    expect(serialized).not.toContain("do-not-leak-me");
-    // No network Git commands ever ran.
-    for (const args of gitCalls) {
-      expect(["fetch", "pull", "clone", "ls-remote", "push"]).not.toContain(args[0]);
-    }
-    // No registration happened during discovery.
-    expect(harness.createdInputs).toHaveLength(0);
-  });
+        const gitCalls: Array<ReadonlyArray<string>> = [];
+        const recordingGit: SyncGit = (cwd, args, opts) => {
+          gitCalls.push(args);
+          return runGit(cwd, args, opts);
+        };
 
-  it("distinguishes forks, different hosts, monorepo subfolders, non-Git repos, symlinks, and linked worktrees", async () => {
-    const root = await makeTempDir("pc-match-");
-    const homeDir = NodePath.join(root, "home");
-    const projectsRoot = NodePath.join(homeDir, "Projects");
-    const stateDir = NodePath.join(root, "state");
-    await NodeFSP.mkdir(projectsRoot, { recursive: true });
+        const harness = makeHarness({
+          homeDir,
+          stateDir,
+          searchRoots: [projectsRoot],
+          git: recordingGit,
+        });
 
-    // Matching monorepo with tracked apps/web and apps/api
-    const mono = NodePath.join(projectsRoot, "mono");
-    await initGitRepo(mono, {
-      remoteUrl: "https://github.com/acme/mono.git",
-      files: {
-        "apps/web/index.ts": "export const web = 1;\n",
-        "apps/api/index.ts": "export const api = 1;\n",
-      },
-    });
-    // Untracked folder with same relative path in another checkout of same remote -> must not match
-    const monoMissingWeb = NodePath.join(projectsRoot, "mono-no-web");
-    await initGitRepo(monoMissingWeb, {
-      remoteUrl: "https://github.com/acme/mono.git",
-      files: { "apps/api/index.ts": "export const api = 1;\n" },
-    });
-    await NodeFSP.mkdir(NodePath.join(monoMissingWeb, "apps", "web"), { recursive: true });
-    // Fork
-    await initGitRepo(NodePath.join(projectsRoot, "fork-mono"), {
-      remoteUrl: "https://github.com/other-user/mono.git",
-      files: { "apps/web/index.ts": "export const web = 1;\n" },
-    });
-    // Different host
-    await initGitRepo(NodePath.join(projectsRoot, "gitlab-mono"), {
-      remoteUrl: "https://gitlab.com/acme/mono.git",
-      files: { "apps/web/index.ts": "export const web = 1;\n" },
-    });
-    // Symlink pointing to matching repo -> must be skipped
-    await NodeFSP.symlink(mono, NodePath.join(projectsRoot, "mono-symlink"));
-    // Linked worktree of matching repo -> flagged with isLinkedWorktree: true, confidence: "manual"
-    const wtDir = NodePath.join(projectsRoot, "mono-wt");
-    await runGit(mono, ["worktree", "add", "-b", "wt-branch", wtDir]);
+        const result = yield* Effect.gen(function* () {
+          const copies = yield* ProjectCopies.ProjectCopies;
+          return yield* copies.discover(
+            {
+              sourceRepositoryIdentity: makeSourceIdentity(
+                "github.com/acme/fortnite-3js",
+                "git@github.com:acme/fortnite-3js.git",
+              ),
+              sourceProjectRelativePath: "",
+              suggestedPath: NodePath.join(projectsRoot, "fortnite-3js"),
+            },
+            harness.caller,
+          );
+        }).pipe(Effect.provide(harness.makeLayer()));
 
-    const harness = makeHarness({
-      homeDir,
-      stateDir,
-      searchRoots: [projectsRoot],
-    });
+        expect(result.identitySupported).toBe(true);
+        expect(result.complete).toBe(true);
+        expect(result.limitedBy).toBeNull();
+        expect(result.checkedRoots).toEqual([projectsRoot]);
+        expect(result.suggestedPath).toEqual({
+          path: NodePath.join(projectsRoot, "fortnite-3js"),
+          status: "missing",
+        });
+        expect(result.candidates).toHaveLength(1);
+        const candidate = result.candidates[0]!;
+        expect(candidate.canonicalPath).toBe(actualClone);
+        expect(candidate.registration).toBe("unregistered");
+        expect(candidate.confidence).toBe("exact");
+        expect(candidate.repositoryKey).toBe("github.com/acme/fortnite-3js");
+        expect(candidate.inspectionHandle).toBeTruthy();
+        expect(candidate.repositories[0]?.head).toBe(head);
+        expect(candidate.repositories[0]?.branch).toBe("main");
+        // Secret contents and remote credentials never appear in discovery results.
+        const serialized = JSON.stringify(result);
+        expect(serialized).not.toContain("super-secret-token");
+        expect(serialized).not.toContain("do-not-leak-me");
+        // No network Git commands ever ran.
+        for (const args of gitCalls) {
+          expect(["fetch", "pull", "clone", "ls-remote", "push"]).not.toContain(args[0]);
+        }
+        // No registration happened during discovery.
+        expect(harness.createdInputs).toHaveLength(0);
+      }),
+  );
 
-    const webResult = await Effect.runPromise(
+  it.effect(
+    "distinguishes forks, different hosts, monorepo subfolders, non-Git repos, symlinks, and linked worktrees",
+    () =>
       Effect.gen(function* () {
-        const copies = yield* ProjectCopies.ProjectCopies;
-        return yield* copies.discover(
-          {
-            sourceRepositoryIdentity: makeSourceIdentity(
-              "github.com/acme/mono",
-              "https://github.com/acme/mono.git",
-            ),
-            sourceProjectRelativePath: "apps/web",
-          },
-          harness.caller,
+        const root = yield* Effect.promise(() => makeTempDir("pc-match-"));
+        const homeDir = NodePath.join(root, "home");
+        const projectsRoot = NodePath.join(homeDir, "Projects");
+        const stateDir = NodePath.join(root, "state");
+        yield* Effect.promise(() => NodeFSP.mkdir(projectsRoot, { recursive: true }));
+
+        // Matching monorepo with tracked apps/web and apps/api
+        const mono = NodePath.join(projectsRoot, "mono");
+        yield* Effect.promise(() =>
+          initGitRepo(mono, {
+            remoteUrl: "https://github.com/acme/mono.git",
+            files: {
+              "apps/web/index.ts": "export const web = 1;\n",
+              "apps/api/index.ts": "export const api = 1;\n",
+            },
+          }),
         );
-      }).pipe(Effect.provide(harness.makeLayer())),
-    );
-
-    const paths = webResult.candidates.map((c) => c.canonicalPath).toSorted();
-    expect(paths).toEqual(
-      [NodePath.join(mono, "apps", "web"), NodePath.join(wtDir, "apps", "web")].toSorted(),
-    );
-    const mainMatch = webResult.candidates.find(
-      (c) => c.canonicalPath === NodePath.join(mono, "apps", "web"),
-    )!;
-    const wtMatch = webResult.candidates.find(
-      (c) => c.canonicalPath === NodePath.join(wtDir, "apps", "web"),
-    )!;
-    expect(mainMatch.isLinkedWorktree).toBe(false);
-    expect(mainMatch.confidence).toBe("exact");
-    expect(wtMatch.isLinkedWorktree).toBe(true);
-    expect(wtMatch.confidence).toBe("manual");
-
-    // Non-Git / absent identity never auto-matches by folder name
-    const noIdentity = await Effect.runPromise(
-      Effect.gen(function* () {
-        const copies = yield* ProjectCopies.ProjectCopies;
-        return yield* copies.discover(
-          {
-            sourceRepositoryIdentity: null,
-            suggestedPath: NodePath.join(projectsRoot, "mono"),
-          },
-          harness.caller,
+        // Untracked folder with same relative path in another checkout of same remote -> must not match
+        const monoMissingWeb = NodePath.join(projectsRoot, "mono-no-web");
+        yield* Effect.promise(() =>
+          initGitRepo(monoMissingWeb, {
+            remoteUrl: "https://github.com/acme/mono.git",
+            files: { "apps/api/index.ts": "export const api = 1;\n" },
+          }),
         );
-      }).pipe(Effect.provide(harness.makeLayer())),
-    );
-    expect(noIdentity.identitySupported).toBe(false);
-    expect(noIdentity.candidates).toEqual([]);
-    expect(noIdentity.suggestedPath?.status).toBe("occupied-unrelated");
-  });
+        yield* Effect.promise(() =>
+          NodeFSP.mkdir(NodePath.join(monoMissingWeb, "apps", "web"), { recursive: true }),
+        );
+        // Fork
+        yield* Effect.promise(() =>
+          initGitRepo(NodePath.join(projectsRoot, "fork-mono"), {
+            remoteUrl: "https://github.com/other-user/mono.git",
+            files: { "apps/web/index.ts": "export const web = 1;\n" },
+          }),
+        );
+        // Different host
+        yield* Effect.promise(() =>
+          initGitRepo(NodePath.join(projectsRoot, "gitlab-mono"), {
+            remoteUrl: "https://gitlab.com/acme/mono.git",
+            files: { "apps/web/index.ts": "export const web = 1;\n" },
+          }),
+        );
+        // Symlink pointing to matching repo -> must be skipped
+        yield* Effect.promise(() =>
+          NodeFSP.symlink(mono, NodePath.join(projectsRoot, "mono-symlink")),
+        );
+        // Linked worktree of matching repo -> flagged with isLinkedWorktree: true, confidence: "manual"
+        const wtDir = NodePath.join(projectsRoot, "mono-wt");
+        yield* Effect.promise(() => runGit(mono, ["worktree", "add", "-b", "wt-branch", wtDir]));
 
-  it("enforces entry and depth limits cleanly", async () => {
-    const root = await makeTempDir("pc-bounds-");
-    const homeDir = NodePath.join(root, "home");
-    const projectsRoot = NodePath.join(homeDir, "Projects");
-    const stateDir = NodePath.join(root, "state");
-    await NodeFSP.mkdir(NodePath.join(projectsRoot, "a", "b", "c", "d"), { recursive: true });
-    await initGitRepo(NodePath.join(projectsRoot, "a", "b", "c", "d", "too-deep"), {
-      remoteUrl: "https://github.com/acme/deep.git",
-    });
+        const harness = makeHarness({
+          homeDir,
+          stateDir,
+          searchRoots: [projectsRoot],
+        });
 
-    const harness = makeHarness({
-      homeDir,
-      stateDir,
-      searchRoots: [projectsRoot],
-      limits: { maxDepth: 2, maxEntries: 50 },
-    });
+        const webResult = yield* Effect.gen(function* () {
+          const copies = yield* ProjectCopies.ProjectCopies;
+          return yield* copies.discover(
+            {
+              sourceRepositoryIdentity: makeSourceIdentity(
+                "github.com/acme/mono",
+                "https://github.com/acme/mono.git",
+              ),
+              sourceProjectRelativePath: "apps/web",
+            },
+            harness.caller,
+          );
+        }).pipe(Effect.provide(harness.makeLayer()));
 
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+        const paths = webResult.candidates.map((c) => c.canonicalPath).toSorted();
+        expect(paths).toEqual(
+          [NodePath.join(mono, "apps", "web"), NodePath.join(wtDir, "apps", "web")].toSorted(),
+        );
+        const mainMatch = webResult.candidates.find(
+          (c) => c.canonicalPath === NodePath.join(mono, "apps", "web"),
+        )!;
+        const wtMatch = webResult.candidates.find(
+          (c) => c.canonicalPath === NodePath.join(wtDir, "apps", "web"),
+        )!;
+        expect(mainMatch.isLinkedWorktree).toBe(false);
+        expect(mainMatch.confidence).toBe("exact");
+        expect(wtMatch.isLinkedWorktree).toBe(true);
+        expect(wtMatch.confidence).toBe("manual");
+
+        // Non-Git / absent identity never auto-matches by folder name
+        const noIdentity = yield* Effect.gen(function* () {
+          const copies = yield* ProjectCopies.ProjectCopies;
+          return yield* copies.discover(
+            {
+              sourceRepositoryIdentity: null,
+              suggestedPath: NodePath.join(projectsRoot, "mono"),
+            },
+            harness.caller,
+          );
+        }).pipe(Effect.provide(harness.makeLayer()));
+        expect(noIdentity.identitySupported).toBe(false);
+        expect(noIdentity.candidates).toEqual([]);
+        expect(noIdentity.suggestedPath?.status).toBe("occupied-unrelated");
+      }),
+  );
+
+  it.effect("enforces entry and depth limits cleanly", () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.promise(() => makeTempDir("pc-bounds-"));
+      const homeDir = NodePath.join(root, "home");
+      const projectsRoot = NodePath.join(homeDir, "Projects");
+      const stateDir = NodePath.join(root, "state");
+      yield* Effect.promise(() =>
+        NodeFSP.mkdir(NodePath.join(projectsRoot, "a", "b", "c", "d"), { recursive: true }),
+      );
+      yield* Effect.promise(() =>
+        initGitRepo(NodePath.join(projectsRoot, "a", "b", "c", "d", "too-deep"), {
+          remoteUrl: "https://github.com/acme/deep.git",
+        }),
+      );
+
+      const harness = makeHarness({
+        homeDir,
+        stateDir,
+        searchRoots: [projectsRoot],
+        limits: { maxDepth: 2, maxEntries: 50 },
+      });
+
+      const result = yield* Effect.gen(function* () {
         const copies = yield* ProjectCopies.ProjectCopies;
         return yield* copies.discover(
           {
@@ -458,42 +477,44 @@ describe("ProjectCopies discovery and guarded adoption (1543)", () => {
           },
           harness.caller,
         );
-      }).pipe(Effect.provide(harness.makeLayer())),
-    );
+      }).pipe(Effect.provide(harness.makeLayer()));
 
-    expect(result.candidates).toHaveLength(0);
-    expect(result.complete).toBe(false);
-    expect(result.limitedBy).toBe("depth");
-  });
+      expect(result.candidates).toHaveLength(0);
+      expect(result.complete).toBe(false);
+      expect(result.limitedBy).toBe("depth");
+    }),
+  );
 
-  it("adopts link-only once, persists durable retry receipts across restarts, serializes concurrent attempts, and catches intervening registrations and drift", async () => {
-    const root = await makeTempDir("pc-adopt-");
-    const homeDir = NodePath.join(root, "home");
-    const projectsRoot = NodePath.join(homeDir, "Projects");
-    const stateDir = NodePath.join(root, "state");
-    await NodeFSP.mkdir(stateDir, { recursive: true });
+  it.effect(
+    "adopts link-only once, persists durable retry receipts across restarts, serializes concurrent attempts, and catches intervening registrations and drift",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* Effect.promise(() => makeTempDir("pc-adopt-"));
+        const homeDir = NodePath.join(root, "home");
+        const projectsRoot = NodePath.join(homeDir, "Projects");
+        const stateDir = NodePath.join(root, "state");
+        yield* Effect.promise(() => NodeFSP.mkdir(stateDir, { recursive: true }));
 
-    const repoDir = NodePath.join(projectsRoot, "app");
-    await initGitRepo(repoDir, {
-      remoteUrl: "https://github.com/acme/app.git",
-    });
-    const secretFile = NodePath.join(repoDir, ".env.local");
-    await NodeFSP.writeFile(secretFile, "SECRET=keep-me\n", "utf8");
+        const repoDir = NodePath.join(projectsRoot, "app");
+        yield* Effect.promise(() =>
+          initGitRepo(repoDir, {
+            remoteUrl: "https://github.com/acme/app.git",
+          }),
+        );
+        const secretFile = NodePath.join(repoDir, ".env.local");
+        yield* Effect.promise(() => NodeFSP.writeFile(secretFile, "SECRET=keep-me\n", "utf8"));
 
-    let currentTime = 1_700_000_000_000;
-    const harness = makeHarness({
-      homeDir,
-      stateDir,
-      searchRoots: [projectsRoot],
-      now: () => currentTime,
-    });
+        let currentTime = 1_700_000_000_000;
+        const harness = makeHarness({
+          homeDir,
+          stateDir,
+          searchRoots: [projectsRoot],
+          now: () => currentTime,
+        });
 
-    const rt1 = ManagedRuntime.make(harness.makeLayer());
-    try {
-      const discoverResult = await rt1.runPromise(
-        Effect.gen(function* () {
+        yield* Effect.gen(function* () {
           const copies = yield* ProjectCopies.ProjectCopies;
-          return yield* copies.discover(
+          const discoverResult = yield* copies.discover(
             {
               sourceRepositoryIdentity: makeSourceIdentity(
                 "github.com/acme/app",
@@ -502,16 +523,11 @@ describe("ProjectCopies discovery and guarded adoption (1543)", () => {
             },
             harness.caller,
           );
-        }),
-      );
-      const candidate = discoverResult.candidates[0]!;
-      expect(candidate.inspectionHandle).toBeTruthy();
+          const candidate = discoverResult.candidates[0]!;
+          expect(candidate.inspectionHandle).toBeTruthy();
 
-      // Another caller cannot replay the handle.
-      const wrongCallerErr = await rt1.runPromise(
-        Effect.gen(function* () {
-          const copies = yield* ProjectCopies.ProjectCopies;
-          return yield* Effect.flip(
+          // Another caller cannot replay the handle.
+          const wrongCallerErr = yield* Effect.flip(
             copies.adopt(
               {
                 operationId: NodeCrypto.randomUUID(),
@@ -524,16 +540,11 @@ describe("ProjectCopies discovery and guarded adoption (1543)", () => {
               },
             ),
           );
-        }),
-      );
-      expect(wrongCallerErr.code).toBe("handle-invalid");
+          expect(wrongCallerErr.code).toBe("handle-invalid");
 
-      // Concurrent adoptions with the same operationId register exactly once.
-      const opId = NodeCrypto.randomUUID();
-      const [first, second] = await rt1.runPromise(
-        Effect.gen(function* () {
-          const copies = yield* ProjectCopies.ProjectCopies;
-          return yield* Effect.all(
+          // Concurrent adoptions with the same operationId register exactly once.
+          const opId = NodeCrypto.randomUUID();
+          const [first, second] = yield* Effect.all(
             [
               copies.adopt(
                 {
@@ -556,21 +567,17 @@ describe("ProjectCopies discovery and guarded adoption (1543)", () => {
             ],
             { concurrency: 2 },
           );
-        }),
-      );
 
-      expect(first.projectId).toBe(second.projectId);
-      expect(harness.createdInputs).toHaveLength(1);
-      // Judged caller preserves checkout trust (cloned folder starts untrusted).
-      expect(harness.createdInputs[0]?.untrustedCheckout).toBe(true);
-      // Files on disk are untouched.
-      expect(await NodeFSP.readFile(secretFile, "utf8")).toBe("SECRET=keep-me\n");
+          expect(first.projectId).toBe(second.projectId);
+          expect(harness.createdInputs).toHaveLength(1);
+          // Judged caller preserves checkout trust (cloned folder starts untrusted).
+          expect(harness.createdInputs[0]?.untrustedCheckout).toBe(true);
+          // Files on disk are untouched.
+          const secretText = yield* Effect.promise(() => NodeFSP.readFile(secretFile, "utf8"));
+          expect(secretText).toBe("SECRET=keep-me\n");
 
-      // Different operationId on the already-registered path fails with already-registered (not silent reuse).
-      const interveningErr = await rt1.runPromise(
-        Effect.gen(function* () {
-          const copies = yield* ProjectCopies.ProjectCopies;
-          return yield* Effect.flip(
+          // Different operationId on the already-registered path fails with already-registered (not silent reuse).
+          const interveningErr = yield* Effect.flip(
             copies.adopt(
               {
                 operationId: NodeCrypto.randomUUID(),
@@ -580,20 +587,17 @@ describe("ProjectCopies discovery and guarded adoption (1543)", () => {
               harness.personAdoptCaller,
             ),
           );
-        }),
-      );
-      expect(interveningErr.code).toBe("already-registered");
-      expect(interveningErr.existingProjectId).toBe(first.projectId);
+          expect(interveningErr.code).toBe("already-registered");
+          expect(interveningErr.existingProjectId).toBe(first.projectId);
 
-      // Drift detection on a second repo: modifying files between discover and adopt returns "drifted".
-      const repo2 = NodePath.join(projectsRoot, "app-drift");
-      await initGitRepo(repo2, {
-        remoteUrl: "https://github.com/acme/drift.git",
-      });
-      const driftDiscover = await rt1.runPromise(
-        Effect.gen(function* () {
-          const copies = yield* ProjectCopies.ProjectCopies;
-          return yield* copies.discover(
+          // Drift detection on a second repo: modifying files between discover and adopt returns "drifted".
+          const repo2 = NodePath.join(projectsRoot, "app-drift");
+          yield* Effect.promise(() =>
+            initGitRepo(repo2, {
+              remoteUrl: "https://github.com/acme/drift.git",
+            }),
+          );
+          const driftDiscover = yield* copies.discover(
             {
               sourceRepositoryIdentity: makeSourceIdentity(
                 "github.com/acme/drift",
@@ -602,15 +606,12 @@ describe("ProjectCopies discovery and guarded adoption (1543)", () => {
             },
             harness.caller,
           );
-        }),
-      );
-      const driftCandidate = driftDiscover.candidates[0]!;
-      await NodeFSP.writeFile(NodePath.join(repo2, "uncommitted.txt"), "changed\n", "utf8");
+          const driftCandidate = driftDiscover.candidates[0]!;
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(repo2, "uncommitted.txt"), "changed\n", "utf8"),
+          );
 
-      const driftErr = await rt1.runPromise(
-        Effect.gen(function* () {
-          const copies = yield* ProjectCopies.ProjectCopies;
-          return yield* Effect.flip(
+          const driftErr = yield* Effect.flip(
             copies.adopt(
               {
                 operationId: NodeCrypto.randomUUID(),
@@ -621,16 +622,11 @@ describe("ProjectCopies discovery and guarded adoption (1543)", () => {
               harness.personAdoptCaller,
             ),
           );
-        }),
-      );
-      expect(driftErr.code).toBe("drifted");
+          expect(driftErr.code).toBe("drifted");
 
-      // Expired handle fails cleanly with handle-expired.
-      currentTime += 11 * 60_000;
-      const expiredErr = await rt1.runPromise(
-        Effect.gen(function* () {
-          const copies = yield* ProjectCopies.ProjectCopies;
-          return yield* Effect.flip(
+          // Expired handle fails cleanly with handle-expired.
+          currentTime += 11 * 60_000;
+          const expiredErr = yield* Effect.flip(
             copies.adopt(
               {
                 operationId: NodeCrypto.randomUUID(),
@@ -640,147 +636,140 @@ describe("ProjectCopies discovery and guarded adoption (1543)", () => {
               harness.personAdoptCaller,
             ),
           );
-        }),
-      );
-      expect(expiredErr.code).toBe("handle-expired");
-    } finally {
-      await rt1.dispose();
-    }
-  });
+          expect(expiredErr.code).toBe("handle-expired");
+        }).pipe(Effect.provide(harness.makeLayer()));
+      }),
+  );
 
-  it("reports linked and registered-unlinked projects without emitting inspection handles", async () => {
-    const root = await makeTempDir("pc-registered-");
-    const homeDir = NodePath.join(root, "home");
-    const projectsRoot = NodePath.join(homeDir, "Projects");
-    const stateDir = NodePath.join(root, "state");
-
-    const linkedDir = NodePath.join(projectsRoot, "linked-app");
-    const unlinkedDir = NodePath.join(projectsRoot, "unlinked-app");
-    await initGitRepo(linkedDir, { remoteUrl: "https://github.com/acme/app.git" });
-    await initGitRepo(unlinkedDir, { remoteUrl: "https://github.com/acme/app.git" });
-
-    const linkedId = ProjectId.make("proj-linked");
-    const unlinkedId = ProjectId.make("proj-unlinked");
-    const harness = makeHarness({
-      homeDir,
-      stateDir,
-      searchRoots: [projectsRoot],
-      initialProjects: [
-        {
-          id: linkedId,
-          title: "Linked App",
-          workspaceRoot: linkedDir,
-          repositoryIdentity: makeSourceIdentity(
-            "github.com/acme/app",
-            "https://github.com/acme/app.git",
-            linkedDir,
-          ),
-          logicalProjectId: "logical-1",
-        },
-        {
-          id: unlinkedId,
-          title: "Unlinked App",
-          workspaceRoot: unlinkedDir,
-          repositoryIdentity: makeSourceIdentity(
-            "github.com/acme/app",
-            "https://github.com/acme/app.git",
-            unlinkedDir,
-          ),
-          logicalProjectId: "logical-other",
-        },
-      ],
-    });
-
-    const result = await Effect.runPromise(
+  it.effect(
+    "reports linked and registered-unlinked projects without emitting inspection handles",
+    () =>
       Effect.gen(function* () {
-        const copies = yield* ProjectCopies.ProjectCopies;
-        return yield* copies.discover(
-          {
-            sourceRepositoryIdentity: makeSourceIdentity(
-              "github.com/acme/app",
-              "https://github.com/acme/app.git",
-            ),
-            sourceLogicalProjectId: "logical-1",
-          },
-          harness.caller,
+        const root = yield* Effect.promise(() => makeTempDir("pc-registered-"));
+        const homeDir = NodePath.join(root, "home");
+        const projectsRoot = NodePath.join(homeDir, "Projects");
+        const stateDir = NodePath.join(root, "state");
+
+        const linkedDir = NodePath.join(projectsRoot, "linked-app");
+        const unlinkedDir = NodePath.join(projectsRoot, "unlinked-app");
+        yield* Effect.promise(() =>
+          initGitRepo(linkedDir, { remoteUrl: "https://github.com/acme/app.git" }),
         );
-      }).pipe(Effect.provide(harness.makeLayer())),
-    );
+        yield* Effect.promise(() =>
+          initGitRepo(unlinkedDir, { remoteUrl: "https://github.com/acme/app.git" }),
+        );
 
-    expect(result.candidates).toHaveLength(2);
-    const linked = result.candidates.find((c) => c.projectId === linkedId)!;
-    const unlinked = result.candidates.find((c) => c.projectId === unlinkedId)!;
-    expect(linked.registration).toBe("linked");
-    expect(linked.inspectionHandle).toBeUndefined();
-    expect(unlinked.registration).toBe("registered-unlinked");
-    expect(unlinked.logicalProjectId).toBe("logical-other");
-    expect(unlinked.inspectionHandle).toBeUndefined();
-  });
+        const linkedId = ProjectId.make("proj-linked");
+        const unlinkedId = ProjectId.make("proj-unlinked");
+        const harness = makeHarness({
+          homeDir,
+          stateDir,
+          searchRoots: [projectsRoot],
+          initialProjects: [
+            {
+              id: linkedId,
+              title: "Linked App",
+              workspaceRoot: linkedDir,
+              repositoryIdentity: makeSourceIdentity(
+                "github.com/acme/app",
+                "https://github.com/acme/app.git",
+                linkedDir,
+              ),
+              logicalProjectId: "logical-1",
+            },
+            {
+              id: unlinkedId,
+              title: "Unlinked App",
+              workspaceRoot: unlinkedDir,
+              repositoryIdentity: makeSourceIdentity(
+                "github.com/acme/app",
+                "https://github.com/acme/app.git",
+                unlinkedDir,
+              ),
+              logicalProjectId: "logical-other",
+            },
+          ],
+        });
 
-  it("refuses unsafe roots, .git internals, symlinks, and persists receipts across restarts", async () => {
-    const root = await makeTempDir("pc-unsafe-");
-    const homeDir = NodePath.join(root, "home");
-    const projectsRoot = NodePath.join(homeDir, "Projects");
-    const stateDir = NodePath.join(root, "state");
-    await NodeFSP.mkdir(stateDir, { recursive: true });
-
-    const repoDir = NodePath.join(projectsRoot, "safe-app");
-    await initGitRepo(repoDir, { remoteUrl: "https://github.com/acme/safe-app.git" });
-    const symlinkPath = NodePath.join(projectsRoot, "link-to-safe");
-    await NodeFSP.symlink(repoDir, symlinkPath);
-
-    const harness = makeHarness({
-      homeDir,
-      stateDir,
-      searchRoots: [projectsRoot],
-    });
-
-    // Suggested paths pointing at .git, home, or symlinks are marked unsafe.
-    for (const badPath of [NodePath.join(repoDir, ".git"), homeDir, symlinkPath]) {
-      const res = await Effect.runPromise(
-        Effect.gen(function* () {
+        const result = yield* Effect.gen(function* () {
           const copies = yield* ProjectCopies.ProjectCopies;
           return yield* copies.discover(
+            {
+              sourceRepositoryIdentity: makeSourceIdentity(
+                "github.com/acme/app",
+                "https://github.com/acme/app.git",
+              ),
+              sourceLogicalProjectId: "logical-1",
+            },
+            harness.caller,
+          );
+        }).pipe(Effect.provide(harness.makeLayer()));
+
+        expect(result.candidates).toHaveLength(2);
+        const linked = result.candidates.find((c) => c.projectId === linkedId)!;
+        const unlinked = result.candidates.find((c) => c.projectId === unlinkedId)!;
+        expect(linked.registration).toBe("linked");
+        expect(linked.inspectionHandle).toBeUndefined();
+        expect(unlinked.registration).toBe("registered-unlinked");
+        expect(unlinked.logicalProjectId).toBe("logical-other");
+        expect(unlinked.inspectionHandle).toBeUndefined();
+      }),
+  );
+
+  it.effect(
+    "refuses unsafe roots, .git internals, symlinks, and persists receipts across restarts",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* Effect.promise(() => makeTempDir("pc-unsafe-"));
+        const homeDir = NodePath.join(root, "home");
+        const projectsRoot = NodePath.join(homeDir, "Projects");
+        const stateDir = NodePath.join(root, "state");
+        yield* Effect.promise(() => NodeFSP.mkdir(stateDir, { recursive: true }));
+
+        const repoDir = NodePath.join(projectsRoot, "safe-app");
+        yield* Effect.promise(() =>
+          initGitRepo(repoDir, { remoteUrl: "https://github.com/acme/safe-app.git" }),
+        );
+        const symlinkPath = NodePath.join(projectsRoot, "link-to-safe");
+        yield* Effect.promise(() => NodeFSP.symlink(repoDir, symlinkPath));
+
+        const harness = makeHarness({
+          homeDir,
+          stateDir,
+          searchRoots: [projectsRoot],
+        });
+
+        // Suggested paths pointing at .git, home, or symlinks are marked unsafe.
+        for (const badPath of [NodePath.join(repoDir, ".git"), homeDir, symlinkPath]) {
+          const res = yield* Effect.gen(function* () {
+            const copies = yield* ProjectCopies.ProjectCopies;
+            return yield* copies.discover(
+              {
+                sourceRepositoryIdentity: makeSourceIdentity(
+                  "github.com/acme/safe-app",
+                  "https://github.com/acme/safe-app.git",
+                ),
+                suggestedPath: badPath,
+              },
+              harness.caller,
+            );
+          }).pipe(Effect.provide(harness.makeLayer()));
+          expect(res.suggestedPath?.status, badPath).toBe("unsafe");
+        }
+
+        // Durable receipt survives a fresh ProjectCopies instance (simulating server restart).
+        const opId = NodeCrypto.randomUUID();
+        const adoptedA = yield* Effect.gen(function* () {
+          const copies = yield* ProjectCopies.ProjectCopies;
+          const discoveredA = yield* copies.discover(
             {
               sourceRepositoryIdentity: makeSourceIdentity(
                 "github.com/acme/safe-app",
                 "https://github.com/acme/safe-app.git",
               ),
-              suggestedPath: badPath,
             },
             harness.caller,
           );
-        }).pipe(Effect.provide(harness.makeLayer())),
-      );
-      expect(res.suggestedPath?.status, badPath).toBe("unsafe");
-    }
-
-    // Durable receipt survives a fresh ProjectCopies instance (simulating server restart).
-    const rtA = ManagedRuntime.make(harness.makeLayer());
-    const opId = NodeCrypto.randomUUID();
-    let adoptedA: Awaited<
-      ReturnType<
-        typeof rtA.runPromise<{ readonly projectId: ProjectId; readonly created: boolean }>
-      >
-    >;
-    try {
-      const discoveredA = await rtA.runPromise(
-        Effect.gen(function* () {
-          const copies = yield* ProjectCopies.ProjectCopies;
-          return yield* copies.discover(
-            {
-              sourceRepositoryIdentity: makeSourceIdentity(
-                "github.com/acme/safe-app",
-                "https://github.com/acme/safe-app.git",
-              ),
-            },
-            harness.caller,
-          );
-        }),
-      );
-      adoptedA = await rtA.runPromise(
-        Effect.gen(function* () {
-          const copies = yield* ProjectCopies.ProjectCopies;
           return yield* copies.adopt(
             {
               operationId: opId,
@@ -789,23 +778,21 @@ describe("ProjectCopies discovery and guarded adoption (1543)", () => {
             },
             harness.personAdoptCaller,
           );
-        }),
-      );
-    } finally {
-      await rtA.dispose();
-    }
-    expect(adoptedA.created).toBe(true);
-    expect(harness.createdInputs[0]?.untrustedCheckout).toBeUndefined();
+        }).pipe(Effect.provide(harness.makeLayer()));
+        expect(adoptedA.created).toBe(true);
+        expect(harness.createdInputs[0]?.untrustedCheckout).toBeUndefined();
 
-    // Verify receipt file was written to stateDir
-    const receiptJson = JSON.parse(
-      await NodeFSP.readFile(NodePath.join(stateDir, "project-copies-receipts.json"), "utf8"),
-    ) as {
-      version: number;
-      receipts: Record<string, { projectId: string; canonicalPath: string }>;
-    };
-    expect(receiptJson.version).toBe(1);
-    expect(receiptJson.receipts[opId]?.projectId).toBe(adoptedA.projectId);
-    expect(receiptJson.receipts[opId]?.canonicalPath).toBe(repoDir);
-  });
+        // Verify receipt file was written to stateDir
+        const receiptRaw = yield* Effect.promise(() =>
+          NodeFSP.readFile(NodePath.join(stateDir, "project-copies-receipts.json"), "utf8"),
+        );
+        const receiptJson = JSON.parse(receiptRaw) as {
+          version: number;
+          receipts: Record<string, { projectId: string; canonicalPath: string }>;
+        };
+        expect(receiptJson.version).toBe(1);
+        expect(receiptJson.receipts[opId]?.projectId).toBe(adoptedA.projectId);
+        expect(receiptJson.receipts[opId]?.canonicalPath).toBe(repoDir);
+      }),
+  );
 });

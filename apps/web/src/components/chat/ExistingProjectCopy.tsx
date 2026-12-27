@@ -288,7 +288,6 @@ export function ExistingProjectCopy(props: {
               aria-label={tx("Choose a folder on {machine}", { machine: props.destName })}
               value={pickedPath ?? ""}
               onValueChange={(value) => setPickedPath(String(value))}
-              className="space-y-2"
             >
               {props.candidates.map((candidate) => (
                 <label

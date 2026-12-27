@@ -108,7 +108,6 @@ export function AddToMachineCopies(props: {
               aria-label={tx("Copies on {machine}", { machine: props.destName })}
               value={picked ?? ""}
               onValueChange={(value) => setPicked(String(value))}
-              className="space-y-2"
             >
               {copies.map((copy) => (
                 <label

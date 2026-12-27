@@ -18,8 +18,8 @@ import {
   type OrchestrationProjectShell,
   type Project,
 } from "@specweave-studio/contracts";
-import { execFileSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeURL from "node:url";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -77,7 +77,7 @@ const fixture = Effect.gen(function* () {
     .makeTempDirectoryScoped({ prefix: "swc-add-to-machine-" })
     .pipe(Effect.flatMap(fs.realPath));
   const git = (cwd: string, ...args: ReadonlyArray<string>) =>
-    execFileSync("git", args, {
+    NodeChildProcess.execFileSync("git", args, {
       cwd,
       env: {
         PATH: process.env.PATH,
@@ -121,7 +121,7 @@ const fixture = Effect.gen(function* () {
   yield* fs.makeDirectory(`${m4max.config.cwd}/projects`, { recursive: true });
   yield* Effect.sync(() => git(base, "clone", "-q", app, sourceProject));
   /** The origin key a local bare repository canonicalizes to: its file URL. */
-  const originKey = (bare: string) => decodeURIComponent(pathToFileURL(bare).href);
+  const originKey = (bare: string) => decodeURIComponent(NodeURL.pathToFileURL(bare).href);
   return { fs, path, base, git, app, other, m4max, mini, sourceProject, originKey };
 });
 
@@ -210,7 +210,7 @@ describe("add a project to another machine, server side", () => {
       for (let attempt = 0; attempt < 1000 && phase !== "done"; attempt += 1) {
         phase = (yield* f.mini.tracker.get(projectId))?.phase;
         if (phase === "failed") break;
-        if (phase !== "done") yield* Effect.promise(() => Effect.runPromise(Effect.sleep(10)));
+        if (phase !== "done") yield* Effect.promise(() => new Promise((r) => setTimeout(r, 10)));
       }
       expect(yield* f.mini.tracker.get(projectId)).toMatchObject({ phase: "done", error: null });
       expect(cloned).toEqual([destination]);
