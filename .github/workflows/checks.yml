@@ -736,7 +736,7 @@ jobs:
           fi
           echo "Server shard summaries:"
           printf '  %s\n' "${shard_dirs[@]}"
-          node scripts/release/test-sharded.mjs --merge "${shard_dirs[@]}" || status=1
+          node scripts/release/test-sharded.mjs --expect-total 24 --merge "${shard_dirs[@]}" || status=1
           [ "$PACKAGES" = success ] || status=1
           [ "$SERVER" = success ] || status=1
           exit "$status"
