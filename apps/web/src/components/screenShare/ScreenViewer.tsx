@@ -13,13 +13,7 @@ import type {
   ScreenSharePicture,
 } from "@specweave-studio/contracts";
 import { isMacPlatform } from "@specweave-studio/shared/keybindings";
-import {
-  ActivityIcon,
-  ChevronDownIcon,
-  KeyRoundIcon,
-  MonitorOffIcon,
-  MousePointerClickIcon,
-} from "lucide-react";
+import { ActivityIcon, ChevronDownIcon, KeyRoundIcon, MousePointerClickIcon } from "lucide-react";
 import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
 
 import { useLocale, useT, useTx } from "../../i18n";
@@ -696,11 +690,8 @@ export function ScreenViewerView({
               ) : (
                 <ScreenViewerNotice
                   tone={live && phase.locked ? "caution" : "progress"}
-                  {...(live && phase.locked
-                    ? { icon: MonitorOffIcon }
-                    : phase.kind === "needs_code" && !phase.sent
-                      ? { icon: KeyRoundIcon }
-                      : {})}
+                  // A locked machine keeps the caution mark: the off display is the mark of an end.
+                  {...(phase.kind === "needs_code" && !phase.sent ? { icon: KeyRoundIcon } : {})}
                   detail={tx(
                     words === "" ? "Waiting for the first picture from {machine}…" : words,
                     {
