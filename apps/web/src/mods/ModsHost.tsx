@@ -168,6 +168,14 @@ function ModFrame({ environmentId, mod }: { environmentId: EnvironmentId; mod: M
   dataFeedsRef.current = dataFeeds;
   const srcDoc = useMemo(() => buildModSrcdoc(mod.source ?? ""), [mod.source]);
   const name = mod.name;
+  // A rename of the project changes what the mod's origin says and nothing
+  // else: the frame keeps running, with everything it contributed.
+  const projectTitle = mod.project?.title;
+  const projectTitleRef = useRef(projectTitle);
+  projectTitleRef.current = projectTitle;
+  useEffect(() => {
+    useModsStore.getState().setProject(name, projectTitle);
+  }, [name, projectTitle]);
   // The frame loads its document once. Any later load means it navigated,
   // which no mod should do: stop it rather than trust what it loaded.
   const loadsRef = useRef(0);
@@ -180,24 +188,25 @@ function ModFrame({ environmentId, mod }: { environmentId: EnvironmentId; mod: M
     const userActed = () => {
       lastUserActionAtRef.current = Date.now();
     };
-    store.attach(name, {
-      runCommand: (command) => {
+    const channel = {
+      runCommand: (command: string) => {
         userActed();
         post({ type: "event", event: "command.run", e: { name: command } });
       },
-      press: (paneId, handler) => {
+      press: (paneId: string, handler: number) => {
         userActed();
         post({ type: "press", id: paneId, handler });
       },
-      pressStat: (handler) => {
+      pressStat: (handler: number) => {
         userActed();
         post({ type: "press", id: "$status", handler });
       },
-      closePane: (paneId) => {
+      closePane: (paneId: string) => {
         useModsStore.getState().closePane(name, paneId);
         post({ type: "pane.closed", id: paneId });
       },
-    });
+    };
+    store.attach(name, channel, projectTitleRef.current);
 
     const respond = (
       requestId: number,
@@ -238,7 +247,14 @@ function ModFrame({ environmentId, mod }: { environmentId: EnvironmentId; mod: M
           return;
         case "ui.toast":
           if (toastBudgetRef.current.take(Date.now())) {
-            toastManager.add({ type: "info", title: name, description: message.text });
+            toastManager.add({
+              type: "info",
+              title:
+                projectTitleRef.current === undefined
+                  ? name
+                  : `${name} (project ${projectTitleRef.current})`,
+              description: message.text,
+            });
           }
           return;
         case "ui.status":
@@ -390,12 +406,13 @@ export function runnableMods(mods: ReadonlyArray<ModEntry>): ReadonlyArray<ModEn
 }
 
 /**
- * A frame's identity is the mod's name and approved hash. So a list that
+ * A frame's identity is the mod's name, its origin and approved hash. So a list that
  * arrives after a change starts a newly approved mod, stops one no longer
  * approved (its frame unmounts and `detach` drops what it contributed) and
  * restarts one approved at new contents, while every other mod keeps running.
  */
-export const modFrameKey = (mod: Pick<ModEntry, "name" | "sha256">) => `${mod.name}:${mod.sha256}`;
+export const modFrameKey = (mod: Pick<ModEntry, "name" | "sha256" | "project">) =>
+  `${mod.project === undefined ? "" : `${mod.project.id}/`}${mod.name}:${mod.sha256}`;
 
 export function ModsHost() {
   const environmentId = usePrimaryEnvironmentId();

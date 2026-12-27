@@ -5,7 +5,7 @@ import {
   baseCardRequestId,
   isModApprovalCard,
 } from "./cardAnswerProvenance.ts";
-import { MOD_NAME_PATTERN, ModName } from "./mods.ts";
+import { MOD_NAME_PATTERN, ModName, ModProjectOrigin } from "./mods.ts";
 
 /**
  * A mod an agent proposed from chat (`mod_propose`). The proposal writes the
@@ -24,30 +24,72 @@ export { MOD_APPROVE_DECLINE } from "./cardAnswerProvenance.ts";
 const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
 const NONCE_PATTERN = /^[A-Za-z0-9-]{1,64}$/u;
 
+/** A project id as one segment of a card id: letters, digits, `-` and `_` only. */
+const PROJECT_SEGMENT_PREFIX = "p.";
+const PROJECT_SEGMENT_PATTERN = /^p\.[A-Za-z0-9_-]{1,400}$/u;
+
+const encodeProjectSegment = (projectId: string): string => {
+  const bytes = new TextEncoder().encode(projectId);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return `${PROJECT_SEGMENT_PREFIX}${btoa(binary).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/u, "")}`;
+};
+
+const decodeProjectSegment = (segment: string): string | null => {
+  if (!PROJECT_SEGMENT_PATTERN.test(segment)) return null;
+  try {
+    const text = segment
+      .slice(PROJECT_SEGMENT_PREFIX.length)
+      .replace(/-/gu, "+")
+      .replace(/_/gu, "/");
+    const binary = atob(text);
+    const projectId = new TextDecoder("utf-8", { fatal: true }).decode(
+      Uint8Array.from(binary, (char) => char.charCodeAt(0)),
+    );
+    // Only the one spelling this module writes is a card id.
+    return projectId.length > 0 && encodeProjectSegment(projectId) === segment ? projectId : null;
+  } catch {
+    return null;
+  }
+};
+
 /**
- * `mod-approve:<name>:<sha256>:<nonce>`. Request ids are unique on a machine,
- * so the nonce lets the same contents be proposed again, or from another
- * thread. The name and the hash are what an approval is for.
+ * `mod-approve:<name>:<sha256>:<nonce>`, and `…:<nonce>:p.<project>` for a
+ * mod shared through a project. Request ids are unique on a machine, so the
+ * nonce lets the same contents be proposed again, or from another thread.
+ * The name, the hash and the origin are what an approval is for: a card for
+ * a project's mod never approves the machine's mod of that name, or another
+ * project's.
  */
-export const modApproveRequestId = (name: string, sha256: string, nonce: string): string =>
-  `${MOD_APPROVE_REQUEST_PREFIX}${name}:${sha256}:${nonce}`;
+export const modApproveRequestId = (
+  name: string,
+  sha256: string,
+  nonce: string,
+  projectId?: string,
+): string =>
+  `${MOD_APPROVE_REQUEST_PREFIX}${name}:${sha256}:${nonce}${projectId === undefined ? "" : `:${encodeProjectSegment(projectId)}`}`;
 
 /** The start every card for these exact contents shares. */
 export const modApproveRequestFamily = (name: string, sha256: string): string =>
   `${MOD_APPROVE_REQUEST_PREFIX}${name}:${sha256}`;
 
-/** The mod and the exact contents a card asks about, or null for any other id. */
-export function parseModApproveRequestId(
-  requestId: string,
-): { readonly name: string; readonly sha256: string } | null {
+/** The mod, its origin and the exact contents a card asks about, or null for any other id. */
+export function parseModApproveRequestId(requestId: string): {
+  readonly name: string;
+  readonly sha256: string;
+  /** Set for a mod shared through a project; absent for the machine's own. */
+  readonly projectId?: string;
+} | null {
   if (!isModApprovalCard(requestId)) return null;
-  const [name, sha256, nonce, ...rest] = baseCardRequestId(requestId)
+  const [name, sha256, nonce, project, ...rest] = baseCardRequestId(requestId)
     .slice(MOD_APPROVE_REQUEST_PREFIX.length)
     .split(":");
   if (name === undefined || sha256 === undefined || rest.length > 0) return null;
   if (!MOD_NAME_PATTERN.test(name) || !SHA256_PATTERN.test(sha256)) return null;
   if (nonce !== undefined && !NONCE_PATTERN.test(nonce)) return null;
-  return { name, sha256 };
+  if (project === undefined) return { name, sha256 };
+  const projectId = decodeProjectSegment(project);
+  return projectId === null ? null : { name, sha256, projectId };
 }
 
 /**
@@ -71,7 +113,11 @@ const MOD_PERMISSION_WORDS: Readonly<Record<string, string>> = {
 export const modPermissionWords = (permission: string): string =>
   MOD_PERMISSION_WORDS[permission] ?? permission;
 
-export const ModsReadInput = Schema.Struct({ name: ModName });
+export const ModsReadInput = Schema.Struct({
+  name: ModName,
+  /** The project that shares the mod. Without it the machine's own folder is read. */
+  projectId: Schema.optionalKey(Schema.String),
+});
 export type ModsReadInput = typeof ModsReadInput.Type;
 
 /**
@@ -81,6 +127,8 @@ export type ModsReadInput = typeof ModsReadInput.Type;
  */
 export const ModsReadResult = Schema.Struct({
   name: Schema.String,
+  /** Set when the files were read from a project's `.specweave/mods/`. */
+  project: Schema.optionalKey(ModProjectOrigin),
   sha256: Schema.NullOr(Schema.String),
   version: Schema.NullOr(Schema.String),
   description: Schema.NullOr(Schema.String),

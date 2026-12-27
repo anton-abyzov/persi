@@ -10,6 +10,7 @@ import { randomUuidV4 } from "../../../orchestration-v2/RandomUuid.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as Access from "../../McpToolAccess.ts";
+import { loadCaller } from "../../threadAccess.ts";
 import { ModsToolkit } from "./tools.ts";
 
 const failure = (
@@ -31,11 +32,6 @@ export const proposeMod = Effect.fn("mcp.mods.propose")(function* (input: {
   readonly source: string;
   readonly scope: "machine" | "project";
 }) {
-  if (input.scope === "project") {
-    return yield* failure(
-      'Project mods are not available yet. Propose it with scope "machine" to save it for this machine.',
-    );
-  }
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const thread = scope.thread;
   if (thread === undefined) {
@@ -60,10 +56,39 @@ export const proposeMod = Effect.fn("mcp.mods.propose")(function* (input: {
   ) {
     return yield* failure("Showing the approval card needs a live turn of this thread.");
   }
+  // A project mod is written into the project's own folder, in its repository.
+  // That is a change to files the thread was not let make by itself, or to a
+  // checkout the thread does not work in.
+  if (input.scope === "project") {
+    const { limits } = yield* loadCaller();
+    const instead =
+      'Propose it with scope "machine" (the default) instead: it is saved on this machine only, and the person can commit its folder to .specweave/mods themselves.';
+    if (limits.interactionMode === "plan") {
+      return yield* failure(
+        `Plan mode cannot write a mod into the project's repository. ${instead}`,
+        "capability_denied",
+      );
+    }
+    if (limits.runtimeMode === "approval-required") {
+      return yield* failure(
+        `This thread asks before it changes files, so it cannot write a mod into the project's repository. ${instead}`,
+        "capability_denied",
+      );
+    }
+    if (records.thread.worktreePath !== null) {
+      return yield* failure(
+        `This thread works in a worktree, and a project mod is written into the project's own folder, outside it. ${instead}`,
+        "capability_denied",
+      );
+    }
+  }
   const mods = yield* StudioMods.StudioMods;
   const proposal = yield* mods
     .propose({
       name: input.name,
+      // The calling thread's own project, as the machine knows it: never a
+      // project the caller names, and never the folder it happens to work in.
+      ...(input.scope === "project" ? { projectId: records.thread.projectId } : {}),
       // One serialization: the same text is written, hashed and approved. Indented
       // because a person may read mod.json on disk.
       // @effect-diagnostics-next-line preferSchemaOverJson:off
@@ -79,7 +104,21 @@ export const proposeMod = Effect.fn("mcp.mods.propose")(function* (input: {
     };
   }
   const { mod } = proposal;
-  const described = { name: mod.name, sha256: mod.sha256, permissions: mod.permissions };
+  const described = {
+    name: mod.name,
+    sha256: mod.sha256,
+    permissions: mod.permissions,
+    scope: mod.project === undefined ? ("machine" as const) : ("project" as const),
+    ...(mod.project === undefined
+      ? {}
+      : {
+          project: mod.project.title,
+          // The agent wrote these files; the path lets it commit them.
+          folder: proposal.folder,
+          share:
+            "Commit this folder so teammates get the mod. Each of them approves it on their own machine; your approval never travels with the repository.",
+        }),
+  };
   if (mod.status === "approved") {
     return {
       ...described,
@@ -90,7 +129,12 @@ export const proposeMod = Effect.fn("mcp.mods.propose")(function* (input: {
   // The same contents proposed again while their card still waits: that card stands.
   const waiting = records.runtimeRequests.find((request) => {
     const card = parseModApproveRequestId(request.id);
-    return request.status === "pending" && card?.name === mod.name && card.sha256 === mod.sha256;
+    return (
+      request.status === "pending" &&
+      card?.name === mod.name &&
+      card.projectId === mod.project?.id &&
+      card.sha256 === mod.sha256
+    );
   });
   if (waiting !== undefined) {
     return {
@@ -105,6 +149,7 @@ export const proposeMod = Effect.fn("mcp.mods.propose")(function* (input: {
     threads,
     threadId: thread.threadId,
     name: mod.name,
+    projectId: mod.project?.id,
     sha256: mod.sha256,
     pendingRequestIds: records.runtimeRequests
       .filter((request) => request.status === "pending")

@@ -108,7 +108,13 @@ export function ModApprovalCard(props: {
   // Read only while there is something to decide; an answered card needs no source.
   const review = useEnvironmentQuery(
     card !== null && outcome === "waiting" && support === "supported"
-      ? serverEnvironment.modsRead({ environmentId, input: { name: card.name } })
+      ? serverEnvironment.modsRead({
+          environmentId,
+          input: {
+            name: card.name,
+            ...(card.projectId === undefined ? {} : { projectId: card.projectId }),
+          },
+        })
       : null,
   );
   const respond = useOrchestrationCommand(threadEnvironment.respondToUserInput, {
@@ -130,7 +136,7 @@ export function ModApprovalCard(props: {
     waiting,
     readSha256: review.data === null ? undefined : review.data.sha256,
     listed: listed ?? null,
-    name: card?.name ?? null,
+    card,
   });
   useEffect(() => {
     if (readAgain !== null) refresh();
@@ -156,6 +162,14 @@ export function ModApprovalCard(props: {
   const badge =
     live !== null ? LIVE_BADGE[live] : OUTCOME_BADGE[outcome as keyof typeof OUTCOME_BADGE];
   const recorded = item.questions[0]?.question ?? "";
+  // Where the mod comes from is part of what is approved. A project's title is
+  // read from the machine, with the files or from its list.
+  const projectTitle =
+    card.projectId === undefined
+      ? null
+      : ((read?.project?.id === card.projectId ? read.project.title : undefined) ??
+        listed?.find((entry) => entry.project?.id === card.projectId)?.project?.title ??
+        null);
   const failure = modApprovalFailure(item);
 
   const answer = async (label: string) => {
@@ -197,6 +211,23 @@ export function ModApprovalCard(props: {
         ) : null}
         <Badge variant={badge.variant}>{badge.label}</Badge>
       </div>
+
+      <p data-mod-origin={card.projectId === undefined ? "machine" : "project"} className="text-xs">
+        {card.projectId === undefined ? (
+          <span className="text-muted-foreground">Saved on this machine only.</span>
+        ) : (
+          <>
+            <span className="font-medium text-foreground">
+              {projectTitle === null ? "Project mod" : `From the project ${projectTitle}`}
+            </span>
+            <span className="text-muted-foreground">
+              {" "}
+              Shared in that project's repository (.specweave/mods/{card.name}). Your approval is
+              for this machine only, and nobody else's approval counts here.
+            </span>
+          </>
+        )}
+      </p>
 
       {matches ? (
         <>

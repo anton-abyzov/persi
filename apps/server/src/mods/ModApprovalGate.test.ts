@@ -16,6 +16,7 @@ import { refusesOwnerOnlyRpc, requiredScopeForRpcMethod } from "../auth/RpcAutho
 import * as ServerConfig from "../config.ts";
 import { approveModAsPerson, MOD_APPROVAL_PERSON_ONLY } from "./ModApprovalGate.ts";
 import * as ModsWatcher from "./ModsWatcher.ts";
+import * as ProjectMods from "./ProjectMods.ts";
 import * as StudioMods from "./StudioMods.ts";
 
 const MANIFEST = JSON.stringify({ name: "usage-pane", version: "0.1.0", main: "./register.js" });
@@ -63,6 +64,7 @@ const withPendingMod = <A, E>(
       Effect.provide(
         StudioMods.layer.pipe(
           Layer.provide(ModsWatcher.layerSilent),
+          Layer.provide(ProjectMods.layerOf([])),
           Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
         ),
       ),

@@ -37,7 +37,15 @@ interface ModsState {
   readonly panes: ReadonlyArray<ModPane>;
   readonly errors: Readonly<Record<string, string>>;
   readonly channels: Readonly<Record<string, ModChannel>>;
-  readonly attach: (mod: string, channel: ModChannel) => void;
+  /**
+   * The title of the project each running project mod is shared by. A mod of
+   * the machine or a starter has no entry. Set by the host from the machine's
+   * list, never by the mod.
+   */
+  readonly projects: Readonly<Record<string, string>>;
+  readonly attach: (mod: string, channel: ModChannel, project?: string) => void;
+  /** A running mod's project was renamed: only what its origin says changes. */
+  readonly setProject: (mod: string, project: string | undefined) => void;
   /** Drops everything a mod contributed, when it stops or reloads. */
   readonly detach: (mod: string) => void;
   readonly addCommand: (command: ModCommand) => void;
@@ -60,6 +68,12 @@ const without = <T>(record: Readonly<Record<string, T>>, key: string): Record<st
   return rest;
 };
 
+/** Where a running mod's pane comes from, in words: always the mod, and its project when it has one. */
+export const modPaneOrigin = (mod: string, project: string | undefined): string =>
+  project === undefined
+    ? `From the ${mod} mod`
+    : `From the ${mod} mod, shared by the project ${project}`;
+
 export const useModsStore = create<ModsState>()((set) => ({
   commands: [],
   status: {},
@@ -68,11 +82,27 @@ export const useModsStore = create<ModsState>()((set) => ({
   panes: [],
   errors: {},
   channels: {},
-  attach: (mod, channel) =>
+  projects: {},
+  attach: (mod, channel, project) =>
     set((state) => ({
       channels: { ...state.channels, [mod]: channel },
+      projects:
+        project === undefined
+          ? without(state.projects, mod)
+          : { ...state.projects, [mod]: project },
       errors: without(state.errors, mod),
     })),
+  setProject: (mod, project) =>
+    set((state) =>
+      state.projects[mod] === project
+        ? state
+        : {
+            projects:
+              project === undefined
+                ? without(state.projects, mod)
+                : { ...state.projects, [mod]: project },
+          },
+    ),
   detach: (mod) =>
     set((state) => ({
       commands: state.commands.filter((command) => command.mod !== mod),
@@ -81,6 +111,7 @@ export const useModsStore = create<ModsState>()((set) => ({
       scenes: without(state.scenes, mod),
       panes: state.panes.filter((pane) => pane.mod !== mod),
       channels: without(state.channels, mod),
+      projects: without(state.projects, mod),
     })),
   addCommand: (command) =>
     set((state) => {

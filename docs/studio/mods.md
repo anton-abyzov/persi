@@ -4,6 +4,16 @@ Mods customize the workbench: they add command palette entries, a short status i
 
 A mod belongs to a Persi host. Every client of that host (browser, desktop app) runs the same approved mods. In this first version clients run the mods of their primary environment only.
 
+A mod has one of three origins, and the app always says which:
+
+| Origin  | Where its files are                                    | Who can change them               |
+| ------- | ------------------------------------------------------ | --------------------------------- |
+| Starter | Inside Persi                                           | A Persi release                   |
+| Machine | `<studio home>/userdata/mods/<name>/`                  | You, or an agent you asked        |
+| Project | `<project>/.specweave/mods/<name>/`, in its repository | Anyone who can change the project |
+
+Whatever its origin, a mod runs only after a person approves its exact contents on that machine.
+
 ## Ask an agent for a mod
 
 Ask in any thread on the machine, for example "make me a pane that lists the sessions waiting for review". The agent writes the mod and calls the `mod_propose` tool with its name, its `mod.json` and its one module.
@@ -16,7 +26,7 @@ Nothing of the mod runs before you approve. Approve is yours alone: an agent, a 
 
 An agent cannot propose a mod under a starter's name: the proposal is refused before anything is written, and the agent is told to choose another name. Only a folder you put in the mods folder yourself hides a starter.
 
-The tool returns to the agent at once and never reports an approval; your answer reaches the agent as its next message. `scope` is `"machine"`; `"project"` is not available yet.
+The tool returns to the agent at once and never reports an approval; your answer reaches the agent as its next message. `scope` is `"machine"` unless the agent passes `"project"`; see [Share a mod with your team](#share-a-mod-with-your-team).
 
 ## Install a mod by hand
 
@@ -28,7 +38,7 @@ A mod runs only after you approve its exact contents. Editing `mod.json` or the 
 
 Every window follows the mods folder and the approvals: a mod that is approved starts, one that is edited or turned off stops, and one approved at new contents restarts, within a few seconds and without a reload.
 
-Seven starters are already in the app: `quota-gauge`, `needs-me`, `pr-radar`, `headroom`, `morning-brief`, `focus-timer` and `new-year`. Open **Settings > Mods**, find **Persi starters**, review one and approve it. There is nothing to copy. A local folder with a starter's name hides that starter. Persi reads at most 32 mods, starters included.
+Seven starters are already in the app: `quota-gauge`, `needs-me`, `pr-radar`, `headroom`, `morning-brief`, `focus-timer` and `new-year`. Open **Settings > Mods**, find **Persi starters**, review one and approve it. There is nothing to copy. A local folder with a starter's name hides that starter. Persi loads at most 32 mods on a machine, all origins counted together; see [Names and limits](#names-and-limits).
 
 Twenty-one starter mods ship in [`examples/mods`](../../examples/mods). Each is one `mod.json` and one `register.js`, asks for the fewest permissions it can, and says something useful before any data arrives.
 
@@ -43,6 +53,39 @@ Twenty-one starter mods ship in [`examples/mods`](../../examples/mods). Each is 
 | Nothing              | `focus-timer` (a 25 minute timer; it asks for no permissions), `new-year` (New Year mode; it asks for no permissions)                                                                                     |
 
 A mod has no storage, so `quota-trend` and `checks-watch` keep what they have seen in memory and start over when the app restarts. `node scripts/studio-mods/verify-examples.mjs <report-dir>` validates every example, runs it headless in the sandbox with empty data, with a small fixture and with every list at its cap, saves a picture of each main pane, and runs the cases in `example-cases.mjs`: readings the host can send that a fixture does not hold (a signed-out provider that still carries its last readings, the same increment id in two projects) and behaviour over hours.
+
+## Share a mod with your team
+
+Commit a mod folder under `.specweave/mods/<name>/` in a project's repository. Every machine that has the project in Persi then offers the mod, as pending. To make one from chat, ask an agent to share it: it calls `mod_propose` with `scope: "project"`, which writes the folder into the project of the thread that asked (never another project) and shows the same approval card. The agent is told the folder's path so it can commit it. `specweave-studio mods list --project <folder>` prints what a project folder shares, the way every machine reads it.
+
+`scope: "project"` writes into the project's own folder, in its repository, so it is held to what the thread may change there:
+
+- **Refused in plan mode, in a thread that asks before it changes files, and in a thread that works in a worktree.** The first two may not change the project's files by themselves; the third works in another checkout, and the project's folder is outside it. The agent is told to propose the mod for this machine instead (`scope: "machine"`), and you commit the folder to `.specweave/mods` yourself.
+- **Only the proposal's two files are written, and nothing is deleted.** A new mod gets a new folder. In a folder that exists, `mod.json` and the module the manifest names are replaced, and only when the folder holds nothing else. A folder with any other file or folder in it (a README, a helper, the module under its old name, a link) is refused, and the refusal names what is there. Move or remove those yourself, or use another name.
+- **Never into a folder that is not there.** A project whose folder was deleted, or is on a drive that is not mounted, gets nothing: the folder is not made again.
+
+Sharing carries the files and nothing else:
+
+- **Approval is per machine and per person.** Each teammate reviews the mod and approves it on their own machine, on the card or in **Settings > Mods**. An approval is kept in that machine's `mod-approvals.json`, never in the repository, and never syncs. A teammate's approval, a pull, a branch switch, an agent, a routine and Full access approve nothing.
+- **Any change pauses it.** A pull, a checkout or an edit that changes `mod.json` or the module makes the mod "Changed, paused" until you approve the new contents. Switching back to the bytes you approved runs it again; nothing new was approved.
+- **The origin is always shown.** The approval card, **Settings > Mods** (under **Project mods**, grouped by project) and the mod's pane name the project the mod comes from. A thread in a project with mods that wait for review shows one quiet line, "This project includes N mods", that opens Settings.
+- **Approvals are kept apart by origin and project.** A project mod's approval is stored under a key that names the project (`project:<project id>:<name>`) and says so in the record. It never counts for a machine mod or a starter of the same name and contents, or for the same mod in another project, and theirs never count for it. A card for a project's mod carries the project in its id and approves only that project's mod.
+
+Project mods are read as carefully as machine mods, with the same name rules and size limits. `.specweave/mods` must be a real folder inside the project: when `.specweave` or `mods` is a link or a file, or the path leaves the project's folder, nothing in it is offered and a proposal is not written there. A linked mod folder, or a linked `mod.json` or module, is listed as invalid and never runs. A mod's module is one plain file name beside `mod.json`, so no path leaves the mod's folder.
+
+Persi reads project mods from your own code projects that have a folder: the first 20 in the order they were added, leaving out archived projects, the personal assistant and projects a check or an agent made for itself. A thread's worktree belongs to its project and is not a second source: the project's own folder is what is read, so a mod on a branch is offered once that branch is checked out there. Two projects on the same folder count as one. Only each project's `.specweave/mods` folder is watched, never its tree, and only while it is a real folder inside the project: that is checked before a watch starts and every few seconds while one runs, so a folder a pull turns into a link or a file is let go of and nothing behind the link is watched. A folder that appears after a pull is noticed within a few seconds. Adding, archiving, deleting, moving or renaming a project takes effect at once: an archived or deleted project's mods stop in every window, and its folder is no longer watched.
+
+### Names and limits
+
+A name loads once on a machine. When the same name exists in more than one place:
+
+1. A folder in the machine's mods folder holds its name. It hides a starter of that name, as before.
+2. A starter holds its name against every project. A project mod named like a starter is never loaded, also when a machine folder already hides that starter.
+3. A project mod never takes a name the machine's folder holds, and between two projects the one added to Persi first keeps the name.
+
+A project mod that loses is not hidden and hides nothing: it is listed under its project as "Cannot load" with the reason, and the mod that holds the name keeps running. Rename one of them to load both. So a pull can never replace, stop or pass for a mod you installed or a starter. `mod_propose` refuses up front what these rules would refuse, and refuses any proposal that would take a name from another origin: a machine proposal under a project mod's name, a project proposal under a machine mod's or another project's.
+
+Persi loads at most 32 mods on a machine, counted together, because each one is a frame in every window. Slots go to the machine's folders first (in name order), then to the starters, then to project mods in the order their projects were added, at most 8 per project (in name order). A project therefore never pushes out a machine folder or a starter. Folders past a limit are not listed. `mod_propose` refuses a proposal for a folder the list does not hold when its limit is reached (also an update to a folder that hand-placed folders pushed past the limit), and says so, instead of writing a mod that could never be approved.
 
 ## Write a mod
 
@@ -298,9 +341,11 @@ Each approved mod runs in its own `<iframe sandbox="allow-scripts">` without `al
 
 The mod's code does not run in that frame. A frame can navigate itself (`location.href = …`, a link click, a meta refresh) and no content policy directive prevents it, so code in the frame could carry data out in a URL. The frame only holds a bridge that starts the mod in a dedicated worker and relays its messages. A worker has no document and cannot navigate; it inherits the frame's policy, so its fetches are blocked as well. Network constructors such as `fetch`, `XMLHttpRequest` and `WebSocket` are also removed from the worker and its prototypes before the mod runs. If a mod frame ever loads a second document, the workbench stops that mod. The only way out is `postMessage` to the workbench, which checks every message, bounds every text, and enforces permissions itself.
 
-Only a person's own session can approve a mod: the app on this machine, a window or phone paired with it, or an approved Persi device. An agent, a routine, the command line and another machine's key are refused, even when they know the mod's name and fingerprint. A window opened with the service's startup link cannot approve either: Settings > Mods tells it to use the desktop app or to pair a window or phone first. Turning a mod off stays open to all of them.
+Only a person's own session can approve a mod, whatever its origin: the app on this machine, a window or phone paired with it, or an approved Persi device. An agent, a routine, the command line and another machine's key are refused, even when they know the mod's name and fingerprint. A window opened with the service's startup link cannot approve either: Settings > Mods tells it to use the desktop app or to pair a window or phone first. Turning a mod off stays open to all of them.
 
-Apart from the starters built into Persi, the server reads a mod only from a real folder inside the mods folder. A link in the mods folder (to a folder, to a file or to nothing), or a linked `mod.json` or module, is listed as invalid and never runs, so the fingerprint you approve is always the fingerprint of the files in that folder.
+Apart from the starters built into Persi, the server reads a mod only from a real folder inside the machine's mods folder or inside a project's own `.specweave/mods`. A link there (to a folder, to a file or to nothing), or a linked `mod.json` or module, is listed as invalid and never runs, so the fingerprint you approve is always the fingerprint of the files in that folder. A project's `.specweave/mods` that is itself reached through a link offers nothing.
+
+A project's repository is not trusted more than any other source of a mod. Its files are offered as pending on each machine, its approvals live only on that machine under a key no other origin can read or write, and a change to its files from any source pauses it. See [Share a mod with your team](#share-a-mod-with-your-team).
 
 A mod can never answer approvals, grant folder access, choose accounts, change settings or start a provider turn; none of those calls exist. The server only reads and hashes mod files; it never runs them.
 
@@ -308,4 +353,4 @@ An agent can write a pending mod with `mod_propose`, and nothing more. The appro
 
 `node scripts/studio-mods/verify.mjs <report-dir>` checks all of this headless against a freshly built server in a private home, including a probe mod that tries to reach the network and to navigate.
 
-`node scripts/studio-mods/verify-live.mjs <report-dir>` walks a mod made from chat, headless, with a scripted stand-in agent and one window that loads once: the agent calls `mod_propose`, a proposal that replaces another closes the earlier card, an edit under a waiting card turns Approve off, a session that is not a person's is refused in Settings, on the card and when it answers the card itself, the person approves on the card, the mod runs and its pane opens as a tab, an edit pauses it, and the edited contents run again once they are proposed and approved. It records how long approval to running and edit to paused take (targets: 2 s and 5 s).
+`node scripts/studio-mods/verify-live.mjs <report-dir>` walks a mod made from chat, headless, with a scripted stand-in agent and one window that loads once: the agent calls `mod_propose`, a proposal that replaces another closes the earlier card, an edit under a waiting card turns Approve off, a session that is not a person's is refused in Settings, on the card and when it answers the card itself, the person approves on the card, the mod runs and its pane opens as a tab, an edit pauses it, and the edited contents run again once they are proposed and approved. It records how long approval to running and edit to paused take (targets: 2 s and 5 s). It then walks a project mod in the same window: committed in the thread's project it is pending and the thread says so, a session that is not a person's cannot approve it, the person's approval in Settings runs it with a pane that names the project, a checkout with other contents pauses it, a `scope: "project"` proposal lands in the project with a card that names it, and a second private home that has the same project folder still lists both mods as pending.

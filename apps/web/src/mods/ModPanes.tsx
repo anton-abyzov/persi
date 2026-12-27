@@ -21,7 +21,7 @@ import {
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { cn } from "../lib/utils";
 import { MOD_STAT_TONE_CLASS, ModStatGlyph } from "./ModStatGlyph";
-import { type ModPane, useModsStore } from "./modsStore";
+import { type ModPane, modPaneOrigin, useModsStore } from "./modsStore";
 import {
   MOD_STAT_GLYPHS,
   type ModBadgeNode,
@@ -259,6 +259,7 @@ export function ModTree({
 
 function ModPaneDialog({ pane }: { pane: ModPane }) {
   const channel = useModsStore((state) => state.channels[pane.mod]);
+  const project = useModsStore((state) => state.projects[pane.mod]);
   return (
     <Dialog
       open
@@ -269,7 +270,7 @@ function ModPaneDialog({ pane }: { pane: ModPane }) {
       <DialogPopup className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{pane.title}</DialogTitle>
-          <DialogDescription>From the {pane.mod} mod</DialogDescription>
+          <DialogDescription>{modPaneOrigin(pane.mod, project)}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
           {pane.tree === null ? (

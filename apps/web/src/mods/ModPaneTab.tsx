@@ -23,7 +23,7 @@ import {
 } from "../rightPanelStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { ModTree } from "./ModPanes";
-import { useModsStore } from "./modsStore";
+import { modPaneOrigin, useModsStore } from "./modsStore";
 
 export type ModPanePlacement =
   | { readonly kind: "tab"; readonly threadRef: ScopedThreadRef }
@@ -174,12 +174,15 @@ export function ModPaneTabContent({ surface }: { surface: ModPaneSurface }) {
     state.panes.find((entry) => entry.mod === surface.mod && entry.id === surface.paneId),
   );
   const channel = useModsStore((state) => state.channels[surface.mod]);
+  const project = useModsStore((state) => state.projects[surface.mod]);
   return (
     <div
       className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4"
       data-mod-pane={surface.id}
     >
-      <span className="text-muted-foreground text-xs">From the {surface.mod} mod</span>
+      <span className="text-muted-foreground text-xs" data-mod-pane-origin="">
+        {modPaneOrigin(surface.mod, project)}
+      </span>
       {pane === undefined ? (
         <span className="text-muted-foreground text-sm">This pane has closed.</span>
       ) : pane.tree === null ? (

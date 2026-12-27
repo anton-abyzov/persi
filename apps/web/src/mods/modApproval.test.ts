@@ -164,7 +164,7 @@ describe("a waiting mod approval card", () => {
 
   it("reads the files again when a card mounts on an older read of the same mod", () => {
     const listed = [{ name: "usage-pane", sha256: SHA }];
-    const base = { waiting: true, name: "usage-pane", listed };
+    const base = { waiting: true, card: { name: "usage-pane" }, listed };
     // A second card for new contents gets the first card's read from the cache.
     assert.equal(modReadAgainKey({ ...base, readSha256: OTHER }), `${OTHER}|${SHA}`);
     // The same disagreement is the same key: one read, not a loop.
@@ -298,5 +298,41 @@ describe("mod frames after a list change", () => {
       modFrameKey(entry("a", "approved", "1", "x")),
       modFrameKey(entry("a", "approved", "2", "y")),
     );
+  });
+
+  it("reads a project mod's card against that project's mod, never the machine's of that name", () => {
+    const card = { name: "usage-pane", sha256: SHA, projectId: "project:atlas" };
+    const OTHER_SHA = "b".repeat(64);
+    const atlas = { id: "project:atlas", title: "Atlas" };
+    // The machine's own mod of that name runs at the card's hash; the project's waits elsewhere.
+    const listed = [
+      { name: "usage-pane", sha256: SHA, status: "approved" as const },
+      { name: "usage-pane", sha256: OTHER_SHA, status: "pending" as const, project: atlas },
+    ];
+    assert.equal(modLiveState(listed, card), "changed");
+    assert.equal(modLiveState(listed, { name: "usage-pane", sha256: SHA }), "running");
+    assert.equal(modApprovalReview({ card, readSha256: OTHER_SHA, listed }), "changed");
+    assert.equal(
+      modApprovalReview({ card: { name: "usage-pane", sha256: SHA }, readSha256: SHA, listed }),
+      "matches",
+    );
+    assert.isNull(modReadAgainKey({ waiting: true, card, readSha256: OTHER_SHA, listed }));
+    // Another project's mod of that name is not the card's either.
+    const elsewhere = [
+      {
+        name: "usage-pane",
+        sha256: SHA,
+        status: "approved" as const,
+        project: { id: "p2", title: "B" },
+      },
+    ];
+    assert.equal(modLiveState(elsewhere, card), "gone");
+  });
+
+  it("keys a frame by origin, so a project's mod never reuses a machine mod's frame", () => {
+    const machine = { name: "usage-pane", sha256: SHA };
+    const shared = { ...machine, project: { id: "project:atlas", title: "Atlas" } };
+    assert.notEqual(modFrameKey(machine), modFrameKey(shared));
+    assert.equal(modFrameKey(machine), `usage-pane:${SHA}`);
   });
 });

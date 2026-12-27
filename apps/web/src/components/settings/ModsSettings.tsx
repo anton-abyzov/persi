@@ -2,6 +2,7 @@ import { ModTemplate, StarterMod } from "./StarterMods";
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
 import type { ModEntry, ModPermission, ModStatus } from "@specweave-studio/contracts";
+import { projectModGroups, projectModsAnchor } from "../../mods/ProjectModsNotice";
 import { AuthSettingsWriteScope } from "@specweave-studio/contracts";
 import {
   isAtomCommandInterrupted,
@@ -73,7 +74,12 @@ function ModRow({
   const status = STATUS_COPY[mod.status];
   const runtimeError = useModsStore((state) => state.errors[mod.name]);
   return (
-    <div className="flex flex-col gap-2 px-3 py-3 sm:px-4" id={`mod-${mod.name}`}>
+    <div
+      className="flex flex-col gap-2 px-3 py-3 sm:px-4"
+      id={mod.project === undefined ? `mod-${mod.name}` : undefined}
+      data-mod-row={mod.name}
+      data-mod-origin={mod.project === undefined ? "machine" : "project"}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate font-medium text-sm">{mod.name}</span>
@@ -97,6 +103,16 @@ function ModRow({
           </div>
         ) : null}
       </div>
+      {mod.project !== undefined ? (
+        <p className="text-muted-foreground text-xs" data-mod-row-origin="">
+          {renderRich(
+            tx(
+              "From the project {project}, shared in its repository at .specweave/mods/{name}. It runs here only after you approve it on this machine.",
+            ),
+            { project: mod.project.title, name: mod.name },
+          )}
+        </p>
+      ) : null}
       {mod.description ? <p className="text-muted-foreground text-sm">{mod.description}</p> : null}
       {mod.permissions.length > 0 ? (
         <ul className="list-disc pl-5 text-muted-foreground text-xs">
@@ -169,6 +185,13 @@ export function ModsSettingsPanel() {
 
   const mods = data?.mods ?? [];
   const starters = mods.filter((mod) => mod.starter);
+  const shared = projectModGroups(mods);
+  const modKey = (mod: ModEntry) => `${mod.project?.id ?? ""}/${mod.name}`;
+  // The project a mod is shared by travels with every request about it.
+  const target = (mod: ModEntry) => ({
+    name: mod.name,
+    ...(mod.project === undefined ? {} : { projectId: mod.project.id }),
+  });
   const rowProps = (mod: ModEntry) => ({
     mod,
     canWrite: canWrite && environmentId !== null,
@@ -176,7 +199,7 @@ export function ModsSettingsPanel() {
     onReview: () => openReview(mod),
     onDisable: () => {
       if (environmentId === null) return;
-      void run(mod.name, () => disableMod({ environmentId, input: { name: mod.name } }));
+      void run(mod.name, () => disableMod({ environmentId, input: target(mod) }));
     },
   });
   return (
@@ -255,10 +278,33 @@ export function ModsSettingsPanel() {
           </div>
         )}
         {mods
-          .filter((mod) => !mod.starter)
+          .filter((mod) => !mod.starter && mod.project === undefined)
           .map((mod) => (
-            <ModRow key={mod.name} {...rowProps(mod)} />
+            <ModRow key={modKey(mod)} {...rowProps(mod)} />
           ))}
+        {shared.length > 0 ? (
+          <div className="space-y-1 px-3 pt-4 pb-1 sm:px-4" id="project-mods">
+            <h3 className="text-sm font-semibold">{tx("Project mods")}</h3>
+            <p className="text-xs text-muted-foreground">
+              {tx(
+                "These come from your projects' repositories (.specweave/mods). Anyone who can change a project can change them, so each one runs here only after you approve its exact contents on this machine. A teammate's approval, a pull or a branch switch never approves one, and a change to its files pauses it.",
+              )}
+            </p>
+          </div>
+        ) : null}
+        {shared.map((group) => (
+          <div key={group.project.id} id={projectModsAnchor(group.project.id)}>
+            <h4
+              className="px-3 pt-3 font-medium text-muted-foreground text-xs sm:px-4"
+              data-project-mods={group.project.title}
+            >
+              {renderRich(tx("Project: {project}"), { project: group.project.title })}
+            </h4>
+            {group.mods.map((mod) => (
+              <ModRow key={modKey(mod)} {...rowProps(mod)} />
+            ))}
+          </div>
+        ))}
       </SettingsSection>
       <AlertDialog
         open={reviewOpen && reviewing !== null}
@@ -277,16 +323,23 @@ export function ModsSettingsPanel() {
                   {renderRich(tx("Approve {name}?"), { name: reviewing.name })}
                 </AlertDialogTitle>
                 <AlertDialogDescription>
-                  {reviewing.starter
-                    ? tx(
-                        "This starter comes with Persi. Approval runs this exact version in every window connected to this host. A change to its contents requires another review.",
-                      )
-                    : renderRich(
+                  {reviewing.project !== undefined
+                    ? renderRich(
                         tx(
-                          "Read the files in {value}/{name} first. This approves exactly the contents with this fingerprint; the CLI's validate command prints the same one.",
+                          "This mod comes from the project {project}: its files are in that project's repository at .specweave/mods/{name}. Read them first. This approves exactly the contents with this fingerprint, on this machine only. Any change to the files, also from a pull or a branch switch, pauses the mod until you approve again.",
                         ),
-                        { value: data?.modsDir ?? "the mods folder", name: reviewing.name },
-                      )}
+                        { project: reviewing.project.title, name: reviewing.name },
+                      )
+                    : reviewing.starter
+                      ? tx(
+                          "This starter comes with Persi. Approval runs this exact version in every window connected to this host. A change to its contents requires another review.",
+                        )
+                      : renderRich(
+                          tx(
+                            "Read the files in {value}/{name} first. This approves exactly the contents with this fingerprint; the CLI's validate command prints the same one.",
+                          ),
+                          { value: data?.modsDir ?? "the mods folder", name: reviewing.name },
+                        )}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <div className="flex flex-col gap-2 px-6 text-sm">
@@ -318,7 +371,7 @@ export function ModsSettingsPanel() {
                     if (mod === null || environmentId === null || mod.sha256 === undefined) return;
                     const sha256 = mod.sha256;
                     void run(mod.name, () =>
-                      approveMod({ environmentId, input: { name: mod.name, sha256 } }),
+                      approveMod({ environmentId, input: { ...target(mod), sha256 } }),
                     );
                   }}
                 />
