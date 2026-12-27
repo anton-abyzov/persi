@@ -148,15 +148,16 @@ fun MarkdownText(
     Column(modifier, verticalArrangement = Arrangement.spacedBy(if (collapsed && isLong) 0.dp else WeaveSpacing.s2)) {
         val content: @Composable () -> Unit = {
             Column(
+                // Clip and fade sit outside the height cap: inside it they would see the full reply.
                 Modifier
+                    .then(if (isClipped) Modifier.clipToBounds() else Modifier)
+                    .then(if (fades) Modifier.drawWithContent { drawContent(); drawCollapseFade(surface) } else Modifier)
                     .layout { measurable, constraints ->
                         val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
                         if (collapsible && fullHeight != placeable.height) fullHeight = placeable.height
                         val height = if (isClipped) minOf(placeable.height, capPx) else placeable.height
                         layout(placeable.width, height.coerceIn(constraints.minHeight, constraints.maxHeight)) { placeable.place(0, 0) }
-                    }
-                    .then(if (isClipped) Modifier.clipToBounds() else Modifier)
-                    .then(if (fades) Modifier.drawWithContent { drawContent(); drawCollapseFade(surface) } else Modifier),
+                    },
             ) {
                 MarkdownBlocks(opening.blocks, links = links)
             }
