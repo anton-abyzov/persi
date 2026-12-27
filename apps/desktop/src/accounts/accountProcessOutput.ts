@@ -56,15 +56,17 @@ const PRIVATE_NAME = `(?:${SENSITIVE.source})[\\w.-]*["']?`;
 const NAMED_CONTINUED = new RegExp(`${PRIVATE_NAME}\\s*[:=]\\s*\\S*\\\\$`, "iu");
 // With a blank before the backslash (`token = abc \`). A command's flag reads the same
 // (`--session=abc \`), and what follows that is the command, so the name must not be one.
-const NAMED_CONTINUED_APART = new RegExp(`${PRIVATE_NAME}\\s*[:=]\\s*\\S+\\s+\\\\$`, "iu");
-// Not the last folder of a path (`C:\app\token\`), and not a quoted header in a command.
+// A quoted header in a command (`-H "X-API-Key: abc" \`) ends at its quote.
+const NAMED_CONTINUED_APART = new RegExp(`${PRIVATE_NAME}\\s*[:=]\\s*[^\\s"']+\\s+\\\\$`, "iu");
+// Not the last folder of a path (`C:\app\token\`, `C:\app\auth-token\`), but a flag
+// (`--token \`); and not a quoted header in a command.
 const SCHEME_CONTINUED =
-  /(?<![\\/\w.])(?:bearer|basic|token)\s*\\$|(?<![-\w.])(?:bearer|basic|token)\s+[^\s"']+\s*\\$/iu;
-// The same for a line too long to read whole: the name or scheme at its start, with one
-// value that runs to the backslash at its end (a wrapped key or signed token).
+  /(?<![\\/\w.-])(?:bearer|basic|token)\s*\\$|(?<=^|\s)--?(?:bearer|basic|token)\s+\\$|(?<![-\w.])(?:bearer|basic|token)\s+[^\s"']+\s*\\$/iu;
+// The same for a line longer than what is read of its end: the name or scheme at its
+// start, with one value that runs to the backslash at its end.
 const LONG_NAMED = new RegExp(`${PRIVATE_NAME}\\s*[:=]\\s*\\S*$`, "iu");
 const LONG_SCHEME = /(?<![-\w.])(?:bearer|basic|token)\s+\S*$/iu;
-const LONG_VALUE_END = /^\S*\s*\\$/u;
+const LONG_VALUE_END = /^[^\s"']*\s*\\$/u;
 // A YAML block scalar: `password: |`, `>-`, `|2+`, after a tag or an anchor (`!vault |`),
 // before a comment, or alone on the line after the name. Only what YAML reads as a block
 // header: `>32` is a comparison.
@@ -72,11 +74,15 @@ const BLOCK_MARKER = "[|>](?:[1-9][-+]?|[-+][1-9]?)?(?:\\s+#.*)?$";
 const NAMED_BLOCK = new RegExp(`${PRIVATE_NAME}\\s*:\\s+(?:[!&]\\S+\\s+)*${BLOCK_MARKER}`, "iu");
 const BARE_BLOCK = new RegExp(`^(?:[!&]\\S+\\s+)*${BLOCK_MARKER}`, "u");
 // What is read of a line to know what the next ones are: its start, for the indent and a
-// logger's label, and its end. A bounded read keeps a huge line cheap.
+// logger's label, and its end. A bounded read keeps a huge line cheap. A block marker is
+// the last thing on its line; a name whose value goes on can be a long value back (a
+// wrapped key or signed token), so that is read further.
 const HEAD_CHARS = 256;
 const END_CHARS = 512;
+const REACH_CHARS = REDACT_CHUNK;
 // What is kept of a line that is not written, as it came, to read that start and end from.
-const RAW_CHARS = 1_024;
+const HEAD_RAW_CHARS = 1_024;
+const RAW_CHARS = REACH_CHARS;
 // A logger can put its own label or time before every line of a block (`ERR password: |`,
 // then `ERR value`). Such a block has no indent to end it: it ends at the next field, at a
 // line without the label, or after this many lines.
@@ -125,8 +131,9 @@ interface RedactState extends LineState, QuoteState {
 /** A line that is not written: its start and end without control codes. */
 interface UnwrittenLine {
   readonly head: string;
-  readonly tail: string;
-  /** All of it, when it is short: as it came, and without control codes. */
+  /** Its end, as far back as is read. */
+  readonly reach: string;
+  /** All of it, when it is no longer than that: as it came, and without control codes. */
   readonly whole: { readonly raw: string; readonly syntax: string } | null;
   /** Not all of it was read: the next line is not trusted. */
   readonly unread: boolean;
@@ -193,18 +200,20 @@ function namesNextLine(line: string, syntax: string, valueOfName: boolean): bool
 
 /**
  * What a finished line means for the next ones: a block value, or a value that goes on.
- * `head` and `tail` are its start and end without control codes; `whole` says that `tail`
- * is all of it. Inside a quoted value nothing opens a block: its closing quote would be lost.
+ * `head` and `reach` are its start and end without control codes, `length` how long all of
+ * it is. Inside a quoted value nothing opens a block: its closing quote would be lost.
  */
 function observeEnd(
   head: string,
-  tail: string,
-  whole: boolean,
+  reach: string,
+  length: number,
   valueOfName: boolean,
   quoted: boolean,
   state: LineState,
 ): void {
-  const end = tail.trimEnd();
+  const far = reach.trimEnd();
+  const end = far.slice(-END_CHARS);
+  const whole = length <= END_CHARS;
   const named = quoted ? null : NAMED_BLOCK.exec(end);
   if (named !== null) {
     state.afterFieldName = false;
@@ -225,11 +234,12 @@ function observeEnd(
     state.blockIndent = state.nameIndent ?? Math.max(0, indentOf(head) - 1);
     state.blockLabel = null;
   } else if (
-    NAMED_CONTINUED.test(end) ||
-    SCHEME_CONTINUED.test(end) ||
-    namedApart(end) ||
-    (!whole && longContinued(head, end)) ||
-    (valueOfName && end.endsWith("\\"))
+    far.endsWith("\\") &&
+    (valueOfName ||
+      NAMED_CONTINUED.test(far) ||
+      SCHEME_CONTINUED.test(far) ||
+      namedApart(far) ||
+      (length > reach.length && longContinued(head, far)))
   ) {
     // The value goes on, also from a line that was itself a continued value.
     state.afterFieldName = true;
@@ -265,7 +275,7 @@ function readUnwritten(
   readQuotes: () => void,
 ): boolean {
   const blankHead = line.head.trim() === "";
-  if (blankHead && line.tail.trim() === "") return false;
+  if (blankHead && line.reach.trim() === "") return false;
   if (state.blockIndent !== null) {
     // A start of only blanks or control codes is deeper than any name.
     if (blankHead || insideBlock(line.head, state)) {
@@ -275,15 +285,15 @@ function readUnwritten(
     state.blockIndent = null;
     state.blockLabel = null;
   }
-  const end = line.tail.trimEnd();
+  const end = line.reach.trimEnd();
   const valueOfName = state.afterFieldName || /^[:=]/u.test(line.head.trimStart());
   state.afterFieldName =
     line.whole !== null && !line.unread
       ? namesNextLine(line.whole.raw, line.whole.syntax, valueOfName)
       : state.afterFieldName || line.unread || /[:=]$/u.test(end) || SCHEME_END.test(end);
   readQuotes();
-  const whole = line.whole !== null && line.whole.syntax.length <= END_CHARS;
-  observeEnd(line.head, line.tail, whole, valueOfName, state.quote !== null, state);
+  const length = line.whole === null ? Infinity : line.whole.syntax.length;
+  observeEnd(line.head, line.reach, length, valueOfName, state.quote !== null, state);
   if (!valueOfName) state.nameIndent = state.afterFieldName ? indentOf(line.head) : null;
   return true;
 }
@@ -314,6 +324,8 @@ const redact = (text: string, homeDir: string | null, state: RedactState): strin
       // A line of only control codes is a blank line of the block. A line without its
       // newline yet stays hidden with it: its end decides, when it comes.
       if (newline === "" || syntax.trim() === "" || insideBlock(head, state)) {
+        // Its quotes are still read, in case its end shows a line of its own.
+        if (newline === "") ambiguousQuotes(syntax, state);
         state.afterFieldName = false;
         out += `${VALUE_HIDDEN}${newline}`;
         continue;
@@ -331,8 +343,8 @@ const redact = (text: string, homeDir: string | null, state: RedactState): strin
     // Read through control codes too: the line stays hidden, its meaning for the next ones not.
     observeEnd(
       head,
-      syntax.slice(-END_CHARS),
-      syntax.length <= END_CHARS,
+      syntax.slice(-REACH_CHARS),
+      syntax.length,
       valueOfName,
       state.quote !== null,
       state,
@@ -456,7 +468,9 @@ export function makeAccountProcessOutput(input: {
         before,
       };
       if (part === "") return;
-      if (cut.head.length < RAW_CHARS) cut.head += part.slice(0, RAW_CHARS - cut.head.length);
+      if (cut.head.length < HEAD_RAW_CHARS) {
+        cut.head += part.slice(0, HEAD_RAW_CHARS - cut.head.length);
+      }
       cut.tail = (cut.tail + part.slice(-RAW_CHARS)).slice(-RAW_CHARS);
       cut.length += part.length;
       const stop = beforeReturns(part, 0, part.length);
@@ -478,7 +492,7 @@ export function makeAccountProcessOutput(input: {
       const syntax = terminalSyntax(raw);
       const line: UnwrittenLine = {
         head: terminalSyntax(cut.head).slice(0, HEAD_CHARS),
-        tail: syntax.slice(-END_CHARS),
+        reach: syntax,
         whole: cut.length <= RAW_CHARS ? { raw, syntax } : null,
         unread: cut.dropped || (cut.controls && cut.length > RAW_CHARS),
       };
@@ -562,7 +576,7 @@ export function makeAccountProcessOutput(input: {
         const syntax = CONTROLS.test(raw) ? terminalSyntax(raw) : raw;
         const line: UnwrittenLine = {
           head: syntax.slice(0, HEAD_CHARS),
-          tail: syntax.slice(-END_CHARS),
+          reach: syntax,
           whole: { raw, syntax },
           unread: false,
         };
@@ -570,8 +584,8 @@ export function makeAccountProcessOutput(input: {
         return;
       }
       const line: UnwrittenLine = {
-        head: terminalSyntax(text.slice(from, from + RAW_CHARS)).slice(0, HEAD_CHARS),
-        tail: terminalSyntax(text.slice(stop - RAW_CHARS, stop)).slice(-END_CHARS),
+        head: terminalSyntax(text.slice(from, from + HEAD_RAW_CHARS)).slice(0, HEAD_CHARS),
+        reach: terminalSyntax(text.slice(stop - RAW_CHARS, stop)),
         whole: null,
         unread: true,
       };
