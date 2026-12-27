@@ -192,6 +192,7 @@ import * as ScheduledTaskRpc from "./scheduledTasks/ScheduledTaskRpc.ts";
 import * as SnapshotService from "./artifactSnapshots/SnapshotService.ts";
 import * as SnapshotRpc from "./artifactSnapshots/SnapshotRpc.ts";
 import * as BundleService from "./shareBundles/BundleService.ts";
+import * as ProjectCopiesRpc from "./project/ProjectCopiesRpc.ts";
 import * as BundleRpc from "./shareBundles/BundleRpc.ts";
 import * as MachineResourceActions from "./resourceTelemetry/MachineResourceActions.ts";
 import * as MachineResources from "./resourceTelemetry/MachineResources.ts";
@@ -4083,6 +4084,7 @@ const layerWsRpc = (
     Layer.merge(ScheduledTaskRpc.layerRpcHandlers(currentSession.scopes, answeredBy)),
     Layer.merge(SnapshotRpc.layerRpcHandlers(answeredBy)),
     Layer.merge(BundleRpc.layerRpcHandlers(answeredBy)),
+    Layer.merge(ProjectCopiesRpc.layerRpcHandlers(currentSession, answeredBy)),
     // Machine resource leaderboard (1904): the stream and the owner actions.
     Layer.merge(MachineResourcesRpc.layerRpcHandlers),
     Layer.merge(

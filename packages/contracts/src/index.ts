@@ -120,6 +120,7 @@ export * from "./voice.ts";
 export * from "./voiceMethods.ts";
 export * from "./projectCredentials.ts";
 export * from "./projectSync.ts";
+export * from "./projectCopies.ts";
 export * from "./documentSession.ts";
 export * from "./gitHubSignIn.ts";
 export * from "./mcpSignIn.ts";

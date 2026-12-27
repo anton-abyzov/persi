@@ -332,6 +332,7 @@ import * as ProjectKeepUp from "./fleet/ProjectKeepUp.ts";
 import * as ProjectSync from "./fleet/ProjectSync.ts";
 import * as ProjectSyncExtras from "./fleet/ProjectSyncExtras.ts";
 import * as ProjectSyncRpc from "./fleet/ProjectSyncRpc.ts";
+import * as ProjectCopies from "./project/ProjectCopies.ts";
 import * as DocumentSession from "./documents/DocumentSession.ts";
 import * as DocumentSessionRpc from "./documents/DocumentSessionRpc.ts";
 import * as LinkedMemoryPeers from "./project/LinkedMemoryPeers.ts";
@@ -1478,6 +1479,10 @@ const layerMakeRoutes = Layer.mergeAll(
         ),
         Layer.provide(layerServerSettings),
         Layer.provideMerge(BundleStore.layer),
+      ),
+      // Existing-copy discovery and guarded adoption (1543): server-wide handle store and receipts.
+      ProjectCopies.layer.pipe(
+        Layer.provide(Layer.mergeAll(layerSensitivePaths, layerServerEnvironment)),
       ),
       layerMachineResources,
     ),
