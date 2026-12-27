@@ -10,6 +10,7 @@ import { randomUuidV4 } from "../../../orchestration-v2/RandomUuid.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as Access from "../../McpToolAccess.ts";
+import { loadCaller } from "../../threadAccess.ts";
 import { ModsToolkit } from "./tools.ts";
 
 const failure = (
@@ -55,6 +56,32 @@ export const proposeMod = Effect.fn("mcp.mods.propose")(function* (input: {
   ) {
     return yield* failure("Showing the approval card needs a live turn of this thread.");
   }
+  // A project mod is written into the project's own folder, in its repository.
+  // That is a change to files the thread was not let make by itself, or to a
+  // checkout the thread does not work in.
+  if (input.scope === "project") {
+    const { limits } = yield* loadCaller();
+    const instead =
+      'Propose it with scope "machine" (the default) instead: it is saved on this machine only, and the person can commit its folder to .specweave/mods themselves.';
+    if (limits.interactionMode === "plan") {
+      return yield* failure(
+        `Plan mode cannot write a mod into the project's repository. ${instead}`,
+        "capability_denied",
+      );
+    }
+    if (limits.runtimeMode === "approval-required") {
+      return yield* failure(
+        `This thread asks before it changes files, so it cannot write a mod into the project's repository. ${instead}`,
+        "capability_denied",
+      );
+    }
+    if (records.thread.worktreePath !== null) {
+      return yield* failure(
+        `This thread works in a worktree, and a project mod is written into the project's own folder, outside it. ${instead}`,
+        "capability_denied",
+      );
+    }
+  }
   const mods = yield* StudioMods.StudioMods;
   const proposal = yield* mods
     .propose({
@@ -89,7 +116,7 @@ export const proposeMod = Effect.fn("mcp.mods.propose")(function* (input: {
           // The agent wrote these files; the path lets it commit them.
           folder: proposal.folder,
           share:
-            "Commit this folder so teammates get the mod. Each of them approves it on their own machine; your approval never travels with the repository. If you work in a worktree, copy the folder into it at the same path and commit there.",
+            "Commit this folder so teammates get the mod. Each of them approves it on their own machine; your approval never travels with the repository.",
         }),
   };
   if (mod.status === "approved") {

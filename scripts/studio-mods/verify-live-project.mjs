@@ -185,8 +185,8 @@ export async function projectModPath(ctx) {
     (error) => ({ refused: true, detail: String(error?.message ?? error) }),
   );
   check(
-    "its own mods.approve call naming the project is refused",
-    rawApprove.refused,
+    "its own mods.approve call naming the project is refused as not a person's",
+    rawApprove.refused && /Only a person using Persi can approve a mod/u.test(rawApprove.detail),
     rawApprove.detail,
   );
   await codeWindow.context().close();

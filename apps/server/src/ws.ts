@@ -1783,6 +1783,23 @@ const layerWsRpc = (
       // The mods service sits below the project store; from here on it reads
       // each project's `.specweave/mods`.
       yield* (yield* ProjectMods.ModProjects).connect(projectStore.list());
+      // A project added, archived, deleted or moved changes which mods are
+      // offered. Followed once for the server, whichever connection is first.
+      yield* studioMods.followProjectChanges(
+        Stream.unwrap(
+          applicationEvents.latestApplicationSequence.pipe(
+            Effect.map((afterSequence) =>
+              applicationEvents
+                .streamApplicationEvents({ afterSequence })
+                .pipe(
+                  Stream.filter(
+                    (event) => "aggregateKind" in event && event.type.startsWith("project."),
+                  ),
+                ),
+            ),
+          ),
+        ),
+      );
       const modApprovalRefusalText = yield* CardAnswerGate.makeCardAnswerRefusalText;
       const telegramChannel = yield* TelegramChannel.TelegramChannel;
       const googleAccount = yield* GoogleAccountService.GoogleAccountService;

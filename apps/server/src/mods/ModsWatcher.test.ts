@@ -6,6 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
@@ -111,7 +112,8 @@ describe("ModsWatcher", () => {
       const base = yield* fs.makeTempDirectoryScoped({ prefix: "mods-watcher-" });
       const projectMods = path.join(base, "project", ".specweave", "mods");
       const watcher = yield* ModsWatcher.make([], { lookAgainAfter: "20 millis" });
-      yield* watcher.watch(projectMods, { create: false });
+      let pulled = false;
+      yield* watcher.sync([{ path: projectMods, usable: () => pulled }]);
       assert.isFalse(
         yield* fs.exists(path.join(base, "project")),
         "nothing is created in a project",
@@ -124,9 +126,89 @@ describe("ModsWatcher", () => {
         Effect.forkChild,
       );
       yield* fs.makeDirectory(path.join(projectMods, "team-pane"), { recursive: true });
+      pulled = true;
       const count = yield* Fiber.join(appeared).pipe(Effect.timeoutOption("5 seconds"));
       assert.isTrue(count._tag === "Some" && count.value._tag === "Some" && count.value.value > 0);
-      assert.isTrue(yield* fs.exists(path.join(projectMods, "team-pane")));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  /** A file system whose watches are recorded instead of started. */
+  const recordedWatches = Effect.gen(function* () {
+    const real = yield* FileSystem.FileSystem;
+    const log = yield* Queue.unbounded<string>();
+    const fs = FileSystem.FileSystem.of({
+      ...real,
+      watch: (folder) =>
+        Stream.unwrap(
+          Queue.offer(log, `start ${folder}`).pipe(
+            Effect.as(Stream.never.pipe(Stream.ensuring(Queue.offer(log, `end ${folder}`)))),
+          ),
+        ),
+    });
+    const next = Queue.take(log).pipe(
+      Effect.timeoutOption("5 seconds"),
+      Effect.map(Option.getOrNull),
+    );
+    return { fs, log, next };
+  });
+
+  it.live("watches a followed folder only while it is usable", () =>
+    Effect.gen(function* () {
+      const { fs, log, next } = yield* recordedWatches;
+      const looks: boolean[] = [];
+      let usable = false;
+      const watcher = yield* ModsWatcher.make([], { lookAgainAfter: "10 millis" }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+      );
+      // A link or a file where the folder should be: looked at, never watched.
+      yield* watcher.sync([
+        {
+          path: "/project/.specweave/mods",
+          usable: () => {
+            looks.push(usable);
+            if (looks.length === 3) usable = true;
+            return looks.at(-1) as boolean;
+          },
+        },
+      ]);
+      assert.equal(yield* next, "start /project/.specweave/mods");
+      assert.deepEqual(looks.slice(0, 4), [false, false, false, true]);
+      assert.equal(yield* Queue.size(log), 0, "one watch, started after the folder became usable");
+      // It becomes a link while watched: the watch ends at the next look, by itself.
+      const count = Option.getOrNull(yield* watcher.changes.pipe(Stream.runHead)) as number;
+      const reported = yield* watcher.changes.pipe(
+        Stream.filter((value) => value > count),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      usable = false;
+      assert.equal(yield* next, "end /project/.specweave/mods");
+      const after = yield* Fiber.join(reported).pipe(Effect.timeoutOption("5 seconds"));
+      assert.isTrue(after._tag === "Some", "clients list again when the folder is let go of");
+      assert.equal(yield* Queue.size(log), 0, "and it is not watched again while unusable");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("lets go of a folder that sync no longer names", () =>
+    Effect.gen(function* () {
+      const { fs, log, next } = yield* recordedWatches;
+      const watcher = yield* ModsWatcher.make([], { lookAgainAfter: "10 millis" }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+      );
+      const folder = (name: string) => ({ path: `/${name}/.specweave/mods`, usable: () => true });
+      yield* watcher.sync([folder("atlas"), folder("borealis")]);
+      assert.sameMembers(
+        [yield* next, yield* next],
+        ["start /atlas/.specweave/mods", "start /borealis/.specweave/mods"],
+      );
+      // Naming the same folders again starts nothing new.
+      yield* watcher.sync([folder("borealis"), folder("atlas")]);
+      // The project was archived or deleted.
+      yield* watcher.sync([folder("borealis")]);
+      assert.equal(yield* next, "end /atlas/.specweave/mods");
+      yield* watcher.sync([]);
+      assert.equal(yield* next, "end /borealis/.specweave/mods");
+      assert.equal(yield* Queue.size(log), 0);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

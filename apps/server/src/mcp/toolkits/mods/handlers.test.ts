@@ -77,7 +77,12 @@ const withToolkit = <A, E>(
     readonly dispatched: Recorded[];
     readonly propose: (params: unknown) => Effect.Effect<Record<string, unknown>>;
   }) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | StudioMods.StudioMods>,
-  options: { readonly liveRun?: boolean; readonly projectShares?: boolean } = {},
+  options: {
+    readonly liveRun?: boolean;
+    readonly projectShares?: boolean;
+    /** The calling thread, when it is not the plain Full access one. */
+    readonly thread?: typeof caller;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -90,10 +95,10 @@ const withToolkit = <A, E>(
     yield* fs.makeDirectory(otherProjectDir, { recursive: true });
     const deps = Layer.mergeAll(
       Layer.mock(Threads.ThreadManagementService)({
-        getThreadShell: () => Effect.succeed(caller),
+        getThreadShell: () => Effect.succeed(options.thread ?? caller),
         getThreadRecords: () =>
           Effect.succeed({
-            thread: caller,
+            thread: options.thread ?? caller,
             runs:
               options.liveRun === false
                 ? []
@@ -436,6 +441,54 @@ it.layer(NodeServices.layer)("mod_propose", (it) => {
           expect(dispatched).toHaveLength(1);
         }),
       ),
+  );
+
+  it.effect.each([
+    {
+      why: "in plan mode",
+      thread: liveThreadShell(caller.id, { interactionMode: "plan" }),
+      words: /Plan mode cannot write a mod into the project's repository/u,
+    },
+    {
+      why: "in a thread that asks before it changes files",
+      thread: liveThreadShell(caller.id, { runtimeMode: "approval-required" }),
+      words: /asks before it changes files/u,
+    },
+    {
+      why: "from a thread that works in a worktree",
+      thread: { ...caller, worktreePath: "/worktrees/mods-thread" },
+      words: /works in a worktree/u,
+    },
+  ])("refuses to write a project mod $why, and still takes a machine one", ({ thread, words }) =>
+    withToolkit(
+      ({ modsDir, projectDir, dispatched, propose }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const failure = (yield* propose({
+            name: "usage-pane",
+            manifest: manifest(),
+            source: MODULE,
+            scope: "project",
+          })) as { code?: string; message?: string };
+          expect(failure?.code).toBe("capability_denied");
+          expect(failure?.message).toMatch(words);
+          // It says what to do instead.
+          expect(failure?.message).toContain('scope "machine"');
+          expect(yield* fs.exists(path.join(projectDir, ".specweave"))).toBe(false);
+          expect(dispatched).toHaveLength(0);
+
+          const machine = yield* propose({
+            name: "usage-pane",
+            manifest: manifest(),
+            source: MODULE,
+            scope: "machine",
+          });
+          expect(machine).toMatchObject({ status: "asked", scope: "machine" });
+          expect(yield* fs.readDirectory(modsDir)).toEqual(["usage-pane"]);
+        }),
+      { thread },
+    ),
   );
 
   it.effect("writes nothing for a project the machine reads no mods from", () =>

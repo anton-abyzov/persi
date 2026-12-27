@@ -168,7 +168,14 @@ function ModFrame({ environmentId, mod }: { environmentId: EnvironmentId; mod: M
   dataFeedsRef.current = dataFeeds;
   const srcDoc = useMemo(() => buildModSrcdoc(mod.source ?? ""), [mod.source]);
   const name = mod.name;
+  // A rename of the project changes what the mod's origin says and nothing
+  // else: the frame keeps running, with everything it contributed.
   const projectTitle = mod.project?.title;
+  const projectTitleRef = useRef(projectTitle);
+  projectTitleRef.current = projectTitle;
+  useEffect(() => {
+    useModsStore.getState().setProject(name, projectTitle);
+  }, [name, projectTitle]);
   // The frame loads its document once. Any later load means it navigated,
   // which no mod should do: stop it rather than trust what it loaded.
   const loadsRef = useRef(0);
@@ -199,7 +206,7 @@ function ModFrame({ environmentId, mod }: { environmentId: EnvironmentId; mod: M
         post({ type: "pane.closed", id: paneId });
       },
     };
-    store.attach(name, channel, projectTitle);
+    store.attach(name, channel, projectTitleRef.current);
 
     const respond = (
       requestId: number,
@@ -242,7 +249,10 @@ function ModFrame({ environmentId, mod }: { environmentId: EnvironmentId; mod: M
           if (toastBudgetRef.current.take(Date.now())) {
             toastManager.add({
               type: "info",
-              title: projectTitle === undefined ? name : `${name} (project ${projectTitle})`,
+              title:
+                projectTitleRef.current === undefined
+                  ? name
+                  : `${name} (project ${projectTitleRef.current})`,
               description: message.text,
             });
           }
@@ -316,7 +326,7 @@ function ModFrame({ environmentId, mod }: { environmentId: EnvironmentId; mod: M
       startedRef.current = false;
       useModsStore.getState().detach(name);
     };
-  }, [canReadSpecweave, canReadThreads, environmentId, name, projectTitle]);
+  }, [canReadSpecweave, canReadThreads, environmentId, name]);
 
   // Mods with specweave:read hear about each new summary once, and get the
   // answer to any specweave.list call made before the first one arrived, or

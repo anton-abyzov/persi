@@ -121,6 +121,15 @@ const modProjectOrigin = (project: Pick<ModProject, "id" | "title">): ModProject
 export const projectModsPath = (workspaceRoot: string): string =>
   NodePath.join(workspaceRoot, ...PROJECT_MODS_PATH);
 
+const isDirectory = (target: string): boolean => {
+  try {
+    // Followed: a project may itself be reached through a link.
+    return NodeFS.statSync(target).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
 const lstat = (target: string): NodeFS.Stats | null => {
   try {
     return NodeFS.lstatSync(target);
@@ -142,11 +151,27 @@ const lstat = (target: string): NodeFS.Stats | null => {
 type ProjectModsFolder =
   | { readonly kind: "folder"; readonly path: string }
   | { readonly kind: "missing"; readonly path: string }
-  | { readonly kind: "refused"; readonly path: string; readonly reason: string };
+  | {
+      readonly kind: "refused";
+      readonly path: string;
+      readonly reason: string;
+      /** The project's own folder is not there at all. */
+      readonly absent?: true;
+    };
 
 export function resolveProjectModsFolder(workspaceRoot: string): ProjectModsFolder {
   const root = NodePath.resolve(workspaceRoot);
   const target = projectModsPath(root);
+  // A project whose folder is gone, or on a drive that is not mounted, has no
+  // mods to read, and a proposal must not make that folder again.
+  if (!isDirectory(root)) {
+    return {
+      kind: "refused",
+      path: target,
+      reason: "The project's folder does not exist on this machine, so nothing is written there.",
+      absent: true,
+    };
+  }
   let current = root;
   for (const segment of PROJECT_MODS_PATH) {
     current = NodePath.join(current, segment);

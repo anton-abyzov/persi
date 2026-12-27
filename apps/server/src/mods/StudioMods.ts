@@ -36,8 +36,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import { isSymbolicLink, readThemeFileGuarded } from "../environmentTheme.ts";
@@ -46,8 +48,10 @@ import {
   composeModInventory,
   MAX_PROJECT_MODS,
   modApprovalKey,
+  type ModProject,
   ModProjects,
   PROJECT_MODS_PATH,
+  projectModsPath,
   type ProjectModsRead,
   resolveProjectModsFolder,
 } from "./ProjectMods.ts";
@@ -93,6 +97,12 @@ export interface InspectedMod {
   readonly sha256: string | null;
   readonly problems: ReadonlyArray<string>;
 }
+
+/** Everything of the shared projects that a mod's listing or its watch depends on. */
+const projectsKey = (shared: ReadonlyArray<ModProject>) =>
+  shared
+    .map((project) => [project.id, project.title, project.workspaceRoot].join("\u0000"))
+    .join("\n");
 
 const byteLength = (text: string) => Buffer.byteLength(text, "utf8");
 
@@ -238,6 +248,18 @@ export class StudioMods extends Context.Service<
      * one whose contents differ becomes changed and stops.
      */
     readonly propose: (input: ModProposal) => Effect.Effect<ModProposalResult, ModsError>;
+    /**
+     * The machine's projects changed (one was added, archived, deleted or
+     * moved): follows the folders of the projects there are now, lets go of
+     * the others, and has clients list again.
+     */
+    readonly projectsChanged: Effect.Effect<void>;
+    /**
+     * Calls `projectsChanged` for each element of this stream, for as long as
+     * the service runs. One stream is followed at a time: a call while one is
+     * followed does nothing.
+     */
+    readonly followProjectChanges: <E>(changes: Stream.Stream<unknown, E>) => Effect.Effect<void>;
   }
 >()("specweave-studio/mods/StudioMods") {}
 
@@ -289,6 +311,8 @@ const readProjectMods = Effect.fn(function* (projects: ReadonlyArray<ProjectMods
     const folder = resolveProjectModsFolder(project.workspaceRoot);
     if (folder.kind === "missing") continue;
     if (folder.kind === "refused") {
+      // A folder that is simply not on this machine is nothing to warn about.
+      if (folder.absent === true) continue;
       yield* Effect.logWarning("ignoring a project's mods", {
         project: project.title,
         reason: folder.reason,
@@ -323,6 +347,10 @@ const make = Effect.gen(function* () {
   const watcher = yield* ModsWatcher.ModsWatcher;
   const projects = yield* ModProjects;
   const writes = yield* Semaphore.make(1);
+  const serviceScope = yield* Effect.scope;
+  /** The projects whose folders are followed now, as one comparable value. */
+  const followedProjects = yield* Ref.make<string | null>(null);
+  const followingChanges = yield* Ref.make(false);
 
   yield* fs
     .makeDirectory(modsDir, { recursive: true, mode: 0o700 })
@@ -352,18 +380,47 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /**
+   * Follows the mods folder of each project that shares mods, and of no other:
+   * never a project's tree, and never a folder that is a link or a file. A
+   * project that is gone, archived or no longer eligible is let go of.
+   */
+  const followProjects = (shared: ReadonlyArray<ModProject>) =>
+    Ref.set(followedProjects, projectsKey(shared)).pipe(
+      Effect.andThen(
+        watcher.sync(
+          shared.map((project) => ({
+            path: projectModsPath(project.workspaceRoot),
+            usable: () => resolveProjectModsFolder(project.workspaceRoot).kind === "folder",
+          })),
+        ),
+      ),
+    );
   const inventory = Effect.gen(function* () {
     const shared = yield* projects.list;
-    // Only each project's mods folder is followed, never its tree, and it is
-    // never made here: a pull or a checkout that brings one is noticed.
-    yield* Effect.forEach(
-      shared,
-      (project) =>
-        watcher.watch(path.join(project.workspaceRoot, ...PROJECT_MODS_PATH), { create: false }),
-      { discard: true },
-    );
+    // The folder is never made here: a pull or a checkout that brings one is noticed.
+    yield* followProjects(shared);
     return yield* readModsDirectory(modsDir, shared);
   }).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.provideService(Path.Path, path));
+  const projectsChanged = Effect.gen(function* () {
+    const shared = yield* projects.list;
+    // Most changes to a project change nothing a mod's listing shows.
+    if ((yield* Ref.get(followedProjects)) === projectsKey(shared)) return;
+    yield* followProjects(shared);
+    yield* watcher.notify;
+  });
+  const followProjectChanges = <E>(changes: Stream.Stream<unknown, E>) =>
+    Effect.gen(function* () {
+      if (yield* Ref.getAndSet(followingChanges, true)) return;
+      yield* Stream.runForEach(changes, () => projectsChanged).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("stopped following project changes for mods", { cause }),
+        ),
+        // A later caller starts it again.
+        Effect.ensuring(Ref.set(followingChanges, false)),
+        Effect.forkIn(serviceScope),
+      );
+    });
   const list = Effect.gen(function* () {
     const approvals = yield* readApprovals;
     const mods = yield* inventory;
@@ -519,10 +576,38 @@ const make = Effect.gen(function* () {
         if (Option.isSome(existing) && existing.value.type !== "Directory") {
           return refused(`${input.name} in ${place} is not a folder.`);
         }
+        const mainFile = checked.manifest.main.replace(/^\.\//u, "");
+        // A project's folder is the repository's, with work in it that Persi
+        // did not write. Only the two files of a proposal are ever replaced
+        // there, and nothing is deleted.
+        const replaceInPlace = shared !== null && Option.isSome(existing);
+        if (replaceInPlace) {
+          const kept: string[] = [];
+          for (const entry of (yield* fs
+            .readDirectory(target)
+            .pipe(Effect.mapError(proposalFailure))).toSorted()) {
+            const file = path.join(target, entry);
+            const plain =
+              (entry === "mod.json" || entry === mainFile) &&
+              Option.isNone(yield* fs.readLink(file).pipe(Effect.option)) &&
+              Option.getOrUndefined(yield* fs.stat(file).pipe(Effect.option))?.type === "File";
+            if (!plain) kept.push(entry);
+          }
+          if (kept.length > 0) {
+            const named = kept.slice(0, 5).join(", ");
+            return refused(
+              `${input.name} in ${place} holds more than this proposal writes: ${named}${kept.length > 5 ? ` and ${kept.length - 5} more` : ""}. Persi replaces only mod.json and ${mainFile} there and never deletes anything else. Move or remove those yourself, or propose the mod under another name.`,
+            );
+          }
+        }
         const wanted = { name: input.name, projectId: project?.id };
         const before = yield* inventory;
         // One name, one mod: a proposal never takes a name another origin holds.
-        const holder = before.find((mod) => mod.name === input.name && !isSameMod(mod, wanted));
+        // The list is in precedence order, so the first entry of a name holds
+        // it. A later one is a project mod that is refused for that very
+        // name; it never stops the holder from being updated.
+        const first = before.find((mod) => mod.name === input.name);
+        const holder = first !== undefined && !isSameMod(first, wanted) ? first : undefined;
         if (holder !== undefined) {
           return refused(
             holder.project === undefined
@@ -563,7 +648,6 @@ const make = Effect.gen(function* () {
           folder,
           `.proposal-${input.name}-${process.pid}-${DateTime.toEpochMillis(DateTime.nowUnsafe())}`,
         );
-        const mainFile = checked.manifest.main.replace(/^\.\//u, "");
         const write = Effect.gen(function* () {
           if (shared !== null) {
             yield* fs.makeDirectory(folder, { recursive: true });
@@ -591,8 +675,15 @@ const make = Effect.gen(function* () {
           yield* fs.writeFileString(path.join(staging, mainFile), input.source);
           const staged = inspectModFolder(staging, input.name);
           if (staged.problems.length > 0 || staged.sha256 === null) return staged;
-          yield* fs.remove(target, { recursive: true, force: true });
-          yield* fs.rename(staging, target);
+          if (replaceInPlace) {
+            // The module first: a reader between the two sees contents nobody
+            // approved, which pause the mod, never a half-written file.
+            yield* fs.rename(path.join(staging, mainFile), path.join(target, mainFile));
+            yield* fs.rename(path.join(staging, "mod.json"), path.join(target, "mod.json"));
+          } else {
+            yield* fs.remove(target, { recursive: true, force: true });
+            yield* fs.rename(staging, target);
+          }
           // The hash a card names is the hash of what is on disk now.
           return inspectModFolder(target, input.name);
         }).pipe(
@@ -624,7 +715,15 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  return StudioMods.of({ list, read, approve, disable, propose });
+  return StudioMods.of({
+    list,
+    read,
+    approve,
+    disable,
+    propose,
+    projectsChanged,
+    followProjectChanges,
+  });
 });
 
 export const layer = Layer.effect(StudioMods, make);

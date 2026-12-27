@@ -44,6 +44,8 @@ interface ModsState {
    */
   readonly projects: Readonly<Record<string, string>>;
   readonly attach: (mod: string, channel: ModChannel, project?: string) => void;
+  /** A running mod's project was renamed: only what its origin says changes. */
+  readonly setProject: (mod: string, project: string | undefined) => void;
   /** Drops everything a mod contributed, when it stops or reloads. */
   readonly detach: (mod: string) => void;
   readonly addCommand: (command: ModCommand) => void;
@@ -90,6 +92,17 @@ export const useModsStore = create<ModsState>()((set) => ({
           : { ...state.projects, [mod]: project },
       errors: without(state.errors, mod),
     })),
+  setProject: (mod, project) =>
+    set((state) =>
+      state.projects[mod] === project
+        ? state
+        : {
+            projects:
+              project === undefined
+                ? without(state.projects, mod)
+                : { ...state.projects, [mod]: project },
+          },
+    ),
   detach: (mod) =>
     set((state) => ({
       commands: state.commands.filter((command) => command.mod !== mod),

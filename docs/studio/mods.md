@@ -56,7 +56,13 @@ A mod has no storage, so `quota-trend` and `checks-watch` keep what they have se
 
 ## Share a mod with your team
 
-Commit a mod folder under `.specweave/mods/<name>/` in a project's repository. Every machine that has the project in Persi then offers the mod, as pending. To make one from chat, ask an agent to share it: it calls `mod_propose` with `scope: "project"`, which writes the folder into the project of the thread that asked (never another project) and shows the same approval card. The agent is told the folder's path so it can commit it. The files go into the project's own folder; an agent working in a worktree copies the folder into the worktree at the same path and commits it there. `specweave-studio mods list --project <folder>` prints what a project folder shares, the way every machine reads it.
+Commit a mod folder under `.specweave/mods/<name>/` in a project's repository. Every machine that has the project in Persi then offers the mod, as pending. To make one from chat, ask an agent to share it: it calls `mod_propose` with `scope: "project"`, which writes the folder into the project of the thread that asked (never another project) and shows the same approval card. The agent is told the folder's path so it can commit it. `specweave-studio mods list --project <folder>` prints what a project folder shares, the way every machine reads it.
+
+`scope: "project"` writes into the project's own folder, in its repository, so it is held to what the thread may change there:
+
+- **Refused in plan mode, in a thread that asks before it changes files, and in a thread that works in a worktree.** The first two may not change the project's files by themselves; the third works in another checkout, and the project's folder is outside it. The agent is told to propose the mod for this machine instead (`scope: "machine"`), and you commit the folder to `.specweave/mods` yourself.
+- **Only the proposal's two files are written, and nothing is deleted.** A new mod gets a new folder. In a folder that exists, `mod.json` and the module the manifest names are replaced, and only when the folder holds nothing else. A folder with any other file or folder in it (a README, a helper, the module under its old name, a link) is refused, and the refusal names what is there. Move or remove those yourself, or use another name.
+- **Never into a folder that is not there.** A project whose folder was deleted, or is on a drive that is not mounted, gets nothing: the folder is not made again.
 
 Sharing carries the files and nothing else:
 
@@ -67,7 +73,7 @@ Sharing carries the files and nothing else:
 
 Project mods are read as carefully as machine mods, with the same name rules and size limits. `.specweave/mods` must be a real folder inside the project: when `.specweave` or `mods` is a link or a file, or the path leaves the project's folder, nothing in it is offered and a proposal is not written there. A linked mod folder, or a linked `mod.json` or module, is listed as invalid and never runs. A mod's module is one plain file name beside `mod.json`, so no path leaves the mod's folder.
 
-Persi reads project mods from your own code projects that have a folder: the first 20 in the order they were added, leaving out archived projects, the personal assistant and projects a check or an agent made for itself. A thread's worktree belongs to its project and is not a second source: the project's own folder is what is read, so a mod on a branch is offered once that branch is checked out there. Two projects on the same folder count as one. Only each project's `.specweave/mods` folder is watched, never its tree; a folder that appears after a pull is noticed within a few seconds.
+Persi reads project mods from your own code projects that have a folder: the first 20 in the order they were added, leaving out archived projects, the personal assistant and projects a check or an agent made for itself. A thread's worktree belongs to its project and is not a second source: the project's own folder is what is read, so a mod on a branch is offered once that branch is checked out there. Two projects on the same folder count as one. Only each project's `.specweave/mods` folder is watched, never its tree, and only while it is a real folder inside the project: that is checked before a watch starts and every few seconds while one runs, so a folder a pull turns into a link or a file is let go of and nothing behind the link is watched. A folder that appears after a pull is noticed within a few seconds. Adding, archiving, deleting, moving or renaming a project takes effect at once: an archived or deleted project's mods stop in every window, and its folder is no longer watched.
 
 ### Names and limits
 

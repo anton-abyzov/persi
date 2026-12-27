@@ -36,7 +36,7 @@ export const ModsToolkit = Toolkit.make(
       }),
       scope: ModProposalScope.annotate({
         description:
-          '"machine" (the default) saves the mod for this machine only. "project" writes it into .specweave/mods/<name>/ of this thread\'s own project, so the team gets it through the repository: commit the folder the result names. A project mod is still approved by each person on their own machine, and an approval never travels with the repository. Use "project" only when the person asked to share the mod with the team.',
+          '"machine" (the default) saves the mod for this machine only. "project" writes it into .specweave/mods/<name>/ of this thread\'s own project, so the team gets it through the repository: commit the folder the result names. A project mod is still approved by each person on their own machine, and an approval never travels with the repository. Use "project" only when the person asked to share the mod with the team. It is refused in plan mode, in a thread that asks before it changes files, and in a thread that works in a worktree; there, use "machine" and let the person commit the folder. In the project, only mod.json and the module are replaced: a folder that holds anything else is refused, and nothing is deleted.',
       }),
     }),
     success: Schema.Unknown,
