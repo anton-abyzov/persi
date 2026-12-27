@@ -334,12 +334,11 @@ it.layer(NodeServices.layer)("project mods as projects and their folders change"
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      let folder = "";
-      let pulled: Readonly<Record<string, string>> = {};
+      // A pull, or a person, makes the folder after the proposal looked.
+      const meanwhile: { pull: Effect.Effect<void> } = { pull: Effect.void };
       const { mods, shared, write } = yield* machine(
         ["atlas"],
-        // A pull, or a person, makes the folder after the proposal looked.
-        Effect.suspend(() => write(folder, pulled)).pipe(Effect.orDie),
+        Effect.suspend(() => meanwhile.pull),
       );
       const proposal = (name: string) => ({
         name,
@@ -352,8 +351,8 @@ it.layer(NodeServices.layer)("project mods as projects and their folders change"
         ["with-a-mod", files("with-a-mod")],
         ["empty", {}],
       ] as const) {
-        folder = path.join(shared("atlas"), name);
-        pulled = contents;
+        const folder = path.join(shared("atlas"), name);
+        meanwhile.pull = write(folder, contents).pipe(Effect.orDie);
         const refused = yield* mods.propose(proposal(name));
         assert.isFalse(refused.written, name);
         assert.match(String(refused.problems?.[0]), /appeared in .* while this proposal/u, name);
