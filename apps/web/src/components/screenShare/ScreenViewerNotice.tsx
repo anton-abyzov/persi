@@ -95,8 +95,9 @@ export function ScreenViewerNotice({
   return (
     <div
       ref={ref}
-      // Focus can be put here when a view ends, so no action is under the next key (2074).
-      tabIndex={-1}
+      // Only a notice that takes focus when a view ends can hold it (2074). Any other leaves a
+      // press on it to the picture area around it, which is where keys for the machine start.
+      tabIndex={ref === undefined ? undefined : -1}
       role="status"
       aria-live="polite"
       className="relative flex w-full max-w-md shrink-0 flex-col gap-2.5 rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-popup outline-none sm:flex-row sm:gap-3.5 sm:p-5 dark:shadow-popup-dark"

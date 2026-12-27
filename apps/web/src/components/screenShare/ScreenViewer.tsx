@@ -698,9 +698,12 @@ export function ScreenViewerView({
                     : phase.kind === "needs_code" && !phase.sent
                       ? { icon: KeyRoundIcon }
                       : {})}
-                  detail={tx(words === "" ? "Waiting for the first picture from {machine}…" : words, {
-                    machine,
-                  })}
+                  detail={tx(
+                    words === "" ? "Waiting for the first picture from {machine}…" : words,
+                    {
+                      machine,
+                    },
+                  )}
                   data-screen-message=""
                 >
                   {phase.kind === "waiting_for_approval" && compareId !== null ? (

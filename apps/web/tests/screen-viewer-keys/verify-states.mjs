@@ -108,8 +108,7 @@ for (const theme of ["dark", "light"]) {
           );
         if (OVER.includes(scene) || scene.startsWith("claim-"))
           check((await closes(page)) <= 1, `${where}: ${await closes(page)} Close buttons`);
-        if (OVER.includes(scene))
-          check((await closes(page)) === 1, `${where}: no Close button`);
+        if (OVER.includes(scene)) check((await closes(page)) === 1, `${where}: no Close button`);
       }
       await page.close();
     }
@@ -151,7 +150,8 @@ for (const how of ["mouse", "keyboard"]) {
       return {
         tag: active?.tagName ?? "",
         notice: active?.hasAttribute("data-screen-message") ?? false,
-        ring: active === null ? false : active.matches(":focus-visible") && active.tagName === "BUTTON",
+        ring:
+          active === null ? false : active.matches(":focus-visible") && active.tagName === "BUTTON",
       };
     });
     check(focus.notice, `${how}: after End focus is on ${focus.tag}, not the notice`);
@@ -187,4 +187,6 @@ if (problems.length > 0) {
   console.error(problems.join("\n"));
   process.exit(1);
 }
-console.log(`screen viewer states: ${shotsOnly ? "shots saved" : "all checks passed"} in ${output}`);
+console.log(
+  `screen viewer states: ${shotsOnly ? "shots saved" : "all checks passed"} in ${output}`,
+);
