@@ -6300,4 +6300,27 @@ export const fr: PhraseCatalog = {
   "Could not check {machine} for existing copies.":
     "Impossible de vérifier les copies existantes sur {machine}.",
   "Choose which machine to add {title} to.": "Choisissez la machine sur laquelle ajouter {title}.",
+  "Compare and apply on {destName}": "Comparer et appliquer sur {destName}",
+  "{targetFolder} on {destName} is already linked. Review what comes over from {sourceName}; nothing there is overwritten without your choice.":
+    "{targetFolder} sur {destName} est déjà lié. Vérifiez ce qui vient de {sourceName} ; rien n'y est écrasé sans votre choix.",
+  "Applied changes to {folder} on {target}.": "Modifications appliquées à {folder} sur {target}.",
+  "Comparing files on {machine}": "Comparaison des fichiers sur {machine}",
+  "Scanning {project} to compare local files with {machine}. Nothing is copied or changed.":
+    "Analyse de {project} pour comparer les fichiers locaux avec {machine}. Rien n'est copié ni modifié.",
+  "Copy the whole folder": "Copier tout le dossier",
+  "Folder found": "Dossier trouvé",
+  "Folders found": "Dossiers trouvés",
+  "Automatic copy matching is not available for this remote":
+    "La détection automatique de copie n'est pas disponible pour ce dépôt distant",
+  "This folder changed since it was checked.": "Ce dossier a changé depuis sa vérification.",
+  "That folder now belongs to a different repository.":
+    "Ce dossier appartient désormais à un autre dépôt.",
+  "The folder check expired. Check again before linking.":
+    "La vérification du dossier a expiré. Vérifiez à nouveau avant de lier.",
+  "That folder is no longer on {machine}.": "Ce dossier n'est plus sur {machine}.",
+  "That folder is already registered on {machine}.":
+    "Ce dossier est déjà enregistré sur {machine}.",
+  "That folder cannot be used from here.": "Ce dossier ne peut pas être utilisé depuis ici.",
+  "Could not register that folder on {machine}.":
+    "Impossible d'enregistrer ce dossier sur {machine}.",
 };

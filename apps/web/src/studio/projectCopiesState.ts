@@ -576,6 +576,72 @@ export function compareCopyWithSource(input: {
 }
 
 /** Human-readable description of why a bounded destination search stopped early (AC-01, AC-08). */
+/** Passive picker label derived from an existing session discovery entry; never scans disk. */
+export function cachedCopyFoundLabelKey(
+  entry: CachedProjectCopiesDiscovery | undefined,
+): "Folder found" | "Folders found" | null {
+  if (!entry) return null;
+  const count = entry.result.candidates.filter(
+    (candidate) => candidate.registration === "unregistered",
+  ).length;
+  if (count === 1) return "Folder found";
+  if (count > 1) return "Folders found";
+  return null;
+}
+
+/** Localizable message for `projectCopies.adopt` errors (AC-09, i18n). */
+export function projectCopiesAdoptErrorText(cause: unknown, destName: string): MachineRowText {
+  const code = projectCopiesErrorCode(cause);
+  switch (code) {
+    case "drifted":
+      return { text: "This folder changed since it was checked." };
+    case "identity-changed":
+      return { text: "That folder now belongs to a different repository." };
+    case "handle-expired":
+    case "handle-invalid":
+      return { text: "The folder check expired. Check again before linking." };
+    case "missing-folder":
+      return { text: "That folder is no longer on {machine}.", values: { machine: destName } };
+    case "already-registered":
+      return {
+        text: "That folder is already registered on {machine}.",
+        values: { machine: destName },
+      };
+    case "unsafe-path":
+      return { text: "That folder cannot be used from here." };
+    case "invalid-input":
+      return {
+        text: "Could not register that folder on {machine}.",
+        values: { machine: destName },
+      };
+    default: {
+      const classified = classifyProjectCopiesError(cause, destName);
+      if (classified.kind === "offline") {
+        return {
+          text: "{machine} is not connected. Connect it, then try again.",
+          values: { machine: destName },
+        };
+      }
+      if (classified.kind === "denied") {
+        return {
+          text: "This window does not have permission to inspect folders on {machine}.",
+          values: { machine: destName },
+        };
+      }
+      if (classified.kind === "needs-update") {
+        return {
+          text: "Update Persi on {machine} to check for existing folders.",
+          values: { machine: destName },
+        };
+      }
+      return {
+        text: "Could not register that folder on {machine}.",
+        values: { machine: destName },
+      };
+    }
+  }
+}
+
 export function discoveryLimitNote(reason: ProjectCopiesLimitReason | null): MachineRowText | null {
   switch (reason) {
     case "entries":

@@ -103,8 +103,7 @@ import { refusedBusyOf } from "./handoffCopySteps";
 import { sameStaleReason } from "../../studio/staleCopyText";
 import { readPendingCopy, type PendingCopy } from "./handoffFolderCopyPending";
 import { AddHeldByCopy } from "./AddHeldByCopy";
-import { AddToMachineDialog } from "../chat/AddToMachineDialog";
-import { AddMachinePickerDialog } from "../chat/ExistingProjectCopy";
+import { ProjectAddMachineOverlay } from "./ProjectAddMachineOverlay";
 import { invalidateProjectCopyCaches } from "../../studio/projectCopiesState";
 
 function previewInput(projectId: ProjectId, bundle: MachineHandoffBundle) {
@@ -1039,7 +1038,12 @@ export function ProjectMachineHandoff({
       ? readPendingCopy(folderCopyStorageKey(project.environmentId, project.id))
       : null;
     const held = unfinished && unfinished.doneSeen !== true ? unfinished : null;
-    const cloneableAdd = adding && !kept && !held && addToMachineRoute(project) === "clone";
+    const cloneableAdd =
+      adding &&
+      !kept &&
+      !held &&
+      requestedMethod !== "copy" &&
+      addToMachineRoute(project) === "clone";
     const directAddMachine = cloneableAdd
       ? (requestedMachineId ?? (addable.length === 1 ? addable[0]!.id : null))
       : null;
@@ -1114,9 +1118,12 @@ export function ProjectMachineHandoff({
         setPickerMachine(machine);
       }
     } else if (mode === "add" && !kept && !gitPending) {
-      // With no Git remote nothing can be downloaded: the whole folder is copied.
       if (adding && addToMachineRoute(project) === "copy") setMethod("copy");
       else if (requestedMethod) setMethod(requestedMethod);
+      if (requestedMethod === "copy" && machine) {
+        setSelected("");
+        setPickerMachine(machine);
+      }
     }
   };
   const latestOpenDialog = useRef(openDialog);
@@ -1238,6 +1245,20 @@ export function ProjectMachineHandoff({
             <HandoffFolderCopy
               key={copyFlowRun}
               addOnly={addOnly}
+              uncheckedCopiesNotice={(() => {
+                if (!addOnly || wholeFolderOnly) return null;
+                const activeId = copyMachine ?? requestedMachine ?? gitMachine ?? suggestedMachine;
+                const entry = activeId ? machines.find((item) => item.id === activeId) : null;
+                if (!entry || entry.unavailable) return null;
+                if (
+                  configs.get(entry.id)?.environment.capabilities?.projectCopiesDiscovery === true
+                )
+                  return null;
+                return tx(
+                  "Could not check {machine} for existing copies. Update Persi on {machine} to check before cloning.",
+                  { machine: entry.label },
+                );
+              })()}
               project={project}
               coordinatorId={coordinatorId}
               workspaceContext={workspaceContext}
@@ -1419,62 +1440,25 @@ export function ProjectMachineHandoff({
             : undefined
         }
       />
-      <AddMachinePickerDialog
-        open={addMachinePickerOpen}
-        title={logicalProjectTitle(project)}
-        machines={addable.map((item) => ({
-          id: item.id,
-          label: item.label,
-          unavailable: item.unavailable !== null,
-        }))}
-        onSelect={(environmentId) => {
-          setAddMachinePickerOpen(false);
-          setAddDialogMachine(environmentId);
+      <ProjectAddMachineOverlay
+        project={project}
+        folderProjects={folderProjects}
+        addable={addable}
+        pickerOpen={addMachinePickerOpen}
+        dialogMachine={addDialogMachine}
+        onPickerOpenChange={setAddMachinePickerOpen}
+        onDialogMachineChange={setAddDialogMachine}
+        onCopyWholeFolder={(machine) => openDialog("add", machine, undefined, "copy", true)}
+        onCompareFiles={({ environmentId, projectId }) =>
+          openDialog("sync", environmentId, `${environmentId}:${projectId}`, "copy", true)
+        }
+        onRememberMachine={rememberMachine}
+        onNavigate={({ projectKey, search }) => {
+          void navigate({ to: "/projects/$projectKey", params: { projectKey }, search }).catch(
+            showError,
+          );
         }}
-        onClose={() => setAddMachinePickerOpen(false)}
       />
-      {addDialogMachine ? (
-        <AddToMachineDialog
-          open
-          source={project}
-          destinationEnvironmentId={addDialogMachine}
-          onCompareFiles={({ environmentId, projectId }) => {
-            setAddDialogMachine(null);
-            openDialog("sync", environmentId, `${environmentId}:${projectId}`, "copy", true);
-          }}
-          onOpenChange={(next) => {
-            if (!next) setAddDialogMachine(null);
-          }}
-          onAdded={({ environmentId, projectId }) => {
-            rememberMachine(environmentId);
-            invalidateProjectCopyCaches({
-              sourceEnvironmentId: project.environmentId,
-              sourceProjectId: project.id,
-              destinationEnvironmentId: environmentId,
-            });
-            setAddDialogMachine(null);
-            const added = folderProjects.find(
-              (item) => item.environmentId === environmentId && item.id === projectId,
-            );
-            const logicalId =
-              added?.workspaceSettings?.logicalProject?.id ??
-              project.workspaceSettings?.logicalProject?.id ??
-              null;
-            const projectKey = logicalId
-              ? `logical-project:${logicalId}`
-              : added?.workspaceRoot
-                ? derivePhysicalProjectKeyFromPath(environmentId, added.workspaceRoot)
-                : null;
-            if (projectKey) {
-              void navigate({
-                to: "/projects/$projectKey",
-                params: { projectKey },
-                search: projectWorkspaceSearch(null, `${environmentId}:${projectId}`),
-              }).catch(showError);
-            }
-          }}
-        />
-      ) : null}
     </>
   );
 }

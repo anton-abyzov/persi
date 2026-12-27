@@ -55,10 +55,14 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { namedLikeCloneStaging } from "../fleet/cloneStaging.ts";
 import { runGit } from "../fleet/folderTransfer/git.ts";
 import { canonicalOrigin, safeRelativePath } from "../fleet/handoffGitTypes.ts";
-import { isLocalAddress, readRepositoryStatus } from "../fleet/projectSyncFacts.ts";
+import { isLocalAddress } from "../fleet/projectSyncFacts.ts";
+import {
+  computeCandidateRevision,
+  computeIdentityRevision,
+  readFolderRepositoryStatuses,
+  safeReadOnlyGit,
+} from "./projectCopiesGit.ts";
 import { offlineGit, type SyncGit } from "../fleet/projectSyncGit.ts";
-import { syncRepositories } from "../fleet/ProjectSync.ts";
-import { scanProjectRepositories } from "../fleet/projectSyncScan.ts";
 import * as WorkspaceSensitivePaths from "../workspace/WorkspaceSensitivePaths.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import { originUrlFromConfig } from "./projectFingerprint.ts";
@@ -85,7 +89,6 @@ const HANDLE_TTL_MS = 10 * 60_000;
 const MAX_HANDLES = 512;
 const MAX_RECEIPTS = 500;
 const RECEIPT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const STATUS_PARALLEL = 4;
 
 export interface ProjectCopiesCaller {
   /** Opaque caller binding derived from the authenticated session; never from client input. */
@@ -127,6 +130,9 @@ interface InspectionHandleRecord {
   readonly projectRelativePath: string;
   readonly isLinkedWorktree: boolean;
   readonly revision: string;
+  readonly identityRevision: string;
+  readonly partialStatus: boolean;
+  readonly readRepositories: ReadonlyArray<ProjectSyncRepositoryStatus>;
   readonly expiresAt: number;
 }
 
@@ -324,111 +330,6 @@ async function findEnclosingGitCheckout(folder: string): Promise<GitCheckoutInfo
   return null;
 }
 
-function withDeadlineGit(git: SyncGit, deadlineMs: number | undefined, now: () => number): SyncGit {
-  if (deadlineMs === undefined) return git;
-  return (cwd, args, options) => {
-    const remaining = deadlineMs - now();
-    if (remaining <= 0) {
-      return Promise.reject(new Error("Project copy check time limit reached."));
-    }
-    const clampedTimeout = Math.max(250, Math.min(options?.timeoutMs ?? 2_000, remaining));
-    return git(cwd, args, { ...options, timeoutMs: clampedTimeout });
-  };
-}
-
-async function readFolderRepositoryStatuses(
-  git: SyncGit,
-  folder: string,
-  budget?: { readonly deadlineMs: number; readonly now: () => number },
-): Promise<{
-  readonly repositories: ReadonlyArray<ProjectSyncRepositoryStatus>;
-  readonly scanLimited: boolean;
-  readonly timedOut: boolean;
-}> {
-  const expired = () => budget !== undefined && budget.now() >= budget.deadlineMs;
-  if (expired()) {
-    return {
-      repositories: [{ path: ".", branch: null, head: null, clean: false, unread: true }],
-      scanLimited: true,
-      timedOut: true,
-    };
-  }
-  const statusGit = budget ? withDeadlineGit(git, budget.deadlineMs, budget.now) : git;
-  const scanned = await scanProjectRepositories(folder).catch(() => ({
-    paths: ["."],
-    scanLimited: true,
-    cloneStaging: [],
-  }));
-  if (expired()) {
-    return {
-      repositories: scanned.paths.map((path) => ({
-        path,
-        branch: null,
-        head: null,
-        clean: false,
-        unread: true,
-      })),
-      scanLimited: true,
-      timedOut: true,
-    };
-  }
-  const repos = await syncRepositories(statusGit, folder, scanned.paths).catch(() => [
-    { path: ".", cwd: folder, unread: true as const },
-  ]);
-  const statuses: Array<ProjectSyncRepositoryStatus> = new Array(repos.length);
-  let next = 0;
-  let timedOut = expired();
-  const worker = async () => {
-    while (next < repos.length) {
-      const index = next++;
-      const repo = repos[index]!;
-      if (expired()) {
-        timedOut = true;
-        statuses[index] = { path: repo.path, branch: null, head: null, clean: false, unread: true };
-        continue;
-      }
-      statuses[index] = await readRepositoryStatus(statusGit, repo);
-      if (expired()) timedOut = true;
-    }
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(STATUS_PARALLEL, Math.max(1, repos.length)) }, worker),
-  );
-  return { repositories: statuses, scanLimited: scanned.scanLimited || timedOut, timedOut };
-}
-
-async function computeCandidateRevision(input: {
-  readonly canonicalPath: string;
-  readonly repositoryKey: string | null;
-  readonly projectRelativePath: string | null;
-  readonly isLinkedWorktree: boolean;
-  readonly scanLimited: boolean;
-  readonly repositories: ReadonlyArray<ProjectSyncRepositoryStatus>;
-}): Promise<string> {
-  const stat = await NodeFSP.lstat(input.canonicalPath).catch(() => null);
-  const identityPayload = JSON.stringify({
-    path: input.canonicalPath,
-    dev: stat?.dev ?? null,
-    ino: stat?.ino ?? null,
-    repositoryKey: input.repositoryKey,
-    projectRelativePath: input.projectRelativePath,
-    isLinkedWorktree: input.isLinkedWorktree,
-    scanLimited: input.scanLimited,
-    repositories: input.repositories.map((repo) => ({
-      path: repo.path,
-      branch: repo.branch,
-      head: repo.head,
-      clean: repo.clean,
-      unread: repo.unread ?? false,
-      uncommitted: repo.uncommitted ?? null,
-      upstream: repo.upstream ?? null,
-      ahead: repo.ahead ?? null,
-      behind: repo.behind ?? null,
-    })),
-  });
-  return NodeCrypto.createHash("sha256").update(identityPayload).digest("hex").slice(0, 32);
-}
-
 async function readReceiptsFile(filePath: string): Promise<Map<string, AdoptionReceiptRecord>> {
   const raw = await NodeFSP.readFile(filePath, "utf8").catch(() => null);
   if (!raw) return new Map();
@@ -490,51 +391,6 @@ export class ProjectCopies extends Context.Service<
     ) => Effect.Effect<ProjectCopiesAdoptResult, ProjectCopiesError>;
   }
 >()("specweave-studio/project/ProjectCopies") {}
-
-const GIT_UNSAFE_CONFIG_REGEX =
-  "^(filter\\..*\\.(clean|smudge|process|required)|diff\\..*\\.(textconv|command)|diff\\.external|core\\.(pager|editor|sshCommand|askPass|gitProxy))$";
-
-/** Neutralize repo-local clean/smudge/process filters and diff/core command hooks before read-only Git status. */
-function safeReadOnlyGit(base: SyncGit): SyncGit {
-  return async (cwd, args, options) => {
-    const needsFilterGuard = args.some(
-      (arg) => arg === "status" || arg === "diff" || arg === "ls-files",
-    );
-    if (!needsFilterGuard) return base(cwd, args, options);
-    const probe = await base(
-      cwd,
-      ["config", "--includes", "--name-only", "--get-regexp", GIT_UNSAFE_CONFIG_REGEX],
-      options,
-    );
-    if (probe.code !== 0 && probe.code !== 1) {
-      return { code: 1, stdout: "", stderr: "Refused Git status after unreadable config." };
-    }
-    const extra: Array<string> = [
-      "-c",
-      "core.fsmonitor=false",
-      "-c",
-      "core.hooksPath=/dev/null",
-      "-c",
-      "core.pager=cat",
-      "-c",
-      "diff.external=",
-      "-c",
-      "core.sshCommand=",
-      "-c",
-      "core.askPass=",
-      "-c",
-      "core.gitProxy=",
-    ];
-    const seen = new Set<string>();
-    for (const raw of probe.stdout.split(/\r?\n/u)) {
-      const key = raw.trim();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      extra.push("-c", `${key}=${key.toLowerCase().endsWith(".required") ? "false" : ""}`);
-    }
-    return base(cwd, [...extra, ...args], options);
-  };
-}
 
 export const make = (options: ProjectCopiesOptions = {}) =>
   Effect.gen(function* () {
@@ -904,6 +760,15 @@ export const make = (options: ProjectCopiesOptions = {}) =>
                 budget,
               );
               if (timedOut) limitedBy = "time";
+              const identityRevision = await computeIdentityRevision({
+                canonicalPath: targetCanonical,
+                repositoryKey: inputCandidate.repoCheckout.repositoryKey,
+                projectRelativePath: sourceRelPath,
+                isLinkedWorktree: inputCandidate.repoCheckout.isLinkedWorktree,
+              });
+              const partialStatus =
+                timedOut || scanLimited || repositories.some((repo) => repo.unread === true);
+              const readRepositories = repositories.filter((repo) => repo.unread !== true);
               const revision = await computeCandidateRevision({
                 canonicalPath: targetCanonical,
                 repositoryKey: inputCandidate.repoCheckout.repositoryKey,
@@ -923,6 +788,9 @@ export const make = (options: ProjectCopiesOptions = {}) =>
                   projectRelativePath: sourceRelPath,
                   isLinkedWorktree: inputCandidate.repoCheckout.isLinkedWorktree,
                   revision,
+                  identityRevision,
+                  partialStatus,
+                  readRepositories,
                 },
                 now(),
               );
@@ -1380,6 +1248,18 @@ export const make = (options: ProjectCopiesOptions = {}) =>
               if (verifiedTarget !== record.canonicalPath) {
                 return { kind: "identity-changed" as const };
               }
+              if (input.expectedRevision && input.expectedRevision !== record.revision) {
+                return { kind: "drifted" as const, currentRevision: record.revision };
+              }
+              const currentIdentityRevision = await computeIdentityRevision({
+                canonicalPath: record.canonicalPath,
+                repositoryKey: repoCheckout.repositoryKey,
+                projectRelativePath: record.projectRelativePath,
+                isLinkedWorktree: repoCheckout.isLinkedWorktree,
+              });
+              if (currentIdentityRevision !== record.identityRevision) {
+                return { kind: "identity-changed" as const };
+              }
               const { repositories, scanLimited } = await readFolderRepositoryStatuses(
                 git,
                 record.canonicalPath,
@@ -1392,9 +1272,25 @@ export const make = (options: ProjectCopiesOptions = {}) =>
                 scanLimited,
                 repositories,
               });
-              const expected = input.expectedRevision ?? record.revision;
-              if (currentRevision !== expected) {
-                return { kind: "drifted" as const, currentRevision };
+              if (!record.partialStatus) {
+                if (currentRevision !== record.revision) {
+                  return { kind: "drifted" as const, currentRevision };
+                }
+              } else {
+                const byPath = new Map(repositories.map((repo) => [repo.path, repo]));
+                for (const prev of record.readRepositories) {
+                  const next = byPath.get(prev.path);
+                  if (
+                    !next ||
+                    next.unread === true ||
+                    next.branch !== prev.branch ||
+                    next.head !== prev.head ||
+                    next.clean !== prev.clean ||
+                    (next.uncommitted ?? null) !== (prev.uncommitted ?? null)
+                  ) {
+                    return { kind: "drifted" as const, currentRevision };
+                  }
+                }
               }
               return { kind: "ok" as const, currentRevision };
             });

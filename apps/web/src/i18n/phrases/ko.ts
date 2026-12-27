@@ -6178,4 +6178,25 @@ export const ko: PhraseCatalog = {
     "이 창에는 {machine}의 폴더를 검사할 권한이 없습니다.",
   "Could not check {machine} for existing copies.": "{machine}에서 기존 사본을 확인할 수 없습니다.",
   "Choose which machine to add {title} to.": "{title}을(를) 추가할 기기를 선택하세요.",
+  "Compare and apply on {destName}": "{destName}에서 비교 및 적용",
+  "{targetFolder} on {destName} is already linked. Review what comes over from {sourceName}; nothing there is overwritten without your choice.":
+    "{destName}의 {targetFolder}은(는) 이미 연결되어 있습니다. {sourceName}에서 가져올 항목을 검토하세요. 선택하지 않고 덮어쓰지 않습니다.",
+  "Applied changes to {folder} on {target}.": "{target}의 {folder}에 변경 사항을 적용했습니다.",
+  "Comparing files on {machine}": "{machine}의 파일 비교 중",
+  "Scanning {project} to compare local files with {machine}. Nothing is copied or changed.":
+    "{machine}과 로컬 파일을 비교하기 위해 {project}을(를) 스캔 중입니다. 아무것도 복사되거나 변경되지 않습니다.",
+  "Copy the whole folder": "전체 폴더 복사",
+  "Folder found": "폴더 발견",
+  "Folders found": "폴더 여러 개 발견",
+  "Automatic copy matching is not available for this remote":
+    "이 원격 저장소에는 자동 복사본 일치를 사용할 수 없습니다",
+  "This folder changed since it was checked.": "확인한 이후 해당 폴더가 변경되었습니다.",
+  "That folder now belongs to a different repository.": "해당 폴더는 이제 다른 저장소에 속합니다.",
+  "The folder check expired. Check again before linking.":
+    "폴더 확인이 만료되었습니다. 연결하기 전에 다시 확인하세요.",
+  "That folder is no longer on {machine}.": "해당 폴더가 더 이상 {machine}에 없습니다.",
+  "That folder is already registered on {machine}.":
+    "해당 폴더는 이미 {machine}에 등록되어 있습니다.",
+  "That folder cannot be used from here.": "여기서는 해당 폴더를 사용할 수 없습니다.",
+  "Could not register that folder on {machine}.": "{machine}에 해당 폴더를 등록할 수 없습니다.",
 };

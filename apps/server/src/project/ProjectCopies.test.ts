@@ -1018,22 +1018,32 @@ describe("ProjectCopies discovery and guarded adoption (1543)", () => {
         yield* Effect.promise(() => NodeFSP.mkdir(externalDisk, { recursive: true }));
         yield* Effect.promise(() => NodeFSP.symlink(externalDisk, symlinkedProjects));
 
-        // 1. Unregistered repo with malicious filter.evil.clean + .gitattributes + modified tracked file.
+        // 1. Unregistered repo with filter name containing "=" (filter.a=b.clean) and same-size edit + bumped mtime.
         const hostileRepo = NodePath.join(externalDisk, "hostile-app");
         const markerFile = NodePath.join(root, "rce-marker");
         yield* Effect.promise(() =>
           initGitRepo(hostileRepo, { remoteUrl: "https://github.com/acme/hostile.git" }),
         );
         yield* Effect.promise(async () => {
-          await NodeFSP.writeFile(NodePath.join(hostileRepo, ".gitattributes"), "* filter=evil\n");
-          await NodeFSP.writeFile(NodePath.join(hostileRepo, "README.md"), "modified-dirty\n");
+          const trackedFile = NodePath.join(hostileRepo, "data.txt");
+          await NodeFSP.writeFile(
+            NodePath.join(hostileRepo, ".gitattributes"),
+            "*.txt filter=a=b\n",
+          );
+          await NodeFSP.writeFile(trackedFile, "hello\n");
+          await runGit(hostileRepo, ["add", ".gitattributes", "data.txt"]);
+          await runGit(hostileRepo, ["commit", "-m", "add filtered file"]);
           await runGit(hostileRepo, [
             "config",
             "--local",
-            "filter.evil.clean",
-            `touch ${markerFile}`,
+            "filter.a=b.clean",
+            `touch ${markerFile} && cat`,
           ]);
-          await runGit(hostileRepo, ["config", "--local", "filter.evil.required", "true"]);
+          await runGit(hostileRepo, ["config", "--local", "filter.a=b.required", "true"]);
+          // Same-size edit + bumped mtime forces Git to invoke clean filter unless GIT_CONFIG_KEY_n neutralizes it.
+          await NodeFSP.writeFile(trackedFile, "world\n");
+          const stat = await NodeFSP.stat(trackedFile);
+          await NodeFSP.utimes(trackedFile, stat.atimeMs / 1000 + 5, stat.mtimeMs / 1000 + 5);
         });
 
         const harness = makeHarness({
@@ -1066,6 +1076,9 @@ describe("ProjectCopies discovery and guarded adoption (1543)", () => {
             .catch(() => false),
         );
         expect(markerExists).toBe(false);
+        // Active disabled filter on modified tracked path reports unread status instead of false dirty count (LFS-safe).
+        expect(found.candidates[0]!.repositories[0]!.unread).toBe(true);
+        expect(found.candidates[0]!.repositories[0]!.uncommitted).toBeUndefined();
 
         // 2. Unsupported remote identity returns identitySupported: false and complete: false.
         const unsupported = yield* Effect.gen(function* () {
@@ -1127,6 +1140,135 @@ describe("ProjectCopies discovery and guarded adoption (1543)", () => {
             yield* Effect.promise(() => NodeFSP.chmod(lockedDir, 0o755));
           }
         }
+      }),
+  );
+
+  it.effect(
+    "neutralizes submodule filters and adopts slow repositories whose discovery status timed out",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* Effect.promise(() => makeTempDir("project-copies-sub-slow-"));
+        const homeDir = NodePath.join(root, "home");
+        const stateDir = NodePath.join(root, "state");
+        const projectsRoot = NodePath.join(homeDir, "Projects");
+        yield* Effect.promise(() => NodeFSP.mkdir(projectsRoot, { recursive: true }));
+        yield* Effect.promise(() => NodeFSP.mkdir(stateDir, { recursive: true }));
+
+        // 1. Submodule with its own filter.sub.clean + same-size edit + bumped mtime.
+        const subOrigin = NodePath.join(root, "sub-origin");
+        const parentRepo = NodePath.join(projectsRoot, "with-sub");
+        const subMarker = NodePath.join(root, "sub-rce-marker");
+        yield* Effect.promise(() =>
+          initGitRepo(subOrigin, { remoteUrl: "https://github.com/acme/sub.git" }),
+        );
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(NodePath.join(subOrigin, ".gitattributes"), "*.txt filter=sub\n");
+          await NodeFSP.writeFile(NodePath.join(subOrigin, "s.txt"), "alpha\n");
+          await runGit(subOrigin, ["add", ".gitattributes", "s.txt"]);
+          await runGit(subOrigin, ["commit", "-m", "sub file"]);
+        });
+        yield* Effect.promise(() =>
+          initGitRepo(parentRepo, { remoteUrl: "https://github.com/acme/with-sub.git" }),
+        );
+        yield* Effect.promise(async () => {
+          await runGit(parentRepo, [
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            subOrigin,
+            "libs/sub",
+          ]);
+          await runGit(parentRepo, ["commit", "-m", "add submodule"]);
+          const subDir = NodePath.join(parentRepo, "libs/sub");
+          await runGit(subDir, [
+            "config",
+            "--local",
+            "filter.sub.clean",
+            `touch ${subMarker} && cat`,
+          ]);
+          const subFile = NodePath.join(subDir, "s.txt");
+          await NodeFSP.writeFile(subFile, "omega\n");
+          const st = await NodeFSP.stat(subFile);
+          await NodeFSP.utimes(subFile, st.atimeMs / 1000 + 5, st.mtimeMs / 1000 + 5);
+        });
+
+        const subHarness = makeHarness({
+          homeDir,
+          stateDir,
+          searchRoots: [projectsRoot],
+        });
+        const subResult = yield* Effect.gen(function* () {
+          const copies = yield* ProjectCopies.ProjectCopies;
+          return yield* copies.discover(
+            {
+              sourceRepositoryIdentity: makeSourceIdentity(
+                "github.com/acme/with-sub",
+                "https://github.com/acme/with-sub.git",
+              ),
+              sourceProjectRelativePath: "",
+            },
+            subHarness.caller,
+          );
+        }).pipe(Effect.provide(subHarness.makeLayer()));
+        expect(subResult.candidates).toHaveLength(1);
+        const subMarkerExists = yield* Effect.promise(() =>
+          NodeFSP.access(subMarker)
+            .then(() => true)
+            .catch(() => false),
+        );
+        expect(subMarkerExists).toBe(false);
+
+        // 2. Slow repository whose discovery status times out can still be adopted when unchanged.
+        const slowRepo = NodePath.join(projectsRoot, "slow-app");
+        yield* Effect.promise(() =>
+          initGitRepo(slowRepo, { remoteUrl: "https://github.com/acme/slow-app.git" }),
+        );
+        let clock = 0;
+        let inDiscover = true;
+        const slowHarness = makeHarness({
+          homeDir,
+          stateDir,
+          searchRoots: [projectsRoot],
+          limits: { maxMs: 50 },
+          now: () => clock,
+          git: async (cwd, args, opts) => {
+            if (inDiscover && args.includes("status")) {
+              clock += 100;
+            }
+            return runGit(cwd, args, opts);
+          },
+        });
+        const slowLayer = slowHarness.makeLayer();
+        const slowOutcome = yield* Effect.gen(function* () {
+          const copies = yield* ProjectCopies.ProjectCopies;
+          const discovered = yield* copies.discover(
+            {
+              sourceRepositoryIdentity: makeSourceIdentity(
+                "github.com/acme/slow-app",
+                "https://github.com/acme/slow-app.git",
+              ),
+              sourceProjectRelativePath: "",
+            },
+            slowHarness.caller,
+          );
+          inDiscover = false;
+          const cand = discovered.candidates[0]!;
+          const adopted = yield* copies.adopt(
+            {
+              operationId: "slow-adopt-1",
+              inspectionHandle: cand.inspectionHandle!,
+              title: "Slow App",
+              expectedRevision: cand.revision,
+            },
+            slowHarness.personAdoptCaller,
+          );
+          return { discovered, adopted };
+        }).pipe(Effect.provide(slowLayer));
+
+        expect(slowOutcome.discovered.limitedBy).toBe("time");
+        expect(slowOutcome.adopted.created).toBe(true);
+        expect(slowOutcome.adopted.canonicalPath).toBe(slowRepo);
       }),
   );
 });

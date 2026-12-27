@@ -5989,4 +5989,22 @@ export const zh: PhraseCatalog = {
     "此窗口没有权限检查 {machine} 上的文件夹。",
   "Could not check {machine} for existing copies.": "无法检查 {machine} 上是否已有副本。",
   "Choose which machine to add {title} to.": "选择要将 {title} 添加到哪台设备。",
+  "Compare and apply on {destName}": "在 {destName} 上比较并应用",
+  "{targetFolder} on {destName} is already linked. Review what comes over from {sourceName}; nothing there is overwritten without your choice.":
+    "{destName} 上的 {targetFolder} 已关联。请查看从 {sourceName} 同步的内容；未经您的选择，不会覆盖其中的任何文件。",
+  "Applied changes to {folder} on {target}.": "已将更改应用到 {target} 上的 {folder}。",
+  "Comparing files on {machine}": "正在比较 {machine} 上的文件",
+  "Scanning {project} to compare local files with {machine}. Nothing is copied or changed.":
+    "正在扫描 {project} 以与 {machine} 比较本地文件。不会复制或更改任何内容。",
+  "Copy the whole folder": "复制整个文件夹",
+  "Folder found": "找到文件夹",
+  "Folders found": "找到多个文件夹",
+  "Automatic copy matching is not available for this remote": "此远程仓库不支持自动副本匹配",
+  "This folder changed since it was checked.": "该文件夹自上次检查以来已发生更改。",
+  "That folder now belongs to a different repository.": "该文件夹现在属于另一个仓库。",
+  "The folder check expired. Check again before linking.": "文件夹检查已过期。关联前请重新检查。",
+  "That folder is no longer on {machine}.": "该文件夹已不在 {machine} 上。",
+  "That folder is already registered on {machine}.": "该文件夹已在 {machine} 上注册。",
+  "That folder cannot be used from here.": "无法从此处使用该文件夹。",
+  "Could not register that folder on {machine}.": "无法在 {machine} 上注册该文件夹。",
 };

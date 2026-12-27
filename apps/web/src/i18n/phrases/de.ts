@@ -6290,4 +6290,29 @@ export const de: PhraseCatalog = {
     "{machine} konnte nicht auf vorhandene Kopien geprüft werden.",
   "Choose which machine to add {title} to.":
     "Wähle das Gerät aus, zu dem {title} hinzugefügt werden soll.",
+  "Compare and apply on {destName}": "Auf {destName} vergleichen und anwenden",
+  "{targetFolder} on {destName} is already linked. Review what comes over from {sourceName}; nothing there is overwritten without your choice.":
+    "{targetFolder} auf {destName} ist bereits verknüpft. Prüfe, was von {sourceName} übernommen wird; nichts wird dort ohne deine Auswahl überschrieben.",
+  "Applied changes to {folder} on {target}.":
+    "Änderungen wurden auf {folder} auf {target} angewendet.",
+  "Comparing files on {machine}": "Dateien auf {machine} werden verglichen",
+  "Scanning {project} to compare local files with {machine}. Nothing is copied or changed.":
+    "{project} wird gescannt, um lokale Dateien mit {machine} zu vergleichen. Nichts wird kopiert oder geändert.",
+  "Copy the whole folder": "Ganzen Ordner kopieren",
+  "Folder found": "Ordner gefunden",
+  "Folders found": "Ordner gefunden",
+  "Automatic copy matching is not available for this remote":
+    "Automatische Kopie-Erkennung ist für dieses Remote nicht verfügbar",
+  "This folder changed since it was checked.": "Dieser Ordner hat sich seit der Prüfung geändert.",
+  "That folder now belongs to a different repository.":
+    "Dieser Ordner gehört jetzt zu einem anderen Repository.",
+  "The folder check expired. Check again before linking.":
+    "Die Ordnerprüfung ist abgelaufen. Vor dem Verknüpfen erneut prüfen.",
+  "That folder is no longer on {machine}.": "Dieser Ordner ist nicht mehr auf {machine} vorhanden.",
+  "That folder is already registered on {machine}.":
+    "Dieser Ordner ist bereits auf {machine} registriert.",
+  "That folder cannot be used from here.":
+    "Dieser Ordner kann von hier aus nicht verwendet werden.",
+  "Could not register that folder on {machine}.":
+    "Dieser Ordner konnte auf {machine} nicht registriert werden.",
 };

@@ -6272,4 +6272,25 @@ export const es: PhraseCatalog = {
   "Could not check {machine} for existing copies.":
     "No se pudo comprobar {machine} en busca de copias existentes.",
   "Choose which machine to add {title} to.": "Elige a qué equipo añadir {title}.",
+  "Compare and apply on {destName}": "Comparar y aplicar en {destName}",
+  "{targetFolder} on {destName} is already linked. Review what comes over from {sourceName}; nothing there is overwritten without your choice.":
+    "{targetFolder} en {destName} ya está vinculado. Revisa lo que viene desde {sourceName}; nada se sobrescribirá allí sin tu elección.",
+  "Applied changes to {folder} on {target}.": "Cambios aplicados en {folder} en {target}.",
+  "Comparing files on {machine}": "Comparando archivos en {machine}",
+  "Scanning {project} to compare local files with {machine}. Nothing is copied or changed.":
+    "Escaneando {project} para comparar archivos locales con {machine}. No se copia ni cambia nada.",
+  "Copy the whole folder": "Copiar toda la carpeta",
+  "Folder found": "Carpeta encontrada",
+  "Folders found": "Carpetas encontradas",
+  "Automatic copy matching is not available for this remote":
+    "La coincidencia automática de copias no está disponible para este remoto",
+  "This folder changed since it was checked.": "Esa carpeta cambió desde que se comprobó.",
+  "That folder now belongs to a different repository.":
+    "Esa carpeta ahora pertenece a un repositorio diferente.",
+  "The folder check expired. Check again before linking.":
+    "La comprobación de la carpeta caducó. Comprueba de nuevo antes de vincular.",
+  "That folder is no longer on {machine}.": "Esa carpeta ya no está en {machine}.",
+  "That folder is already registered on {machine}.": "Esa carpeta ya está registrada en {machine}.",
+  "That folder cannot be used from here.": "Esa carpeta no se puede usar desde aquí.",
+  "Could not register that folder on {machine}.": "No se pudo registrar esa carpeta en {machine}.",
 };

@@ -16,6 +16,7 @@ import {
   resetProjectCopiesDiscoveryForTest,
 } from "../../studio/projectCopiesState";
 import { AddToMachineDialog } from "./AddToMachineDialog";
+import { AddMachinePickerDialog } from "./ExistingProjectCopy";
 
 const state = vi.hoisted(() => ({
   calls: [] as Array<[string, unknown]>,
@@ -262,7 +263,11 @@ afterEach(async () => {
 
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 350)));
 
-async function render(from: EnvironmentProject = source, initialSeparate?: boolean) {
+async function render(
+  from: EnvironmentProject = source,
+  initialSeparate?: boolean,
+  onCopyWholeFolder?: (environmentId: EnvironmentId) => void,
+) {
   root = createRoot(container);
   await act(async () =>
     root!.render(
@@ -272,6 +277,7 @@ async function render(from: EnvironmentProject = source, initialSeparate?: boole
         source={from}
         destinationEnvironmentId={"mini" as EnvironmentId}
         {...(initialSeparate === undefined ? {} : { initialSeparate })}
+        {...(onCopyWholeFolder ? { onCopyWholeFolder } : {})}
         onAdded={onAdded}
       />,
     ),
@@ -860,7 +866,7 @@ it("returns cleanly to review and re-discovers when a candidate drifts before ad
     throw {
       _tag: "ProjectCopiesError",
       code: "drifted",
-      message: "That folder changed since it was checked.",
+      message: "This folder changed since it was checked.",
     };
   };
 
@@ -872,7 +878,7 @@ it("returns cleanly to review and re-discovers when a candidate drifts before ad
   await settle();
 
   expect(discoverCount).toBe(2);
-  expect(text()).toContain("That folder changed since it was checked.");
+  expect(text()).toContain("This folder changed since it was checked.");
   expect(calls("startProjectClone")).toEqual([]);
   expect(onAdded).not.toHaveBeenCalled();
 });
@@ -1096,7 +1102,7 @@ it("shows older-machine unchecked notice without projectCopiesDiscovery and dist
   expect(text()).not.toContain("No copy found in checked folders");
 });
 
-it("compares all files from Review differences without starting a duplicate scan or sending secrets", async () => {
+it("compares all files on an already-linked copy with progress, cancel, secrets choice, and no re-link", async () => {
   const linkedSource = {
     ...source,
     workspaceSettings: {
@@ -1110,9 +1116,26 @@ it("compares all files from Review differences without starting a duplicate scan
     },
   };
   state.projects = [linkedSource, linkedDest];
+  state.link = async () => ({
+    status: "refused",
+    reason: "Already shared (must not be called for already-linked copy)",
+  });
+  let resolveFirstOffer!: (value: unknown) => void;
+  let offerCount = 0;
+  const defaultOffer = state.handlers.copyOffer!;
+  state.handlers.copyOffer = (value) => {
+    offerCount += 1;
+    if (offerCount === 1) {
+      return new Promise((resolve) => {
+        resolveFirstOffer = resolve;
+      });
+    }
+    return defaultOffer(value);
+  };
   const copyStatus = (copyState: string) => ({
-    operationId: "00000000-0000-4000-8000-000000000001",
+    operationId: "00000000-0000-4000-8000-000000000002",
     state: copyState,
+    targetFolder: "/Users/me/Projects/app",
     rows: [],
     totals: { decisionsNeeded: 0 },
     disk: null,
@@ -1128,18 +1151,102 @@ it("compares all files from Review differences without starting a duplicate scan
     applied = true;
     return copyStatus("applying");
   };
+
   await render(linkedSource);
+  await act(async () => button("Review differences")!.click());
+  await act(async () => button("Compare all files")!.click());
+
+  // Progress view blocks duplicate compares and allows Cancel, cancelling the open offer.
+  expect(text()).toContain("Comparing files on Mini");
+  expect(button("Review differences")).toBeNull();
+  await act(async () => button("Cancel")!.click());
+  await settle();
+  expect(calls("copySourceCancel")).toHaveLength(1);
+  expect(text()).toContain("Already on Mini");
+  await act(async () => {
+    resolveFirstOffer(defaultOffer({}));
+    await Promise.resolve();
+  });
+
+  // Second compare reaches review with secrets checkbox (AC-07) and Apply (no relink).
   await act(async () => button("Review differences")!.click());
   await act(async () => button("Compare all files")!.click());
   await settle();
 
-  expect(calls("copyOffer")).toHaveLength(1);
-  expect(calls("copyStart")).toHaveLength(1);
-  await act(async () => button("Apply and link")!.click());
+  expect(text()).toContain("Compare and apply on Mini");
+  expect(button("Apply")).not.toBeNull();
+  expect(button("Apply and link")).toBeNull();
+  expect(includeSecrets()).not.toBeNull();
+  // Untick secrets to verify explicit opt-out sends none.
+  await act(async () => includeSecrets()!.click());
+  await act(async () => button("Apply")!.click());
   await settle();
+
   expect(calls("copySecrets")).toEqual([
     expect.objectContaining({
       input: expect.objectContaining({ paths: [] }),
     }),
   ]);
+  expect(calls("linkCopyAsWorkers")).toEqual([]);
+  expect(text()).toContain("Applied changes to /Users/me/Projects/app on Mini.");
+  expect(text()).not.toContain("Not linked yet");
+});
+
+it("offers Copy the whole folder, shows unsupported-remote wording, and renders picker reasons and found state", async () => {
+  const onCopyWholeFolder = vi.fn();
+  state.environments.mini = machine("Mini", discoveryCaps);
+  state.handlers.projectCopiesDiscover = () =>
+    discoveryResult({
+      candidates: [],
+      complete: false,
+      identitySupported: false,
+      suggestedPath: { path: "/Users/me/Projects/app", status: "occupied-unrelated" },
+    });
+
+  await render(source, false, onCopyWholeFolder);
+  expect(text()).toContain("Automatic copy matching is not available for this remote");
+  expect(text()).not.toContain("This folder holds another project");
+  expect(text()).not.toContain("Search stopped before checking every folder");
+  expect(button("Copy the whole folder")).not.toBeNull();
+  await act(async () => button("Copy the whole folder")!.click());
+  expect(onCopyWholeFolder).toHaveBeenCalledWith("mini");
+
+  await act(async () => root?.unmount());
+  root = createRoot(container);
+  const onPick = vi.fn();
+  const onPickerCopy = vi.fn();
+  await act(async () =>
+    root!.render(
+      <AddMachinePickerDialog
+        open
+        title="App"
+        machines={[
+          {
+            id: "mini" as EnvironmentId,
+            label: "Mini",
+            unavailableReason: null,
+            foundLabel: "Folder found",
+          },
+          {
+            id: "offline" as EnvironmentId,
+            label: "Old Mac",
+            unavailableReason: "Connect first",
+            foundLabel: null,
+          },
+        ]}
+        onSelect={onPick}
+        onCopyWholeFolder={onPickerCopy}
+        onClose={vi.fn()}
+      />,
+    ),
+  );
+  expect(text()).toContain("Folder found");
+  expect(text()).toContain("Connect first");
+  const pickerButtons = [
+    ...document.body.querySelectorAll('[data-slot="add-machine-picker-item"]'),
+  ] as HTMLButtonElement[];
+  expect(pickerButtons[0]!.disabled).toBe(false);
+  expect(pickerButtons[1]!.disabled).toBe(true);
+  await act(async () => button("Copy the whole folder")!.click());
+  expect(onPickerCopy).toHaveBeenCalledTimes(1);
 });

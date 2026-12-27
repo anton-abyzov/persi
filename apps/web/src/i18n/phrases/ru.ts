@@ -6242,4 +6242,26 @@ export const ru: PhraseCatalog = {
   "Could not check {machine} for existing copies.":
     "Не удалось проверить наличие копий на {machine}.",
   "Choose which machine to add {title} to.": "Выберите устройство, на которое добавить {title}.",
+  "Compare and apply on {destName}": "Сравнить и применить на {destName}",
+  "{targetFolder} on {destName} is already linked. Review what comes over from {sourceName}; nothing there is overwritten without your choice.":
+    "{targetFolder} на {destName} уже связан. Проверьте, что переносится с {sourceName}; ничего там не будет перезаписано без вашего выбора.",
+  "Applied changes to {folder} on {target}.": "Изменения применены к {folder} на {target}.",
+  "Comparing files on {machine}": "Сравнение файлов на {machine}",
+  "Scanning {project} to compare local files with {machine}. Nothing is copied or changed.":
+    "Сканирование {project} для сравнения локальных файлов с {machine}. Ничего не копируется и не изменяется.",
+  "Copy the whole folder": "Скопировать всю папку",
+  "Folder found": "Папка найдена",
+  "Folders found": "Найдено несколько папок",
+  "Automatic copy matching is not available for this remote":
+    "Автоматический поиск копий недоступен для этого удалённого репозитория",
+  "This folder changed since it was checked.": "Эта папка изменилась с момента проверки.",
+  "That folder now belongs to a different repository.":
+    "Эта папка теперь принадлежит другому репозиторию.",
+  "The folder check expired. Check again before linking.":
+    "Срок проверки папки истёк. Проверьте ещё раз перед связыванием.",
+  "That folder is no longer on {machine}.": "Этой папки больше нет на {machine}.",
+  "That folder is already registered on {machine}.": "Эта папка уже зарегистрирована на {machine}.",
+  "That folder cannot be used from here.": "Эту папку нельзя использовать отсюда.",
+  "Could not register that folder on {machine}.":
+    "Не удалось зарегистрировать эту папку на {machine}.",
 };

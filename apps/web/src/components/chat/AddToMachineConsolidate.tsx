@@ -36,6 +36,8 @@ import { linkSide, recordLinkOutcome } from "~/studio/linkRefusals";
 import { linkCopyAsWorkers, projectLink, unlinkUndoneCopy } from "~/studio/projectLink";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { CopyPlanPreview, CopyProgress, CopyUndoPreview } from "../studio/HandoffCopyPreview";
+import { HandoffSecretsStep } from "../studio/HandoffSecretsStep";
+import { receivableSecretFiles } from "../studio/handoffCopySecrets";
 import { ProjectLinkDialog } from "../studio/ProjectLinkDialog";
 import { Button } from "../ui/button";
 import {
@@ -53,7 +55,8 @@ type Link =
 /**
  * AC-06: the destination already has a checkout of this repository. The copy brings
  * the source's work into it (fast-forward when behind, theirs kept aside when
- * diverged, conflicts decided here), then links it as a worker copy. Undoable.
+ * diverged, conflicts decided here), then links it as a worker copy (or keeps an
+ * existing link intact when opened from Compare all files). Undoable.
  */
 export function AddToMachineConsolidate(props: {
   readonly source: EnvironmentProject;
@@ -64,6 +67,14 @@ export function AddToMachineConsolidate(props: {
   readonly summary: FolderCopySourceSummary;
   readonly initialStatus: FolderCopyStatus;
   readonly secrets: ReadonlyArray<string>;
+  /** True when opened from Compare all files on an already-linked copy (skip relinking). */
+  readonly alreadyLinked?: boolean;
+  /** Destination project ID when already linked (used for completion callbacks/cache invalidation). */
+  readonly existingProjectId?: ProjectId;
+  /** True when secrets selection happens inside this review step rather than in Setup (AC-07). */
+  readonly selectSecrets?: boolean;
+  readonly homeSupported?: boolean;
+  readonly secretsLocked?: string | null;
   readonly commands: CopyCommands;
   readonly onBusyChange: (busy: boolean) => void;
   readonly onApplied: () => void;
@@ -74,6 +85,7 @@ export function AddToMachineConsolidate(props: {
 }) {
   const tx = useTx();
   const { source, destinationEnvironmentId: destination, destName, sourceName, commands } = props;
+  const alreadyLinked = props.alreadyLinked === true;
   const operationId = props.offer.operationId;
   const linkCommands = useLinkCommands();
   const unlink = useAtomCommand(projectLink.unlink, { reportFailure: false });
@@ -83,6 +95,9 @@ export function AddToMachineConsolidate(props: {
   const [link, setLink] = useState<Link | null>(null);
   const [undoPreview, setUndoPreview] = useState<FolderCopyUndoResult | null>(null);
   const [linkDialog, setLinkDialog] = useState(false);
+  // AC-07: when selecting secrets inline during file comparison, checked by default when allowed.
+  const [includeSecrets, setIncludeSecrets] = useState(true);
+  const [secretsOut, setSecretsOut] = useState<ReadonlyArray<string>>([]);
   const abortRef = useRef<AbortController | null>(null);
   const { onBusyChange } = props;
 
@@ -93,9 +108,16 @@ export function AddToMachineConsolidate(props: {
   }, []);
   useEffect(() => onBusyChange(busy), [busy, onBusyChange]);
 
-  const secrets = props.secrets.filter((path) =>
-    props.summary.secretFiles.some((file) => file.path === path),
-  );
+  const secretCandidates = receivableSecretFiles(
+    props.summary.secretFiles,
+    props.homeSupported === true,
+  ).map((file) => file.path);
+  const secretsIncluded = includeSecrets && !props.secretsLocked;
+  const secrets = props.selectSecrets
+    ? secretsIncluded
+      ? secretCandidates.filter((path) => !secretsOut.includes(path))
+      : []
+    : props.secrets.filter((path) => props.summary.secretFiles.some((file) => file.path === path));
 
   const run = async (work: (signal: AbortSignal | undefined) => Promise<void>) => {
     setBusy(true);
@@ -157,11 +179,13 @@ export function AddToMachineConsolidate(props: {
   const apply = () =>
     run(async (signal) => {
       // Stored first: a tab closed after Apply leaves the link to AddToMachineJobRunner.
-      writePendingConsolidation({
-        operationId,
-        source: { environmentId: source.environmentId, projectId: source.id },
-        destinationEnvironmentId: destination,
-      });
+      if (!alreadyLinked) {
+        writePendingConsolidation({
+          operationId,
+          source: { environmentId: source.environmentId, projectId: source.id },
+          destinationEnvironmentId: destination,
+        });
+      }
       let next: FolderCopyStatus;
       try {
         next = await applyCopy(commands, {
@@ -176,14 +200,27 @@ export function AddToMachineConsolidate(props: {
           ...(signal ? { signal } : {}),
         });
       } catch (cause) {
-        if (!isTransient(cause)) clearPendingConsolidation(operationId);
+        if (!alreadyLinked && !isTransient(cause)) clearPendingConsolidation(operationId);
         throw cause;
       }
       setCopy(next);
-      if (next.state === "failed" || next.state === "cancelled")
+      if (!alreadyLinked && (next.state === "failed" || next.state === "cancelled"))
         clearPendingConsolidation(operationId);
       if (next.state === "applied") props.onApplied();
-      if (copyApplied(next) && next.projectId) await linkCopy(next.projectId);
+      if (copyApplied(next)) {
+        if (alreadyLinked) {
+          const targetProjectId = next.projectId ?? props.existingProjectId;
+          invalidateProjectCopyCaches({
+            sourceEnvironmentId: source.environmentId,
+            sourceProjectId: source.id,
+            destinationEnvironmentId: destination,
+            destinationProjectId: targetProjectId ?? null,
+          });
+          if (targetProjectId) props.onLinked(targetProjectId);
+        } else if (next.projectId) {
+          await linkCopy(next.projectId);
+        }
+      }
     });
 
   const stop = () =>
@@ -194,7 +231,7 @@ export function AddToMachineConsolidate(props: {
         operationId,
         reason: "The copy was cancelled before Apply.",
       });
-      clearPendingConsolidation(operationId);
+      if (!alreadyLinked) clearPendingConsolidation(operationId);
       props.onCancelled();
     });
 
@@ -216,10 +253,10 @@ export function AddToMachineConsolidate(props: {
         setCopy(result.status);
         throw new Error(result.problems.join(" ") || "Undo did not finish.");
       }
-      clearPendingConsolidation(operationId);
-      // AC-06: the link was part of this change, so Undo takes it back too. The
-      // dialog shows the folder as restored only once both are done.
-      if (link?.status === "linked" && copy.projectId) {
+      if (!alreadyLinked) clearPendingConsolidation(operationId);
+      // AC-06: when this consolidation created the link, Undo takes it back too;
+      // an already-linked copy compared in place keeps its existing link intact.
+      if (!alreadyLinked && link?.status === "linked" && copy.projectId) {
         try {
           await unlinkUndoneCopy(
             { preview: linkCommands.preview, unlink },
@@ -242,7 +279,7 @@ export function AddToMachineConsolidate(props: {
         sourceEnvironmentId: source.environmentId,
         sourceProjectId: source.id,
         destinationEnvironmentId: destination,
-        destinationProjectId: copy.projectId,
+        destinationProjectId: copy.projectId ?? props.existingProjectId ?? null,
       });
       setCopy(result.status);
       props.onUndone();
@@ -257,12 +294,21 @@ export function AddToMachineConsolidate(props: {
     <>
       <DialogHeader>
         <DialogTitle>
-          {renderRich(tx("Link and consolidate on {destName}"), { destName: destName })}
+          {renderRich(
+            tx(
+              alreadyLinked
+                ? "Compare and apply on {destName}"
+                : "Link and consolidate on {destName}",
+            ),
+            { destName: destName },
+          )}
         </DialogTitle>
         <DialogDescription>
           {renderRich(
             tx(
-              "{targetFolder} on {destName} already has this repository. Review what comes over from {sourceName}; nothing there is overwritten without your choice.",
+              alreadyLinked
+                ? "{targetFolder} on {destName} is already linked. Review what comes over from {sourceName}; nothing there is overwritten without your choice."
+                : "{targetFolder} on {destName} already has this repository. Review what comes over from {sourceName}; nothing there is overwritten without your choice.",
             ),
             { targetFolder: copy.targetFolder, destName: destName, sourceName: sourceName },
           )}
@@ -297,10 +343,33 @@ export function AddToMachineConsolidate(props: {
                   })}
                 </p>
               )}
-              {secrets.length > 0 && (
-                <p className="wrap-anywhere text-muted-foreground text-xs">
-                  {renderRich(tx("Secret files to send: {value}"), { value: secrets.join(", ") })}
-                </p>
+              {props.selectSecrets ? (
+                <HandoffSecretsStep
+                  files={props.summary.secretFiles}
+                  {...(props.summary.secretHints ? { hints: props.summary.secretHints } : {})}
+                  selected={secrets}
+                  included={secretsIncluded}
+                  locked={props.secretsLocked ?? null}
+                  sourceLabel={sourceName}
+                  targetLabel={destName}
+                  homeSupported={props.homeSupported === true}
+                  disabled={busy}
+                  onChange={(included, paths) => {
+                    setIncludeSecrets(included);
+                    if (included) {
+                      setSecretsOut([
+                        ...secretsOut.filter((path) => !secretCandidates.includes(path)),
+                        ...secretCandidates.filter((path) => !paths.includes(path)),
+                      ]);
+                    }
+                  }}
+                />
+              ) : (
+                secrets.length > 0 && (
+                  <p className="wrap-anywhere text-muted-foreground text-xs">
+                    {renderRich(tx("Secret files to send: {value}"), { value: secrets.join(", ") })}
+                  </p>
+                )
               )}
             </>
           )}
@@ -325,17 +394,22 @@ export function AddToMachineConsolidate(props: {
                 role={link?.status === "review" ? "alert" : "status"}
                 data-slot="copy-link"
               >
-                {link?.status === "linking"
-                  ? tx("Linking {target}…", { target: destName })
-                  : link?.status === "linked"
-                    ? tx("Linked: {source} can start work on {target}, in {folder}.", {
-                        source: sourceName,
-                        target: destName,
-                        folder: copy.targetFolder,
-                      })
-                    : link?.status === "review"
-                      ? `The files are in place. Not linked yet. ${link.reason}`
-                      : `The files are in ${copy.targetFolder} on ${destName}.`}
+                {alreadyLinked
+                  ? tx("Applied changes to {folder} on {target}.", {
+                      folder: copy.targetFolder,
+                      target: destName,
+                    })
+                  : link?.status === "linking"
+                    ? tx("Linking {target}…", { target: destName })
+                    : link?.status === "linked"
+                      ? tx("Linked: {source} can start work on {target}, in {folder}.", {
+                          source: sourceName,
+                          target: destName,
+                          folder: copy.targetFolder,
+                        })
+                      : link?.status === "review"
+                        ? `The files are in place. Not linked yet. ${link.reason}`
+                        : `The files are in ${copy.targetFolder} on ${destName}.`}
               </p>
               {copy.checks.some((check) => !check.ok) && (
                 <ul className="space-y-1 text-xs">
@@ -370,7 +444,7 @@ export function AddToMachineConsolidate(props: {
             <p role="status" className="text-sm">
               {renderRich(
                 tx(
-                  link?.status === "linked"
+                  alreadyLinked || link?.status === "linked"
                     ? "{targetFolder} on {destName} is back to how it was before the copy."
                     : "{targetFolder} on {destName} is back to how it was before the copy, and not linked to {sourceName}.",
                 ),
@@ -400,7 +474,7 @@ export function AddToMachineConsolidate(props: {
               disabled={busy || (copy.totals?.decisionsNeeded ?? 1) > 0}
               onClick={() => void apply()}
             >
-              {tx("Apply and link")}
+              {tx(alreadyLinked ? "Apply" : "Apply and link")}
             </Button>
           </>
         )}
@@ -426,7 +500,7 @@ export function AddToMachineConsolidate(props: {
               {tx("Undo…")}
             </Button>
           ))}
-        {applied && link?.status === "review" && (
+        {!alreadyLinked && applied && link?.status === "review" && (
           <Button variant="outline" disabled={busy} onClick={() => setLinkDialog(true)}>
             {tx("Link…")}
           </Button>
@@ -437,7 +511,7 @@ export function AddToMachineConsolidate(props: {
           </Button>
         )}
       </DialogFooter>
-      {linkDialog && copy.projectId && (
+      {!alreadyLinked && linkDialog && copy.projectId && (
         <ProjectLinkDialog
           open
           onOpenChange={(open) => !open && setLinkDialog(false)}

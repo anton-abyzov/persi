@@ -6253,4 +6253,27 @@ export const ja: PhraseCatalog = {
   "Could not check {machine} for existing copies.":
     "{machine} 上の既存コピーを確認できませんでした。",
   "Choose which machine to add {title} to.": "{title} を追加するマシンを選択してください。",
+  "Compare and apply on {destName}": "{destName} で比較して適用",
+  "{targetFolder} on {destName} is already linked. Review what comes over from {sourceName}; nothing there is overwritten without your choice.":
+    "{destName} の {targetFolder} はすでにリンクされています。{sourceName} から反映される内容を確認してください。選択せずに上書きされることはありません。",
+  "Applied changes to {folder} on {target}.": "{target} の {folder} に変更を適用しました。",
+  "Comparing files on {machine}": "{machine} のファイルを比較中",
+  "Scanning {project} to compare local files with {machine}. Nothing is copied or changed.":
+    "{machine} とローカルファイルを比較するため {project} をスキャンしています。コピーや変更は行われません。",
+  "Copy the whole folder": "フォルダー全体をコピー",
+  "Folder found": "フォルダーが見つかりました",
+  "Folders found": "複数のフォルダーが見つかりました",
+  "Automatic copy matching is not available for this remote":
+    "このリモートでは自動コピー照合を利用できません",
+  "This folder changed since it was checked.": "確認後にそのフォルダーが変更されました。",
+  "That folder now belongs to a different repository.":
+    "そのフォルダーは現在別のリポジトリに属しています。",
+  "The folder check expired. Check again before linking.":
+    "フォルダー確認の有効期限が切れました。リンク前にもう一度確認してください。",
+  "That folder is no longer on {machine}.": "そのフォルダーは {machine} 上にもうありません。",
+  "That folder is already registered on {machine}.":
+    "そのフォルダーは {machine} にすでに登録されています。",
+  "That folder cannot be used from here.": "そのフォルダーはここからは使用できません。",
+  "Could not register that folder on {machine}.":
+    "{machine} にそのフォルダーを登録できませんでした。",
 };

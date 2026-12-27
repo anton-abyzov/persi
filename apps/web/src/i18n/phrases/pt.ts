@@ -6244,4 +6244,26 @@ export const pt: PhraseCatalog = {
   "Could not check {machine} for existing copies.":
     "Não foi possível verificar cópias existentes em {machine}.",
   "Choose which machine to add {title} to.": "Escolha a qual máquina adicionar {title}.",
+  "Compare and apply on {destName}": "Comparar e aplicar em {destName}",
+  "{targetFolder} on {destName} is already linked. Review what comes over from {sourceName}; nothing there is overwritten without your choice.":
+    "{targetFolder} em {destName} já está vinculado. Revise o que vem de {sourceName}; nada lá é sobrescrito sem sua escolha.",
+  "Applied changes to {folder} on {target}.": "Alterações aplicadas a {folder} em {target}.",
+  "Comparing files on {machine}": "Comparando arquivos em {machine}",
+  "Scanning {project} to compare local files with {machine}. Nothing is copied or changed.":
+    "Verificando {project} para comparar arquivos locais com {machine}. Nada é copiado ou alterado.",
+  "Copy the whole folder": "Copiar a pasta inteira",
+  "Folder found": "Pasta encontrada",
+  "Folders found": "Pastas encontradas",
+  "Automatic copy matching is not available for this remote":
+    "A correspondência automática de cópias não está disponível para este remoto",
+  "This folder changed since it was checked.": "Essa pasta mudou desde que foi verificada.",
+  "That folder now belongs to a different repository.":
+    "Essa pasta agora pertence a um repositório diferente.",
+  "The folder check expired. Check again before linking.":
+    "A verificação da pasta expirou. Verifique novamente antes de vincular.",
+  "That folder is no longer on {machine}.": "Essa pasta não está mais em {machine}.",
+  "That folder is already registered on {machine}.": "Essa pasta já está registrada em {machine}.",
+  "That folder cannot be used from here.": "Essa pasta não pode ser usada a partir daqui.",
+  "Could not register that folder on {machine}.":
+    "Não foi possível registrar essa pasta em {machine}.",
 };

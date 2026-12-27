@@ -174,10 +174,48 @@ export function ExistingProjectCheckingView(props: {
   );
 }
 
+export function ExistingProjectComparingView(props: {
+  readonly title: string;
+  readonly destName: string;
+  readonly onCancel: () => void;
+}) {
+  const tx = useTx();
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>{tx("Comparing files on {machine}", { machine: props.destName })}</DialogTitle>
+        <DialogDescription>
+          {tx(
+            "Scanning {project} to compare local files with {machine}. Nothing is copied or changed.",
+            { project: props.title, machine: props.destName },
+          )}
+        </DialogDescription>
+      </DialogHeader>
+      <DialogPanel>
+        <div
+          className="flex items-center gap-2.5 rounded-lg border px-3 py-3 text-sm text-muted-foreground"
+          role="status"
+          aria-live="polite"
+          data-slot="existing-copy-comparing"
+        >
+          <Spinner className="size-4 shrink-0" />
+          <span>{tx("Comparing files on {machine}", { machine: props.destName })}</span>
+        </div>
+      </DialogPanel>
+      <DialogFooter variant="bare">
+        <Button variant="outline" onClick={props.onCancel}>
+          {tx("Cancel")}
+        </Button>
+      </DialogFooter>
+    </>
+  );
+}
+
 export function ExistingProjectUnavailableView(props: {
   readonly destName: string;
   readonly error: ProjectCopiesUnavailableError;
   readonly busy?: boolean;
+  readonly onCopyWholeFolder?: () => void;
   readonly onRetry?: () => void;
   readonly onCancel: () => void;
 }) {
@@ -226,6 +264,11 @@ export function ExistingProjectUnavailableView(props: {
         <Button variant="outline" disabled={props.busy} onClick={props.onCancel}>
           {tx("Cancel")}
         </Button>
+        {props.onCopyWholeFolder && (
+          <Button variant="outline" disabled={props.busy} onClick={props.onCopyWholeFolder}>
+            {tx("Copy the whole folder")}
+          </Button>
+        )}
         {props.onRetry && (
           <Button disabled={props.busy} onClick={props.onRetry}>
             {tx("Retry")}
@@ -476,9 +519,11 @@ export function AddMachinePickerDialog(props: {
   readonly machines: ReadonlyArray<{
     readonly id: EnvironmentId;
     readonly label: string;
-    readonly unavailable: boolean;
+    readonly unavailableReason: string | null;
+    readonly foundLabel?: string | null;
   }>;
   readonly onSelect: (environmentId: EnvironmentId) => void;
+  readonly onCopyWholeFolder?: () => void;
   readonly onClose: () => void;
 }) {
   const tx = useTx();
@@ -497,11 +542,27 @@ export function AddMachinePickerDialog(props: {
               <Button
                 key={machine.id}
                 variant="outline"
-                className="w-full justify-between"
-                disabled={machine.unavailable}
+                className="w-full justify-between text-left"
+                disabled={machine.unavailableReason !== null}
                 onClick={() => props.onSelect(machine.id)}
+                data-slot="add-machine-picker-item"
               >
-                <span className="truncate">{machine.label}</span>
+                <span className="min-w-0 truncate">{machine.label}</span>
+                {machine.unavailableReason ? (
+                  <span
+                    className="shrink-0 text-xs text-muted-foreground"
+                    data-slot="add-machine-picker-reason"
+                  >
+                    {machine.unavailableReason}
+                  </span>
+                ) : machine.foundLabel ? (
+                  <span
+                    className="shrink-0 text-xs text-muted-foreground"
+                    data-slot="add-machine-picker-found"
+                  >
+                    {machine.foundLabel}
+                  </span>
+                ) : null}
               </Button>
             ))}
           </div>
@@ -510,6 +571,11 @@ export function AddMachinePickerDialog(props: {
           <Button variant="outline" onClick={props.onClose}>
             {tx("Cancel")}
           </Button>
+          {props.onCopyWholeFolder && (
+            <Button variant="outline" onClick={props.onCopyWholeFolder}>
+              {tx("Copy the whole folder")}
+            </Button>
+          )}
         </DialogFooter>
       </DialogPopup>
     </Dialog>

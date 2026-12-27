@@ -20,7 +20,7 @@ import {
 } from "@specweave-studio/contracts";
 import { repositoryPlaceOf, type ExistingCopy } from "@specweave-studio/shared/existingCopy";
 import { ArrowRightIcon } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { newProjectId, randomUUID } from "~/lib/utils";
 import {
@@ -40,7 +40,6 @@ import {
   copiesOnMachine,
   defaultDestinationFolder,
   destinationPlan,
-  IGNORED_FILES_NOTE,
   linkSidesProblem,
   writeAddToMachineJob,
   type AddToMachineJob,
@@ -67,6 +66,7 @@ import {
   clearPendingCopyAdoption,
   deriveDestinationCopyState,
   invalidateProjectCopyCaches,
+  projectCopiesAdoptErrorText,
   projectCopiesDiscoveryKey,
   projectCopiesErrorCode,
   useProjectCopiesCommands,
@@ -75,14 +75,17 @@ import {
   type ProjectCopiesUnavailableError,
 } from "~/studio/projectCopies";
 import { linkCopyAsWorkers } from "~/studio/projectLink";
-import { refreshSyncStatus, syncMachineKey, useSyncStatusReads } from "~/studio/projectSync";
+import {
+  forgetSyncStatus,
+  refreshSyncStatus,
+  syncMachineKey,
+  useSyncStatusReads,
+} from "~/studio/projectSync";
 import { hasProjectFolder } from "~/studio/sendToMachine";
-import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { HandoffSecretsStep } from "../studio/HandoffSecretsStep";
 import { receivableSecretFiles } from "../studio/handoffCopySecrets";
 import { ProjectSyncDialog } from "../studio/ProjectSyncDialog";
 import { Button } from "../ui/button";
-import { Checkbox } from "../ui/checkbox";
 import {
   Dialog,
   DialogDescription,
@@ -92,16 +95,14 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
-import { Radio, RadioGroup } from "../ui/radio-group";
-import { RemoteFolderBrowser } from "../studio/RemoteFolderBrowser";
 import { DestinationReadiness } from "../machineTools/DestinationReadiness";
 import { AddToMachineConsolidate } from "./AddToMachineConsolidate";
 import { AddToMachineCopies, type RegisteredCopyItem } from "./AddToMachineCopies";
+import { AddToMachineSetupFields, type AddToMachineScan as Scan } from "./AddToMachineSetupFields";
 import {
   DiscoveryDetails,
   ExistingProjectCheckingView,
+  ExistingProjectComparingView,
   ExistingProjectCopy,
   ExistingProjectUnavailableView,
   MachinePlace,
@@ -127,6 +128,8 @@ export interface AddToMachineDialogProps {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
   }) => void;
+  /** Optional hook to switch to whole-folder copy for this destination machine. */
+  readonly onCopyWholeFolder?: (destinationEnvironmentId: EnvironmentId) => void;
   readonly onAdded: (target: {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
@@ -181,15 +184,6 @@ type Inspection =
   | { readonly key: string; readonly result: SourceControlInspectDestinationResult }
   | { readonly key: string; readonly error: string };
 
-type Scan =
-  | { readonly state: "scanning" }
-  | {
-      readonly state: "ready";
-      readonly offer: FolderCopyOffer;
-      readonly summary: FolderCopySourceSummary;
-    }
-  | { readonly state: "failed"; readonly message: string };
-
 type Stage =
   | { readonly kind: "setup" }
   | { readonly kind: "comparing" }
@@ -200,6 +194,7 @@ type Stage =
       readonly summary: FolderCopySourceSummary;
       readonly status: FolderCopyStatus;
       readonly fromCompare?: boolean;
+      readonly compareTargetProjectId?: ProjectId;
     };
 
 type Discovery =
@@ -229,6 +224,7 @@ function AddToMachineBody({
   initialSeparate = false,
   onReviewDifferences,
   onCompareFiles,
+  onCopyWholeFolder,
   onAdded,
   setGuard,
   close,
@@ -373,6 +369,11 @@ function AddToMachineBody({
   // Read source machine's local Git status on open, Check again, and Sync close so comparisons stay fresh.
   useEffect(() => {
     if (!connected || !discoverySupported || !sourceEnvironment?.serverConfig) return;
+    if (discoveryRound > 0) {
+      forgetSyncStatus([
+        syncMachineKey({ environmentId: source.environmentId, projectId: source.id }),
+      ]);
+    }
     void refreshSyncStatus([
       { environmentId: source.environmentId, projectId: source.id, label: sourceName },
     ]);
@@ -529,7 +530,8 @@ function AddToMachineBody({
     effectiveFound.kind !== "none" &&
     !separate &&
     pendingAdoptLink === null &&
-    (stage.kind === "comparing" || (!busy && stage.kind === "setup"));
+    !busy &&
+    stage.kind === "setup";
   const checkingShown =
     connected &&
     discoverySupported &&
@@ -568,11 +570,14 @@ function AddToMachineBody({
     applied: boolean;
   } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const compareAbortRef = useRef<AbortController | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     abortRef.current = controller;
     return () => {
       controller.abort();
+      compareAbortRef.current?.abort();
+      compareAbortRef.current = null;
       const current = offerRef.current;
       if (!current || current.applied) return;
       offerRef.current = null;
@@ -586,8 +591,8 @@ function AddToMachineBody({
   }, [source.environmentId, destination]);
 
   useEffect(() => {
-    setGuard({ busy: busy || childBusy });
-  }, [busy, childBusy, setGuard]);
+    setGuard({ busy: (busy && stage.kind !== "comparing") || childBusy });
+  }, [busy, childBusy, stage.kind, setGuard]);
 
   const folderPath = folder.trim();
   const inspectionKey = JSON.stringify([folderPath, remoteUrl]);
@@ -758,7 +763,8 @@ function AddToMachineBody({
       if (res._tag === "Failure") {
         const cause = squashAtomCommandFailure(res);
         const code = projectCopiesErrorCode(cause);
-        setError(classifyProjectCopiesError(cause, destName).message);
+        const errText = projectCopiesAdoptErrorText(cause, destName);
+        setError(tx(errText.text, errText.values));
         if (
           code === "drifted" ||
           code === "identity-changed" ||
@@ -915,6 +921,23 @@ function AddToMachineBody({
       setStage({ kind: "consolidate", offer: scan.offer, summary: scan.summary, status });
     });
 
+  const cancelCompare = () => {
+    compareAbortRef.current?.abort();
+    compareAbortRef.current = null;
+    const current = offerRef.current;
+    if (current && !current.applied) {
+      offerRef.current = null;
+      void cancelCopy(latest.current.commands, {
+        sourceEnvironmentId: source.environmentId,
+        destinationEnvironmentId: current.destinationStarted ? destination : null,
+        operationId: current.operationId,
+        reason: "Comparison was cancelled.",
+      });
+    }
+    setBusy(false);
+    setStage({ kind: "setup" });
+  };
+
   if (stage.kind === "consolidate")
     return (
       <AddToMachineConsolidate
@@ -926,6 +949,13 @@ function AddToMachineBody({
         summary={stage.summary}
         initialStatus={stage.status}
         secrets={stage.fromCompare ? [] : secrets}
+        alreadyLinked={stage.fromCompare === true && effectiveFound.kind === "linked"}
+        {...(stage.compareTargetProjectId
+          ? { existingProjectId: stage.compareTargetProjectId }
+          : {})}
+        selectSecrets={stage.fromCompare === true}
+        homeSupported={capabilities?.homeSecretFiles === true}
+        secretsLocked={secretsGate.note}
         commands={commands}
         onBusyChange={setChildBusy}
         onApplied={() => {
@@ -950,6 +980,11 @@ function AddToMachineBody({
         }}
         onClose={close}
       />
+    );
+
+  if (stage.kind === "comparing")
+    return (
+      <ExistingProjectComparingView title={title} destName={destName} onCancel={cancelCompare} />
     );
 
   if (copiesShown)
@@ -1015,40 +1050,62 @@ function AddToMachineBody({
                 close();
                 return;
               }
+              if (compareAbortRef.current !== null) return;
               const copyFolder = syncReviewCopy.workspaceRoot;
+              const targetProjectId = target.projectId;
               setSyncReviewCopy(null);
               setStage({ kind: "comparing" });
-              void run(async (signal) => {
+              const compareController = new AbortController();
+              compareAbortRef.current = compareController;
+              void run(async () => {
+                const operationId = randomUUID();
+                offerRef.current = {
+                  operationId,
+                  destinationStarted: false,
+                  applied: false,
+                };
                 try {
-                  const operationId = randomUUID();
                   const scanned = await offerAndScan(commands, {
                     source: { environmentId: source.environmentId, projectId: source.id },
                     destinationEnvironmentId: destination,
                     operationId,
-                    ...(signal ? { signal } : {}),
+                    signal: compareController.signal,
                   });
-                  offerRef.current = {
-                    operationId,
-                    destinationStarted: true,
-                    applied: false,
-                  };
+                  if (compareController.signal.aborted) return;
+                  if (offerRef.current?.operationId === operationId) {
+                    offerRef.current.destinationStarted = true;
+                  }
                   const status = await startCopy(commands, {
                     offer: scanned.offer,
                     destinationEnvironmentId: destination,
                     targetFolder: copyFolder,
                     selection: addCopySelection("consolidate", copyIgnored),
-                    ...(signal ? { signal } : {}),
+                    signal: compareController.signal,
                   });
+                  if (compareController.signal.aborted) return;
+                  compareAbortRef.current = null;
                   setStage({
                     kind: "consolidate",
                     offer: scanned.offer,
                     summary: scanned.summary,
                     status,
                     fromCompare: true,
+                    compareTargetProjectId: targetProjectId,
                   });
                 } catch (cause) {
+                  compareAbortRef.current = null;
+                  const current = offerRef.current;
+                  if (current?.operationId === operationId && !current.applied) {
+                    offerRef.current = null;
+                    void cancelCopy(latest.current.commands, {
+                      sourceEnvironmentId: source.environmentId,
+                      destinationEnvironmentId: current.destinationStarted ? destination : null,
+                      operationId,
+                      reason: "Comparison did not finish.",
+                    });
+                  }
                   setStage({ kind: "setup" });
-                  throw cause;
+                  if (!isAbort(cause) && !compareController.signal.aborted) throw cause;
                 }
               });
             }}
@@ -1066,6 +1123,9 @@ function AddToMachineBody({
         destName={destName}
         error={{ kind: copyState.reason, message: copyState.message }}
         busy={busy}
+        {...(connected && onCopyWholeFolder
+          ? { onCopyWholeFolder: () => onCopyWholeFolder(destination) }
+          : {})}
         {...(connected ? { onRetry: () => setDiscoveryRound((round) => round + 1) } : {})}
         onCancel={close}
       />
@@ -1197,11 +1257,16 @@ function AddToMachineBody({
               <p className="text-xs text-muted-foreground">
                 {chooseAnother
                   ? tx("Choose a different folder to clone into")
-                  : copyState.kind === "occupied"
-                    ? tx("This folder holds another project")
-                    : !discovery.result.complete
-                      ? tx("Search stopped before checking every folder")
-                      : tx("No copy found in checked folders")}
+                  : discovery.result.identitySupported === false
+                    ? tx("Automatic copy matching is not available for this remote")
+                    : copyState.kind === "occupied" &&
+                        (!folderPath ||
+                          folderPath ===
+                            (discovery.result.suggestedPath?.path ?? initialSuggestedFolder))
+                      ? tx("This folder holds another project")
+                      : !discovery.result.complete
+                        ? tx("Search stopped before checking every folder")
+                        : tx("No copy found in checked folders")}
               </p>
               <DiscoveryDetails
                 result={discovery.result}
@@ -1220,7 +1285,7 @@ function AddToMachineBody({
               {blocker}
             </p>
           ) : (
-            <SetupFields
+            <AddToMachineSetupFields
               destName={destName}
               destination={destination}
               sourceFolder={source.workspaceRoot}
@@ -1317,6 +1382,15 @@ function AddToMachineBody({
               {tx("Cancel")}
             </Button>
           )}
+          {onCopyWholeFolder && connected && (
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => onCopyWholeFolder(destination)}
+            >
+              {tx("Copy the whole folder")}
+            </Button>
+          )}
           {!separate && !blocker && cloneLinkProblem && (
             <Button
               variant="outline"
@@ -1331,165 +1405,6 @@ function AddToMachineBody({
           )}
           {primary}
         </DialogFooter>
-      )}
-    </>
-  );
-}
-
-function SetupFields(props: {
-  readonly destName: string;
-  /** The machine the clone goes to: Browse lists its folders. */
-  readonly destination: EnvironmentId;
-  /** The project's folder here; its name ends the path a browsed parent gives. */
-  readonly sourceFolder: string;
-  readonly sourceName: string;
-  readonly urls: ReturnType<typeof cloneUrlsFor>;
-  readonly protocol: CloneProtocol;
-  readonly onProtocolChange: (protocol: CloneProtocol) => void;
-  readonly remoteUrl: string;
-  readonly folder: string;
-  readonly onFolderChange: (folder: string) => void;
-  readonly onBrowsePicked?: (picked: string) => void;
-  readonly disabled: boolean;
-  readonly inspectionError: string | null;
-  readonly plan: ReturnType<typeof destinationPlan> | null;
-  /** False when the reason is shown below the fields. */
-  readonly canLink: boolean;
-  readonly copyIgnored: boolean;
-  readonly onCopyIgnoredChange: (on: boolean) => void;
-  readonly scan: Scan;
-}) {
-  const tx = useTx();
-  const folderId = useId();
-  const { urls, plan, destName } = props;
-  const [browsing, setBrowsing] = useState(false);
-  const folderName =
-    props.sourceFolder
-      .replace(/[\\/]+$/u, "")
-      .split(/[\\/]/u)
-      .pop() || "project";
-  // The clone makes its own folder: a browsed folder is where it goes, under the project's name.
-  const browseStart =
-    props.folder.replace(/[\\/]+[^\\/]*$/u, "") || (props.folder.startsWith("/") ? "/" : "~/");
-  return (
-    <>
-      <div className="space-y-1.5 text-sm" data-slot="add-url">
-        {urls.ssh && urls.https ? (
-          <RadioGroup
-            aria-label={tx("Clone with")}
-            value={props.protocol}
-            onValueChange={(value) => props.onProtocolChange(value as CloneProtocol)}
-            className="flex-row flex-wrap"
-          >
-            <label className="flex cursor-pointer items-center gap-2">
-              {renderRich(tx("{radio}Clone over SSH"), {
-                radio: <Radio value="ssh" disabled={props.disabled} />,
-              })}
-            </label>
-            <label className="flex cursor-pointer items-center gap-2">
-              <Radio value="https" disabled={props.disabled} />
-              HTTPS
-            </label>
-          </RadioGroup>
-        ) : (
-          <p className="font-medium">{tx("Clone from")}</p>
-        )}
-        <p className="wrap-anywhere font-mono text-muted-foreground text-xs">{props.remoteUrl}</p>
-      </div>
-
-      <div className="grid gap-1.5">
-        <Label htmlFor={folderId}>
-          {renderRich(tx("Folder on {destName}"), { destName: destName })}
-        </Label>
-        <div className="flex gap-2">
-          <Input
-            id={folderId}
-            value={props.folder}
-            autoComplete="off"
-            spellCheck={false}
-            disabled={props.disabled}
-            onChange={(event) => props.onFolderChange(event.target.value)}
-          />
-          <Button
-            variant="outline"
-            disabled={props.disabled}
-            aria-expanded={browsing}
-            data-slot="add-browse"
-            onClick={() => setBrowsing((value) => !value)}
-          >
-            {tx("Browse…")}
-          </Button>
-        </div>
-        {browsing && (
-          <RemoteFolderBrowser
-            machine={props.destination}
-            start={browseStart}
-            disabled={props.disabled}
-            onPick={(picked) => {
-              props.onFolderChange(
-                `${picked.replace(/[\\/]+$/u, "")}${picked.includes("\\") && !picked.includes("/") ? "\\" : "/"}${folderName}`,
-              );
-              props.onBrowsePicked?.(picked);
-            }}
-          />
-        )}
-        {props.inspectionError && (
-          <p role="alert" className="wrap-anywhere text-destructive-foreground text-xs">
-            {props.inspectionError}
-          </p>
-        )}
-        {plan?.kind === "refuse" && (
-          <div className="flex flex-wrap items-center gap-2 text-xs" data-slot="add-refuse">
-            <p role="alert" className="text-destructive-foreground">
-              {plan.reason}
-            </p>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={props.disabled}
-              onClick={() => props.onFolderChange(plan.suggestion)}
-            >
-              {renderRich(tx("Use {suggestion}"), { suggestion: plan.suggestion })}
-            </Button>
-          </div>
-        )}
-        {plan?.kind === "consolidate" && (
-          <p className="text-muted-foreground text-xs" data-slot="add-consolidate">
-            {props.canLink
-              ? `That folder is already a checkout of this repository. Link and consolidate brings your changes from ${props.sourceName} into it, shows you a preview first, and can be undone.`
-              : `That folder is already a checkout of this repository.`}
-          </p>
-        )}
-      </div>
-
-      <div className="space-y-1 text-sm">
-        <label className="flex cursor-pointer items-center gap-2">
-          {renderRich(tx("{checkbox}Copy ignored files"), {
-            checkbox: (
-              <Checkbox
-                checked={props.copyIgnored}
-                disabled={props.disabled || props.scan.state === "failed"}
-                onCheckedChange={(checked) => props.onCopyIgnoredChange(checked === true)}
-              />
-            ),
-          })}
-        </label>
-        <p className="ps-6 text-muted-foreground text-xs">{IGNORED_FILES_NOTE}</p>
-      </div>
-
-      {props.scan.state === "scanning" && (
-        <p role="status" className="text-muted-foreground text-xs">
-          {renderRich(tx("Looking for secret files on {sourceName}…"), {
-            sourceName: props.sourceName,
-          })}
-        </p>
-      )}
-      {props.scan.state === "failed" && (
-        <p role="alert" className="wrap-anywhere text-destructive-foreground text-xs">
-          {renderRich(tx("{message} Cloning still works; only extra files can't be copied."), {
-            message: props.scan.message,
-          })}
-        </p>
       )}
     </>
   );
