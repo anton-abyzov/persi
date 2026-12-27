@@ -58,6 +58,7 @@ export class Jarvis2ConfigStore extends Context.Service<
       | Exclude<Jarvis2PatchResult, { readonly ok: true }>
     >;
     readonly setKey: (slot: Jarvis2SecretSlot, rawKey: string | null) => Effect.Effect<boolean>;
+    readonly getKey: (slot: Jarvis2SecretSlot) => Effect.Effect<string | null>;
     readonly hasKey: (slot: Jarvis2SecretSlot) => Effect.Effect<boolean>;
   }
 >()("specweave-studio/jarvis2/Jarvis2ConfigStore") {}
@@ -145,9 +146,21 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const getKey = (slot: Jarvis2SecretSlot) =>
+    lock.withPermits(1)(
+      secrets.get(slot).pipe(
+        Effect.map((found) =>
+          Option.isSome(found) && found.value.byteLength > 0
+            ? new TextDecoder().decode(found.value).trim()
+            : null,
+        ),
+        Effect.orElseSucceed(() => null),
+      ),
+    );
+
   const hasKey = (slot: Jarvis2SecretSlot) => lock.withPermits(1)(checkSlot(slot));
 
-  return Jarvis2ConfigStore.of({ read, patch, setKey, hasKey });
+  return Jarvis2ConfigStore.of({ read, patch, setKey, getKey, hasKey });
 });
 
 export const layer = Layer.effect(Jarvis2ConfigStore, make);

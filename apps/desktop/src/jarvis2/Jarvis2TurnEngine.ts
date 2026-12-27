@@ -1,9 +1,13 @@
 /**
  * From-scratch Jarvis 2 desktop turn engine.
  *
- * - Mutual-exclusion lock (`Jarvis2EngineLock`) prevents contention with legacy Persi Jarvis.
+ * - Mutual-exclusion lock (`Jarvis2ControlLock`, backed by `liveControlGate` in production)
+ *   prevents contention with legacy Persi Jarvis (`liveAgent`).
  * - 0 ms instant Mac app-open / stop routing before any vision model round-trip.
  * - Hybrid single-shot capture + AX + ephemeral unfamiliar-app visual layout orientation cache.
+ * - Mid-turn screen-change guard: re-checks the active screen fingerprint before each planned
+ *   action and cancels remaining actions (`cancelled_screen_changed`) if the user or OS switched
+ *   windows unexpectedly.
  * - Deterministic safety gate: harmless steps run immediately; irreversible steps pause for
  *   physical-click approval (voice-only approval is explicitly rejected).
  * - Hardware-priority stop (`esc_double_tap`, `mouse_move`, `stop_button`) aborts immediately.
@@ -16,10 +20,20 @@ import {
   type Jarvis2ProposedAction,
   type Jarvis2TakeoverReason,
 } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
-import type { Jarvis2PlatformAdapter, Jarvis2ScreenLook } from "./Jarvis2HelperPipe.ts";
+import type {
+  Jarvis2PlatformAdapter,
+  Jarvis2ScreenFingerprint,
+  Jarvis2ScreenLook,
+} from "./Jarvis2HelperPipe.ts";
 import type { Jarvis2VoiceCoordinator } from "./Jarvis2VoiceCoordinator.ts";
 
-export class Jarvis2EngineLock {
+export interface Jarvis2ControlLock {
+  acquire(requester: "legacy" | "jarvis2"): boolean;
+  release(requester: "legacy" | "jarvis2"): void;
+  readonly currentOwner: "none" | "legacy" | "jarvis2";
+}
+
+export class Jarvis2EngineLock implements Jarvis2ControlLock {
   private owner: "none" | "legacy" | "jarvis2" = "none";
 
   acquire(requester: "legacy" | "jarvis2"): boolean {
@@ -55,7 +69,8 @@ export interface Jarvis2TurnOutcome {
     | "ignored"
     | "halted_takeover"
     | "blocked_lock"
-    | "denied_approval";
+    | "denied_approval"
+    | "cancelled_screen_changed";
   readonly executedActionIds: readonly string[];
   readonly usedLayoutCache: boolean;
   readonly replyText: string;
@@ -67,10 +82,45 @@ export interface Jarvis2TurnOutcome {
   };
 }
 
+function baseScreenHashOf(hash: string | undefined): string {
+  if (!hash) return "";
+  return hash.split("-")[0] ?? "";
+}
+
+function hasUnexpectedScreenChange(
+  baseline: {
+    readonly bundleId: string;
+    readonly windowTitle: string;
+    readonly baseHash: string;
+  },
+  current: Jarvis2ScreenFingerprint,
+): boolean {
+  if (
+    baseline.bundleId !== "" &&
+    baseline.bundleId !== "unknown" &&
+    current.bundleId !== "" &&
+    current.bundleId !== baseline.bundleId
+  ) {
+    return true;
+  }
+  if (
+    baseline.windowTitle !== "" &&
+    current.windowTitle !== "" &&
+    current.windowTitle !== baseline.windowTitle
+  ) {
+    return true;
+  }
+  const currentBase = baseScreenHashOf(current.screenHash);
+  if (baseline.baseHash !== "" && currentBase !== "" && currentBase !== baseline.baseHash) {
+    return true;
+  }
+  return false;
+}
+
 export class Jarvis2TurnEngine {
   private readonly adapter: Jarvis2PlatformAdapter;
   private readonly voice: Jarvis2VoiceCoordinator;
-  private readonly lock: Jarvis2EngineLock;
+  private readonly lock: Jarvis2ControlLock;
   private readonly layoutCache: Jarvis2LayoutCache;
   private readonly nowMs: () => number;
   private readonly requestPlan: (input: {
@@ -89,7 +139,7 @@ export class Jarvis2TurnEngine {
   constructor(options: {
     readonly adapter: Jarvis2PlatformAdapter;
     readonly voice: Jarvis2VoiceCoordinator;
-    readonly lock: Jarvis2EngineLock;
+    readonly lock: Jarvis2ControlLock;
     readonly layoutCache?: Jarvis2LayoutCache;
     readonly nowMs: () => number;
     readonly requestPlan: (input: {
@@ -217,7 +267,14 @@ export class Jarvis2TurnEngine {
         this.layoutCache.put(plan.discoveredLayout, this.nowMs());
       }
 
+      let baseline = {
+        bundleId: look.bundleId,
+        windowTitle: look.windowTitle,
+        baseHash: baseScreenHashOf(look.screenHash),
+      };
+      let previousActionSwitchedContext = false;
       const executedActionIds: string[] = [];
+
       for (const action of plan.actions) {
         if (this.haltedReason !== null) {
           return {
@@ -228,6 +285,33 @@ export class Jarvis2TurnEngine {
             takeoverReason: this.haltedReason,
             timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
           };
+        }
+
+        // Screen-change cancellation invariant: unless the previous action in this batch
+        // intentionally switched apps, abort immediately if the foreground screen changed.
+        if (this.adapter.screenFingerprint !== undefined) {
+          const current = await this.adapter.screenFingerprint();
+          if (current !== null) {
+            if (previousActionSwitchedContext) {
+              baseline = {
+                bundleId: current.bundleId,
+                windowTitle: current.windowTitle,
+                baseHash: baseScreenHashOf(current.screenHash),
+              };
+              previousActionSwitchedContext = false;
+            } else if (hasUnexpectedScreenChange(baseline, current)) {
+              await this.adapter.haltExecution();
+              const cancelReply = "Cancelled remaining actions because the screen changed.";
+              await this.voice.speakReply(cancelReply);
+              return {
+                status: "cancelled_screen_changed",
+                executedActionIds,
+                usedLayoutCache,
+                replyText: cancelReply,
+                timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+              };
+            }
+          }
         }
 
         const verdict = classifyJarvis2Action(action);
@@ -253,11 +337,30 @@ export class Jarvis2TurnEngine {
               timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
             };
           }
+          // Re-verify the screen did not change while waiting for physical-click approval.
+          if (this.adapter.screenFingerprint !== undefined) {
+            const afterApproval = await this.adapter.screenFingerprint();
+            if (afterApproval !== null && hasUnexpectedScreenChange(baseline, afterApproval)) {
+              await this.adapter.haltExecution();
+              const cancelReply = "Cancelled approved action because the screen changed.";
+              await this.voice.speakReply(cancelReply);
+              return {
+                status: "cancelled_screen_changed",
+                executedActionIds,
+                usedLayoutCache,
+                replyText: cancelReply,
+                timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+              };
+            }
+          }
         }
 
         const receipt = await this.adapter.executeAction(action);
         if (receipt.ok) {
           executedActionIds.push(action.id);
+          if (action.kind === "open_app" || action.kind === "focus_app") {
+            previousActionSwitchedContext = true;
+          }
         }
       }
 

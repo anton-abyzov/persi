@@ -26,8 +26,11 @@ export interface Jarvis2ProposedAction {
   readonly targetApp?: string;
   readonly label?: string;
   readonly text?: string;
+  readonly hotkey?: string;
   readonly x?: number;
   readonly y?: number;
+  readonly deltaX?: number;
+  readonly deltaY?: number;
   readonly irreversibleHint?: boolean;
 }
 
@@ -315,13 +318,28 @@ export class Jarvis2LayoutCache {
 export const Jarvis2NativeRequestSchema = Schema.Union([
   Schema.Struct({ id: Schema.String, op: Schema.Literal("ping") }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("capabilities") }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("permissions") }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("resolve_app"), appName: Schema.String }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("open_app"), appName: Schema.String }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("focus_app"), appName: Schema.String }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("screen_fingerprint") }),
   Schema.Struct({
     id: Schema.String,
     op: Schema.Literal("capture_look"),
     includeAx: Schema.Boolean,
+    includeScreenshot: Schema.optional(Schema.Boolean),
   }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("click"), x: Schema.Number, y: Schema.Number }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("type_text"), text: Schema.String }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("hotkey"), hotkey: Schema.String }),
+  Schema.Struct({
+    id: Schema.String,
+    op: Schema.Literal("scroll"),
+    deltaX: Schema.Number,
+    deltaY: Schema.Number,
+  }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("start_listening") }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("stop_listening") }),
   Schema.Struct({
     id: Schema.String,
     op: Schema.Literal("speak"),
@@ -329,6 +347,11 @@ export const Jarvis2NativeRequestSchema = Schema.Union([
     voiceName: Schema.NullOr(Schema.String),
   }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("stop_speaking") }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("start_takeover_monitor") }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("stop_takeover_monitor") }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("show_hud"), statusText: Schema.String }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("hide_hud") }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("halt") }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("shutdown") }),
 ]);
 export type Jarvis2NativeRequest = typeof Jarvis2NativeRequestSchema.Type;
@@ -340,23 +363,144 @@ export const Jarvis2TakeoverReasonSchema = Schema.Literals([
 ]);
 export type Jarvis2TakeoverReason = typeof Jarvis2TakeoverReasonSchema.Type;
 
+export const Jarvis2PermissionSnapshotSchema = Schema.Struct({
+  accessibility: Schema.String,
+  screenRecording: Schema.String,
+  microphone: Schema.String,
+  speechRecognition: Schema.String,
+});
+export type Jarvis2PermissionSnapshot = typeof Jarvis2PermissionSnapshotSchema.Type;
+
+export const Jarvis2NativeClassifiedZoneSchema = Schema.Struct({
+  zone: Schema.Literals([
+    "menu_bar",
+    "toolbar",
+    "sidebar",
+    "canvas",
+    "inspector",
+    "modal",
+    "status_bar",
+  ]),
+  label: Schema.String,
+  frame: Schema.Struct({
+    x: Schema.Number,
+    y: Schema.Number,
+    width: Schema.Number,
+    height: Schema.Number,
+  }),
+});
+
+export const Jarvis2NativeLookPayloadSchema = Schema.Struct({
+  bundleId: Schema.String,
+  appName: Schema.String,
+  windowTitle: Schema.String,
+  viewportWidth: Schema.Number,
+  viewportHeight: Schema.Number,
+  screenHash: Schema.String,
+  axSummary: Schema.String,
+  layoutSummary: Schema.String,
+  zones: Schema.Array(Jarvis2NativeClassifiedZoneSchema),
+  screenshotBase64: Schema.optional(Schema.NullOr(Schema.String)),
+  captureMs: Schema.Number,
+});
+export type Jarvis2NativeLookPayload = typeof Jarvis2NativeLookPayloadSchema.Type;
+
 export const Jarvis2NativeEventSchema = Schema.Union([
   Schema.Struct({
     event: Schema.Literal("response"),
     id: Schema.String,
     ok: Schema.Boolean,
     detail: Schema.String,
+    look: Schema.optional(Schema.NullOr(Jarvis2NativeLookPayloadSchema)),
+    permissions: Schema.optional(Schema.NullOr(Jarvis2PermissionSnapshotSchema)),
   }),
   Schema.Struct({
     event: Schema.Literal("takeover"),
     reason: Jarvis2TakeoverReasonSchema,
-    atMs: Schema.Number,
+    atMs: Schema.optional(Schema.Number),
   }),
   Schema.Struct({
     event: Schema.Literal("transcript"),
     text: Schema.String,
     isFinal: Schema.Boolean,
-    engine: Schema.String,
+    engine: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    event: Schema.Literal("speech_done"),
+    interrupted: Schema.Boolean,
   }),
 ]);
 export type Jarvis2NativeEvent = typeof Jarvis2NativeEventSchema.Type;
+
+
+const VALID_ACTION_KINDS = new Set<Jarvis2ActionKind>([
+  "open_app",
+  "focus_app",
+  "look",
+  "click",
+  "type_text",
+  "hotkey",
+  "scroll",
+  "overlay_annotate",
+  "send_message",
+  "delete_file",
+  "purchase_or_pay",
+  "submit_auth",
+  "change_system_setting",
+  "run_shell",
+]);
+
+export interface Jarvis2ParsedPlannerOutput {
+  readonly replyText: string;
+  readonly actions: readonly Jarvis2ProposedAction[];
+}
+
+/**
+ * Safely parses JSON planner replies from any model provider (Codex, OpenAI API, OpenRouter,
+ * Anthropic API, or local Ollama/MLX). Never executes arbitrary fields; unknown action kinds
+ * are dropped.
+ */
+export function parseJarvis2PlannerJson(rawText: string): Jarvis2ParsedPlannerOutput {
+  const trimmed = rawText.trim();
+  if (trimmed.length === 0) return { replyText: "", actions: [] };
+  const fenceMatch = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
+  const candidate = (fenceMatch?.[1] ?? trimmed).trim();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(candidate);
+  } catch {
+    return { replyText: trimmed.slice(0, 300), actions: [] };
+  }
+  if (typeof parsed !== "object" || parsed === null) {
+    return { replyText: "", actions: [] };
+  }
+  const obj = parsed as Record<string, unknown>;
+  const replyText = typeof obj.replyText === "string" ? obj.replyText.trim().slice(0, 400) : "";
+  const rawActions = Array.isArray(obj.actions) ? obj.actions : [];
+  const actions: Jarvis2ProposedAction[] = [];
+  for (let i = 0; i < rawActions.length && actions.length < 12; i++) {
+    const item = rawActions[i];
+    if (typeof item !== "object" || item === null) continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.kind !== "string" || !VALID_ACTION_KINDS.has(rec.kind as Jarvis2ActionKind)) {
+      continue;
+    }
+    const action: Jarvis2ProposedAction = {
+      id: typeof rec.id === "string" && rec.id.trim().length > 0 ? rec.id.trim() : `step-${i + 1}`,
+      kind: rec.kind as Jarvis2ActionKind,
+      ...(typeof rec.targetApp === "string" ? { targetApp: rec.targetApp } : {}),
+      ...(typeof rec.label === "string" ? { label: rec.label } : {}),
+      ...(typeof rec.text === "string" ? { text: rec.text } : {}),
+      ...(typeof rec.hotkey === "string" ? { hotkey: rec.hotkey } : {}),
+      ...(typeof rec.x === "number" && Number.isFinite(rec.x) ? { x: rec.x } : {}),
+      ...(typeof rec.y === "number" && Number.isFinite(rec.y) ? { y: rec.y } : {}),
+      ...(typeof rec.deltaX === "number" && Number.isFinite(rec.deltaX) ? { deltaX: rec.deltaX } : {}),
+      ...(typeof rec.deltaY === "number" && Number.isFinite(rec.deltaY) ? { deltaY: rec.deltaY } : {}),
+      ...(typeof rec.irreversibleHint === "boolean"
+        ? { irreversibleHint: rec.irreversibleHint }
+        : {}),
+    };
+    actions.push(action);
+  }
+  return { replyText, actions };
+}

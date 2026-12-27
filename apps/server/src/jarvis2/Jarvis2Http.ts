@@ -1,18 +1,24 @@
 /**
- * Flag-gated (`JARVIS_2_ENABLED`) desktop-only HTTP routes for Jarvis 2 under `/api/jarvis2/*`.
+ * Desktop-only HTTP routes for Jarvis 2 under `/api/jarvis2/*`.
  *
- * - Off by default: when `JARVIS_2_ENABLED` is unset or false, every route returns 404
- *   `jarvis2_disabled` with zero background work and zero impact on old Persi Jarvis (`liveAgent`).
- * - When enabled: enforces `isOwnApp` + desktop owner/host proof + `AuthOrchestrationOperateScope`,
- *   identical to desktop-only routes.
+ * - Optional Mac preview, off by default (`previewEnabled: false` in `jarvis2-config.json`):
+ *   - Hard-disabled (`JARVIS_2_ENABLED=0`) returns 404 `jarvis2_disabled` on every route.
+ *   - Config/status/capabilities routes are desktop-only (`isOwnApp` + desktop owner proof +
+ *     `AuthOrchestrationOperateScope`) so Settings > Persi Jarvis can display and toggle the
+ *     optional Mac preview without disturbing old Persi Jarvis (`liveAgent`).
+ *   - Execution routes (`/instant`, `/turn`, `/speak`) refuse with 409 `jarvis2_preview_disabled`
+ *     until `previewEnabled` is explicitly turned on (or `JARVIS_2_ENABLED=1`).
  */
 import { AuthOrchestrationOperateScope } from "@specweave-studio/contracts";
 import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import {
   JARVIS2_ROUTES,
+  JARVIS2_SECRET_SLOTS,
   Jarvis2ConfigPatchSchema,
   isJarvis2Enabled,
+  isJarvis2HardDisabled,
   platformRolloutFor,
+  type Jarvis2SecretSlot,
 } from "@specweave-studio/shared/jarvis2/protocol";
 import { parseInstantMacCommand } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
 import * as ByteSize from "effect/ByteSize";
@@ -31,25 +37,45 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as Jarvis2ConfigStoreLayer from "./Jarvis2ConfigStore.ts";
 import { evaluateJarvis2Capabilities, executeJarvis2PlanTurn } from "./Jarvis2Router.ts";
+import {
+  createLiveJarvis2Transport,
+  probeLocalCodexBinary,
+  synthesizeJarvis2CloudVoice,
+} from "./Jarvis2Transports.ts";
 
-const MAX_BODY_BYTES = 32 * 1024;
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const VALID_SECRET_SLOTS = new Set<string>(Object.values(JARVIS2_SECRET_SLOTS));
 const decodeConfigPatch = Schema.decodeUnknownEffect(Jarvis2ConfigPatchSchema);
+const decodeUnknownJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+
+const KeyPatchSchema = Schema.Struct({
+  slot: Schema.String,
+  apiKey: Schema.NullOr(Schema.String),
+});
+const decodeKeyPatch = Schema.decodeUnknownEffect(KeyPatchSchema);
+
 const InstantRequestSchema = Schema.Struct({
   transcript: Schema.String,
   isPartial: Schema.optional(Schema.Boolean),
   turnActive: Schema.optional(Schema.Boolean),
 });
-const decodeUnknownJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeInstantRequest = Schema.decodeUnknownEffect(InstantRequestSchema);
+
 const TurnRequestSchema = Schema.Struct({
   transcript: Schema.String,
   activeApp: Schema.String,
   windowTitle: Schema.String,
   axSummary: Schema.optional(Schema.String),
   hasScreenshot: Schema.optional(Schema.Boolean),
+  screenshotBase64: Schema.optional(Schema.String),
 });
 const decodeTurnRequest = Schema.decodeUnknownEffect(TurnRequestSchema);
 
+const SpeakRequestSchema = Schema.Struct({
+  text: Schema.String,
+  voiceName: Schema.optional(Schema.NullOr(Schema.String)),
+});
+const decodeSpeakRequest = Schema.decodeUnknownEffect(SpeakRequestSchema);
 
 function jsonResponse(body: unknown, status = 200) {
   return HttpServerResponse.jsonUnsafe(body, { status });
@@ -87,8 +113,9 @@ const routeLayer = HttpRouter.use(
 
     const authorize = Effect.gen(function* () {
       const hostEnv = yield* HostProcessEnvironment;
-      const enabled = isJarvis2Enabled(hostEnv);
-      if (!enabled) return { ok: false as const, status: 404, error: "jarvis2_disabled" };
+      if (isJarvis2HardDisabled(hostEnv)) {
+        return { ok: false as const, status: 404, error: "jarvis2_disabled" };
+      }
       const request = yield* HttpServerRequest.HttpServerRequest;
       const auth = yield* EnvironmentAuth.EnvironmentAuth;
       const session = yield* auth.authenticateHttpRequest(request).pipe(Effect.option);
@@ -108,7 +135,7 @@ const routeLayer = HttpRouter.use(
               nowMs,
             });
       return checkJarvis2HttpGate({
-        enabled,
+        enabled: true,
         ownApp: isOwnApp(session.value, request),
         proofHolds: proof !== null,
         canOperate: session.value.scopes.includes(AuthOrchestrationOperateScope),
@@ -126,16 +153,22 @@ const routeLayer = HttpRouter.use(
       return Option.getOrNull(parsed);
     });
 
+    const readSecretAsync = (slot: Jarvis2SecretSlot) =>
+      Effect.runPromise(store.getKey(slot));
+
     yield* router.add(
       "GET",
       JARVIS2_ROUTES.status,
       Effect.gen(function* () {
         const gate = yield* authorize;
         if (!gate.ok) return jsonResponse({ error: gate.error }, gate.status);
+        const hostEnv = yield* HostProcessEnvironment;
         const hostPlatform = yield* HostProcessPlatform;
         const snapshot = yield* store.read;
+        const previewActive = snapshot.config.previewEnabled || isJarvis2Enabled(hostEnv);
         return jsonResponse({
-          enabled: true,
+          enabled: previewActive,
+          previewEnabled: snapshot.config.previewEnabled,
           separateFromLiveAgent: true,
           platform: platformRolloutFor(hostPlatform),
           configVersion: snapshot.config.version,
@@ -150,10 +183,11 @@ const routeLayer = HttpRouter.use(
       Effect.gen(function* () {
         const gate = yield* authorize;
         if (!gate.ok) return jsonResponse({ error: gate.error }, gate.status);
+        const hostEnv = yield* HostProcessEnvironment;
         const snapshot = yield* store.read;
-        return jsonResponse(
-          evaluateJarvis2Capabilities({ config: snapshot.config, keys: snapshot.keys }),
-        );
+        const codex = yield* Effect.promise(() => probeLocalCodexBinary("codex", hostEnv));
+        const caps = evaluateJarvis2Capabilities({ config: snapshot.config, keys: snapshot.keys });
+        return jsonResponse({ ...caps, codexCli: codex });
       }),
     );
 
@@ -188,10 +222,32 @@ const routeLayer = HttpRouter.use(
 
     yield* router.add(
       "POST",
+      JARVIS2_ROUTES.keys,
+      Effect.gen(function* () {
+        const gate = yield* authorize;
+        if (!gate.ok) return jsonResponse({ error: gate.error }, gate.status);
+        const rawBody = yield* readJsonBody;
+        const decoded = yield* decodeKeyPatch(rawBody).pipe(Effect.option);
+        if (Option.isNone(decoded) || !VALID_SECRET_SLOTS.has(decoded.value.slot)) {
+          return jsonResponse({ error: "bad_request" }, 400);
+        }
+        const ok = yield* store.setKey(decoded.value.slot as Jarvis2SecretSlot, decoded.value.apiKey);
+        const snapshot = yield* store.read;
+        return jsonResponse({ ok, keys: snapshot.keys });
+      }),
+    );
+
+    yield* router.add(
+      "POST",
       JARVIS2_ROUTES.instant,
       Effect.gen(function* () {
         const gate = yield* authorize;
         if (!gate.ok) return jsonResponse({ error: gate.error }, gate.status);
+        const hostEnv = yield* HostProcessEnvironment;
+        const snapshot = yield* store.read;
+        if (!snapshot.config.previewEnabled && !isJarvis2Enabled(hostEnv)) {
+          return jsonResponse({ error: "jarvis2_preview_disabled" }, 409);
+        }
         const rawBody = yield* readJsonBody;
         const decoded = yield* decodeInstantRequest(rawBody).pipe(Effect.option);
         if (Option.isNone(decoded)) {
@@ -212,13 +268,18 @@ const routeLayer = HttpRouter.use(
       Effect.gen(function* () {
         const gate = yield* authorize;
         if (!gate.ok) return jsonResponse({ error: gate.error }, gate.status);
+        const hostEnv = yield* HostProcessEnvironment;
+        const snapshot = yield* store.read;
+        if (!snapshot.config.previewEnabled && !isJarvis2Enabled(hostEnv)) {
+          return jsonResponse({ error: "jarvis2_preview_disabled" }, 409);
+        }
         const rawBody = yield* readJsonBody;
         const decoded = yield* decodeTurnRequest(rawBody).pipe(Effect.option);
         if (Option.isNone(decoded)) {
           return jsonResponse({ error: "bad_request" }, 400);
         }
-        const snapshot = yield* store.read;
-        const result = yield* Effect.promise(() =>
+        const liveTransport = createLiveJarvis2Transport({ readSecret: readSecretAsync, hostEnv });
+        const result = yield* Effect.tryPromise(() =>
           executeJarvis2PlanTurn({
             config: snapshot.config,
             keys: snapshot.keys,
@@ -229,14 +290,59 @@ const routeLayer = HttpRouter.use(
               axSummary: decoded.value.axSummary ?? "",
               layoutOrientation: null,
               hasScreenshot: decoded.value.hasScreenshot ?? false,
+              ...(decoded.value.screenshotBase64 !== undefined
+                ? { screenshotBase64: decoded.value.screenshotBase64 }
+                : {}),
             },
-            transport: async () => ({
-              replyText: "Local offline transport only; live model transport is not configured.",
-              actions: [],
-            }),
+            transport: liveTransport,
           }),
+        ).pipe(
+          Effect.catch((err) =>
+            Effect.succeed({
+              ok: false,
+              provider: snapshot.config.modelProvider,
+              model: snapshot.config.modelName,
+              fallbackAttempted: false as const,
+              refusedReason: err instanceof Error ? err.message : String(err),
+              replyText: "",
+              actions: [],
+              prompt: { stablePrefix: "", dynamicContext: "", promptHypothesisNote: "" },
+            }),
+          ),
         );
         return jsonResponse(result, result.ok ? 200 : 422);
+      }),
+    );
+
+    yield* router.add(
+      "POST",
+      JARVIS2_ROUTES.speak,
+      Effect.gen(function* () {
+        const gate = yield* authorize;
+        if (!gate.ok) return jsonResponse({ error: gate.error }, gate.status);
+        const hostEnv = yield* HostProcessEnvironment;
+        const snapshot = yield* store.read;
+        if (!snapshot.config.previewEnabled && !isJarvis2Enabled(hostEnv)) {
+          return jsonResponse({ error: "jarvis2_preview_disabled" }, 409);
+        }
+        const rawBody = yield* readJsonBody;
+        const decoded = yield* decodeSpeakRequest(rawBody).pipe(Effect.option);
+        if (Option.isNone(decoded)) {
+          return jsonResponse({ error: "bad_request" }, 400);
+        }
+        const provider = snapshot.config.voiceOutput;
+        if (provider !== "elevenlabs-tts" && provider !== "openai-tts") {
+          return jsonResponse({ ok: false, error: "local_voice_handled_on_desktop" }, 422);
+        }
+        const synth = yield* Effect.promise(() =>
+          synthesizeJarvis2CloudVoice({
+            provider,
+            text: decoded.value.text,
+            voiceName: decoded.value.voiceName ?? snapshot.config.voiceName,
+            readSecret: readSecretAsync,
+          }),
+        );
+        return jsonResponse(synth, synth.ok ? 200 : 422);
       }),
     );
   }),

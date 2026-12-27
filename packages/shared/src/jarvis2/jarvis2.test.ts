@@ -7,6 +7,7 @@ import {
   JARVIS2_VOICE_OUTPUT_CATALOG,
   applyJarvis2ConfigPatch,
   isJarvis2Enabled,
+  isJarvis2HardDisabled,
   jarvis2ConsentValid,
   jarvis2RecipientsOf,
   platformRolloutFor,
@@ -15,6 +16,7 @@ import {
   Jarvis2LayoutCache,
   classifyJarvis2Action,
   parseInstantMacCommand,
+  parseJarvis2PlannerJson,
 } from "./safetyAndCommands.ts";
 
 describe("Jarvis 2 shared protocol and provider contracts", () => {
@@ -215,5 +217,18 @@ describe("Jarvis 2 safety gate, 0 ms instant Mac commands, and layout cache", ()
     expect(
       cache.get("org.blenderfoundation.blender", "Untitled.blend", 1512, 982, 12_000),
     ).toBeNull();
+  });
+
+  it("defaults optional Mac preview to off, supports hard-disable env, and parses planner JSON safely", () => {
+    expect(JARVIS2_DEFAULT_CONFIG.previewEnabled).toBe(false);
+    expect(isJarvis2HardDisabled({ JARVIS_2_ENABLED: "0" })).toBe(true);
+    expect(isJarvis2HardDisabled({ JARVIS_2_ENABLED: "false" })).toBe(true);
+    expect(isJarvis2HardDisabled({})).toBe(false);
+
+    const parsed = parseJarvis2PlannerJson(
+      '```json\n{"replyText":"Opening Notes","actions":[{"id":"a1","kind":"open_app","targetApp":"Notes"},{"id":"bad","kind":"arbitrary_exec"}]}\n```',
+    );
+    expect(parsed.replyText).toBe("Opening Notes");
+    expect(parsed.actions).toEqual([{ id: "a1", kind: "open_app", targetApp: "Notes" }]);
   });
 });

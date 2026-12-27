@@ -13,6 +13,7 @@ import type {
   Jarvis2LayoutOrientation,
   Jarvis2NativeEvent,
   Jarvis2NativeRequest,
+  Jarvis2PermissionSnapshot,
   Jarvis2ProposedAction,
 } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
 
@@ -25,6 +26,16 @@ export interface Jarvis2ScreenLook {
   readonly axSummary: string;
   readonly hasScreenshot: boolean;
   readonly layoutOrientation: Jarvis2LayoutOrientation | null;
+  readonly screenHash?: string;
+  readonly screenshotBase64?: string | null;
+  readonly captureMs?: number;
+}
+
+export interface Jarvis2ScreenFingerprint {
+  readonly bundleId: string;
+  readonly appName: string;
+  readonly windowTitle: string;
+  readonly screenHash: string;
 }
 
 export interface Jarvis2ExecutionReceipt {
@@ -35,25 +46,47 @@ export interface Jarvis2ExecutionReceipt {
 export interface Jarvis2PlatformAdapter {
   readonly rollout: Jarvis2PlatformRollout;
   readonly openApp: (canonicalApp: string) => Promise<Jarvis2ExecutionReceipt>;
-  readonly captureLook: (includeAx: boolean) => Promise<Jarvis2ScreenLook>;
+  readonly captureLook: (
+    includeAx: boolean,
+    options?: { readonly includeScreenshot?: boolean },
+  ) => Promise<Jarvis2ScreenLook>;
+  readonly screenFingerprint?: () => Promise<Jarvis2ScreenFingerprint | null>;
+  readonly permissions?: () => Promise<Jarvis2PermissionSnapshot | null>;
   readonly executeAction: (action: Jarvis2ProposedAction) => Promise<Jarvis2ExecutionReceipt>;
   readonly haltExecution: () => Promise<void>;
+  readonly showHud?: (statusText: string) => Promise<void>;
+  readonly hideHud?: () => Promise<void>;
+  readonly startTakeoverMonitor?: () => Promise<void>;
+  readonly stopTakeoverMonitor?: () => Promise<void>;
 }
 
 export interface Jarvis2HelperPipeTransport {
   readonly send: (request: Jarvis2NativeRequest) => Promise<Jarvis2NativeEvent>;
 }
 
+function asReceipt(event: Jarvis2NativeEvent): Jarvis2ExecutionReceipt {
+  if (event.event === "response") {
+    return { ok: event.ok, detail: event.detail };
+  }
+  return { ok: false, detail: `unexpected_helper_event:${event.event}` };
+}
+
 export function createMacHelperAdapter(
   transport: Jarvis2HelperPipeTransport,
   options?: {
-    readonly captureLook?: (includeAx: boolean) => Promise<Jarvis2ScreenLook>;
+    readonly captureLook?: (
+      includeAx: boolean,
+      opts?: { readonly includeScreenshot?: boolean },
+    ) => Promise<Jarvis2ScreenLook>;
+    readonly screenFingerprint?: () => Promise<Jarvis2ScreenFingerprint | null>;
     readonly executeAction?: (action: Jarvis2ProposedAction) => Promise<Jarvis2ExecutionReceipt>;
+    readonly nowMs?: () => number;
   },
 ): Jarvis2PlatformAdapter {
   let seq = 0;
   const nextId = () => `j2-${++seq}`;
   const rollout = platformRolloutFor("darwin");
+  const nowMs = options?.nowMs ?? (() => 0);
 
   return {
     rollout,
@@ -63,20 +96,54 @@ export function createMacHelperAdapter(
         op: "open_app",
         appName: canonicalApp,
       });
-      if (event.event === "response") {
-        return { ok: event.ok, detail: event.detail };
-      }
-      return { ok: false, detail: `Unexpected helper event: ${event.event}` };
+      return asReceipt(event);
     },
-    captureLook: async (includeAx) => {
+    captureLook: async (includeAx, lookOptions) => {
       if (options?.captureLook !== undefined) {
-        return options.captureLook(includeAx);
+        return options.captureLook(includeAx, lookOptions);
       }
       const event = await transport.send({
         id: nextId(),
         op: "capture_look",
         includeAx,
+        includeScreenshot: lookOptions?.includeScreenshot ?? true,
       });
+      if (event.event === "response" && event.look !== undefined && event.look !== null) {
+        const payload = event.look;
+        const layoutOrientation: Jarvis2LayoutOrientation | null =
+          payload.zones.length > 0 || payload.layoutSummary.length > 0
+            ? {
+                bundleId: payload.bundleId,
+                appName: payload.appName,
+                windowTitle: payload.windowTitle,
+                viewportWidth: payload.viewportWidth,
+                viewportHeight: payload.viewportHeight,
+                regions: payload.zones.map((z) => ({
+                  zone: z.zone,
+                  label: z.label,
+                  x: z.frame.x,
+                  y: z.frame.y,
+                  width: z.frame.width,
+                  height: z.frame.height,
+                })),
+                summary: payload.layoutSummary,
+                capturedAtMs: nowMs(),
+              }
+            : null;
+        return {
+          bundleId: payload.bundleId,
+          appName: payload.appName,
+          windowTitle: payload.windowTitle,
+          viewportWidth: payload.viewportWidth,
+          viewportHeight: payload.viewportHeight,
+          axSummary: payload.axSummary,
+          hasScreenshot: typeof payload.screenshotBase64 === "string" && payload.screenshotBase64.length > 0,
+          layoutOrientation,
+          screenHash: payload.screenHash,
+          screenshotBase64: payload.screenshotBase64 ?? null,
+          captureMs: payload.captureMs,
+        };
+      }
       return {
         bundleId: "unknown",
         appName: "Unknown",
@@ -88,24 +155,93 @@ export function createMacHelperAdapter(
         layoutOrientation: null,
       };
     },
+    screenFingerprint: async () => {
+      if (options?.screenFingerprint !== undefined) {
+        return options.screenFingerprint();
+      }
+      const event = await transport.send({
+        id: nextId(),
+        op: "screen_fingerprint",
+      });
+      if (event.event === "response" && event.look !== undefined && event.look !== null) {
+        return {
+          bundleId: event.look.bundleId,
+          appName: event.look.appName,
+          windowTitle: event.look.windowTitle,
+          screenHash: event.look.screenHash,
+        };
+      }
+      return null;
+    },
+    permissions: async () => {
+      const event = await transport.send({
+        id: nextId(),
+        op: "permissions",
+      });
+      if (event.event === "response" && event.permissions !== undefined && event.permissions !== null) {
+        return event.permissions;
+      }
+      return null;
+    },
     executeAction: async (action) => {
       if (options?.executeAction !== undefined) {
         return options.executeAction(action);
       }
-      if (action.kind === "open_app" && action.targetApp !== undefined) {
-        const event = await transport.send({
-          id: nextId(),
-          op: "open_app",
-          appName: action.targetApp,
-        });
-        return event.event === "response"
-          ? { ok: event.ok, detail: event.detail }
-          : { ok: false, detail: "unexpected_helper_event" };
+      switch (action.kind) {
+        case "open_app":
+          if (!action.targetApp) return { ok: false, detail: "missing_target_app" };
+          return asReceipt(
+            await transport.send({ id: nextId(), op: "open_app", appName: action.targetApp }),
+          );
+        case "focus_app":
+          if (!action.targetApp) return { ok: false, detail: "missing_target_app" };
+          return asReceipt(
+            await transport.send({ id: nextId(), op: "focus_app", appName: action.targetApp }),
+          );
+        case "click":
+          if (action.x === undefined || action.y === undefined) {
+            return { ok: false, detail: "missing_click_coordinates" };
+          }
+          return asReceipt(
+            await transport.send({ id: nextId(), op: "click", x: action.x, y: action.y }),
+          );
+        case "type_text":
+          if (!action.text) return { ok: false, detail: "missing_text" };
+          return asReceipt(
+            await transport.send({ id: nextId(), op: "type_text", text: action.text }),
+          );
+        case "hotkey":
+          if (!action.hotkey) return { ok: false, detail: "missing_hotkey" };
+          return asReceipt(
+            await transport.send({ id: nextId(), op: "hotkey", hotkey: action.hotkey }),
+          );
+        case "scroll":
+          return asReceipt(
+            await transport.send({
+              id: nextId(),
+              op: "scroll",
+              deltaX: action.deltaX ?? 0,
+              deltaY: action.deltaY ?? 0,
+            }),
+          );
+        default:
+          return { ok: false, detail: `mac_helper_action_unwired:${action.kind}` };
       }
-      return { ok: false, detail: `mac_helper_action_unwired:${action.kind}` };
     },
     haltExecution: async () => {
-      await transport.send({ id: nextId(), op: "stop_speaking" });
+      await transport.send({ id: nextId(), op: "halt" });
+    },
+    showHud: async (statusText) => {
+      await transport.send({ id: nextId(), op: "show_hud", statusText });
+    },
+    hideHud: async () => {
+      await transport.send({ id: nextId(), op: "hide_hud" });
+    },
+    startTakeoverMonitor: async () => {
+      await transport.send({ id: nextId(), op: "start_takeover_monitor" });
+    },
+    stopTakeoverMonitor: async () => {
+      await transport.send({ id: nextId(), op: "stop_takeover_monitor" });
     },
   };
 }

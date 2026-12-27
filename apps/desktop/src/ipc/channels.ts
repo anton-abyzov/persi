@@ -257,3 +257,16 @@ export const ACCOUNTS_SIGN_OUT_ALL_CHANNEL = "desktop:accounts-sign-out-all";
 /** Main -> the window that signs this account out, and the window asking whether it must. */
 export const ACCOUNTS_SIGN_OUT_CHANNEL = "desktop:accounts-sign-out";
 export const ACCOUNTS_SIGN_OUT_PENDING_CHANNEL = "desktop:accounts-sign-out-pending";
+
+// Jarvis 2 optional Mac preview (2069). Isolated from legacy Ask Persi channels.
+export const JARVIS2_STATUS_CHANNEL = "desktop:jarvis2-status";
+export const JARVIS2_GET_CONFIG_CHANNEL = "desktop:jarvis2-get-config";
+export const JARVIS2_SAVE_CONFIG_CHANNEL = "desktop:jarvis2-save-config";
+export const JARVIS2_SET_KEY_CHANNEL = "desktop:jarvis2-set-key";
+export const JARVIS2_CAPABILITIES_CHANNEL = "desktop:jarvis2-capabilities";
+export const JARVIS2_PERMISSIONS_CHANNEL = "desktop:jarvis2-permissions";
+export const JARVIS2_START_CHANNEL = "desktop:jarvis2-start";
+export const JARVIS2_STOP_CHANNEL = "desktop:jarvis2-stop";
+export const JARVIS2_RUN_TURN_CHANNEL = "desktop:jarvis2-run-turn";
+export const JARVIS2_APPROVE_ACTION_CHANNEL = "desktop:jarvis2-approve-action";
+export const JARVIS2_EVENT_CHANNEL = "desktop:jarvis2-event";

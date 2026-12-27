@@ -6,6 +6,8 @@ import {
 } from "./Jarvis2HelperPipe.ts";
 import { Jarvis2EngineLock, Jarvis2TurnEngine } from "./Jarvis2TurnEngine.ts";
 import { Jarvis2VoiceCoordinator } from "./Jarvis2VoiceCoordinator.ts";
+import { createLiveControlGateLock } from "./Jarvis2DesktopService.ts";
+import { liveControlGate } from "../window/liveControlGate.ts";
 
 function makeVoiceHarness() {
   const log: string[] = [];
@@ -206,5 +208,98 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
     });
     expect((await win.openApp("Notepad")).ok).toBe(false);
     expect((await linux.openApp("Files")).ok).toBe(false);
+  });
+
+  it("cancels remaining actions immediately when the screen changes mid-turn or during approval", async () => {
+    const { coordinator } = makeVoiceHarness();
+    const executed: string[] = [];
+    let currentWindow = {
+      bundleId: "com.apple.Notes",
+      appName: "Notes",
+      windowTitle: "Draft 1",
+      screenHash: "aaaa1111",
+    };
+
+    const adapter = createMacHelperAdapter(
+      {
+        send: async (req) => ({ event: "response", id: req.id, ok: true, detail: "ok" }),
+      },
+      {
+        captureLook: async () => ({
+          bundleId: currentWindow.bundleId,
+          appName: currentWindow.appName,
+          windowTitle: currentWindow.windowTitle,
+          viewportWidth: 1440,
+          viewportHeight: 900,
+          axSummary: "AXTextArea",
+          hasScreenshot: true,
+          screenHash: `${currentWindow.screenHash}-img9999`,
+          layoutOrientation: null,
+        }),
+        screenFingerprint: async () => currentWindow,
+        executeAction: async (action) => {
+          executed.push(action.id);
+          return { ok: true, detail: "done" };
+        },
+      },
+    );
+
+    const engine = new Jarvis2TurnEngine({
+      adapter,
+      voice: coordinator,
+      lock: new Jarvis2EngineLock(),
+      nowMs: () => 2_000,
+      requestPlan: async () => {
+        // Simulate user or OS switching to a different app while planner was running.
+        currentWindow = {
+          bundleId: "com.apple.Safari",
+          appName: "Safari",
+          windowTitle: "Bank Login",
+          screenHash: "bbbb2222",
+        };
+        return {
+          replyText: "Typed note.",
+          actions: [{ id: "type-1", kind: "type_text", targetApp: "Notes", text: "secret" }],
+        };
+      },
+      awaitPhysicalApproval: async () => ({ approved: true, method: "physical_click" }),
+    });
+
+    const outcome = await engine.handleUtterance("Write a note");
+    expect(outcome.status).toBe("cancelled_screen_changed");
+    expect(outcome.executedActionIds).toEqual([]);
+    expect(executed).toEqual([]);
+  });
+
+  it("enforces real liveControlGate mutual exclusion between old Jarvis (agent) and Jarvis 2", async () => {
+    const gateLock = createLiveControlGateLock();
+    try {
+      // Old Jarvis holding the gate blocks Jarvis 2.
+      expect(liveControlGate.begin("agent")).toBe(true);
+      expect(gateLock.acquire("jarvis2")).toBe(false);
+      expect(gateLock.currentOwner).toBe("legacy");
+      liveControlGate.end();
+
+      // Jarvis 2 holding the gate blocks old Jarvis, remote viewers, and computer-use actions.
+      expect(gateLock.acquire("jarvis2")).toBe(true);
+      expect(liveControlGate.jarvis2Running).toBe(true);
+      expect(liveControlGate.begin("agent")).toBe(false);
+      expect(liveControlGate.admitViewer()).toBeNull();
+      await expect(liveControlGate.withAgent(async () => "nope")).rejects.toThrow("Stop Jarvis 2");
+
+      // Nested turn permit inside an active Jarvis 2 session keeps the gate held until outer release.
+      expect(gateLock.acquire("jarvis2")).toBe(true);
+      gateLock.release("jarvis2");
+      expect(liveControlGate.jarvis2Running).toBe(true);
+      gateLock.release("jarvis2");
+      expect(liveControlGate.jarvis2Running).toBe(false);
+
+      // Once released, old Jarvis can acquire cleanly.
+      expect(liveControlGate.begin("agent")).toBe(true);
+      liveControlGate.end();
+    } finally {
+      gateLock.releaseAll();
+      if (liveControlGate.active) liveControlGate.end();
+    }
   });
 });

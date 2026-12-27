@@ -1,0 +1,513 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Spawns local read-only codex app-server for machine subscription planning.
+// @effect-diagnostics globalTimers:off -- Hard deadline timers bound subprocess and network calls.
+/**
+ * Live replaceable provider transports for Jarvis 2 (server-side, completely separate from liveAgent).
+ *
+ * - Planner providers: machine-chatgpt-codex (local codex app-server on user's ChatGPT plan,
+ *   refusing API key billing), openai-api, openrouter, anthropic-api (refusing consumer Claude
+ *   subscription tunneling), and local-openai-compatible (loopback Ollama/LM Studio/MLX only).
+ * - Voice cloud providers (opt-in only, isolated jarvis2-* secret slots, zero silent paid fallback):
+ *   elevenlabs-tts, openai-tts, openai-transcribe.
+ */
+import * as NodeChildProcess from "node:child_process";
+import * as NodeReadline from "node:readline";
+
+import {
+  JARVIS2_MODEL_CATALOG,
+  type Jarvis2Config,
+  type Jarvis2SecretSlot,
+} from "@specweave-studio/shared/jarvis2/protocol";
+import { parseJarvis2PlannerJson } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
+import type { Jarvis2PlannerTransport } from "./Jarvis2Router.ts";
+
+const PLANNER_TIMEOUT_MS = 20_000;
+const DEFAULT_LOCAL_BASE_URL = "http://127.0.0.1:11434/v1";
+
+const JSON_RESPONSE_FORMAT_INSTRUCTIONS = [
+  'Return strictly valid JSON with shape: {"replyText": "<under 15 words>", "actions": [{"id": "s1", "kind": "open_app|focus_app|click|type_text|hotkey|scroll|send_message|delete_file|purchase_or_pay|submit_auth|change_system_setting", "targetApp": "...", "label": "...", "text": "...", "hotkey": "...", "x": 0, "y": 0, "deltaX": 0, "deltaY": 0}]}',
+  "Only emit actions grounded in the visible screenshot or AX summary. If no action is needed, return an empty actions array.",
+].join("\n");
+
+function buildPlannerMessages(input: {
+  readonly stablePrefix: string;
+  readonly dynamicContext: string;
+  readonly transcript: string;
+}) {
+  return {
+    system: `${input.stablePrefix}\n${JSON_RESPONSE_FORMAT_INSTRUCTIONS}`,
+    userText: `${input.dynamicContext}\nUser Request: ${input.transcript}`,
+  };
+}
+
+export interface Jarvis2TransportDeps {
+  readonly readSecret: (slot: Jarvis2SecretSlot) => Promise<string | null>;
+  readonly hostEnv?: Readonly<Record<string, string | undefined>>;
+  readonly fetchImpl?: typeof fetch;
+  readonly codexBinary?: string;
+}
+
+function buildMinimalSubprocessEnv(
+  hostEnv?: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of ["PATH", "HOME", "USER", "TMPDIR"] as const) {
+    const val = hostEnv?.[key];
+    if (typeof val === "string" && val.length > 0) {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+/**
+ * Non-spending check that detects whether local `codex` CLI is available on PATH.
+ */
+export async function probeLocalCodexBinary(
+  binary = "codex",
+  hostEnv?: Readonly<Record<string, string | undefined>>,
+): Promise<{
+  readonly installed: boolean;
+  readonly version: string | null;
+}> {
+  const env = buildMinimalSubprocessEnv(hostEnv);
+  return await new Promise((resolve) => {
+    NodeChildProcess.execFile(
+      binary,
+      ["--version"],
+      { timeout: 3_000, ...(Object.keys(env).length > 0 ? { env } : {}) },
+      (err, stdout) => {
+      if (err) {
+        resolve({ installed: false, version: null });
+        return;
+      }
+      const line = String(stdout).trim().split(/\r?\n/)[0] ?? "";
+      resolve({ installed: line.length > 0, version: line || null });
+    });
+  });
+}
+
+async function runOpenAiStyleChat(input: {
+  readonly url: string;
+  readonly apiKey: string | null;
+  readonly model: string;
+  readonly system: string;
+  readonly userText: string;
+  readonly screenshotBase64?: string | undefined;
+  readonly extraHeaders?: Readonly<Record<string, string>>;
+  readonly fetchImpl: typeof fetch;
+}): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PLANNER_TIMEOUT_MS);
+  try {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...input.extraHeaders,
+    };
+    if (input.apiKey !== null) {
+      headers.Authorization = `Bearer ${input.apiKey}`;
+    }
+    const content: unknown[] = [{ type: "text", text: input.userText }];
+    if (input.screenshotBase64 !== undefined && input.screenshotBase64.length > 0) {
+      content.push({
+        type: "image_url",
+        image_url: { url: `data:image/jpeg;base64,${input.screenshotBase64}` },
+      });
+    }
+    const res = await input.fetchImpl(input.url, {
+      method: "POST",
+      headers,
+      redirect: "error",
+      credentials: "omit",
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: input.model,
+        max_tokens: 512,
+        messages: [
+          { role: "system", content: input.system },
+          { role: "user", content },
+        ],
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`provider_http_${res.status}`);
+    }
+    const data = (await res.json()) as {
+      readonly choices?: ReadonlyArray<{ readonly message?: { readonly content?: unknown } }>;
+    };
+    const rawContent = data.choices?.[0]?.message?.content;
+    return typeof rawContent === "string" ? rawContent : "";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function runAnthropicMessages(input: {
+  readonly apiKey: string;
+  readonly model: string;
+  readonly system: string;
+  readonly userText: string;
+  readonly screenshotBase64?: string | undefined;
+  readonly fetchImpl: typeof fetch;
+}): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PLANNER_TIMEOUT_MS);
+  try {
+    const content: unknown[] = [];
+    if (input.screenshotBase64 !== undefined && input.screenshotBase64.length > 0) {
+      content.push({
+        type: "image",
+        source: {
+          type: "base64",
+          media_type: "image/jpeg",
+          data: input.screenshotBase64,
+        },
+      });
+    }
+    content.push({ type: "text", text: input.userText });
+    const res = await input.fetchImpl("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": input.apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      redirect: "error",
+      credentials: "omit",
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: input.model,
+        max_tokens: 512,
+        system: input.system,
+        messages: [{ role: "user", content }],
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`anthropic_http_${res.status}`);
+    }
+    const data = (await res.json()) as {
+      readonly content?: ReadonlyArray<{ readonly type?: string; readonly text?: string }>;
+    };
+    return (
+      data.content
+        ?.filter((block) => block.type === "text" && typeof block.text === "string")
+        .map((block) => block.text ?? "")
+        .join("\n") ?? ""
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const CODEX_READ_ONLY_ARGS = [
+  "app-server",
+  "--listen",
+  "stdio://",
+  "-c",
+  "features.shell_tool=false",
+  "-c",
+  "features.unified_exec=false",
+  "-c",
+  "features.js_repl=false",
+  "-c",
+  "features.code_mode=false",
+  "-c",
+  "features.computer_use=false",
+  "-c",
+  "features.browser_use=false",
+  "-c",
+  "features.view_image=false",
+  "-c",
+  "analytics.enabled=false",
+  "-c",
+  "check_for_update_on_startup=false",
+  "-c",
+  "project_doc_max_bytes=0",
+  "-c",
+  "skills.include_instructions=false",
+  "-c",
+  "skills.bundled.enabled=false",
+] as const;
+
+/**
+ * Runs one isolated ephemeral read-only planning turn through the user's machine-connected
+ * ChatGPT / Codex CLI sign-in. Explicitly verifies ChatGPT subscription auth (refuses API-key
+ * billing to guarantee zero silent paid fallback) and terminates the child immediately after.
+ */
+async function runCodexSubscriptionTurn(input: {
+  readonly binary: string;
+  readonly hostEnv?: Readonly<Record<string, string | undefined>>;
+  readonly model: string;
+  readonly speedMode: Jarvis2Config["speedMode"];
+  readonly system: string;
+  readonly userText: string;
+  readonly screenshotBase64?: string | undefined;
+}): Promise<string> {
+  return await new Promise<string>((resolve, reject) => {
+    // Never leak OPENAI_API_KEY into the subscription planner process.
+    const env = buildMinimalSubprocessEnv(input.hostEnv);
+    const child = NodeChildProcess.spawn(input.binary, [...CODEX_READ_ONLY_ARGS], {
+      stdio: ["pipe", "pipe", "pipe"],
+      env,
+    });
+
+    let settled = false;
+    let reqId = 0;
+    let threadId = "";
+    let collectedText = "";
+    const pending = new Map<number, { resolve: (val: unknown) => void; reject: (err: Error) => void }>();
+
+    const cleanup = () => {
+      try {
+        child.stdin.end();
+      } catch {
+        // ignore
+      }
+      child.kill("SIGTERM");
+    };
+
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      reject(err);
+    };
+
+    const succeed = (text: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      resolve(text);
+    };
+
+    const timer = setTimeout(() => {
+      fail(new Error("codex_plan_timeout"));
+    }, PLANNER_TIMEOUT_MS);
+
+    const sendRpc = (method: string, params: Record<string, unknown>) =>
+      new Promise<unknown>((res, rej) => {
+        const id = ++reqId;
+        pending.set(id, { resolve: res, reject: rej });
+        child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+      });
+
+    const rl = NodeReadline.createInterface({ input: child.stdout });
+    rl.on("line", (line) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      if (typeof msg.id === "number" && pending.has(msg.id)) {
+        const handler = pending.get(msg.id)!;
+        pending.delete(msg.id);
+        if (msg.error !== undefined) {
+          handler.reject(new Error(`codex_rpc_error:${JSON.stringify(msg.error)}`));
+        } else {
+          handler.resolve(msg.result);
+        }
+        return;
+      }
+      const method = typeof msg.method === "string" ? msg.method : "";
+      const params =
+        typeof msg.params === "object" && msg.params !== null
+          ? (msg.params as Record<string, unknown>)
+          : {};
+      if (method === "item/agentMessage/delta" && typeof params.delta === "string") {
+        collectedText += params.delta;
+      } else if (method === "item/completed") {
+        const item = params.item as { type?: string; text?: string } | undefined;
+        if (item?.type === "agentMessage" && typeof item.text === "string" && item.text.length > 0) {
+          collectedText = item.text;
+        }
+      } else if (method === "turn/completed") {
+        succeed(collectedText);
+      }
+    });
+
+    child.on("error", (err) => fail(err));
+    child.on("exit", (code) => {
+      if (!settled) {
+        fail(new Error(`codex_exited_${code ?? "signal"}`));
+      }
+    });
+
+    void (async () => {
+      try {
+        await sendRpc("initialize", {
+          clientInfo: { name: "persi-jarvis2", version: "0.2.0-preview" },
+          capabilities: { experimentalApi: true },
+        });
+        const acct = (await sendRpc("account/read", {})) as {
+          readonly account?: { readonly type?: string };
+        };
+        if (acct.account?.type !== "chatgpt") {
+          fail(new Error("codex_requires_chatgpt_plan_signin"));
+          return;
+        }
+        const started = (await sendRpc("thread/start", {
+          model: input.model,
+          sandbox: "read-only",
+          approvalPolicy: "never",
+          ephemeral: true,
+          baseInstructions: input.system,
+          ...(input.speedMode === "ultra-fast" ? { serviceTier: "fast" } : {}),
+        })) as { readonly thread?: { readonly id?: string } };
+        threadId = started.thread?.id ?? "";
+        if (!threadId) {
+          fail(new Error("codex_thread_start_failed"));
+          return;
+        }
+        const turnInput: unknown[] = [{ type: "text", text: input.userText }];
+        if (input.screenshotBase64 !== undefined && input.screenshotBase64.length > 0) {
+          turnInput.push({
+            type: "image",
+            url: `data:image/jpeg;base64,${input.screenshotBase64}`,
+          });
+        }
+        await sendRpc("turn/start", {
+          threadId,
+          input: turnInput,
+        });
+      } catch (err) {
+        fail(err instanceof Error ? err : new Error(String(err)));
+      }
+    })();
+  });
+}
+
+export function createLiveJarvis2Transport(deps: Jarvis2TransportDeps): Jarvis2PlannerTransport {
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const codexBinary = deps.codexBinary ?? "codex";
+
+  return async (request) => {
+    const desc = JARVIS2_MODEL_CATALOG[request.provider];
+    if (desc.status === "blocked_tos") {
+      throw new Error("blocked_tos");
+    }
+    const { system, userText } = buildPlannerMessages({
+      stablePrefix: request.prompt.stablePrefix,
+      dynamicContext: request.prompt.dynamicContext,
+      transcript: request.transcript,
+    });
+
+    let rawText = "";
+    switch (request.provider) {
+      case "machine-chatgpt-codex": {
+        rawText = await runCodexSubscriptionTurn({
+          binary: codexBinary,
+          ...(deps.hostEnv !== undefined ? { hostEnv: deps.hostEnv } : {}),
+          model: request.model,
+          speedMode: request.speedMode,
+          system,
+          userText,
+          screenshotBase64: request.screenshotBase64,
+        });
+        break;
+      }
+      case "openai-api": {
+        const key = await deps.readSecret("jarvis2-openai-api");
+        if (!key) throw new Error("missing_secret:jarvis2-openai-api");
+        rawText = await runOpenAiStyleChat({
+          url: "https://api.openai.com/v1/chat/completions",
+          apiKey: key,
+          model: request.model,
+          system,
+          userText,
+          screenshotBase64: request.screenshotBase64,
+          fetchImpl,
+        });
+        break;
+      }
+      case "openrouter": {
+        const key = await deps.readSecret("jarvis2-openrouter");
+        if (!key) throw new Error("missing_secret:jarvis2-openrouter");
+        rawText = await runOpenAiStyleChat({
+          url: "https://openrouter.ai/api/v1/chat/completions",
+          apiKey: key,
+          model: request.model,
+          system,
+          userText,
+          screenshotBase64: request.screenshotBase64,
+          extraHeaders: { "X-Title": "Persi Jarvis 2" },
+          fetchImpl,
+        });
+        break;
+      }
+      case "anthropic-api": {
+        const key = await deps.readSecret("jarvis2-anthropic-api");
+        if (!key) throw new Error("missing_secret:jarvis2-anthropic-api");
+        rawText = await runAnthropicMessages({
+          apiKey: key,
+          model: request.model,
+          system,
+          userText,
+          screenshotBase64: request.screenshotBase64,
+          fetchImpl,
+        });
+        break;
+      }
+      case "local-openai-compatible": {
+        const base = (request.baseUrl ?? DEFAULT_LOCAL_BASE_URL).replace(/\/+$/, "");
+        rawText = await runOpenAiStyleChat({
+          url: `${base}/chat/completions`,
+          apiKey: null,
+          model: request.model,
+          system,
+          userText,
+          screenshotBase64: request.screenshotBase64,
+          fetchImpl,
+        });
+        break;
+      }
+      case "claude-code-subscription":
+        throw new Error("blocked_tos");
+    }
+
+    return parseJarvis2PlannerJson(rawText);
+  };
+}
+
+export async function synthesizeJarvis2CloudVoice(input: {
+  readonly provider: "elevenlabs-tts" | "openai-tts";
+  readonly text: string;
+  readonly voiceName: string | null;
+  readonly readSecret: (slot: Jarvis2SecretSlot) => Promise<string | null>;
+  readonly fetchImpl?: typeof fetch;
+}): Promise<{ readonly ok: true; readonly mimeType: string; readonly audioBase64: string } | { readonly ok: false; readonly error: string }> {
+  const fetchImpl = input.fetchImpl ?? fetch;
+  if (input.provider === "openai-tts") {
+    const key = await input.readSecret("jarvis2-openai-tts");
+    if (!key) return { ok: false, error: "missing_secret:jarvis2-openai-tts" };
+    const res = await fetchImpl("https://api.openai.com/v1/audio/speech", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      redirect: "error",
+      credentials: "omit",
+      body: JSON.stringify({
+        model: "gpt-4o-mini-tts",
+        voice: input.voiceName || "alloy",
+        input: input.text,
+      }),
+    });
+    if (!res.ok) return { ok: false, error: `openai_tts_http_${res.status}` };
+    const buf = Buffer.from(await res.arrayBuffer());
+    return { ok: true, mimeType: "audio/mpeg", audioBase64: buf.toString("base64") };
+  }
+
+  const key = await input.readSecret("jarvis2-elevenlabs-tts");
+  if (!key) return { ok: false, error: "missing_secret:jarvis2-elevenlabs-tts" };
+  const voiceId = input.voiceName || "21m00Tcm4TlvDq8ikWAM";
+  const res = await fetchImpl(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "xi-api-key": key },
+    redirect: "error",
+    credentials: "omit",
+    body: JSON.stringify({ text: input.text, model_id: "eleven_flash_v2_5" }),
+  });
+  if (!res.ok) return { ok: false, error: `elevenlabs_http_${res.status}` };
+  const buf = Buffer.from(await res.arrayBuffer());
+  return { ok: true, mimeType: "audio/mpeg", audioBase64: buf.toString("base64") };
+}

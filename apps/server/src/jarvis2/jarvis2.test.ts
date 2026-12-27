@@ -19,6 +19,7 @@ import {
   evaluateJarvis2Capabilities,
   executeJarvis2PlanTurn,
 } from "./Jarvis2Router.ts";
+import { createLiveJarvis2Transport, synthesizeJarvis2CloudVoice } from "./Jarvis2Transports.ts";
 
 function makeMemorySecretStoreLayer() {
   const map = new Map<string, Uint8Array>();
@@ -185,5 +186,87 @@ describe("Jarvis 2 isolated config store and router", () => {
     expect(
       checkJarvis2HttpGate({ enabled: true, ownApp: true, proofHolds: true, canOperate: true }),
     ).toEqual({ ok: true });
+  });
+
+  it("routes live planner transports without silent paid fallback and blocks consumer Claude subscription", async () => {
+    const calls: string[] = [];
+    const mockFetch: typeof fetch = async (input) => {
+      calls.push(String(input));
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  replyText: "Clicked Add.",
+                  actions: [{ id: "c1", kind: "click", x: 100, y: 200, label: "Add" }],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const transport = createLiveJarvis2Transport({
+      readSecret: async (slot) => (slot === "jarvis2-openai-api" ? "sk-isolated" : null),
+      fetchImpl: mockFetch,
+    });
+
+    const prompt = buildMacSystemPrompt({
+      transcript: "Click Add",
+      activeApp: "Notes",
+      windowTitle: "Draft",
+      axSummary: "AXButton Add",
+      layoutOrientation: null,
+      hasScreenshot: false,
+    });
+
+    const out = await transport({
+      provider: "openai-api",
+      model: "gpt-6.1-terra",
+      speedMode: "balanced",
+      baseUrl: null,
+      hasScreenshot: false,
+      prompt,
+      transcript: "Click Add",
+    });
+    expect(calls[0]).toBe("https://api.openai.com/v1/chat/completions");
+    expect(out.replyText).toBe("Clicked Add.");
+    expect(out.actions[0]).toMatchObject({ id: "c1", kind: "click", x: 100, y: 200 });
+
+    await expect(
+      transport({
+        provider: "claude-code-subscription",
+        model: "claude-sonnet-5-5",
+        speedMode: "balanced",
+        baseUrl: null,
+        hasScreenshot: false,
+        prompt,
+        transcript: "Click Add",
+      }),
+    ).rejects.toThrow("blocked_tos");
+
+    await expect(
+      transport({
+        provider: "anthropic-api",
+        model: "claude-haiku-5-5",
+        speedMode: "balanced",
+        baseUrl: null,
+        hasScreenshot: false,
+        prompt,
+        transcript: "Click Add",
+      }),
+    ).rejects.toThrow("missing_secret:jarvis2-anthropic-api");
+
+    const voiceMissing = await synthesizeJarvis2CloudVoice({
+      provider: "elevenlabs-tts",
+      text: "Hello",
+      voiceName: null,
+      readSecret: async () => null,
+      fetchImpl: mockFetch,
+    });
+    expect(voiceMissing).toEqual({ ok: false, error: "missing_secret:jarvis2-elevenlabs-tts" });
   });
 });

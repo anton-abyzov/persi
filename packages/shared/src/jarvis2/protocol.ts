@@ -15,8 +15,11 @@ export const JARVIS2_ROUTES = {
   status: `${JARVIS2_ROUTE_PREFIX}/status`,
   capabilities: `${JARVIS2_ROUTE_PREFIX}/capabilities`,
   config: `${JARVIS2_ROUTE_PREFIX}/config`,
+  keys: `${JARVIS2_ROUTE_PREFIX}/keys`,
   instant: `${JARVIS2_ROUTE_PREFIX}/instant`,
   turn: `${JARVIS2_ROUTE_PREFIX}/turn`,
+  speak: `${JARVIS2_ROUTE_PREFIX}/speak`,
+  transcribe: `${JARVIS2_ROUTE_PREFIX}/transcribe`,
 } as const;
 
 export const JARVIS2_SECRET_SLOTS = {
@@ -33,6 +36,11 @@ export type Jarvis2SecretSlot = (typeof JARVIS2_SECRET_SLOTS)[keyof typeof JARVI
 export function isJarvis2Enabled(env: Readonly<Record<string, string | undefined>>): boolean {
   const raw = env[JARVIS2_ENV_FLAG]?.trim().toLowerCase();
   return raw === "1" || raw === "true" || raw === "yes";
+}
+
+export function isJarvis2HardDisabled(env: Readonly<Record<string, string | undefined>>): boolean {
+  const raw = env[JARVIS2_ENV_FLAG]?.trim().toLowerCase();
+  return raw === "0" || raw === "false" || raw === "no";
 }
 
 export const JARVIS2_PLATFORM_ORDER = ["macos", "windows", "linux"] as const;
@@ -403,6 +411,7 @@ export type Jarvis2Consent = typeof Jarvis2ConsentSchema.Type;
 
 export const Jarvis2ConfigSchema = Schema.Struct({
   version: Schema.Number,
+  previewEnabled: Schema.Boolean,
   modelProvider: Jarvis2ModelProviderIdSchema,
   modelName: Schema.String,
   baseUrl: Schema.NullOr(Schema.String),
@@ -422,6 +431,7 @@ export const Jarvis2ConfigSchema = Schema.Struct({
 export type Jarvis2Config = typeof Jarvis2ConfigSchema.Type;
 
 export const Jarvis2ConfigPatchSchema = Schema.Struct({
+  previewEnabled: Schema.optional(Schema.Boolean),
   modelProvider: Schema.optional(Jarvis2ModelProviderIdSchema),
   modelName: Schema.optional(Schema.String),
   baseUrl: Schema.optional(Schema.NullOr(Schema.String)),
@@ -441,6 +451,7 @@ export type Jarvis2ConfigPatch = typeof Jarvis2ConfigPatchSchema.Type;
 
 export const JARVIS2_DEFAULT_CONFIG: Jarvis2Config = {
   version: 1,
+  previewEnabled: false,
   modelProvider: "machine-chatgpt-codex",
   modelName: JARVIS2_MODEL_CATALOG["machine-chatgpt-codex"].defaultModel,
   baseUrl: null,
@@ -545,6 +556,7 @@ export function applyJarvis2ConfigPatch(
 
   const candidate: Jarvis2Config = {
     version: current.version + 1,
+    previewEnabled: patch.previewEnabled ?? current.previewEnabled,
     modelProvider: nextProvider,
     modelName: nextModelName,
     baseUrl: nextBaseUrl,

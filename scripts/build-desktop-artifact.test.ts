@@ -2733,7 +2733,7 @@ it.effect(
       delete process.env.PERSI_LOCAL_SPEECH_BUILD;
       const off = yield* build(false);
       assert.deepStrictEqual(off.downloads, []);
-      assert.strictEqual(off.swiftc.length, 2);
+      assert.strictEqual(off.swiftc.length, 3);
       assert.ok(off.swiftc.every((args) => !args.includes("LIVE_LOCAL_SPEECH")));
       // On, staging runs and a hash mismatch still fails the build before any compile.
       const on = yield* Effect.flip(build(true)).pipe(

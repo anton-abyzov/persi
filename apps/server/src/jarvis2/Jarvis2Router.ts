@@ -55,6 +55,7 @@ export interface Jarvis2TurnInput {
   readonly axSummary: string;
   readonly layoutOrientation: Jarvis2LayoutOrientation | null;
   readonly hasScreenshot: boolean;
+  readonly screenshotBase64?: string | undefined;
 }
 
 export interface Jarvis2CheckedAction {
@@ -76,10 +77,12 @@ export interface Jarvis2TurnPlanResult {
 export type Jarvis2PlannerTransport = (request: {
   readonly provider: Jarvis2ModelProviderId;
   readonly model: string;
+  readonly baseUrl: string | null;
   readonly speedMode: Jarvis2Config["speedMode"];
   readonly prompt: Jarvis2SystemPromptPacket;
   readonly transcript: string;
   readonly hasScreenshot: boolean;
+  readonly screenshotBase64?: string | undefined;
 }) => Promise<{
   readonly replyText: string;
   readonly actions: readonly Jarvis2ProposedAction[];
@@ -256,10 +259,14 @@ export async function executeJarvis2PlanTurn(input: {
   const raw = await input.transport({
     provider: input.config.modelProvider,
     model: input.config.modelName,
+    baseUrl: input.config.baseUrl,
     speedMode: input.config.speedMode,
     prompt,
     transcript: input.turn.transcript,
     hasScreenshot: input.turn.hasScreenshot,
+    ...(input.turn.screenshotBase64 !== undefined
+      ? { screenshotBase64: input.turn.screenshotBase64 }
+      : {}),
   });
 
   const checked: Jarvis2CheckedAction[] = raw.actions.map((action) => ({
