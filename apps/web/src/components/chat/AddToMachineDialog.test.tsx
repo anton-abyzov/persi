@@ -721,12 +721,14 @@ function candidate(overrides: Record<string, unknown> = {}) {
 function discoveryResult(overrides: Record<string, unknown> = {}) {
   return {
     checkedRoots: ["/Users/me/Projects", "/Users/me/code"],
-    suggestedProjectsRoot: "/Users/me/Projects",
     candidates: [candidate()],
     suggestedPath: null,
-    limited: false,
+    complete: true,
     limitedBy: null,
+    entriesChecked: 12,
+    readMs: 20,
     checkedAt: "2026-12-27T12:00:00.000Z",
+    identitySupported: true,
     ...overrides,
   };
 }
@@ -923,21 +925,64 @@ it("shows unavailable state when discovery fails and never says no copy found", 
   expect(button("Clone to Mini")).toBeNull();
 });
 
-it("shows checked folders and limit note when discovery finds no copy", async () => {
+it("shows incomplete-search wording and limit note when bounded discovery stops early", async () => {
   state.environments.mini = machine("Mini", discoveryCaps);
   state.handlers.projectCopiesDiscover = () =>
     discoveryResult({
       candidates: [],
-      limited: true,
+      complete: false,
       limitedBy: "entries",
     });
 
   await render();
   await settle();
 
-  expect(text()).toContain("No copy found in checked folders");
+  expect(text()).toContain("Search stopped before checking every folder");
+  expect(text()).not.toContain("No copy found in checked folders");
   expect(text()).toContain("Stopped after checking the folder entry limit.");
   expect(button("Clone to Mini")).not.toBeNull();
+});
+
+it("shows no-copy wording when a complete discovery finds no matching folders", async () => {
+  state.environments.mini = machine("Mini", discoveryCaps);
+  state.handlers.projectCopiesDiscover = () =>
+    discoveryResult({
+      candidates: [],
+      complete: true,
+      limitedBy: null,
+    });
+
+  await render();
+  await settle();
+
+  expect(text()).toContain("No copy found in checked folders");
+  expect(button("Clone to Mini")).not.toBeNull();
+});
+
+it("renders AddToMachineCopies when server discovery finds a registered copy missing from shell cache", async () => {
+  state.environments.mini = machine("Mini", discoveryCaps);
+  // Shell cache only has the source project; destination registered copy arrives via discovery.
+  state.projects = [source];
+  state.handlers.projectCopiesDiscover = () =>
+    discoveryResult({
+      candidates: [
+        candidate({
+          registration: "registered-unlinked",
+          projectId: "dest-server-only",
+          projectTitle: "App on Mini",
+          canonicalPath: "/Users/me/work/app-mini",
+          inspectionHandle: undefined,
+        }),
+      ],
+    });
+
+  await render();
+  await settle();
+
+  expect(text()).toContain("Project found · not linked");
+  expect(text()).toContain("/Users/me/work/app-mini");
+  expect(button("Link it")).not.toBeNull();
+  expect(button("Clone to Mini")).toBeNull();
 });
 
 it("shows Already on Mini with Review differences and Open it for an already-linked copy", async () => {

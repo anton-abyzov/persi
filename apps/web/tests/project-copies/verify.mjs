@@ -186,17 +186,17 @@ const VIEWS = {
   },
   "partial-umbrella": {
     ready: async (page) => {
-      await page.getByText("No copy found in checked folders").waitFor();
+      await page.getByText("Search stopped before checking every folder").waitFor();
       await page.locator("details summary").click();
       await page.getByText("Stopped after checking the folder entry limit.").waitFor();
     },
     texts: [
-      "No copy found in checked folders",
+      "Search stopped before checking every folder",
       "Checked folders",
       "/srv/work/github/specweave-umb",
       "Stopped after checking the folder entry limit.",
     ],
-    forbid: [],
+    forbid: ["No copy found in checked folders"],
     buttons: ["Cancel"],
   },
   "old-machine": {

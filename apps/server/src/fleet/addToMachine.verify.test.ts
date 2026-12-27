@@ -21,11 +21,13 @@ import {
 import * as NodeChildProcess from "node:child_process";
 import * as NodeURL from "node:url";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
@@ -189,9 +191,14 @@ describe("add a project to another machine, server side", () => {
       const destination = f.path.join(f.mini.config.cwd, "projects", "app");
       const created: Array<string> = [];
       const cloned: Array<string> = [];
+      const clonedDone = yield* Deferred.make<void>();
       const hooks: ProjectCloneTracker.ProjectCloneHooks = {
         createProject: ({ workspaceRoot }) => Effect.sync(() => void created.push(workspaceRoot)),
-        onCloned: ({ workspaceRoot }) => Effect.sync(() => void cloned.push(workspaceRoot)),
+        onCloned: ({ workspaceRoot }) =>
+          Effect.sync(() => void cloned.push(workspaceRoot)).pipe(
+            Effect.andThen(Deferred.succeed(clonedDone, undefined)),
+            Effect.asVoid,
+          ),
       };
       const result = yield* f.mini.tracker.start(
         {
@@ -206,12 +213,17 @@ describe("add a project to another machine, server side", () => {
       expect(result).toMatchObject({ projectId, cwd: destination, remoteUrl: f.app });
       expect(created).toEqual([destination]);
 
-      let phase: string | undefined;
-      for (let attempt = 0; attempt < 1000 && phase !== "done"; attempt += 1) {
-        phase = (yield* f.mini.tracker.get(projectId))?.phase;
-        if (phase === "failed") break;
-        if (phase !== "done") yield* Effect.promise(() => new Promise((r) => setTimeout(r, 10)));
-      }
+      yield* Deferred.await(clonedDone).pipe(
+        Effect.race(
+          f.mini.tracker.stream.pipe(
+            Stream.filter((list) =>
+              list.some((item) => item.projectId === projectId && item.phase === "failed"),
+            ),
+            Stream.runHead,
+            Effect.asVoid,
+          ),
+        ),
+      );
       expect(yield* f.mini.tracker.get(projectId)).toMatchObject({ phase: "done", error: null });
       expect(cloned).toEqual([destination]);
       // Only MINI ran a clone; M4MAX's tracker never heard of the project.

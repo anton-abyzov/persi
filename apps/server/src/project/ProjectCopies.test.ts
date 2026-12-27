@@ -159,9 +159,9 @@ function makeHarness(options: HarnessOptions) {
 
   const projectServiceLayer = Layer.succeed(ProjectService.ProjectService, {
     listShells: () => Effect.succeed([...projects.values()].map((entry) => entry.shell)),
-    getById: (id) =>
+    getById: (id: ProjectId) =>
       Effect.succeed(projects.has(id) ? Option.some(projects.get(id)!.project) : Option.none()),
-    create: (input) =>
+    create: (input: ProjectService.ProjectCreateInput) =>
       Effect.sync(() => {
         createdInputs.push(input);
         return addRecord({
@@ -793,6 +793,214 @@ describe("ProjectCopies discovery and guarded adoption (1543)", () => {
         expect(receiptJson.version).toBe(1);
         expect(receiptJson.receipts[opId]?.projectId).toBe(adoptedA.projectId);
         expect(receiptJson.receipts[opId]?.canonicalPath).toBe(repoDir);
+      }),
+  );
+  it.effect(
+    "recovers an adoption across a real server restart (empty handles) for the same caller, and rejects other callers",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* Effect.promise(() => makeTempDir("pc-restart-"));
+        const homeDir = NodePath.join(root, "home");
+        const projectsRoot = NodePath.join(homeDir, "Projects");
+        const stateDir = NodePath.join(root, "state");
+        yield* Effect.promise(() => NodeFSP.mkdir(stateDir, { recursive: true }));
+
+        const repoDir = NodePath.join(projectsRoot, "restart-app");
+        yield* Effect.promise(() =>
+          initGitRepo(repoDir, { remoteUrl: "https://github.com/acme/restart-app.git" }),
+        );
+
+        const harness = makeHarness({
+          homeDir,
+          stateDir,
+          searchRoots: [projectsRoot],
+        });
+
+        const opId = NodeCrypto.randomUUID();
+        const adoptedA = yield* Effect.gen(function* () {
+          const copies = yield* ProjectCopies.ProjectCopies;
+          const discovered = yield* copies.discover(
+            {
+              sourceRepositoryIdentity: makeSourceIdentity(
+                "github.com/acme/restart-app",
+                "https://github.com/acme/restart-app.git",
+              ),
+            },
+            harness.caller,
+          );
+          return yield* copies.adopt(
+            {
+              operationId: opId,
+              inspectionHandle: discovered.candidates[0]!.inspectionHandle!,
+              title: "restart-app",
+            },
+            harness.personAdoptCaller,
+          );
+        }).pipe(Effect.provide(harness.makeLayer()));
+
+        expect(adoptedA.created).toBe(true);
+        expect(harness.createdInputs).toHaveLength(1);
+
+        // Fresh ProjectCopies layer has an empty in-memory handles map (real restart).
+        const recovered = yield* Effect.gen(function* () {
+          const copies = yield* ProjectCopies.ProjectCopies;
+          return yield* copies.adopt(
+            {
+              operationId: opId,
+              inspectionHandle: "expired-handle-from-before-restart",
+              title: "restart-app",
+            },
+            harness.personAdoptCaller,
+          );
+        }).pipe(Effect.provide(harness.makeLayer()));
+
+        expect(recovered.projectId).toBe(adoptedA.projectId);
+        expect(recovered.canonicalPath).toBe(repoDir);
+        expect(recovered.created).toBe(false);
+        expect(recovered.idempotentRetry).toBe(true);
+        expect(recovered.revision).toBe(adoptedA.revision);
+        expect(harness.createdInputs).toHaveLength(1);
+
+        // A different caller cannot recover another caller's receipt by operationId.
+        const otherErr = yield* Effect.gen(function* () {
+          const copies = yield* ProjectCopies.ProjectCopies;
+          return yield* Effect.flip(
+            copies.adopt(
+              {
+                operationId: opId,
+                inspectionHandle: "expired-handle-from-before-restart",
+                title: "restart-app",
+              },
+              {
+                ...harness.personAdoptCaller,
+                callerKey: "other-caller|web|owner|",
+              },
+            ),
+          );
+        }).pipe(Effect.provide(harness.makeLayer()));
+
+        expect(otherErr.code).toBe("handle-invalid");
+      }),
+  );
+
+  it.effect(
+    "rejects submodule .git pointers, unknown sourceProjectRelativePath (null), and enforces time budget during status reads",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* Effect.promise(() => makeTempDir("pc-hardening-"));
+        const homeDir = NodePath.join(root, "home");
+        const projectsRoot = NodePath.join(homeDir, "Projects");
+        const stateDir = NodePath.join(root, "state");
+        yield* Effect.promise(() => NodeFSP.mkdir(projectsRoot, { recursive: true }));
+
+        // 1. Submodule-style .git file (no commondir) must NOT be discovered as a standalone checkout.
+        const parentRepo = NodePath.join(projectsRoot, "parent");
+        yield* Effect.promise(() =>
+          initGitRepo(parentRepo, { remoteUrl: "https://github.com/acme/parent.git" }),
+        );
+        const moduleGitDir = NodePath.join(parentRepo, ".git", "modules", "sub-lib");
+        yield* Effect.promise(() => NodeFSP.mkdir(moduleGitDir, { recursive: true }));
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            NodePath.join(moduleGitDir, "config"),
+            '[remote "origin"]\n\turl = https://github.com/acme/sub-lib.git\n',
+            "utf8",
+          ),
+        );
+        const fakeSubmoduleDir = NodePath.join(projectsRoot, "sub-lib");
+        yield* Effect.promise(() => NodeFSP.mkdir(fakeSubmoduleDir, { recursive: true }));
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            NodePath.join(fakeSubmoduleDir, ".git"),
+            `gitdir: ${moduleGitDir}\n`,
+            "utf8",
+          ),
+        );
+
+        const realRepo = NodePath.join(projectsRoot, "real-app");
+        yield* Effect.promise(() =>
+          initGitRepo(realRepo, { remoteUrl: "https://github.com/acme/real-app.git" }),
+        );
+
+        const harness = makeHarness({
+          homeDir,
+          stateDir,
+          searchRoots: [projectsRoot],
+        });
+
+        const subResult = yield* Effect.gen(function* () {
+          const copies = yield* ProjectCopies.ProjectCopies;
+          return yield* copies.discover(
+            {
+              sourceRepositoryIdentity: makeSourceIdentity(
+                "github.com/acme/sub-lib",
+                "https://github.com/acme/sub-lib.git",
+              ),
+              sourceProjectRelativePath: "",
+            },
+            harness.caller,
+          );
+        }).pipe(Effect.provide(harness.makeLayer()));
+        expect(subResult.candidates).toEqual([]);
+
+        // 2. Explicit null sourceProjectRelativePath (unknown place inside repo) disables auto-matching.
+        const nullRelResult = yield* Effect.gen(function* () {
+          const copies = yield* ProjectCopies.ProjectCopies;
+          return yield* copies.discover(
+            {
+              sourceRepositoryIdentity: makeSourceIdentity(
+                "github.com/acme/real-app",
+                "https://github.com/acme/real-app.git",
+              ),
+              sourceProjectRelativePath: null,
+            },
+            harness.caller,
+          );
+        }).pipe(Effect.provide(harness.makeLayer()));
+        expect(nullRelResult.identitySupported).toBe(false);
+        expect(nullRelResult.candidates).toEqual([]);
+
+        // 3. Time budget expiry during registered-project / status reads reports complete: false, limitedBy: "time".
+        let clock = 1_700_000_000_000;
+        const slowHarness = makeHarness({
+          homeDir,
+          stateDir,
+          searchRoots: [projectsRoot],
+          initialProjects: [
+            {
+              id: ProjectId.make("proj-real"),
+              title: "Real App",
+              workspaceRoot: realRepo,
+              repositoryIdentity: makeSourceIdentity(
+                "github.com/acme/real-app",
+                "https://github.com/acme/real-app.git",
+                realRepo,
+              ),
+            },
+          ],
+          limits: { maxMs: 50 },
+          now: () => clock,
+          git: async (cwd, args, opts) => {
+            clock += 100;
+            return runGit(cwd, args, opts);
+          },
+        });
+
+        const timedResult = yield* Effect.gen(function* () {
+          const copies = yield* ProjectCopies.ProjectCopies;
+          return yield* copies.discover(
+            {
+              sourceRepositoryIdentity: makeSourceIdentity(
+                "github.com/acme/real-app",
+                "https://github.com/acme/real-app.git",
+              ),
+            },
+            slowHarness.caller,
+          );
+        }).pipe(Effect.provide(slowHarness.makeLayer()));
+
+        expect(timedResult.complete).toBe(false);
+        expect(timedResult.limitedBy).toBe("time");
       }),
   );
 });

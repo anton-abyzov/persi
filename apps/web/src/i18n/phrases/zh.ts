@@ -5957,6 +5957,7 @@ export const zh: PhraseCatalog = {
   "Looking for an existing checkout of this repository on {machine}. Nothing is copied or changed.":
     "正在 {machine} 上查找此仓库的现有检出。不会复制或更改任何内容。",
   "No copy found in checked folders": "在已检查的文件夹中未找到副本",
+  "Search stopped before checking every folder": "搜索在检查完所有文件夹前已停止",
   "On this project": "在此项目中",
   "Persi will register this folder and share {title}'s goal, instructions and memory with {machine}, without copying repository files.":
     "Persi 将注册此文件夹并与 {machine} 共享 {title} 的目标、指令和记忆，而不复制仓库文件。",

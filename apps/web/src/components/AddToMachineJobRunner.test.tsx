@@ -490,3 +490,33 @@ it("recovers a durable pending adoption on mount with its exact operationId and 
   expect(listPendingCopyAdoptions()).toEqual([]);
   expect(readProjectCopiesDiscovery(discoveryKey)).toBeUndefined();
 });
+
+it("does not race an active dialog when a pending adoption is written in the same page load", async () => {
+  state.projects = [source, destinationProject("adopted-live")];
+  state.clones = [];
+  await mountRunner();
+  expect(calls("linkCopyAsWorkers")).toHaveLength(0);
+
+  // Simulate AddToMachineDialog persisting a pending adoption right before linking inline.
+  writePendingCopyAdoption({
+    version: 1,
+    operationId: "00000000-0000-4000-8000-000000000105",
+    source: { environmentId: env("m4"), projectId: "app" as ProjectId },
+    destination: {
+      environmentId: env("mini"),
+      projectId: "adopted-live" as ProjectId,
+      canonicalPath: "/Users/me/code/app",
+    },
+    createdAt: new Date().toISOString(),
+  });
+  await settle();
+  // Runner must NOT wake up during the same page load and duplicate linkCopyAsWorkers.
+  expect(calls("linkCopyAsWorkers")).toHaveLength(0);
+  expect(listPendingCopyAdoptions()).toHaveLength(1);
+
+  // After a reload (new runner mount), the runner recovers the unfinished adoption once.
+  await act(async () => root?.unmount());
+  await mountRunner();
+  expect(calls("linkCopyAsWorkers")).toHaveLength(1);
+  expect(listPendingCopyAdoptions()).toEqual([]);
+});

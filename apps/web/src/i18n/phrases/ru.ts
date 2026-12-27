@@ -6208,6 +6208,7 @@ export const ru: PhraseCatalog = {
   "Looking for an existing checkout of this repository on {machine}. Nothing is copied or changed.":
     "Поиск существующей копии этого репозитория на {machine}. Ничего не копируется и не изменяется.",
   "No copy found in checked folders": "В проверенных папках копия не найдена",
+  "Search stopped before checking every folder": "Поиск остановился до проверки всех папок",
   "On this project": "В этом проекте",
   "Persi will register this folder and share {title}'s goal, instructions and memory with {machine}, without copying repository files.":
     "Persi зарегистрирует эту папку и поделится целью, инструкциями и памятью {title} с {machine}, не копируя файлы репозитория.",

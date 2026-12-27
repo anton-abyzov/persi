@@ -18,7 +18,7 @@ import {
   type ProjectId,
   type SourceControlInspectDestinationResult,
 } from "@specweave-studio/contracts";
-import { repositoryPlaceOf } from "@specweave-studio/shared/existingCopy";
+import { repositoryPlaceOf, type ExistingCopy } from "@specweave-studio/shared/existingCopy";
 import { ArrowRightIcon } from "lucide-react";
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
@@ -46,7 +46,6 @@ import {
   type AddToMachineJob,
   type CloneProtocol,
   type DestinationPlan,
-  type MachineCopy,
 } from "~/studio/addToMachine";
 import {
   addCopySelection,
@@ -99,7 +98,7 @@ import { Radio, RadioGroup } from "../ui/radio-group";
 import { RemoteFolderBrowser } from "../studio/RemoteFolderBrowser";
 import { DestinationReadiness } from "../machineTools/DestinationReadiness";
 import { AddToMachineConsolidate } from "./AddToMachineConsolidate";
-import { AddToMachineCopies } from "./AddToMachineCopies";
+import { AddToMachineCopies, type RegisteredCopyItem } from "./AddToMachineCopies";
 import {
   DiscoveryDetails,
   ExistingProjectCheckingView,
@@ -286,7 +285,7 @@ function AddToMachineBody({
       : { status: "idle", result: null, error: null },
   );
   const [pendingAdoptLink, setPendingAdoptLink] = useState<PendingAdoptLink | null>(null);
-  const [syncReviewCopy, setSyncReviewCopy] = useState<MachineCopy | null>(null);
+  const [syncReviewCopy, setSyncReviewCopy] = useState<RegisteredCopyItem | null>(null);
   // A clone request with no answer: it may have started, so a retry asks for the same project.
   const unanswered = useRef<{ readonly projectId: ProjectId; readonly folder: string } | null>(
     null,
@@ -473,10 +472,52 @@ function AddToMachineBody({
     ],
   );
 
-  // Registered copies show immediately when already known in shell state; unregistered copies
-  // and checking/unavailable discovery states gate the setup/clone view (and offerAndScan).
+  // Fall back to server-discovered registered copies when destination shell cache hasn't synced yet.
+  const effectiveFound = useMemo<ExistingCopy<RegisteredCopyItem>>(() => {
+    if (found.kind !== "none") return found;
+    if (copyState.kind !== "linked" && copyState.kind !== "registered-unlinked") return found;
+    const items: RegisteredCopyItem[] = copyState.candidates
+      .filter((item): item is ProjectCopyCandidate & { readonly projectId: ProjectId } =>
+        Boolean(item.projectId),
+      )
+      .map((item) => ({
+        id: item.projectId,
+        environmentId: destination,
+        title: item.projectTitle ?? title,
+        workspaceRoot: item.canonicalPath,
+        ...(item.logicalProjectId
+          ? {
+              workspaceSettings: {
+                logicalProject: {
+                  id: item.logicalProjectId,
+                  title: item.projectTitle ?? title,
+                },
+              },
+            }
+          : copyState.kind === "linked" && source.workspaceSettings?.logicalProject
+            ? {
+                workspaceSettings: {
+                  logicalProject: {
+                    id: source.workspaceSettings.logicalProject.id,
+                    title: source.workspaceSettings.logicalProject.title,
+                  },
+                },
+              }
+            : {}),
+      }));
+    if (items.length === 0) return found;
+    if (items.length === 1) {
+      return copyState.kind === "linked"
+        ? { kind: "linked", copy: items[0]! }
+        : { kind: "same-repository", copy: items[0]! };
+    }
+    return { kind: "several", copies: items };
+  }, [found, copyState, destination, title, source.workspaceSettings?.logicalProject]);
+
+  // Registered copies show immediately when already known in shell state or returned by discovery;
+  // unregistered copies and checking/unavailable discovery states gate setup/clone (and offerAndScan).
   const copiesShown =
-    connected && found.kind !== "none" && !separate && !busy && stage.kind === "setup";
+    connected && effectiveFound.kind !== "none" && !separate && !busy && stage.kind === "setup";
   const checkingShown =
     connected &&
     discoverySupported &&
@@ -890,7 +931,7 @@ function AddToMachineBody({
           sourceName={sourceName}
           destName={destName}
           title={title}
-          found={found}
+          found={effectiveFound}
           linkProblem={linkProblem}
           {...(discovery.result?.candidates ? { candidates: discovery.result.candidates } : {})}
           sourceStatus={sourceStatus}
@@ -1101,7 +1142,9 @@ function AddToMachineBody({
               <p className="text-xs text-muted-foreground">
                 {copyState.kind === "occupied"
                   ? tx("This folder holds another project")
-                  : tx("No copy found in checked folders")}
+                  : !discovery.result.complete
+                    ? tx("Search stopped before checking every folder")
+                    : tx("No copy found in checked folders")}
               </p>
               <DiscoveryDetails
                 result={discovery.result}

@@ -30,6 +30,23 @@ import {
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { BreakablePath } from "./ExistingProjectCopy";
 
+/** Minimal registered-project shape needed to display, open, or link an existing destination copy. */
+export type RegisteredCopyItem = Pick<
+  MachineCopy,
+  "id" | "environmentId" | "title" | "workspaceRoot"
+> & {
+  readonly workspaceSettings?:
+    | {
+        readonly logicalProject?:
+          | {
+              readonly id: string;
+              readonly title: string;
+            }
+          | undefined;
+      }
+    | undefined;
+};
+
 const SYNC_TONE_CLASS: Record<MachineSyncFact["tone"], string> = {
   same: "border-success/40 text-success-foreground",
   differs: "border-border text-foreground",
@@ -48,7 +65,7 @@ export function AddToMachineCopies(props: {
   readonly sourceName: string;
   readonly destName: string;
   readonly title: string;
-  readonly found: ExistingCopy<MachineCopy>;
+  readonly found: ExistingCopy<RegisteredCopyItem>;
   /** Why these machines cannot link now, or null. */
   readonly linkProblem: string | null;
   /** Optional discovered copy metadata (repository statuses) from `projectCopies.discover`. */
@@ -56,7 +73,7 @@ export function AddToMachineCopies(props: {
   /** Source machine's last local Git status for repository comparison (1435/2002). */
   readonly sourceStatus?: MachineSyncStatus | null;
   /** Opens Sync / Compare all files for an already linked copy (AC-04, AC-06). */
-  readonly onReviewDifferences?: (copy: MachineCopy) => void;
+  readonly onReviewDifferences?: (copy: RegisteredCopyItem) => void;
   /** The copy is linked, or already was: use it. */
   readonly onUse: (projectId: ProjectId) => void;
   readonly onSeparate: () => void;
@@ -68,16 +85,16 @@ export function AddToMachineCopies(props: {
   // Kept as one object: the link dialog starts over when its candidate changes identity.
   const [target, setTarget] = useState<ProjectLinkTarget | null>(null);
   const linked = useRef(false);
-  const copies: ReadonlyArray<MachineCopy> =
+  const copies: ReadonlyArray<RegisteredCopyItem> =
     found.kind === "none" ? [] : found.kind === "several" ? found.copies : [found.copy];
   const chosen =
     copies.length === 1 ? copies[0] : copies.find((candidate) => candidate.id === picked);
   const shared = source.workspaceSettings?.logicalProject?.id;
-  const isLinked = (copy: MachineCopy) =>
+  const isLinked = (copy: RegisteredCopyItem) =>
     shared !== undefined && copy.workspaceSettings?.logicalProject?.id === shared;
   const allLinked = copies.length > 0 && copies.every(isLinked);
 
-  const candidateFor = (copy: MachineCopy): ProjectCopyCandidate | null =>
+  const candidateFor = (copy: RegisteredCopyItem): ProjectCopyCandidate | null =>
     props.candidates?.find(
       (candidate) =>
         candidate.projectId === copy.id || candidate.canonicalPath === copy.workspaceRoot,
@@ -209,7 +226,7 @@ function CopyPlace({
   candidate,
   sourceStatus,
 }: {
-  readonly copy: MachineCopy;
+  readonly copy: RegisteredCopyItem;
   readonly linked: boolean;
   readonly destName: string;
   readonly sourceName: string;

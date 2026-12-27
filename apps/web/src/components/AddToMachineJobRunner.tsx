@@ -65,7 +65,6 @@ import {
   clearPendingCopyAdoption,
   invalidateProjectCopyCaches,
   listPendingCopyAdoptions,
-  PENDING_COPY_ADOPTIONS_EVENT,
   type PendingCopyAdoption,
 } from "~/studio/projectCopiesState";
 import { linkCopyAsWorkers } from "~/studio/projectLink";
@@ -99,25 +98,22 @@ interface LinkReview {
  */
 export function AddToMachineJobRunner() {
   const [jobs, setJobs] = useState(listAllAddToMachineJobs);
-  // Read once: a copy or adoption started in this page load is linked by its own open dialog.
+  // Read once on mount: a consolidation or adoption started in this page load is
+  // linked exclusively by its own open dialog; only reloads recover them here.
   const [consolidations] = useState(listPendingConsolidations);
-  const [adoptions, setAdoptions] = useState(listPendingCopyAdoptions);
+  const [adoptions] = useState(listPendingCopyAdoptions);
   const [review, setReview] = useState<LinkReview | null>(null);
   useEffect(() => {
     const refresh = () => setJobs(listAllAddToMachineJobs());
-    const refreshAdoptions = () => setAdoptions(listPendingCopyAdoptions());
     const onStorage = (event: StorageEvent) => {
       if (event.key === null || event.key.includes("add-to-machine")) refresh();
-      if (event.key === null || event.key.includes("project-copy-adopt")) refreshAdoptions();
     };
     refresh();
     window.addEventListener("storage", onStorage);
     window.addEventListener(ADD_TO_MACHINE_JOBS_EVENT, refresh);
-    window.addEventListener(PENDING_COPY_ADOPTIONS_EVENT, refreshAdoptions);
     return () => {
       window.removeEventListener("storage", onStorage);
       window.removeEventListener(ADD_TO_MACHINE_JOBS_EVENT, refresh);
-      window.removeEventListener(PENDING_COPY_ADOPTIONS_EVENT, refreshAdoptions);
     };
   }, []);
 

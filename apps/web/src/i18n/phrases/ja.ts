@@ -6218,6 +6218,8 @@ export const ja: PhraseCatalog = {
   "Looking for an existing checkout of this repository on {machine}. Nothing is copied or changed.":
     "{machine} 上でこのリポジトリの既存のチェックアウトを探しています。コピーや変更は行いません。",
   "No copy found in checked folders": "確認したフォルダにコピーは見つかりませんでした",
+  "Search stopped before checking every folder":
+    "すべてのフォルダーを確認する前に検索を終了しました",
   "On this project": "このプロジェクトに参加中",
   "Persi will register this folder and share {title}'s goal, instructions and memory with {machine}, without copying repository files.":
     "Persi はこのフォルダを登録し、リポジトリのファイルをコピーせずに {title} の目標・指示・メモリを {machine} と共有します。",

@@ -10,9 +10,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { RpcInstrumentation } from "../observability/RpcInstrumentation.ts";
 import { folderOwnerUntrustedHere } from "../orchestration-v2/checkoutTrustForCwd.ts";
-import * as TemporaryProjects from "../orchestration-v2/TemporaryProjects.ts";
 import * as ProjectCopies from "./ProjectCopies.ts";
 import { projectCallSessionFrom } from "./ProjectSessionCalls.ts";
+import * as TemporaryProjects from "./TemporaryProjects.ts";
 
 /** Caller key binding inspection handles to the authenticated session and principal. */
 export function callerKeyForSession(session: EnvironmentAuth.AuthenticatedSession): string {

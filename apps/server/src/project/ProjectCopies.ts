@@ -12,7 +12,7 @@
  * environment, authorized root, canonical path, repository identity,
  * project-relative path and comparison revision. Concurrent adoptions serialize
  * per canonical path and persist a durable receipt keyed by `operationId` so
- * retries are idempotent while intervening registrations return to review.
+ * retries are idempotent across restarts while intervening registrations return to review.
  */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -43,7 +43,9 @@ import { repositoryKeyOf, sameRepositoryPlace } from "@specweave-studio/shared/e
 import { normalizeGitRemoteUrl } from "@specweave-studio/shared/git";
 import * as KeyedLock from "@specweave-studio/shared/KeyedLock";
 import { isPersonalAssistantProject } from "@specweave-studio/shared/personalAssistant";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -129,8 +131,11 @@ interface InspectionHandleRecord {
 }
 
 interface AdoptionReceiptRecord {
+  readonly callerKey: string;
+  readonly environmentId: string;
   readonly canonicalPath: string;
   readonly projectId: string;
+  readonly revision: string;
   readonly createdAt: string;
 }
 
@@ -183,9 +188,13 @@ export function sourceRepositoryKeyOf(
   return portableRepositoryKey(key);
 }
 
-/** Normalizes a project-relative location inside a repository (`""` for root, null when invalid). */
-export function normalizeProjectRelativePath(value: string | null | undefined): string | null {
-  if (value === undefined || value === null) return "";
+/**
+ * Normalizes a project-relative location inside a repository (`""` for root, null when invalid).
+ * Note: an explicit `null` input means the source's relative place is unknown (handled by callers
+ * as `identitySupported = false`, never coerced to repository root `""`).
+ */
+export function normalizeProjectRelativePath(value: string | undefined): string | null {
+  if (value === undefined) return "";
   const trimmed = value
     .trim()
     .replaceAll("\\", "/")
@@ -241,37 +250,61 @@ async function resolveNoSymlinkPath(
 }
 
 async function readGitCheckoutAt(repoDir: string): Promise<GitCheckoutInfo | null> {
-  const dotGit = NodePath.join(repoDir, ".git");
+  const repoStat = await NodeFSP.lstat(repoDir).catch(() => null);
+  if (repoStat === null || repoStat.isSymbolicLink() || !repoStat.isDirectory()) return null;
+  const realRepoDir = await safeRealpath(repoDir);
+  if (realRepoDir === null) return null;
+
+  const dotGit = NodePath.join(realRepoDir, ".git");
   const stat = await NodeFSP.lstat(dotGit).catch(() => null);
   if (stat === null || stat.isSymbolicLink()) return null;
   let commonDir: string | null = null;
   let isLinkedWorktree = false;
   if (stat.isDirectory()) {
-    commonDir = await safeRealpath(dotGit);
+    const realDotGit = await safeRealpath(dotGit);
+    if (realDotGit !== dotGit) return null;
+    commonDir = realDotGit;
   } else if (stat.isFile()) {
     const raw = await NodeFSP.readFile(dotGit, "utf8").catch(() => null);
     const pointer = raw ? /^gitdir:\s*(.+)\s*$/mu.exec(raw)?.[1]?.trim() : undefined;
     if (!pointer) return null;
-    const gitDir = NodePath.resolve(repoDir, pointer);
+    const gitDir = NodePath.resolve(realRepoDir, pointer);
+    const gitDirStat = await NodeFSP.lstat(gitDir).catch(() => null);
+    if (gitDirStat === null || gitDirStat.isSymbolicLink() || !gitDirStat.isDirectory()) {
+      return null;
+    }
     const gitDirReal = await safeRealpath(gitDir);
     if (gitDirReal === null) return null;
+    // Reject `.git` files without `commondir` (e.g. Git submodules pointing into `.git/modules/...`)
+    // so submodule internals are never mistaken for standalone checkouts.
     const commonRaw = await NodeFSP.readFile(NodePath.join(gitDirReal, "commondir"), "utf8").catch(
       () => null,
     );
-    if (commonRaw && commonRaw.trim().length > 0) {
-      isLinkedWorktree = true;
-      commonDir = await safeRealpath(NodePath.resolve(gitDirReal, commonRaw.trim()));
-    } else {
-      commonDir = gitDirReal;
-    }
+    const commonRel = commonRaw?.trim();
+    if (!commonRel) return null;
+    const resolvedCommon = await safeRealpath(NodePath.resolve(gitDirReal, commonRel));
+    if (resolvedCommon === null) return null;
+    // Linked worktree metadata lives under `<commonDir>/worktrees/<name>` and points back to `<worktree>/.git`.
+    if (!isSameOrChildPath(NodePath.join(resolvedCommon, "worktrees"), gitDirReal)) return null;
+    const backPointerRaw = await NodeFSP.readFile(
+      NodePath.join(gitDirReal, "gitdir"),
+      "utf8",
+    ).catch(() => null);
+    const backPointer = backPointerRaw?.trim();
+    if (!backPointer) return null;
+    const backTarget = await safeRealpath(NodePath.resolve(gitDirReal, backPointer));
+    if (backTarget !== dotGit) return null;
+    isLinkedWorktree = true;
+    commonDir = resolvedCommon;
   }
   if (commonDir === null) return null;
-  const configText = await NodeFSP.readFile(NodePath.join(commonDir, "config"), "utf8").catch(
-    () => null,
-  );
+  const configPath = NodePath.join(commonDir, "config");
+  const configStat = await NodeFSP.lstat(configPath).catch(() => null);
+  if (configStat === null || configStat.isSymbolicLink() || !configStat.isFile()) return null;
+  const configText = await NodeFSP.readFile(configPath, "utf8").catch(() => null);
   const originUrl = configText ? originUrlFromConfig(configText) : null;
   return {
-    repoRoot: repoDir,
+    repoRoot: realRepoDir,
     commonDir,
     repositoryKey: portableRepositoryKey(originUrl),
     isLinkedWorktree,
@@ -291,33 +324,77 @@ async function findEnclosingGitCheckout(folder: string): Promise<GitCheckoutInfo
   return null;
 }
 
+function withDeadlineGit(git: SyncGit, deadlineMs: number | undefined, now: () => number): SyncGit {
+  if (deadlineMs === undefined) return git;
+  return (cwd, args, options) => {
+    const remaining = deadlineMs - now();
+    if (remaining <= 0) {
+      return Promise.reject(new Error("Project copy check time limit reached."));
+    }
+    const clampedTimeout = Math.max(250, Math.min(options?.timeoutMs ?? 2_000, remaining));
+    return git(cwd, args, { ...options, timeoutMs: clampedTimeout });
+  };
+}
+
 async function readFolderRepositoryStatuses(
   git: SyncGit,
   folder: string,
+  budget?: { readonly deadlineMs: number; readonly now: () => number },
 ): Promise<{
   readonly repositories: ReadonlyArray<ProjectSyncRepositoryStatus>;
   readonly scanLimited: boolean;
+  readonly timedOut: boolean;
 }> {
+  const expired = () => budget !== undefined && budget.now() >= budget.deadlineMs;
+  if (expired()) {
+    return {
+      repositories: [{ path: ".", branch: null, head: null, clean: false, unread: true }],
+      scanLimited: true,
+      timedOut: true,
+    };
+  }
+  const statusGit = budget ? withDeadlineGit(git, budget.deadlineMs, budget.now) : git;
   const scanned = await scanProjectRepositories(folder).catch(() => ({
     paths: ["."],
     scanLimited: true,
     cloneStaging: [],
   }));
-  const repos = await syncRepositories(git, folder, scanned.paths).catch(() => [
+  if (expired()) {
+    return {
+      repositories: scanned.paths.map((path) => ({
+        path,
+        branch: null,
+        head: null,
+        clean: false,
+        unread: true,
+      })),
+      scanLimited: true,
+      timedOut: true,
+    };
+  }
+  const repos = await syncRepositories(statusGit, folder, scanned.paths).catch(() => [
     { path: ".", cwd: folder, unread: true as const },
   ]);
   const statuses: Array<ProjectSyncRepositoryStatus> = new Array(repos.length);
   let next = 0;
+  let timedOut = expired();
   const worker = async () => {
     while (next < repos.length) {
       const index = next++;
-      statuses[index] = await readRepositoryStatus(git, repos[index]!);
+      const repo = repos[index]!;
+      if (expired()) {
+        timedOut = true;
+        statuses[index] = { path: repo.path, branch: null, head: null, clean: false, unread: true };
+        continue;
+      }
+      statuses[index] = await readRepositoryStatus(statusGit, repo);
+      if (expired()) timedOut = true;
     }
   };
   await Promise.all(
     Array.from({ length: Math.min(STATUS_PARALLEL, Math.max(1, repos.length)) }, worker),
   );
-  return { repositories: statuses, scanLimited: scanned.scanLimited };
+  return { repositories: statuses, scanLimited: scanned.scanLimited || timedOut, timedOut };
 }
 
 async function computeCandidateRevision(input: {
@@ -364,8 +441,11 @@ async function readReceiptsFile(filePath: string): Promise<Map<string, AdoptionR
       (entry): entry is [string, AdoptionReceiptRecord] =>
         Boolean(
           entry[1] &&
+          typeof entry[1].callerKey === "string" &&
+          typeof entry[1].environmentId === "string" &&
           typeof entry[1].canonicalPath === "string" &&
           typeof entry[1].projectId === "string" &&
+          typeof entry[1].revision === "string" &&
           typeof entry[1].createdAt === "string",
         ),
     );
@@ -420,8 +500,9 @@ export const make = (options: ProjectCopiesOptions = {}) =>
     const sensitivePaths = yield* WorkspaceSensitivePaths.sensitivePathGuard;
 
     const git = offlineGit(options.git ?? runGit);
+    const clock = yield* Clock.Clock;
     const homeDir = options.homeDir ?? NodeOS.homedir();
-    const now = options.now ?? (() => Date.now());
+    const now = options.now ?? (() => clock.currentTimeMillisUnsafe());
     const maxDepth = options.limits?.maxDepth ?? PROJECT_COPIES_MAX_DEPTH;
     const maxEntries = options.limits?.maxEntries ?? PROJECT_COPIES_MAX_ENTRIES;
     const maxMs = options.limits?.maxMs ?? PROJECT_COPIES_MAX_MS;
@@ -558,17 +639,23 @@ export const make = (options: ProjectCopiesOptions = {}) =>
     const discover: ProjectCopies["Service"]["discover"] = Effect.fn("ProjectCopies.discover")(
       function* (input, caller) {
         const startMs = now();
-        const checkedAt = new Date(startMs).toISOString();
+        const deadlineMs = startMs + maxMs;
+        const checkedAt = DateTime.formatIso(DateTime.makeUnsafe(startMs));
 
         const sourceKey = sourceRepositoryKeyOf(input.sourceRepositoryIdentity);
-        const sourceRelPath = normalizeProjectRelativePath(input.sourceProjectRelativePath);
-        if (sourceRelPath === null) {
+        // Explicit `null` means the source's place inside its repository is unknown (AC-02):
+        // disable automatic repository matching instead of coercing to repository root `""`.
+        const sourceRelUnknown = input.sourceProjectRelativePath === null;
+        const sourceRelPath = sourceRelUnknown
+          ? null
+          : normalizeProjectRelativePath(input.sourceProjectRelativePath);
+        if (!sourceRelUnknown && sourceRelPath === null) {
           return yield* new ProjectCopiesError({
             code: "invalid-input",
             reason: "The source project path inside its repository is invalid.",
           });
         }
-        const identitySupported = sourceKey !== null;
+        const identitySupported = sourceKey !== null && sourceRelPath !== null;
 
         const shells = yield* projectService.listShells().pipe(
           Effect.mapError(
@@ -588,6 +675,8 @@ export const make = (options: ProjectCopiesOptions = {}) =>
               string,
               (typeof shells)[number] & { readonly workspaceRoot: string }
             >();
+            let limitedBy: ProjectCopiesLimitReason | null = null;
+            const budget = { deadlineMs, now };
 
             // 1. Registered projects on this destination machine.
             for (const shell of shells) {
@@ -604,6 +693,10 @@ export const make = (options: ProjectCopiesOptions = {}) =>
                 ...shell,
                 workspaceRoot: shell.workspaceRoot,
               });
+              if (now() >= deadlineMs) {
+                limitedBy = "time";
+                continue;
+              }
 
               const isLinked =
                 (input.linkedProjectId != null && shell.id === input.linkedProjectId) ||
@@ -611,7 +704,7 @@ export const make = (options: ProjectCopiesOptions = {}) =>
                   shell.workspaceSettings?.logicalProject?.id === input.sourceLogicalProjectId);
 
               const sourcePlaced =
-                input.sourceRepositoryIdentity != null
+                input.sourceRepositoryIdentity != null && sourceRelPath !== null
                   ? {
                       workspaceRoot:
                         sourceRelPath === ""
@@ -651,10 +744,12 @@ export const make = (options: ProjectCopiesOptions = {}) =>
               seenCanonical.add(canonical);
 
               const checkout = diskCheckout ?? (await findEnclosingGitCheckout(canonical));
-              const { repositories, scanLimited } = await readFolderRepositoryStatuses(
+              const { repositories, scanLimited, timedOut } = await readFolderRepositoryStatuses(
                 git,
                 canonical,
+                budget,
               );
+              if (timedOut) limitedBy = "time";
               const candidateRepoKey =
                 sourceRepositoryKeyOf(shell.repositoryIdentity) ?? checkout?.repositoryKey ?? null;
               const candidateRelPath =
@@ -697,7 +792,15 @@ export const make = (options: ProjectCopiesOptions = {}) =>
               readonly authorizedRoot: string;
               readonly repoCheckout: GitCheckoutInfo;
             }): Promise<boolean> {
-              if (!identitySupported || inputCandidate.repoCheckout.repositoryKey !== sourceKey) {
+              if (
+                !identitySupported ||
+                sourceRelPath === null ||
+                inputCandidate.repoCheckout.repositoryKey !== sourceKey
+              ) {
+                return false;
+              }
+              if (now() >= deadlineMs) {
+                limitedBy = "time";
                 return false;
               }
               const targetCanonical =
@@ -709,10 +812,15 @@ export const make = (options: ProjectCopiesOptions = {}) =>
                     );
               if (targetCanonical === null) return false;
               if (sourceRelPath !== "") {
+                const remaining = deadlineMs - now();
+                if (remaining <= 0) {
+                  limitedBy = "time";
+                  return false;
+                }
                 const tracked = await git(
                   inputCandidate.repoCheckout.repoRoot,
                   ["ls-files", "--", sourceRelPath],
-                  { allowFailure: true, timeoutMs: 2_000 },
+                  { allowFailure: true, timeoutMs: Math.max(250, Math.min(2_000, remaining)) },
                 ).catch(() => null);
                 if (!tracked || tracked.code !== 0 || tracked.stdout.trim().length === 0) {
                   return false;
@@ -724,10 +832,12 @@ export const make = (options: ProjectCopiesOptions = {}) =>
               if (candidates.length >= maxCandidates) return false;
 
               seenCanonical.add(targetCanonical);
-              const { repositories, scanLimited } = await readFolderRepositoryStatuses(
+              const { repositories, scanLimited, timedOut } = await readFolderRepositoryStatuses(
                 git,
                 targetCanonical,
+                budget,
               );
+              if (timedOut) limitedBy = "time";
               const revision = await computeCandidateRevision({
                 canonicalPath: targetCanonical,
                 repositoryKey: inputCandidate.repoCheckout.repositoryKey,
@@ -769,63 +879,69 @@ export const make = (options: ProjectCopiesOptions = {}) =>
             // 2. Inspect suggested exact path directly (read-only).
             let suggestedPathState: ProjectCopySuggestedPathState | null = null;
             if (input.suggestedPath && input.suggestedPath.trim().length > 0) {
-              const resolvedSuggested = NodePath.resolve(expandHome(input.suggestedPath, homeDir));
-              const inspected = await resolveRealDirectory(resolvedSuggested);
-              if (!inspected.exists) {
-                suggestedPathState = inspected.unsafeReason
-                  ? { path: resolvedSuggested, status: "unsafe", reason: inspected.unsafeReason }
-                  : { path: resolvedSuggested, status: "missing" };
-              } else if (inspected.unsafeReason !== null || inspected.canonical === null) {
-                suggestedPathState = {
-                  path: resolvedSuggested,
-                  status: "unsafe",
-                  reason: inspected.unsafeReason ?? "Folder cannot be used.",
-                };
-              } else if (seenCanonical.has(inspected.canonical)) {
-                suggestedPathState = { path: inspected.canonical, status: "matched" };
-              } else if (registeredByCanonical.has(inspected.canonical)) {
-                const other = registeredByCanonical.get(inspected.canonical)!;
-                suggestedPathState = {
-                  path: inspected.canonical,
-                  status: "registered-unrelated",
-                  occupiedProjectId: other.id,
-                  occupiedProjectTitle: other.title,
-                };
+              if (now() >= deadlineMs) {
+                limitedBy = "time";
               } else {
-                const entries = await NodeFSP.readdir(inspected.canonical).catch(() => null);
-                if (entries === null) {
+                const resolvedSuggested = NodePath.resolve(
+                  expandHome(input.suggestedPath, homeDir),
+                );
+                const inspected = await resolveRealDirectory(resolvedSuggested);
+                if (!inspected.exists) {
+                  suggestedPathState = inspected.unsafeReason
+                    ? { path: resolvedSuggested, status: "unsafe", reason: inspected.unsafeReason }
+                    : { path: resolvedSuggested, status: "missing" };
+                } else if (inspected.unsafeReason !== null || inspected.canonical === null) {
+                  suggestedPathState = {
+                    path: resolvedSuggested,
+                    status: "unsafe",
+                    reason: inspected.unsafeReason ?? "Folder cannot be used.",
+                  };
+                } else if (seenCanonical.has(inspected.canonical)) {
+                  suggestedPathState = { path: inspected.canonical, status: "matched" };
+                } else if (registeredByCanonical.has(inspected.canonical)) {
+                  const other = registeredByCanonical.get(inspected.canonical)!;
                   suggestedPathState = {
                     path: inspected.canonical,
-                    status: "unreadable",
-                    reason: "Folder could not be read.",
+                    status: "registered-unrelated",
+                    occupiedProjectId: other.id,
+                    occupiedProjectTitle: other.title,
                   };
-                } else if (entries.length === 0) {
-                  suggestedPathState = { path: inspected.canonical, status: "empty" };
                 } else {
-                  const checkout = await findEnclosingGitCheckout(inspected.canonical);
-                  const rel =
-                    checkout !== null
-                      ? repositoryRelativePathOf(inspected.canonical, checkout.repoRoot)
-                      : null;
-                  if (
-                    identitySupported &&
-                    checkout !== null &&
-                    checkout.repositoryKey === sourceKey &&
-                    rel === sourceRelPath &&
-                    (await maybeAddUnregisteredCandidate({
-                      authorizedRoot: inspected.canonical,
-                      repoCheckout: checkout,
-                    }))
-                  ) {
-                    suggestedPathState = { path: inspected.canonical, status: "matched" };
-                  } else {
+                  const entries = await NodeFSP.readdir(inspected.canonical).catch(() => null);
+                  if (entries === null) {
                     suggestedPathState = {
                       path: inspected.canonical,
-                      status: "occupied-unrelated",
-                      ...(checkout?.repositoryKey
-                        ? { occupiedRepositoryKey: checkout.repositoryKey }
-                        : {}),
+                      status: "unreadable",
+                      reason: "Folder could not be read.",
                     };
+                  } else if (entries.length === 0) {
+                    suggestedPathState = { path: inspected.canonical, status: "empty" };
+                  } else {
+                    const checkout = await findEnclosingGitCheckout(inspected.canonical);
+                    const rel =
+                      checkout !== null
+                        ? repositoryRelativePathOf(inspected.canonical, checkout.repoRoot)
+                        : null;
+                    if (
+                      identitySupported &&
+                      checkout !== null &&
+                      checkout.repositoryKey === sourceKey &&
+                      rel === sourceRelPath &&
+                      (await maybeAddUnregisteredCandidate({
+                        authorizedRoot: inspected.canonical,
+                        repoCheckout: checkout,
+                      }))
+                    ) {
+                      suggestedPathState = { path: inspected.canonical, status: "matched" };
+                    } else {
+                      suggestedPathState = {
+                        path: inspected.canonical,
+                        status: "occupied-unrelated",
+                        ...(checkout?.repositoryKey
+                          ? { occupiedRepositoryKey: checkout.repositoryKey }
+                          : {}),
+                      };
+                    }
                   }
                 }
               }
@@ -834,7 +950,6 @@ export const make = (options: ProjectCopiesOptions = {}) =>
             // 3. Bounded project-root search (only when source has a canonical remote identity).
             const checkedRoots: Array<string> = [];
             let entriesChecked = 0;
-            let limitedBy: ProjectCopiesLimitReason | null = null;
             let hitDepthLimit = false;
 
             const rawRoots: Array<string> = [];
@@ -863,9 +978,13 @@ export const make = (options: ProjectCopiesOptions = {}) =>
               dedupedRoots.push(resolved.canonical);
             }
 
-            if (identitySupported) {
+            if (identitySupported && limitedBy === null) {
               for (const root of dedupedRoots) {
                 if (limitedBy !== null) break;
+                if (now() >= deadlineMs) {
+                  limitedBy = "time";
+                  break;
+                }
                 checkedRoots.push(root);
 
                 // Check if the root itself (e.g. an explicitly browsed folder) is a matching checkout.
@@ -884,7 +1003,7 @@ export const make = (options: ProjectCopiesOptions = {}) =>
                   { dir: root, depth: 0 },
                 ];
                 while (queue.length > 0) {
-                  if (now() - startMs >= maxMs) {
+                  if (now() >= deadlineMs) {
                     limitedBy = "time";
                     break;
                   }
@@ -908,7 +1027,7 @@ export const make = (options: ProjectCopiesOptions = {}) =>
                       limitedBy = "entries";
                       break;
                     }
-                    if (now() - startMs >= maxMs) {
+                    if (now() >= deadlineMs) {
                       limitedBy = "time";
                       break;
                     }
@@ -977,10 +1096,73 @@ export const make = (options: ProjectCopiesOptions = {}) =>
       },
     );
 
+    const readReceipt = (operationId: string) =>
+      receiptLock.withLock(
+        receiptsPath,
+        Effect.tryPromise({
+          try: async () => {
+            const map = await readReceiptsFile(receiptsPath);
+            return map.get(operationId) ?? null;
+          },
+          catch: () =>
+            new ProjectCopiesError({
+              code: "failed",
+              reason: "Could not read adoption receipts.",
+            }),
+        }),
+      );
+
+    const verifyReceiptRecovery = (receipt: AdoptionReceiptRecord) =>
+      Effect.gen(function* () {
+        const liveProject = yield* projectService.getById(ProjectId.make(receipt.projectId)).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProjectCopiesError({
+                code: "failed",
+                reason: `Could not verify existing registration: ${cause.message}`,
+              }),
+          ),
+        );
+        if (Option.isSome(liveProject) && liveProject.value.workspaceRoot !== null) {
+          const liveCanonical = yield* Effect.promise(
+            async () =>
+              (await safeRealpath(liveProject.value.workspaceRoot!)) ??
+              NodePath.resolve(liveProject.value.workspaceRoot!),
+          );
+          if (liveCanonical === receipt.canonicalPath) {
+            return {
+              projectId: liveProject.value.id,
+              canonicalPath: receipt.canonicalPath,
+              created: false,
+              idempotentRetry: true,
+              revision: receipt.revision,
+            } satisfies ProjectCopiesAdoptResult;
+          }
+        }
+        return null;
+      });
+
     const adopt: ProjectCopies["Service"]["adopt"] = Effect.fn("ProjectCopies.adopt")(
       function* (input, caller) {
         const currentMs = now();
         const record = handles.get(input.inspectionHandle);
+
+        // 0. Check durable operation receipt before failing on missing/expired in-memory handle:
+        // allows the same authenticated caller to recover cleanly across restarts or lost responses (AC-10).
+        const preReceipt = yield* readReceipt(input.operationId);
+        if (
+          preReceipt !== null &&
+          preReceipt.callerKey === caller.callerKey &&
+          preReceipt.environmentId === environmentId &&
+          (!record || record.canonicalPath === preReceipt.canonicalPath)
+        ) {
+          const recovered = yield* pathLocks.withLock(
+            preReceipt.canonicalPath,
+            verifyReceiptRecovery(preReceipt),
+          );
+          if (recovered !== null) return recovered;
+        }
+
         if (!record) {
           return yield* new ProjectCopiesError({
             code: "handle-invalid",
@@ -1004,55 +1186,22 @@ export const make = (options: ProjectCopiesOptions = {}) =>
         return yield* pathLocks.withLock(
           record.canonicalPath,
           Effect.gen(function* () {
-            // 1. Check durable operation receipt first: makes retries idempotent across reloads/restarts.
-            const existingReceipt = yield* receiptLock.withLock(
-              receiptsPath,
-              Effect.tryPromise({
-                try: async () => {
-                  const map = await readReceiptsFile(receiptsPath);
-                  return map.get(input.operationId) ?? null;
-                },
-                catch: () =>
-                  new ProjectCopiesError({
-                    code: "failed",
-                    reason: "Could not read adoption receipts.",
-                  }),
-              }),
-            );
+            // 1. Re-check durable receipt inside the per-path lock for concurrent duplicate callers.
+            const existingReceipt = yield* readReceipt(input.operationId);
             if (
               existingReceipt !== null &&
+              existingReceipt.callerKey === caller.callerKey &&
+              existingReceipt.environmentId === environmentId &&
               existingReceipt.canonicalPath === record.canonicalPath
             ) {
-              const liveProject = yield* projectService
-                .getById(ProjectId.make(existingReceipt.projectId))
-                .pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ProjectCopiesError({
-                        code: "failed",
-                        reason: `Could not verify existing registration: ${cause.message}`,
-                      }),
-                  ),
-                );
-              if (Option.isSome(liveProject) && liveProject.value.workspaceRoot !== null) {
-                const liveCanonical = yield* Effect.promise(
-                  async () =>
-                    (await safeRealpath(liveProject.value.workspaceRoot!)) ??
-                    NodePath.resolve(liveProject.value.workspaceRoot!),
-                );
-                if (liveCanonical === record.canonicalPath) {
-                  return {
-                    projectId: liveProject.value.id,
-                    canonicalPath: record.canonicalPath,
-                    created: false,
-                    idempotentRetry: true,
-                    revision: record.revision,
-                  };
-                }
-              }
+              const recovered = yield* verifyReceiptRecovery(existingReceipt);
+              if (recovered !== null) return recovered;
             }
 
-            // 2. Revalidate canonical path, symlinks, unsafe roots, and registration state.
+            // 2. Revalidate authorized root, canonical path containment, symlinks, and unsafe roots (AC-09).
+            const rootCheck = yield* Effect.promise(() =>
+              resolveRealDirectory(record.authorizedRoot),
+            );
             const pathCheck = yield* Effect.promise(() =>
               resolveRealDirectory(record.canonicalPath),
             );
@@ -1063,16 +1212,37 @@ export const make = (options: ProjectCopiesOptions = {}) =>
               });
             }
             if (
+              !rootCheck.exists ||
+              rootCheck.unsafeReason !== null ||
+              rootCheck.isSymlinkEscape ||
+              rootCheck.canonical !== record.authorizedRoot ||
               pathCheck.unsafeReason !== null ||
               pathCheck.isSymlinkEscape ||
-              pathCheck.canonical !== record.canonicalPath
+              pathCheck.canonical !== record.canonicalPath ||
+              !isSameOrChildPath(record.authorizedRoot, pathCheck.canonical)
             ) {
               return yield* new ProjectCopiesError({
                 code: "unsafe-path",
                 reason:
                   pathCheck.unsafeReason ??
+                  rootCheck.unsafeReason ??
                   "This folder changed or points through a symlink and cannot be adopted.",
               });
+            }
+            if (record.canonicalPath !== record.authorizedRoot) {
+              const relFromRoot = NodePath.relative(record.authorizedRoot, record.canonicalPath);
+              const verifiedFromRoot = yield* Effect.promise(() =>
+                resolveNoSymlinkPath(
+                  record.authorizedRoot,
+                  relFromRoot.split(NodePath.sep).filter((part) => part.length > 0),
+                ),
+              );
+              if (verifiedFromRoot !== record.canonicalPath) {
+                return yield* new ProjectCopiesError({
+                  code: "unsafe-path",
+                  reason: "This folder points through a symlink and cannot be adopted.",
+                });
+              }
             }
 
             // Distinguish an intervening registration from our own idempotent retry (AC-09).
@@ -1191,16 +1361,19 @@ export const make = (options: ProjectCopiesOptions = {}) =>
                 ? (created.id as ProjectId)
                 : createdProjectId;
 
-            // 5. Persist durable operation receipt before returning.
+            // 5. Persist durable operation receipt bound to caller + environment before returning.
             yield* receiptLock.withLock(
               receiptsPath,
               Effect.tryPromise({
                 try: async () => {
                   const map = await readReceiptsFile(receiptsPath);
                   map.set(input.operationId, {
+                    callerKey: caller.callerKey,
+                    environmentId,
                     canonicalPath: record.canonicalPath,
                     projectId: registeredProjectId,
-                    createdAt: new Date(now()).toISOString(),
+                    revision: revalidated.currentRevision,
+                    createdAt: DateTime.formatIso(DateTime.makeUnsafe(now())),
                   });
                   await writeReceiptsFile(receiptsPath, map, now());
                 },

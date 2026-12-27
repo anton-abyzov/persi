@@ -192,6 +192,7 @@ import * as ScheduledTaskRpc from "./scheduledTasks/ScheduledTaskRpc.ts";
 import * as SnapshotService from "./artifactSnapshots/SnapshotService.ts";
 import * as SnapshotRpc from "./artifactSnapshots/SnapshotRpc.ts";
 import * as BundleService from "./shareBundles/BundleService.ts";
+import * as ProjectCopies from "./project/ProjectCopies.ts";
 import * as ProjectCopiesRpc from "./project/ProjectCopiesRpc.ts";
 import * as BundleRpc from "./shareBundles/BundleRpc.ts";
 import * as MachineResourceActions from "./resourceTelemetry/MachineResourceActions.ts";
@@ -4269,6 +4270,7 @@ const inferredWebSocketLayer = Layer.unwrap(
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const snapshots = yield* SnapshotService.SnapshotService;
     const shareBundles = yield* BundleService.BundleService;
+    const projectCopies = yield* ProjectCopies.ProjectCopies;
     // One sampler and one action runner for every connection (1904): the per-connection
     // handler layer is built per socket, so it only sees what is passed in here.
     const machineResources = yield* MachineResources.MachineResources;
@@ -4393,6 +4395,7 @@ const inferredWebSocketLayer = Layer.unwrap(
                   Layer.succeed(PullRequestService.PullRequestService, pullRequests),
                   Layer.succeed(SnapshotService.SnapshotService, snapshots),
                   Layer.succeed(BundleService.BundleService, shareBundles),
+                  Layer.succeed(ProjectCopies.ProjectCopies, projectCopies),
                   Layer.succeed(MachineResources.MachineResources, machineResources),
                   Layer.succeed(
                     MachineResourceActions.MachineResourceActions,

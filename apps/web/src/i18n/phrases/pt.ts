@@ -6210,6 +6210,7 @@ export const pt: PhraseCatalog = {
   "Looking for an existing checkout of this repository on {machine}. Nothing is copied or changed.":
     "Procurando um checkout existente deste repositório em {machine}. Nada é copiado ou alterado.",
   "No copy found in checked folders": "Nenhuma cópia encontrada nas pastas verificadas",
+  "Search stopped before checking every folder": "A busca parou antes de verificar todas as pastas",
   "On this project": "Neste projeto",
   "Persi will register this folder and share {title}'s goal, instructions and memory with {machine}, without copying repository files.":
     "O Persi registrará esta pasta e compartilhará o objetivo, as instruções e a memória de {title} com {machine}, sem copiar arquivos do repositório.",

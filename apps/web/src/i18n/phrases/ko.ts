@@ -6146,6 +6146,7 @@ export const ko: PhraseCatalog = {
   "Looking for an existing checkout of this repository on {machine}. Nothing is copied or changed.":
     "{machine}에서 이 저장소의 기존 체크아웃을 찾고 있습니다. 복사하거나 변경하지 않습니다.",
   "No copy found in checked folders": "확인한 폴더에서 복사본을 찾지 못했습니다",
+  "Search stopped before checking every folder": "모든 폴더를 확인하기 전에 검색이 중지되었습니다",
   "On this project": "이 프로젝트에 연결됨",
   "Persi will register this folder and share {title}'s goal, instructions and memory with {machine}, without copying repository files.":
     "Persi는 저장소 파일을 복사하지 않고 이 폴더를 등록하여 {title}의 목표, 지침 및 메모리를 {machine}과(와) 공유합니다.",
