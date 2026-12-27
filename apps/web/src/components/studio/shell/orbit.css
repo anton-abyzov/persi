@@ -54,6 +54,55 @@
   box-shadow: var(--elevation-2);
 }
 
+/* Give the footer room below the machine halo. Keep the outer gaps on
+   phones so the trailing icons wrap before they crowd the model. */
+.sws-composer .sws-composer-foot {
+  padding-top: 8px;
+}
+.sws-composer-foot .sws-composer-controls {
+  column-gap: 6px;
+}
+/* Centre the icon-only field on its 28px select, also on a wrapped row. */
+.sws-composer-foot .sws-access-field {
+  min-height: 28px;
+}
+/* Amber alone loses contrast on the accent fill. Mix in the theme's
+   foreground for both the Full access dial and its label. */
+.sws-composer-foot
+  [data-runtime-mode="full-access"]:has(select:enabled:is(:hover, :focus-visible))
+  :is(.sws-access-trigger, .sws-access-icon) {
+  color: color-mix(in srgb, var(--warning-foreground) 80%, var(--foreground));
+}
+
+/* With the smaller desktop buttons, closer groups leave room for the
+   access label. Match the machine name to the model and access type. */
+@media (width >= 40rem) {
+  .sws-composer .sws-composer-foot {
+    column-gap: 6px;
+  }
+  .sws-composer-foot .sws-host-name {
+    font-size: var(--text-compact);
+  }
+}
+
+/* Quiet at rest. The machine keeps its own ink and dot, and the picker
+   keeps its usual emphasis during a save or a fallback. */
+.sws-composer-foot
+  .machine-chip[data-machine-color]:where(:not(:hover, :focus-visible, [data-popup-open])) {
+  --machine-edge: color-mix(in srgb, var(--machine) 20%, transparent);
+  --machine-surface: color-mix(in srgb, var(--machine) 7%, transparent);
+}
+.sws-composer-foot:where(:not([data-model-fallback]))
+  :where(.sws-model-pick:not([data-saving], :hover, :focus-within, :has([data-popup-open])))
+  [data-picker-model] {
+  color: var(--muted-foreground);
+}
+/* The chip already dims when disabled. Fading its wrapper as well drops
+   the saving label below 4.5:1 on the light canvas. */
+.sws-composer-foot .sws-model-pick[data-saving="true"]:has([data-model-chip]) {
+  opacity: 1;
+}
+
 /* A status dot changes colour over the same beat it settles in (toneMotion.ts
    plays the settle; this is what reduced motion keeps). */
 .sws-dot {
