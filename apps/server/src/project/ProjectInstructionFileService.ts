@@ -120,7 +120,7 @@ export const make = Effect.gen(function* () {
       ...(detail === undefined ? {} : { detail }),
     });
 
-  /** The project's folder on this machine; refused for chats, Percy and folderless projects. */
+  /** The project's folder on this machine; refused for chats, the personal assistant and folderless projects. */
   const requireRoot = (projectId: ProjectId) =>
     Effect.gen(function* () {
       const project = yield* projects.get(projectId).pipe(

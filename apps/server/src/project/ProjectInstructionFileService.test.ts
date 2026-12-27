@@ -254,7 +254,7 @@ describe("ProjectInstructionFileService", () => {
     }),
   );
 
-  it.effect("refuses Percy's project on the server", () =>
+  it.effect("refuses the personal assistant's project on the server", () =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture;
       const service = yield* serviceFor(fixture, { personal: true });
