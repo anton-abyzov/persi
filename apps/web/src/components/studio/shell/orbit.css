@@ -42,11 +42,13 @@
   background: var(--active-marker);
 }
 
-/* Cards sit one step above the page; the composer two. */
+/* Cards sit one step above the page; the composer two. `:where` keeps the
+   composer rule as weak as the base card's, so the focus ring and the dashed
+   read-only box (shell.css) still replace the shadow. */
 .sws-thread-card {
   box-shadow: var(--elevation-1);
 }
-.sws-composer > .sws-composer-card {
+:where(.sws-composer) > .sws-composer-card {
   box-shadow: var(--elevation-2);
 }
 
