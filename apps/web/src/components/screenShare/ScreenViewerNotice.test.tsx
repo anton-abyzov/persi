@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { SCREEN_SHARE_RECORD } from "@specweave-studio/contracts";
 import { act, createElement, createRef } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -91,6 +92,41 @@ it("keeps a waiting notice out of the tab order and offers only the end's own ac
   expect(buttons(host)).toEqual(["Close"]);
   view(play([{ t: "handshake_failed", failure: "machine_key_changed" }]));
   expect(buttons(host)).toEqual(["Forget saved key and view again", "Close"]);
+});
+
+it("never tells two tones apart by colour alone", () => {
+  const mark = () => host.querySelector("[data-screen-message] svg")!.getAttribute("class");
+  const live: ScreenViewerEvent = {
+    t: "record",
+    type: SCREEN_SHARE_RECORD.state,
+    data: new TextEncoder().encode(
+      JSON.stringify({
+        phase: "live",
+        displays: [{ id: "1", label: "Display", primary: true }],
+        displayId: "1",
+        endsAt: NOW + 60_000,
+        features: [],
+      }),
+    ),
+    now: NOW,
+  };
+  const handshake: ScreenViewerEvent = {
+    t: "handshake",
+    code: "482913",
+    machineKey: "key",
+    pinned: true,
+  };
+  const locked: ScreenViewerEvent = {
+    ...live,
+    data: new TextEncoder().encode(JSON.stringify({ phase: "locked" })),
+  };
+  view(play([handshake, live, locked]));
+  expect(host.querySelector("[data-screen-message]")?.getAttribute("data-screen-tone")).toBe(
+    "caution",
+  );
+  const lockedMark = mark();
+  view(play([handshake, live, { t: "end_here" }]));
+  expect(mark()).not.toBe(lockedMark);
 });
 
 it("gives each claim state its exit", () => {
