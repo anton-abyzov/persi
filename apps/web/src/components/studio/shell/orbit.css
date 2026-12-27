@@ -66,11 +66,12 @@
 .sws-composer-foot .sws-access-field {
   min-height: 28px;
 }
-/* Full access needs the shell's stronger amber on the light accent fill.
-   The dial and label share it. A chosen theme supplies its own warning. */
+/* Amber alone loses contrast on the accent fill. Mix in the theme's
+   foreground for both the Full access dial and its label. */
 .sws-composer-foot
-  [data-runtime-mode="full-access"]:has(select:enabled:is(:hover, :focus-visible)) {
-  --warning-foreground: var(--shell-waiting);
+  [data-runtime-mode="full-access"]:has(select:enabled:is(:hover, :focus-visible))
+  :is(.sws-access-trigger, .sws-access-icon) {
+  color: color-mix(in srgb, var(--warning-foreground) 80%, var(--foreground));
 }
 
 /* With the smaller desktop buttons, closer groups leave room for the
