@@ -537,14 +537,18 @@ export async function probeCredentialHelper(
  * Whether Claude is signed in, without reading `.credentials.json` or calling
  * the OS Keychain. Keeps the `ANTHROPIC_API_KEY` and `apiKeyHelper` branches
  * unchanged; otherwise asks `claude auth status` (exit code) when the binary
- * is present and can run, falling back to the credentials file's size only
+ * is present and can run, returning `null` if the status command times out or
+ * is killed (exit 128), and falling back to the credentials file's size only
  * when no binary is present or spawning it fails (exit 127).
+ *
+ * Note: on an empty home, `claude auth status` itself may initialize Claude's
+ * first-run `.claude` / `.claude.json` files.
  */
 export async function probeClaudeSignedIn(
   host: ProvisionHost,
   claudePath: string | null,
   searchPath: string,
-): Promise<boolean> {
+): Promise<boolean | null> {
   if (host.env.ANTHROPIC_API_KEY) return true;
   const settings = (await host.readText(join(host.home, ".claude/settings.json"))) ?? "";
   if (/"apiKeyHelper"/u.test(settings)) return true;
@@ -554,6 +558,9 @@ export async function probeClaudeSignedIn(
       env: { DISABLE_AUTOUPDATER: "1", NO_COLOR: "1", PATH: searchPath },
     });
     if (status.code === 0) return true;
+    // 128 means the CLI timed out or was killed by a signal: it never answered,
+    // so report unknown (`null`) rather than falsely signed out.
+    if (status.code === 128) return null;
     if (status.code !== 127) return false;
   }
   const size = await host.fileSize(join(host.home, ".claude/.credentials.json"));
@@ -562,20 +569,22 @@ export async function probeClaudeSignedIn(
 
 /**
  * Whether Codex is signed in, without reading `auth.json`. Asks `codex login
- * status` (exit code) when the binary is present and can run, falling back to
+ * status` (exit code) when the binary is present and can run, returning `null`
+ * if the status command times out or is killed (exit 128), and falling back to
  * `auth.json`'s size only when no binary is present or spawning it fails (exit 127).
  */
 export async function probeCodexSignedIn(
   host: ProvisionHost,
   codexPath: string | null,
   searchPath: string,
-): Promise<boolean> {
+): Promise<boolean | null> {
   if (codexPath) {
     const status = await host.exec(codexPath, ["login", "status"], {
       timeoutMs: 15_000,
       env: { DISABLE_AUTOUPDATER: "1", NO_COLOR: "1", PATH: searchPath },
     });
     if (status.code === 0) return true;
+    if (status.code === 128) return null;
     if (status.code !== 127) return false;
   }
   const codexHome = host.env.CODEX_HOME ?? join(host.home, ".codex");

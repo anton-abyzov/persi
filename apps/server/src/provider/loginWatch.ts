@@ -16,6 +16,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -507,6 +508,18 @@ export const watchMarkChanges = (input: {
   readonly openWatch?: OpenDirectoryWatch;
   readonly rearmDelay?: Duration.Input;
   readonly onSettled?: (directory: string) => void;
+  /**
+   * Guards against a probe that rewrites its own watched file (such as Codex's
+   * `account/read` refreshing `auth.json` after a 401). Re-reads `readMark`
+   * after `onChange`: up to `maxRetries` consecutive mid-check changes (default
+   * `1`) still trigger a follow-up check so a real concurrent login is not
+   * lost; once exceeded within `resetAfter` (default `"5 seconds"`), the
+   * post-check mark is adopted as the baseline to stop the loop.
+   */
+  readonly absorbSelfWrites?: {
+    readonly maxRetries?: number;
+    readonly resetAfter?: Duration.Input;
+  };
 }): Effect.Effect<void, never, FileSystem.FileSystem | Path.Path | Scope.Scope> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -520,12 +533,37 @@ export const watchMarkChanges = (input: {
       rearmDelay: input.rearmDelay ?? WATCH_REARM_DELAY,
       onSettled: input.onSettled,
     };
+    const absorb = input.absorbSelfWrites;
+    const maxSelfWriteRetries = Math.max(0, absorb?.maxRetries ?? 1);
+    const resetAfterMs = Duration.toMillis(
+      Duration.fromInputUnsafe(absorb?.resetAfter ?? "5 seconds"),
+    );
     let last = yield* input.readMark;
+    let selfWriteStreak = 0;
+    let lastCompletedAtMs: number | undefined;
     const check = Effect.gen(function* () {
       const next = yield* input.readMark;
       if (next === last) return;
+      if (absorb !== undefined) {
+        const startedAtMs = yield* Clock.currentTimeMillis;
+        if (lastCompletedAtMs !== undefined && startedAtMs - lastCompletedAtMs >= resetAfterMs) {
+          selfWriteStreak = 0;
+        }
+      }
       last = next;
       yield* input.onChange;
+      if (absorb !== undefined) {
+        const after = yield* input.readMark;
+        lastCompletedAtMs = yield* Clock.currentTimeMillis;
+        if (after === next) {
+          selfWriteStreak = 0;
+        } else {
+          selfWriteStreak += 1;
+          if (selfWriteStreak > maxSelfWriteRetries) {
+            last = after;
+          }
+        }
+      }
     });
     const readyLatches = input.watches.map(() => Deferred.makeUnsafe<void>());
     const changes = Stream.mergeAll(

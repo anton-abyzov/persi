@@ -357,6 +357,173 @@ describe("watchMarkChanges", () => {
     ).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.live("stops self-triggering loops when onChange rewrites the watched file", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const authPath = path.join(dir, "auth.json");
+        let writeSeq = 0;
+        const atomicWrite = (label: string) =>
+          Effect.gen(function* () {
+            writeSeq += 1;
+            const staged = path.join(dir, `auth.${writeSeq}.tmp`);
+            // Distinct size per write so the stat mark changes even on coarse-mtime filesystems.
+            const payload = JSON.stringify({ label, pad: "x".repeat(writeSeq * 16) });
+            yield* fs.writeFileString(staged, payload);
+            yield* fs.rename(staged, authPath);
+          });
+
+        yield* atomicWrite("initial");
+
+        const settled = Deferred.makeUnsafe<void>();
+        const settledCheck = Deferred.makeUnsafe<void>();
+        const absorbedCheckDone = Deferred.makeUnsafe<void>();
+        let isSettled = false;
+        let onChangeCalls = 0;
+        let rewriting = true;
+        let readsAfterSecondChange = 0;
+
+        const baseMark = loginFileStatMark(authPath).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+        );
+        const readMark = baseMark.pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (isSettled) {
+                Deferred.doneUnsafe(settledCheck, Effect.void);
+              }
+              if (onChangeCalls >= 2) {
+                readsAfterSecondChange += 1;
+                // Read 1 is Check #2's post-onChange `after` read (which absorbs the self-write).
+                // Read 2 is Check #3's `next` read triggered by Check #2's rewrite.
+                if (readsAfterSecondChange >= 2) {
+                  Deferred.doneUnsafe(absorbedCheckDone, Effect.void);
+                }
+              }
+            }),
+          ),
+        );
+
+        const changes = yield* Queue.unbounded<number>();
+        yield* watchMarkChanges({
+          watches: [{ directory: dir, fileName: "auth.json" }],
+          readMark,
+          debounce: "30 millis",
+          absorbSelfWrites: { maxRetries: 1 },
+          onSettled: () => {
+            isSettled = true;
+            Deferred.doneUnsafe(settled, Effect.void);
+          },
+          onChange: Effect.gen(function* () {
+            onChangeCalls += 1;
+            if (rewriting) {
+              yield* atomicWrite(`self-${onChangeCalls}`);
+            }
+            yield* Queue.offer(changes, onChangeCalls);
+          }).pipe(Effect.orDie),
+        });
+
+        yield* Deferred.await(settled).pipe(Effect.timeout(WATCH_EVENT_WAIT));
+        yield* Deferred.await(settledCheck).pipe(Effect.timeout(WATCH_EVENT_WAIT));
+
+        // One external write triggers Check #1 and 1 bounded retry (#2), then absorbs self-writes.
+        yield* atomicWrite("external-1");
+        assert.strictEqual(yield* Queue.take(changes).pipe(Effect.timeout(WATCH_EVENT_WAIT)), 1);
+        assert.strictEqual(yield* Queue.take(changes).pipe(Effect.timeout(WATCH_EVENT_WAIT)), 2);
+
+        // Check #3 runs after Check #2's self-write and skips onChange because the mark was absorbed.
+        yield* Deferred.await(absorbedCheckDone).pipe(Effect.timeout(WATCH_EVENT_WAIT));
+        assert.strictEqual(onChangeCalls, 2);
+        assert.strictEqual(yield* Queue.size(changes), 0);
+
+        // A real subsequent external write still fires immediately.
+        rewriting = false;
+        yield* atomicWrite("external-2");
+        assert.strictEqual(yield* Queue.take(changes).pipe(Effect.timeout(WATCH_EVENT_WAIT)), 3);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live(
+    "still catches a real concurrent write during onChange and resets after a clean check",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = yield* fs.makeTempDirectoryScoped();
+          const authPath = path.join(dir, "auth.json");
+          let writeSeq = 0;
+          const atomicWrite = (label: string) =>
+            Effect.gen(function* () {
+              writeSeq += 1;
+              const staged = path.join(dir, `auth.${writeSeq}.tmp`);
+              const payload = JSON.stringify({ label, pad: "y".repeat(writeSeq * 16) });
+              yield* fs.writeFileString(staged, payload);
+              yield* fs.rename(staged, authPath);
+            });
+
+          yield* atomicWrite("initial");
+
+          const settled = Deferred.makeUnsafe<void>();
+          const settledCheck = Deferred.makeUnsafe<void>();
+          const cleanCheckAfter2 = Deferred.makeUnsafe<void>();
+          let isSettled = false;
+          let onChangeCalls = 0;
+
+          const readMark = loginFileStatMark(authPath).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                if (isSettled) {
+                  Deferred.doneUnsafe(settledCheck, Effect.void);
+                }
+                if (onChangeCalls === 2) {
+                  Deferred.doneUnsafe(cleanCheckAfter2, Effect.void);
+                }
+              }),
+            ),
+          );
+
+          const changes = yield* Queue.unbounded<number>();
+          yield* watchMarkChanges({
+            watches: [{ directory: dir, fileName: "auth.json" }],
+            readMark,
+            debounce: "30 millis",
+            absorbSelfWrites: { maxRetries: 1 },
+            onSettled: () => {
+              isSettled = true;
+              Deferred.doneUnsafe(settled, Effect.void);
+            },
+            onChange: Effect.gen(function* () {
+              onChangeCalls += 1;
+              // Simulate a real concurrent login landing during checks #1 and #3 only.
+              if (onChangeCalls === 1 || onChangeCalls === 3) {
+                yield* atomicWrite(`concurrent-${onChangeCalls}`);
+              }
+              yield* Queue.offer(changes, onChangeCalls);
+            }).pipe(Effect.orDie),
+          });
+
+          yield* Deferred.await(settled).pipe(Effect.timeout(WATCH_EVENT_WAIT));
+          yield* Deferred.await(settledCheck).pipe(Effect.timeout(WATCH_EVENT_WAIT));
+
+          // First external write + concurrent write during check #1 -> both #1 and #2 fire.
+          yield* atomicWrite("external-1");
+          assert.strictEqual(yield* Queue.take(changes).pipe(Effect.timeout(WATCH_EVENT_WAIT)), 1);
+          assert.strictEqual(yield* Queue.take(changes).pipe(Effect.timeout(WATCH_EVENT_WAIT)), 2);
+          yield* Deferred.await(cleanCheckAfter2).pipe(Effect.timeout(WATCH_EVENT_WAIT));
+
+          // Clean check #2 reset the streak, so a second concurrent write is also caught immediately.
+          yield* atomicWrite("external-2");
+          assert.strictEqual(yield* Queue.take(changes).pipe(Effect.timeout(WATCH_EVENT_WAIT)), 3);
+          assert.strictEqual(yield* Queue.take(changes).pipe(Effect.timeout(WATCH_EVENT_WAIT)), 4);
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.live("sees a switch in any watched folder, also when another folder is missing", () =>
     Effect.scoped(
       Effect.gen(function* () {

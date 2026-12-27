@@ -352,6 +352,8 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
 
       // `codex login` in a terminal replaces or removes auth.json under this home.
       // Watch its stat mark and refresh via `account/read` without opening the file.
+      // Absorb repeated mid-refresh writes (e.g. Codex's own 401 token refresh
+      // rewriting `auth.json` during `account/read`) so the watcher cannot loop.
       if (enabled) {
         yield* watchMarkChanges({
           watches: [{ directory: accountKey, fileName: "auth.json" }],
@@ -359,6 +361,7 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
             Effect.provideService(FileSystem.FileSystem, fileSystem),
           ),
           onChange: snapshot.refresh.pipe(Effect.ignoreCause({ log: true })),
+          absorbSelfWrites: { maxRetries: 1 },
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, pathService),

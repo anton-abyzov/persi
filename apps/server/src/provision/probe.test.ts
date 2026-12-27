@@ -186,6 +186,22 @@ describe("probeClaudeSignedIn", () => {
     expect(host.calls.some((call) => call.command === "security")).toBe(false);
   });
 
+  it("reports unknown (null) when claude auth status times out or is killed (exit 128)", async () => {
+    const host = makeFakeHost({ platform: "darwin" });
+    host.files.set(`${host.home}/.claude/.credentials.json`, '{"nonEmpty":true}');
+    host.answers.set("/usr/local/bin/claude auth status", {
+      code: 128,
+      stdout: "",
+      stderr: "killed",
+    });
+
+    expect(
+      await probeClaudeSignedIn(host, "/usr/local/bin/claude", "/usr/local/bin:/usr/bin"),
+    ).toBeNull();
+    expect(host.reads).not.toContain(`${host.home}/.claude/.credentials.json`);
+    expect(host.fileSizeChecks).toEqual([]);
+  });
+
   it("keeps the ANTHROPIC_API_KEY and apiKeyHelper branches unchanged", async () => {
     const envHost = makeFakeHost({
       platform: "darwin",
@@ -266,6 +282,22 @@ describe("probeCodexSignedIn", () => {
     expect(await probeCodexSignedIn(host, "/usr/local/bin/codex", "/usr/local/bin:/usr/bin")).toBe(
       false,
     );
+    expect(host.reads).toEqual([]);
+    expect(host.fileSizeChecks).toEqual([]);
+  });
+
+  it("reports unknown (null) when codex login status times out or is killed (exit 128)", async () => {
+    const host = makeFakeHost({ platform: "linux" });
+    host.files.set(`${host.home}/.codex/auth.json`, '{"nonEmpty":true}');
+    host.answers.set("/usr/local/bin/codex login status", {
+      code: 128,
+      stdout: "",
+      stderr: "killed",
+    });
+
+    expect(
+      await probeCodexSignedIn(host, "/usr/local/bin/codex", "/usr/local/bin:/usr/bin"),
+    ).toBeNull();
     expect(host.reads).toEqual([]);
     expect(host.fileSizeChecks).toEqual([]);
   });
