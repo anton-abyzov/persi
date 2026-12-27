@@ -370,11 +370,13 @@ save its Tailscale address for them without a new line.
    it.
 
 The address is saved only if it answers with the ID already saved for that machine, and no access key
-is sent during the check. Persi goes first. Agents use the fallback to start, read and steer
-threads there and to copy files and projects, with the access you already allowed. They keep that way in while Persi remote access is off on that
-machine. To stop their work, remove the address or stop their access. Browsers, phones, updates, thread moves, handoffs, project sync and **Settings > Machines** do not use it, so that page and
-`persi fleet list` can still show the machine as unreachable. To give them Tailscale too, add a new
-line.
+is sent during the check. Persi goes first. Agents use the fallback to start, read and steer threads
+there, with the access you already allowed. This keeps working while Persi remote access is off on
+that machine. To stop it, remove the address or stop their access.
+
+Browsers, phones, updates, thread moves, handoffs, project sync and **Settings > Machines** do not
+use it, so that page and `persi fleet list` can still show the machine as unreachable. To give them
+Tailscale too, add a new line.
 
 ## Projects in an umbrella folder
 
