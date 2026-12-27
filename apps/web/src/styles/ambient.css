@@ -120,8 +120,8 @@
         color: var(--contrast-sidebar-muted-foreground);
       }
 
+      /* The gold bar on this row is drawn once, in orbit.css. */
       & .sws-side-row[aria-current="page"] {
-        box-shadow: inset 3px 0 var(--gold);
         font-weight: 600;
       }
 
