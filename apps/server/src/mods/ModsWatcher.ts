@@ -165,24 +165,31 @@ export const make = Effect.fn("ModsWatcher.make")(function* (
 
   const sync = (folders: ReadonlyArray<FollowedFolder>) =>
     syncing.withPermits(1)(
-      Effect.gen(function* () {
-        const wanted = new Map(folders.map((folder) => [path.resolve(folder.path), folder.usable]));
-        const current = yield* Ref.get(followed);
-        const next = new Map(current);
-        for (const [folder, scope] of current) {
-          if (wanted.has(folder)) continue;
-          next.delete(folder);
-          // Ends the watch and its fiber.
-          yield* Scope.close(scope, Exit.void);
-        }
-        for (const [folder, usable] of wanted) {
-          if (current.has(folder)) continue;
-          const scope = yield* Scope.fork(watcherScope);
-          yield* followExisting(folder, usable).pipe(Effect.forkIn(scope));
-          next.set(folder, scope);
-        }
-        yield* Ref.set(followed, next);
-      }),
+      // Not cut short part way: a caller interrupted in the middle would leave
+      // watches running that the record below does not hold, and the next
+      // sync would start them a second time. Nothing in here waits.
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          const wanted = new Map(
+            folders.map((folder) => [path.resolve(folder.path), folder.usable]),
+          );
+          const current = yield* Ref.get(followed);
+          const next = new Map(current);
+          for (const [folder, scope] of current) {
+            if (wanted.has(folder)) continue;
+            next.delete(folder);
+            // Ends the watch and its fiber.
+            yield* Scope.close(scope, Exit.void);
+          }
+          for (const [folder, usable] of wanted) {
+            if (current.has(folder)) continue;
+            const scope = yield* Scope.fork(watcherScope);
+            yield* followExisting(folder, usable).pipe(Effect.forkIn(scope));
+            next.set(folder, scope);
+          }
+          yield* Ref.set(followed, next);
+        }),
+      ),
     );
 
   yield* Effect.forEach(initialFolders, (folder) => watch(folder), { discard: true });
