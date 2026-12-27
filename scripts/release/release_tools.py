@@ -341,9 +341,11 @@ def release_sections(records, refs=False, metadata=None):
                 title = headline
             if not priority and category == 'highlight':
                 override = True
+        if rich and kind == 'docs' and detail and not category:
+            category = 'guide'
         if copy:
             title, _ = unpack_title(re.sub(r'\s*\(#\d+\)$', '', copy))
-        elif not override and (kind in ('chore', 'build', 'ci', 'docs', 'test', 'refactor', 'style', 'maintenance', 'release')
+        elif not override and category not in ('guide', 'highlight') and (kind in ('chore', 'build', 'ci', 'docs', 'test', 'refactor', 'style', 'maintenance', 'release')
               or fields.get('scope') in ('ci', 'test', 'tests', 'eval', 'evals', 'build') or INTERNAL.search(title)):
             if not rich or not number:
                 continue
@@ -357,6 +359,8 @@ def release_sections(records, refs=False, metadata=None):
             title = f'Rolled back “{title}”'
         if category == 'maintenance' and not override:
             rank = 5
+        elif category == 'guide' and not override:
+            rank = 6
         elif override:
             rank = 0
         elif fields.get('reverted'):
@@ -373,15 +377,17 @@ def release_sections(records, refs=False, metadata=None):
             title = re.sub(r'^skip rebuilding unchanged (.+)$', r'Reuse unchanged \1', title)
         if not rich:
             number = pr.group(1) if pr else None
-        candidates.append((rank, increment, title, number, detail))
+        candidates.append((rank, increment, title, number, detail, bool(fields.get('reverted')),
+                           bool(copy) or sha not in release_context.COPY))
 
     # Git supplies newest first. Stable ties keep the most recent description.
     groups, by_key = [], {}
-    for rank, increment, title, pr, detail in sorted(candidates, key=lambda item: item[0]):
+    for rank, increment, title, pr, detail, reverted, retain_title in sorted(candidates, key=lambda item: item[0]):
         key = ' '.join(title.casefold().rstrip('.').split())
-        keys = [('title', key)]
+        section = rank if rank >= 5 else 0
+        keys = [('title', key, section, reverted)]
         if increment:
-            keys.append(('increment', increment, rank == 5))
+            keys.append(('increment', increment, section, reverted))
         if pr:
             keys.append(('pr', pr))
         group = next((by_key[k] for k in keys if k in by_key), None)
@@ -395,7 +401,9 @@ def release_sections(records, refs=False, metadata=None):
         for k in keys:
             by_key[k] = group
         details, references = group[2:]
-        if detail and detail not in details and detail.casefold() != key and len(details) < 4:
+        if rich and retain_title and group[1].casefold() != title.casefold() and title not in details:
+            details.append(title)
+        if detail and detail not in details and detail.casefold() != key:
             details.append(detail)
         if refs and pr and PRIVATE_REPO.lower() == PUBLIC_REPO.lower():
             repo = release_context.APP if rich else PUBLIC_REPO
@@ -407,7 +415,7 @@ def release_sections(records, refs=False, metadata=None):
             if link not in references:
                 references.append(link)
 
-    sections = {'Highlights': [], 'Improvements and fixes': []}
+    sections = {'Highlights': [], 'Improvements and fixes': [], 'Guides and docs': []}
     maintenance = []
     for rank, title, details, references in groups:
         line = '- ' + (f'**{title}**' if details else title)
@@ -418,6 +426,8 @@ def release_sections(records, refs=False, metadata=None):
             line += '\n  - ' + detail
         if rank == 5:
             maintenance.append(line)
+        elif rank == 6:
+            sections['Guides and docs'].append(line)
         else:
             sections['Highlights' if rank <= 2 else 'Improvements and fixes'].append(line)
     lines = [line for heading, bullets in sections.items() if bullets for line in ['### ' + heading, '', *bullets, '']]

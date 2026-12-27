@@ -235,6 +235,42 @@ class Notes(Temporary):
         self.assertEqual(release_context.context('x', {'body': 'Part of increment 2042-test'})[0], '2042')
         self.assertEqual(release_context.context('x', {'body': '## Summary\nUnreviewed details.'})[3], '')
 
+    def test_future_guides_and_partial_results(self):
+        sha = 'a' * 40
+        pr = {'mergeCommit': {'oid': sha}, 'headRefName': 'fix/2026-12-27-guides',
+              'body': '## Release note\n\nIn 1.3.44 use Settings > Updates on macOS/Linux.',
+              'files': {'nodes': [{'path': 'docs/user/updates.md'}]}}
+        payload = {'errors': [{'type': 'NOT_FOUND'}], 'data': {
+            'app': {'isPrivate': False, 'p42': pr, 'p43': None},
+            'umb': {'isPrivate': False, 'ref': None}}}
+        response = subprocess.CompletedProcess([], 1, stdout=json.dumps(payload))
+        with mock.patch.object(subprocess, 'run', return_value=response):
+            metadata = release_context.public_data([(sha, 'docs: update (#42)'), ('b' * 40, 'other (#43)')])
+        for title in ('docs: explain updates', 'Add an update guide'):
+            result = '\n'.join(release_tools.release_sections([(title + ' (#42)', '', '', sha)], True, metadata))
+            self.assertIn('### Guides and docs', result)
+            self.assertIn('Settings > Updates on macOS/Linux', result)
+            self.assertIn('/pull/42', result)
+            self.assertNotIn('Maintenance', result)
+            self.assertNotIn('Highlights', result)
+        self.assertIsNone(release_context.context(sha, pr)[0])
+
+    def test_incomplete_files_never_guess_ui_location(self):
+        files = {'nodes': [{'path': 'apps/server/src/auth/RpcAuthorization.ts'},
+                           {'path': 'apps/web/src/mods/ModApprovalCard.tsx'}]}
+        self.assertEqual(release_context.context('x', {'files': files})[3], 'Affected areas: web app, server.')
+        files['pageInfo'] = {'hasNextPage': True}
+        self.assertEqual(release_context.context('x', {'files': files})[3], '')
+
+    def test_distinct_secondary_changes_and_revert_survive(self):
+        records = [('1234: feat: add themes', '', '', 'a'), ('1234: fix: menus', 'Keep menus open', '', 'b'),
+                   ('revert: 1234: add fonts', '', '', 'c'), ('1234: feat: add fonts', '', '', 'd')]
+        result = '\n'.join(release_tools.release_sections(records, True, ({}, {})))
+        self.assertIn('Add themes', result)
+        self.assertIn('Keep menus open', result)
+        self.assertIn('### Improvements and fixes\n\n- Rolled back “add fonts”', result)
+        self.assertEqual(result.count('fonts'), 1)
+
     def test_real_recent_public_ranges(self):
         cases = [
             ('f573005bc', 'Say exactly when a thread can move (#2113)'),

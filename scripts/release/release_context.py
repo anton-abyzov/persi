@@ -17,7 +17,7 @@ COPY = {
         'Copy a thread after its worktree is removed',
         'Persi can now find the saved checkpoint in a nested repository. The handoff dialog also '
         'distinguishes an unreachable machine from a reply it could not read.'),
-    'b9becb3be139c5082da384d69f39540148998f9b': ('2067', '',
+    'b9becb3be139c5082da384d69f39540148998f9b': ('2067', 'guide',
         'Follow four guides with screenshots',
         'See how to compare models, move a chat to another machine, import projects and set up Persi Jarvis.'),
     'f573005bc5a42f5cd8a19807808f3746f9da2652': ('2067', 'highlight',
@@ -25,7 +25,7 @@ COPY = {
         'A working chat can join a project and keep running unless the move starts a new thread. '
         'To move back to Chats, wait for the thread and its helpers to finish. The project folder '
         'only needs to be available if one of them works there.'),
-    '7afa1796cf2a56f71e02f1cce4372fb9344a4f15': ('2067', '',
+    '7afa1796cf2a56f71e02f1cce4372fb9344a4f15': ('2067', 'highlight',
         'Check routines before moving a thread',
         'If a routine posts '
         'to a helper and the move keeps the same thread, pause or redirect the routine first. Both moves require an online machine.'),
@@ -48,8 +48,12 @@ COPY = {
 
 def query(body):
     result = subprocess.run(['gh', 'api', '--hostname', 'github.com', 'graphql', '-f', 'query=query{' + body + '}'],
-                            capture_output=True, timeout=10, check=True)
-    return json.loads(result.stdout)['data']
+                            capture_output=True, timeout=10, check=False)
+    # GitHub returns partial data and gh exits nonzero for a missing PR alias.
+    data = json.loads(result.stdout).get('data')
+    if not isinstance(data, dict):
+        raise ValueError('No GitHub metadata')
+    return data
 
 
 def public_data(commits):
@@ -59,7 +63,7 @@ def public_data(commits):
         number = re.search(r'\(#([1-9][0-9]{0,8})\)$', subject)
         if number and len(pulls) < 60:
             pulls[sha] = number[1]
-    fields = ' '.join('p%s:pullRequest(number:%s){mergeCommit{oid} headRefName body files(first:12){nodes{path}}}'
+    fields = ' '.join('p%s:pullRequest(number:%s){mergeCommit{oid} headRefName body files(first:100){pageInfo{hasNextPage} nodes{path}}}'
                       % (number, number) for number in sorted(set(pulls.values())))
     data = query('app:repository(owner:"anton-abyzov",name:"persi"){isPrivate ' + fields + '} '
                  'umb:repository(owner:"anton-abyzov",name:"specweave-umb"){isPrivate ref(qualifiedName:"refs/heads/main"){target{oid}}}')
@@ -72,7 +76,7 @@ def public_data(commits):
             verified[sha] = (number, pr)
     if not data.get('umb') or data['umb']['isPrivate'] is not False:
         return verified, {}
-    revision = data['umb']['ref']['target']['oid']
+    revision = ((data['umb'].get('ref') or {}).get('target') or {}).get('oid') or ''
     if not re.fullmatch('[0-9a-f]{40}', revision):
         return verified, {}
     try:
@@ -93,7 +97,8 @@ def public_data(commits):
 
 def safe_copy(text):
     return (0 < len(text) <= 400 and not re.search(
-        r'[@#<>`\[\]*/|_\\]|://|\w+\.\w{2,}|(?:token|secret|password)\s*[:=]|[\x00-\x1f]', text, re.I))
+        r'[@#<`\[\]*|_\\]|://|(?<![a-z0-9])/(?! )|[a-z]\.[a-z]{2,}|'
+        r'(?:token|secret|password)\s*[:=]|[\x00-\x1f]', text, re.I))
 
 
 def context(sha, pr):
@@ -101,31 +106,25 @@ def context(sha, pr):
         return COPY[sha]
     body = pr.get('body') or ''
     explicit = re.search(r'(?im)^(?:part of )?increment[: ]+([0-9]{4,})\b', body)
-    branch = re.search(r'(?:^|/)(\d{4,})-', pr.get('headRefName') or '')
+    branch = re.search(r'(?:^|/)(\d{4,})-(?=[A-Za-z])', pr.get('headRefName') or '')
     increment = (explicit or branch)[1] if explicit or branch else None
     # Only an opt-in paragraph is public copy. Ignore links, code, mentions and markup.
     match = re.search(r'(?im)^## Release note[ \t]*\n+([^\n]+(?:\n(?![#*-])[^\n]+)*)', body.replace('\r\n', '\n'))
     detail = ' '.join(match[1].split()) if match else ''
     if not safe_copy(detail):
         detail = ''
+    files = pr.get('files') or {}
+    # A partial alphabetical sample cannot establish the scope of a change.
+    paths = [] if files.get('pageInfo', {}).get('hasNextPage') else [
+        item['path'] for item in files.get('nodes', []) if not re.search(r'\.(test|spec)\.', item['path'])]
+    guides = [p[10:-3].replace('-', ' ') for p in paths if re.fullmatch(r'docs/user/[a-z-]+\.md', p)]
+    guide_only = any(p.startswith('docs/user/') for p in paths) and all(p.startswith('docs/') for p in paths)
+    if not detail and guides:
+        detail = 'Updated guides: ' + ', '.join(guides[:3]) + (' and more.' if len(guides) > 3 else '.')
     if not detail:
-        paths = [item['path'] for item in pr.get('files', {}).get('nodes', [])]
-        guides = [p[10:-3].replace('-', ' ') for p in paths if re.fullmatch(r'docs/user/[a-z-]+\.md', p)]
-        if guides:
-            detail = 'Updated guides: ' + ', '.join(guides[:3]) + '.'
-        else:
-            areas = {'web': 'web app', 'desktop': 'desktop app', 'mobile': 'mobile app',
-                     'server': 'server', 'chrome-extension': 'Chrome extension'}
-            touched = sorted({name for key, name in areas.items() if any(p.startswith('apps/' + key + '/') for p in paths)})
-            if touched:
-                detail = 'Affected areas: ' + ', '.join(touched) + '.'
-            surfaces = {
-                '/screenShare/': 'remote screen viewer', '/threadMove/': 'thread moves',
-                '/handoff/': 'machine handoff', '/sidebar/': 'sidebar', '/composer/': 'message composer',
-                '/settings/': 'settings', '/chat/': 'chat', '/project/': 'projects',
-                '/releases/': 'updates', '/auth/': 'sign-in',
-            }
-            places = sorted({name for key, name in surfaces.items() if any(key in path for path in paths)})
-            if places:
-                detail = 'Where to look: ' + ', '.join(places[:3]) + '.'
-    return increment, '', '', detail
+        areas = {'web': 'web app', 'desktop': 'desktop app', 'mobile': 'mobile app',
+                 'server': 'server', 'chrome-extension': 'Chrome extension'}
+        touched = [name for key, name in areas.items() if any(p.startswith('apps/' + key + '/') for p in paths)]
+        if touched:
+            detail = 'Affected areas: ' + ', '.join(touched) + '.'
+    return increment, 'guide' if guide_only else '', '', detail
