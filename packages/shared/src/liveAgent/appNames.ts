@@ -170,6 +170,14 @@ export const APP_ALIASES: Readonly<Record<string, readonly string[]>> = {
   discord: ["com.hnc.Discord"],
   notion: ["notion.id"],
   chatgpt: ["com.openai.chat"],
+  // Without this row "Codex" is one slip from "code" and would open VS Code.
+  codex: ["com.openai.codex"],
+  launchpad: ["com.apple.apps.launcher", "com.apple.launchpad.launcher"],
+  // Speech recognition writes "Persi" as the names it knows.
+  percy: ["com.specweave.studio"],
+  persy: ["com.specweave.studio"],
+  persie: ["com.specweave.studio"],
+  perci: ["com.specweave.studio"],
   claude: ["com.anthropic.claudefordesktop"],
   // Speech recognition writes "Claude" as "cloud" or "clawed", and "Cursor" as "courser".
   cloud: ["com.anthropic.claudefordesktop"],

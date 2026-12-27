@@ -416,7 +416,7 @@ const MAC_WORDS: PlannerWords = {
   fillKeeps: "the menu bar",
   batchExample: 'press cmd+l, type "weather in Miami", press return',
   openRule:
-    "To open an app, write open with its name; never use Spotlight or the Dock for it. To open a project or folder, write open folder with its name, never a path.",
+    "To open an app, write open with its name: it finds every installed app, as Spotlight does. Do that too when asked to find or open an app with Spotlight, Launchpad or the Dock, and never say you can't use them or can't open an app before you tried. Persi, a terminal, System Settings or a password app opens too, but only when the user names it, and as the last line: you can't act in it. For a file in Spotlight, or Spotlight itself, press cmd+space. To open a project or folder, write open folder with its name, never a path.",
   browserKeys:
     "press cmd+t opens a new tab, press cmd+w closes the current tab, press cmd+[ goes back, press cmd+l selects the address bar",
   windowButtons: "close, minimize or full screen buttons",
