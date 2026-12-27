@@ -6,7 +6,7 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-export const Jarvis2ActionKindSchema = Schema.Literals([
+const Jarvis2ActionKindSchema = Schema.Literals([
   "open_app",
   "focus_app",
   "look",
@@ -24,7 +24,7 @@ export const Jarvis2ActionKindSchema = Schema.Literals([
 ]);
 export type Jarvis2ActionKind = typeof Jarvis2ActionKindSchema.Type;
 
-export const Jarvis2ProposedActionSchema = Schema.Struct({
+const Jarvis2ProposedActionSchema = Schema.Struct({
   id: Schema.String,
   kind: Jarvis2ActionKindSchema,
   targetApp: Schema.optional(Schema.String),
@@ -39,7 +39,7 @@ export const Jarvis2ProposedActionSchema = Schema.Struct({
 });
 export type Jarvis2ProposedAction = typeof Jarvis2ProposedActionSchema.Type;
 
-export const Jarvis2SafetyVerdictSchema = Schema.Union([
+const Jarvis2SafetyVerdictSchema = Schema.Union([
   Schema.Struct({ decision: Schema.Literal("harmless_immediate"), reason: Schema.String }),
   Schema.Struct({
     decision: Schema.Literal("confirm_physical_click"),
@@ -50,12 +50,12 @@ export const Jarvis2SafetyVerdictSchema = Schema.Union([
 ]);
 export type Jarvis2SafetyVerdict = typeof Jarvis2SafetyVerdictSchema.Type;
 
-export const Jarvis2CheckedActionSchema = Schema.Struct({
+const Jarvis2CheckedActionSchema = Schema.Struct({
   action: Jarvis2ProposedActionSchema,
   safety: Jarvis2SafetyVerdictSchema,
 });
 
-export const Jarvis2ServerPlanResponseSchema = Schema.Struct({
+const Jarvis2ServerPlanResponseSchema = Schema.Struct({
   ok: Schema.Boolean,
   error: Schema.optional(Schema.String),
   refusedReason: Schema.optional(Schema.String),
@@ -131,6 +131,25 @@ const PROTECTED_APP_PATTERNS = [
   "com.apple.passwords",
 ] as const;
 
+const BROWSER_APP_PATTERNS = [
+  "safari",
+  "chrome",
+  "chromium",
+  "firefox",
+  "arc",
+  "brave",
+  "edge",
+  "opera",
+  "vivaldi",
+  "orion",
+  "com.apple.safari",
+  "com.google.chrome",
+  "org.mozilla.firefox",
+  "company.thebrowser.browser",
+  "com.brave.browser",
+  "com.microsoft.edgemac",
+] as const;
+
 const COMMS_APP_PATTERNS = [
   "messages",
   "mail",
@@ -158,7 +177,7 @@ const IRREVERSIBLE_KINDS = new Set<Jarvis2ActionKind>([
 ]);
 
 const RISKY_LABEL_PATTERN =
-  /\b(send|post|publish|reply|forward|delete|erase|remove|trash|empty\s+trash|move\s+to\s+trash|pay|purchase|checkout|buy|order|place\s+order|submit|confirm|transfer|wire|sign\s*in|log\s*in|authorize|grant|allow|approve|install|uninstall|reset|format|quit|shut\s*down|restart|sudo|rm\s+-rf)\b/i;
+  /\b(send|post|publish|reply|forward|delete|erase|remove|trash|empty\s+trash|move\s+to\s+trash|pay|purchase|checkout|buy|order|place\s+order|submit|confirm|transfer|wire|sign\s*in|log\s*in|sign\s*out|log\s*out|authorize|grant|allow|approve|install|uninstall|reset|format|quit|shut\s*down|restart|sudo|rm\s+-rf|merge|deploy|discard|unsubscribe|don't\s+save|dont\s+save)\b/i;
 
 const RISKY_SHELL_PATTERN = /\|\s*(?:sh|bash|zsh)\b|;\s*rm\b|&&\s*rm\b|`[^`]+`|\$\([^)]+\)/i;
 
@@ -494,10 +513,11 @@ export function classifyJarvis2Action(
             reason: `Allowlisted focus/disclosure control (${role}).`,
           };
         }
-        if (SAFE_NAVIGATION_ROLES.has(role) && cleanPointerTitle.length > 0) {
+        const isBrowserApp = matchesAnyApp(effectiveApps, BROWSER_APP_PATTERNS);
+        if (!isBrowserApp && SAFE_NAVIGATION_ROLES.has(role) && cleanPointerTitle.length > 0) {
           return {
             decision: "harmless_immediate",
-            reason: `Allowlisted navigation control (${role} "${cleanPointerTitle}").`,
+            reason: `Allowlisted native navigation control (${role} "${cleanPointerTitle}").`,
           };
         }
         if (cleanPointerTitle.length > 0 && isSafeAllowlistedClickLabel(cleanPointerTitle)) {
@@ -527,10 +547,10 @@ export function classifyJarvis2Action(
           reason: `Allowlisted focus/disclosure control (${role}).`,
         };
       }
-      if (SAFE_NAVIGATION_ROLES.has(role)) {
+      if (!matchesAnyApp(effectiveApps, BROWSER_APP_PATTERNS) && SAFE_NAVIGATION_ROLES.has(role)) {
         return {
           decision: "harmless_immediate",
-          reason: `Allowlisted navigation control (${role} "${effectiveLabel}").`,
+          reason: `Allowlisted native navigation control (${role} "${effectiveLabel}").`,
         };
       }
       if (isSafeAllowlistedClickLabel(effectiveLabel)) {
@@ -559,29 +579,60 @@ export function classifyJarvis2Action(
  * Formats the real action payload for the physical-click approval prompt so a planner-supplied
  * harmless `label` can never conceal typed shell commands, hotkeys, or real button titles.
  */
+function escapeJarvis2ApprovalText(value: string): string {
+  let out = "";
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i]!;
+    const code = value.charCodeAt(i);
+    if (ch === "\r") {
+      if (value[i + 1] === "\n") {
+        i += 1;
+      }
+      out += "\\n";
+    } else if (ch === "\n") {
+      out += "\\n";
+    } else if (ch === "\t") {
+      out += "\\t";
+    } else if (
+      code <= 0x1f ||
+      (code >= 0x7f && code <= 0x9f) ||
+      code === 0x2028 ||
+      code === 0x2029
+    ) {
+      out += `\\u${code.toString(16).padStart(4, "0")}`;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 export function formatJarvis2ApprovalSummary(
   action: Jarvis2ProposedAction,
   context?: Jarvis2ActionSafetyContext,
 ): string {
-  const realApp =
+  const realApp = escapeJarvis2ApprovalText(
     context?.elementUnderPointerOwnerApp?.trim() ||
-    context?.frontmostApp?.trim() ||
-    action.targetApp?.trim() ||
-    "active app";
-  const plannerNote = action.label?.trim();
+      context?.frontmostApp?.trim() ||
+      action.targetApp?.trim() ||
+      "active app",
+  );
+  const plannerNoteRaw = action.label?.trim();
+  const plannerNote = plannerNoteRaw ? escapeJarvis2ApprovalText(plannerNoteRaw) : undefined;
 
   if (action.kind === "type_text") {
-    const raw = (action.text ?? "").replace(/\r\n|\r|\n/g, "\\n");
+    const raw = escapeJarvis2ApprovalText(action.text ?? "");
     const base = `"${raw}" (type in ${realApp})`;
     return plannerNote && plannerNote !== raw ? `${base} (note: ${plannerNote})` : base;
   }
   if (action.kind === "hotkey") {
-    const chord = action.hotkey?.trim() || "(unknown key)";
+    const chord = escapeJarvis2ApprovalText(action.hotkey?.trim() || "(unknown key)");
     const base = `${chord} (hotkey in ${realApp})`;
     return plannerNote && plannerNote !== chord ? `${base} (note: ${plannerNote})` : base;
   }
   if (action.kind === "click") {
-    const realTitle = context?.elementUnderPointerTitle?.trim();
+    const rawTitle = context?.elementUnderPointerTitle?.replace(/^ +| +$/g, "");
+    const realTitle = rawTitle ? escapeJarvis2ApprovalText(rawTitle) : undefined;
     const realRole = context?.elementUnderPointerRole?.trim();
     const realTarget =
       realTitle && realRole
@@ -595,8 +646,9 @@ export function formatJarvis2ApprovalSummary(
       ? `${realTarget} (note: ${plannerNote})`
       : realTarget;
   }
-  const target = action.targetApp?.trim() || realApp;
-  const extra = action.text?.trim() || action.hotkey?.trim() || plannerNote || "";
+  const target = escapeJarvis2ApprovalText(action.targetApp?.trim() || realApp);
+  const extraRaw = action.text?.trim() || action.hotkey?.trim() || plannerNoteRaw || "";
+  const extra = extraRaw ? escapeJarvis2ApprovalText(extraRaw) : "";
   return extra ? `${action.kind} (${target}): ${extra}` : `${action.kind} (${target})`;
 }
 
@@ -809,7 +861,7 @@ export class Jarvis2LayoutCache {
   }
 }
 
-export const Jarvis2NativeRequestSchema = Schema.Union([
+const Jarvis2NativeRequestSchema = Schema.Union([
   Schema.Struct({ id: Schema.String, op: Schema.Literal("ping") }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("capabilities") }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("permissions") }),
@@ -865,14 +917,14 @@ export const Jarvis2NativeRequestSchema = Schema.Union([
 ]);
 export type Jarvis2NativeRequest = typeof Jarvis2NativeRequestSchema.Type;
 
-export const Jarvis2TakeoverReasonSchema = Schema.Literals([
+const Jarvis2TakeoverReasonSchema = Schema.Literals([
   "esc_double_tap",
   "mouse_move",
   "stop_button",
 ]);
 export type Jarvis2TakeoverReason = typeof Jarvis2TakeoverReasonSchema.Type;
 
-export const Jarvis2PermissionSnapshotSchema = Schema.Struct({
+const Jarvis2PermissionSnapshotSchema = Schema.Struct({
   accessibility: Schema.String,
   screenRecording: Schema.String,
   microphone: Schema.String,
@@ -880,7 +932,7 @@ export const Jarvis2PermissionSnapshotSchema = Schema.Struct({
 });
 export type Jarvis2PermissionSnapshot = typeof Jarvis2PermissionSnapshotSchema.Type;
 
-export const Jarvis2NativeClassifiedZoneSchema = Schema.Struct({
+const Jarvis2NativeClassifiedZoneSchema = Schema.Struct({
   zone: Schema.Literals([
     "menu_bar",
     "toolbar",
@@ -899,7 +951,7 @@ export const Jarvis2NativeClassifiedZoneSchema = Schema.Struct({
   }),
 });
 
-export const Jarvis2NativeLookPayloadSchema = Schema.Struct({
+const Jarvis2NativeLookPayloadSchema = Schema.Struct({
   bundleId: Schema.String,
   appName: Schema.String,
   windowTitle: Schema.String,
@@ -918,7 +970,7 @@ export const Jarvis2NativeLookPayloadSchema = Schema.Struct({
 });
 export type Jarvis2NativeLookPayload = typeof Jarvis2NativeLookPayloadSchema.Type;
 
-export const Jarvis2NativeElementInfoSchema = Schema.Struct({
+const Jarvis2NativeElementInfoSchema = Schema.Struct({
   role: Schema.optional(Schema.NullOr(Schema.String)),
   title: Schema.optional(Schema.NullOr(Schema.String)),
   ownerAppName: Schema.optional(Schema.NullOr(Schema.String)),

@@ -100,6 +100,7 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
     private var approvalContainer: NSView?
     private var approvalScrollView: NSScrollView?
     private var approvalTextView: NSTextView?
+    private var approvalOverflowLabel: NSTextField?
     private var approvalReasonLabel: NSTextField?
     private var pendingApprovalId: String?
     private var lastHudStatus: String = "Jarvis 2 Active"
@@ -184,12 +185,18 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
         stopBtn.bezelStyle = .rounded
         stopBtn.contentTintColor = .systemRed
 
-        let approvalView = NSView(frame: CGRect(x: 14, y: 12, width: 452, height: 174))
+        let approvalView = NSView(frame: CGRect(x: 14, y: 12, width: 452, height: 192))
         approvalView.isHidden = true
 
         let (scrollView, textView) = Self.makeApprovalScrollView(
-            frame: CGRect(x: 0, y: 68, width: 452, height: 106)
+            frame: CGRect(x: 0, y: 86, width: 452, height: 106)
         )
+
+        let overflowLbl = NSTextField(labelWithString: "")
+        overflowLbl.frame = CGRect(x: 0, y: 66, width: 452, height: 16)
+        overflowLbl.textColor = .systemOrange
+        overflowLbl.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        overflowLbl.isHidden = true
 
         let reasonLbl = NSTextField(wrappingLabelWithString: "")
         reasonLbl.frame = CGRect(x: 0, y: 36, width: 452, height: 28)
@@ -208,6 +215,7 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
         cancelBtn.bezelStyle = .rounded
 
         approvalView.addSubview(scrollView)
+        approvalView.addSubview(overflowLbl)
         approvalView.addSubview(reasonLbl)
         approvalView.addSubview(approveBtn)
         approvalView.addSubview(cancelBtn)
@@ -222,6 +230,7 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
         self.approvalContainer = approvalView
         self.approvalScrollView = scrollView
         self.approvalTextView = textView
+        self.approvalOverflowLabel = overflowLbl
         self.approvalReasonLabel = reasonLbl
     }
 
@@ -231,6 +240,7 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
         let scrollView = NSScrollView(frame: frame)
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
+        scrollView.scrollerStyle = .legacy
         scrollView.autohidesScrollers = false
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = true
@@ -262,8 +272,15 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
         return (scrollView, textView)
     }
 
-    static func setApprovalText(_ text: String, on textView: NSTextView) {
+    @discardableResult
+    static func setApprovalText(
+        _ text: String,
+        on textView: NSTextView,
+        in scrollView: NSScrollView? = nil,
+        overflowLabel: NSTextField? = nil
+    ) -> Int {
         textView.string = text
+        var hiddenLines = 0
         if let tc = textView.textContainer, let lm = textView.layoutManager {
             lm.ensureLayout(for: tc)
             let used = lm.usedRect(for: tc)
@@ -271,14 +288,30 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
             if textView.frame.size.height != targetHeight {
                 textView.setFrameSize(NSSize(width: textView.frame.size.width, height: targetHeight))
             }
+            let viewportHeight = scrollView?.contentSize.height ?? textView.minSize.height
+            let overflowHeight = targetHeight - viewportHeight
+            if overflowHeight > 2.0 {
+                let lineHeight = max(14.0, (textView.font?.boundingRectForFont.height ?? 15.0))
+                hiddenLines = max(1, Int(ceil(overflowHeight / lineHeight)))
+            }
+        }
+        if let label = overflowLabel {
+            if hiddenLines > 0 {
+                label.stringValue = "More text below (~\(hiddenLines) more line\(hiddenLines == 1 ? "" : "s")); scroll above to read full command"
+                label.isHidden = false
+            } else {
+                label.stringValue = ""
+                label.isHidden = true
+            }
         }
         textView.scrollToBeginningOfDocument(nil)
+        return hiddenLines
     }
 
     private func layoutPanel(expanded: Bool) {
         guard let p = self.panel else { return }
         let width: CGFloat = expanded ? 480 : 380
-        let height: CGFloat = expanded ? 232 : 44
+        let height: CGFloat = expanded ? 250 : 44
         let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let rect = CGRect(
             x: screen.midX - width / 2,
@@ -320,7 +353,7 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
             self.ensurePanel(status: "Jarvis 2 — Physical Click Required")
             self.statusLabel?.stringValue = "Jarvis 2 — Physical Click Required"
             if let tv = self.approvalTextView {
-                Self.setApprovalText("Approve: \(summary)", on: tv)
+                Self.setApprovalText("Approve: \(summary)", on: tv, in: self.approvalScrollView, overflowLabel: self.approvalOverflowLabel)
             }
             self.approvalReasonLabel?.stringValue = reason
             self.layoutPanel(expanded: true)

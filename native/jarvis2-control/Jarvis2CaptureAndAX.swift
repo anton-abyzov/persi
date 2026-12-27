@@ -129,7 +129,7 @@ enum Jarvis2CaptureAndAX {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let val = ((AXUIElementCopyAttributeValue(el, kAXValueAttribute as CFString, &valRef) == .success ? (valRef as? String) : nil) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let bestTitle = [title, desc, val].first { !$0.isEmpty }.map { String($0.prefix(80)) }
+        let bestTitle = [title, desc, val].first { !$0.isEmpty }.map { $0.count > 80 ? String($0.prefix(77)) + "..." : $0 }
 
         var pid: pid_t = 0
         let ownerApp: NSRunningApplication? = (AXUIElementGetPid(el, &pid) == .success && pid > 0)

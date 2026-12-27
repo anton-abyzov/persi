@@ -99,7 +99,7 @@ export type Jarvis2CapabilityState =
   | "blocked_tos"
   | "not_installed";
 
-export const Jarvis2ModelProviderIdSchema = Schema.Literals([
+const Jarvis2ModelProviderIdSchema = Schema.Literals([
   "machine-chatgpt-codex",
   "openai-api",
   "openrouter",
@@ -109,10 +109,10 @@ export const Jarvis2ModelProviderIdSchema = Schema.Literals([
 ]);
 export type Jarvis2ModelProviderId = typeof Jarvis2ModelProviderIdSchema.Type;
 
-export const Jarvis2SpeedModeSchema = Schema.Literals(["balanced", "ultra-fast"]);
+const Jarvis2SpeedModeSchema = Schema.Literals(["balanced", "ultra-fast"]);
 export type Jarvis2SpeedMode = typeof Jarvis2SpeedModeSchema.Type;
 
-export const Jarvis2SpeechInputIdSchema = Schema.Literals([
+const Jarvis2SpeechInputIdSchema = Schema.Literals([
   "apple-speech",
   "parakeet-local",
   "whisper-local",
@@ -120,14 +120,14 @@ export const Jarvis2SpeechInputIdSchema = Schema.Literals([
 ]);
 export type Jarvis2SpeechInputId = typeof Jarvis2SpeechInputIdSchema.Type;
 
-export const Jarvis2TextParserIdSchema = Schema.Literals([
+const Jarvis2TextParserIdSchema = Schema.Literals([
   "instant-deterministic",
   "fast-local-text",
   "planner-direct",
 ]);
 export type Jarvis2TextParserId = typeof Jarvis2TextParserIdSchema.Type;
 
-export const Jarvis2VoiceOutputIdSchema = Schema.Literals([
+const Jarvis2VoiceOutputIdSchema = Schema.Literals([
   "macos-avspeech",
   "local-neural-tts",
   "elevenlabs-tts",
@@ -135,7 +135,7 @@ export const Jarvis2VoiceOutputIdSchema = Schema.Literals([
 ]);
 export type Jarvis2VoiceOutputId = typeof Jarvis2VoiceOutputIdSchema.Type;
 
-export const Jarvis2BypassModeSchema = Schema.Literals(["modular", "openai-live-1.2"]);
+const Jarvis2BypassModeSchema = Schema.Literals(["modular", "openai-live-1.2"]);
 export type Jarvis2BypassMode = typeof Jarvis2BypassModeSchema.Type;
 
 export interface Jarvis2ModelDescriptor {
@@ -401,7 +401,7 @@ export const JARVIS2_VOICE_OUTPUT_CATALOG: Readonly<
   },
 };
 
-export const Jarvis2ConsentSchema = Schema.Struct({
+const Jarvis2ConsentSchema = Schema.Struct({
   version: Schema.Number,
   recipients: Schema.Array(Schema.String),
   agreedAtMs: Schema.Number,

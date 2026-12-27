@@ -15,21 +15,26 @@ enum Jarvis2SpeechProbeState: String {
 struct Jarvis2VoiceRestartPolicy {
     let baseDelaySec: Double
     let maxConsecutiveErrors: Int
+    let steadySessionResetSec: Double
     private(set) var consecutiveErrors: Int = 0
 
-    init(baseDelaySec: Double = 0.15, maxConsecutiveErrors: Int = 4) {
+    init(baseDelaySec: Double = 0.15, maxConsecutiveErrors: Int = 4, steadySessionResetSec: Double = 10.0) {
         self.baseDelaySec = baseDelaySec
         self.maxConsecutiveErrors = maxConsecutiveErrors
+        self.steadySessionResetSec = steadySessionResetSec
     }
 
     mutating func reset() {
         consecutiveErrors = 0
     }
 
-    mutating func nextDelay(hadError: Bool) -> Double? {
+    mutating func nextDelay(hadError: Bool, sessionDurationSec: Double = 0.0) -> Double? {
         if !hadError {
             consecutiveErrors = 0
             return baseDelaySec
+        }
+        if sessionDurationSec >= steadySessionResetSec {
+            consecutiveErrors = 0
         }
         consecutiveErrors += 1
         if consecutiveErrors > maxConsecutiveErrors {
@@ -52,6 +57,7 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
     private var silenceTimer: DispatchWorkItem?
     private var restartTimer: DispatchWorkItem?
     private var restartPolicy = Jarvis2VoiceRestartPolicy()
+    private var sessionStartedAt: Date?
     private var currentUtterance: AVSpeechUtterance?
     private var lastPartialText = ""
     private var isSpeaking = false
@@ -209,6 +215,7 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
         self.audioEngine = engine
         self.recognitionRequest = request
         self.micOpen = true
+        self.sessionStartedAt = Date()
         self.recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
             guard let self else { return }
             self.queue.async {
@@ -231,9 +238,10 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
                 }
                 if error != nil || (result?.isFinal ?? false) {
                     let hadError = error != nil && !(result?.isFinal ?? false)
+                    let sessionDurationSec = self.sessionStartedAt.map { Date().timeIntervalSince($0) } ?? 0.0
                     self.teardownRecognitionLocked()
                     if self.keepListening && !self.isSpeaking {
-                        if let delaySec = self.restartPolicy.nextDelay(hadError: hadError) {
+                        if let delaySec = self.restartPolicy.nextDelay(hadError: hadError, sessionDurationSec: sessionDurationSec) {
                             self.scheduleRestartLocked(generation: self.listenGeneration, delaySec: delaySec)
                         } else {
                             self.keepListening = false
@@ -285,6 +293,7 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
         restartTimer = nil
         lastPartialText = ""
         micOpen = false
+        sessionStartedAt = nil
         recognitionRequest?.endAudio()
         recognitionRequest = nil
         recognitionTask?.cancel()

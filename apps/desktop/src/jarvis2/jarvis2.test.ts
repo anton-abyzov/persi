@@ -588,7 +588,7 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
           }
           return {
             role: "AXTab",
-            title: "Settings",
+            title: "Notes",
             ownerAppName: "Safari",
             ownerBundleId: "com.apple.Safari",
           };
@@ -654,7 +654,7 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
       requestPlan: async () => ({
         replyText: "Done.",
         actions: [
-          { id: "tab-1", kind: "click", targetApp: "Safari", label: "Settings", x: 300, y: 50 },
+          { id: "tab-1", kind: "click", targetApp: "Safari", label: "Notes", x: 300, y: 50 },
           { id: "scroll-2", kind: "scroll", targetApp: "Safari", deltaX: 0, deltaY: -100 },
         ],
       }),

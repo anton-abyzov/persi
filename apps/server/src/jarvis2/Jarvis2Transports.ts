@@ -204,7 +204,7 @@ async function runAnthropicMessages(input: {
   }
 }
 
-export const CODEX_READ_ONLY_ARGS = [
+const CODEX_READ_ONLY_ARGS = [
   "app-server",
   "--listen",
   "stdio://",
