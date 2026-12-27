@@ -132,7 +132,10 @@ export function ScreenViewerNotice({
       )}
       <div className="col-span-2 min-w-0 sm:col-span-1 sm:col-start-2">
         {title === undefined || detail === undefined ? null : (
-          <p id={`${id}-detail`} className="mt-1.5 text-sm text-pretty text-muted-foreground sm:mt-0.5">
+          <p
+            id={`${id}-detail`}
+            className="mt-1.5 text-sm text-pretty text-muted-foreground sm:mt-0.5"
+          >
             {detail}
           </p>
         )}
