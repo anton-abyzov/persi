@@ -4115,6 +4115,26 @@ export class LiveAgentLoop {
         else if (plan.resolved !== undefined) planner = matchSite(task.text) === null;
       }
       if (planner) launch = false;
+      // The answer picked a protected app: launched with no picture, as when it is named at once.
+      if (
+        answer &&
+        choice &&
+        !("place" in choice) &&
+        !("file" in choice) &&
+        choice.slot === "app" &&
+        this.#mode === "act" &&
+        this.#can("openContext")
+      ) {
+        const plan = await resolveOpen(
+          choice.request,
+          choice.text,
+          this.#lookup(gen, ""),
+          withAnswer(choice, answer),
+        );
+        if (this.#stale(gen) || task.finished) return;
+        if (plan.kind === "run" && plan.steps.some((step) => step.alone))
+          return this.#openPlan(task, plan, null, gen);
+      }
       // The file look took no controls: a match that needs them looks again below.
       const light = (indexed && launch) || fileLook !== null;
       first =

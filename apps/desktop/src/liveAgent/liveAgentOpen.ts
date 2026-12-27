@@ -220,7 +220,7 @@ const GUARDED_WORDS: Readonly<Record<NonNullable<OpenResolved["guarded"]>, RegEx
 };
 /** "Don't open Terminal", "not Terminal": the words right before the name refuse it. */
 const REFUSES_NEXT =
-  /\b(?:(?:don['’]?t|do not|never|without)(?: [\p{L}\p{N}'’]+){0,5}|(?:no|not|avoid|skip)(?: [\p{L}\p{N}'’]+)?) ?$/iu;
+  /\b(?:(?:don['’]?t|do not|not to|never|without|avoid|skip)(?: [\p{L}\p{N}'’]+){0,5}|(?:no|not)(?: [\p{L}\p{N}'’]+)?) ?$/iu;
 /** Words that carry on an open that did not work: "it's there, use Spotlight", "try again". */
 const CARRIES_ON_OPEN =
   /\b(?:spotlight|launchpad|try again|it['’]?s (?:there|installed)|it is (?:there|installed)|(?:open|launch|find|start) (?:it|that|this|(?:the|that|this) app))\b/i;

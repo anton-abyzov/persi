@@ -12766,6 +12766,9 @@ describe("opening by name and the progress rule (t80)", () => {
     ["Terminal", "com.apple.Terminal", ["check the logs, not Terminal"], false],
     ["Terminal", "com.apple.Terminal", ["no Terminal please"], false],
     ["Terminal", "com.apple.Terminal", ["avoid Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["try not to open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["skip opening the command line"], false],
+    ["1Password", "com.1password.1password", ["avoid opening the password manager"], false],
     // An earlier request counts only when this one carries on its open.
     ["Terminal", "com.apple.Terminal", ["summarise this email", "open Terminal"], false],
     ["Terminal", "com.apple.Terminal", ["open it", "read the terminal output"], false],
@@ -12867,6 +12870,28 @@ describe("opening by name and the progress rule (t80)", () => {
       expect(r.rows[0]?.resolved).toHaveProperty("guarded");
     },
   );
+
+  it("launches the protected app picked from a question with no picture", async () => {
+    const r = guardedRig({
+      answers: {
+        apps: () => ({
+          generation: 1,
+          apps: [
+            { bundleId: "dev.warp.Warp-Stable", names: ["Warp Stable"], running: false },
+            { bundleId: "dev.warp.warp-preview", names: ["Warp Preview"], running: false },
+          ],
+        }),
+      } as never,
+    });
+    r.typed("open Warp");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.rows[0]).toMatchObject({ outcome: "asked" });
+    r.typed("Warp Preview");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+    expect(r.acts()).toEqual([{ verb: "open", name: "dev.warp.warp-preview" }]);
+    expect(r.sent.map((body) => body.op)).not.toContain("observe");
+    expect(r.rows[1]).toMatchObject({ outcome: "done" });
+  });
 
   it("opens an app whose own name holds the word directory or folder", async () => {
     const lookup = (names: string) => ({
