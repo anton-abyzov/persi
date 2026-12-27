@@ -601,7 +601,7 @@ export function Jarvis2PreviewCard({
               role="alert"
               className="mx-3 mb-2 rounded-lg border border-warning/50 bg-warning/10 p-3 text-xs sm:mx-4"
             >
-              <div className="font-medium text-foreground">
+              <div className="max-h-40 overflow-y-auto whitespace-pre-wrap break-all font-medium text-foreground">
                 Physical Click Required: {pendingApproval.summary}
               </div>
               <div className="mt-1 text-muted-foreground">

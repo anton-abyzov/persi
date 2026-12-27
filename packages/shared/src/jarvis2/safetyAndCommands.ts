@@ -116,6 +116,16 @@ const PROTECTED_APP_PATTERNS = [
   "bitwarden",
   "passwords",
   "securityagent",
+  "com.apple.securityagent",
+  "coreservicesuiagent",
+  "com.apple.coreservices.uiagent",
+  "usernotificationcenter",
+  "com.apple.usernotificationcenter",
+  "coreautha",
+  "com.apple.localauthentication.uicore",
+  "universalaccessauthwarn",
+  "com.apple.universalaccessauthwarn",
+  "com.apple.installer",
   "com.apple.systempreferences",
   "com.apple.keychainaccess",
   "com.apple.passwords",
@@ -195,11 +205,71 @@ const SAFE_NAVIGATION_ROLES = new Set<string>([
   "AXRow",
   "AXCell",
   "AXMenuBarItem",
-  "AXLink",
 ]);
 
-const SAFE_BUTTON_LABEL_ALLOWLIST =
-  /^(add(?:\s+[a-z0-9_-]+){0,2}|new(?:\s+[a-z0-9_-]+){0,2}|open(?:\s+[a-z0-9_-]+){0,2}|close|cancel|back|next|previous|prev|refresh|reload|search|filter|sort|view|zoom(?:\s+(?:in|out))?|expand|collapse|show(?:\s+[a-z0-9_-]+){0,2}|hide(?:\s+[a-z0-9_-]+){0,2}|play|pause|mute|unmute|undo|redo|copy|duplicate|edit|details|info|help|home|inbox|drafts|today|calendar|notes|finder|menu|tab|\d+|[+\-*/=.]|clear|ac|c)$/i;
+const SAFE_BUTTON_LABELS = new Set<string>([
+  "add cube",
+  "new tab",
+  "new note",
+  "new window",
+  "new folder",
+  "show sidebar",
+  "hide sidebar",
+  "show details",
+  "hide details",
+  "show toolbar",
+  "hide toolbar",
+  "show inspector",
+  "hide inspector",
+  "show preview",
+  "hide preview",
+  "close",
+  "cancel",
+  "back",
+  "next",
+  "previous",
+  "prev",
+  "refresh",
+  "reload",
+  "search",
+  "filter",
+  "sort",
+  "view",
+  "zoom",
+  "zoom in",
+  "zoom out",
+  "expand",
+  "collapse",
+  "play",
+  "pause",
+  "mute",
+  "unmute",
+  "undo",
+  "redo",
+  "copy",
+  "details",
+  "info",
+  "help",
+  "home",
+  "inbox",
+  "drafts",
+  "today",
+  "calendar",
+  "notes",
+  "finder",
+  "menu",
+  "tab",
+  "clear",
+  "ac",
+  "c",
+]);
+
+const SAFE_CALCULATOR_KEY_PATTERN = /^(?:\d+|[+\-*/=.])$/;
+
+function isSafeAllowlistedClickLabel(label: string): boolean {
+  const normalized = label.trim().replace(/\s+/g, " ").toLowerCase();
+  return SAFE_BUTTON_LABELS.has(normalized) || SAFE_CALCULATOR_KEY_PATTERN.test(normalized);
+}
 
 function normalizeHotkeyChord(raw: string): string {
   const parts = raw
@@ -430,7 +500,7 @@ export function classifyJarvis2Action(
             reason: `Allowlisted navigation control (${role} "${cleanPointerTitle}").`,
           };
         }
-        if (cleanPointerTitle.length > 0 && SAFE_BUTTON_LABEL_ALLOWLIST.test(cleanPointerTitle)) {
+        if (cleanPointerTitle.length > 0 && isSafeAllowlistedClickLabel(cleanPointerTitle)) {
           return {
             decision: "harmless_immediate",
             reason: `Allowlisted harmless button ("${cleanPointerTitle}").`,
@@ -463,7 +533,7 @@ export function classifyJarvis2Action(
           reason: `Allowlisted navigation control (${role} "${effectiveLabel}").`,
         };
       }
-      if (SAFE_BUTTON_LABEL_ALLOWLIST.test(effectiveLabel)) {
+      if (isSafeAllowlistedClickLabel(effectiveLabel)) {
         return {
           decision: "harmless_immediate",
           reason: `Allowlisted harmless click ("${effectiveLabel}").`,
@@ -502,13 +572,12 @@ export function formatJarvis2ApprovalSummary(
 
   if (action.kind === "type_text") {
     const raw = (action.text ?? "").replace(/\r\n|\r|\n/g, "\\n");
-    const clipped = raw.length > 160 ? `${raw.slice(0, 157)}...` : raw;
-    const base = `type_text in ${realApp}: "${clipped}"`;
+    const base = `"${raw}" (type in ${realApp})`;
     return plannerNote && plannerNote !== raw ? `${base} (note: ${plannerNote})` : base;
   }
   if (action.kind === "hotkey") {
     const chord = action.hotkey?.trim() || "(unknown key)";
-    const base = `hotkey in ${realApp}: ${chord}`;
+    const base = `${chord} (hotkey in ${realApp})`;
     return plannerNote && plannerNote !== chord ? `${base} (note: ${plannerNote})` : base;
   }
   if (action.kind === "click") {
@@ -516,18 +585,15 @@ export function formatJarvis2ApprovalSummary(
     const realRole = context?.elementUnderPointerRole?.trim();
     const realTarget =
       realTitle && realRole
-        ? `${realRole} "${realTitle}"`
+        ? `"${realTitle}" (${realRole}, click in ${realApp})`
         : realTitle
-          ? `"${realTitle}"`
+          ? `"${realTitle}" (click in ${realApp})`
           : realRole
-            ? `${realRole} (unlabelled)`
-            : "(unknown element)";
-    const coords =
-      action.x !== undefined && action.y !== undefined
-        ? ` at (${Math.round(action.x)}, ${Math.round(action.y)})`
-        : "";
-    const base = `click in ${realApp}${coords}: ${realTarget}`;
-    return plannerNote && plannerNote !== realTitle ? `${base} (note: ${plannerNote})` : base;
+            ? `${realRole} (unlabelled, click in ${realApp})`
+            : `(unknown element, click in ${realApp})`;
+    return plannerNote && plannerNote !== realTitle
+      ? `${realTarget} (note: ${plannerNote})`
+      : realTarget;
   }
   const target = action.targetApp?.trim() || realApp;
   const extra = action.text?.trim() || action.hotkey?.trim() || plannerNote || "";
@@ -598,13 +664,17 @@ export function parseInstantMacCommand(
     return { kind: "ignore_filler" };
   }
 
-  if (PURE_STOP_PATTERN.test(transcript)) {
-    return { kind: "stop", matched: transcript };
+  // Act on a partial stop only while a turn is running; when idle, wait for the final transcript
+  // so requests starting with "Cancel..." or "Stop..." do not prematurely end the session.
+  if (options.isPartial) {
+    if (options.turnActive && PURE_STOP_PATTERN.test(transcript)) {
+      return { kind: "stop", matched: transcript };
+    }
+    return { kind: "ignore_filler" };
   }
 
-  // Only route single-intent commands on final transcripts; partials never cancel or trigger open.
-  if (options.isPartial) {
-    return { kind: "ignore_filler" };
+  if (PURE_STOP_PATTERN.test(transcript)) {
+    return { kind: "stop", matched: transcript };
   }
 
   // Multi-step requests ("Open Blender and add a cube") go to the visual planner.

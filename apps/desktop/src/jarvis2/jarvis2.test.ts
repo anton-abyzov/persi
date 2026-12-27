@@ -619,8 +619,10 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
     });
     const out1 = await engine1.handleUtterance("Click Refresh");
     expect(out1.status).toBe("denied_approval");
-    expect(seenSummaries[0]).toContain('AXButton "Delete account"');
+    expect(seenSummaries[0]?.startsWith('"Delete account"')).toBe(true);
+    expect(seenSummaries[0]).toContain("AXButton");
     expect(seenSummaries[0]).toContain("Safari");
+    expect(seenSummaries[0]).not.toContain("(100, 100)");
     expect(seenSummaries[0]).toContain("(note: Refresh)");
 
     // 2. Visible Persi window behind Safari is blocked outright without prompting.
@@ -749,7 +751,12 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
       awaitPhysicalApproval: async () => ({ approved: false, method: "cancelled" }),
     });
 
-    const turnPromise = engine.handleUtterance("Read summary");
+    // Partial "Cancel" while idle does NOT end the session; the final longer utterance runs normally.
+    const partialIdle = await engine.handleUtterance("Cancel", { isPartial: true });
+    expect(partialIdle.status).toBe("ignored");
+    expect(coordinator.state.mic).toBe("listening");
+
+    const turnPromise = engine.handleUtterance("Cancel my 3 o'clock");
     await speakStarted;
     // Partial spoken "stop" interrupts immediately during playback/turn!
     const stopOutcome = await engine.handleUtterance("stop", { isPartial: true });

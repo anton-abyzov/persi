@@ -98,7 +98,8 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
     private var statusLabel: NSTextField?
     private var stopButton: NSButton?
     private var approvalContainer: NSView?
-    private var approvalTitleLabel: NSTextField?
+    private var approvalScrollView: NSScrollView?
+    private var approvalTextView: NSTextView?
     private var approvalReasonLabel: NSTextField?
     private var pendingApprovalId: String?
     private var lastHudStatus: String = "Jarvis 2 Active"
@@ -183,32 +184,30 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
         stopBtn.bezelStyle = .rounded
         stopBtn.contentTintColor = .systemRed
 
-        let approvalView = NSView(frame: CGRect(x: 14, y: 10, width: 352, height: 92))
+        let approvalView = NSView(frame: CGRect(x: 14, y: 12, width: 452, height: 174))
         approvalView.isHidden = true
 
-        let titleLbl = NSTextField(labelWithString: "")
-        titleLbl.frame = CGRect(x: 0, y: 68, width: 352, height: 20)
-        titleLbl.textColor = .systemYellow
-        titleLbl.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        titleLbl.lineBreakMode = .byTruncatingTail
+        let (scrollView, textView) = Self.makeApprovalScrollView(
+            frame: CGRect(x: 0, y: 68, width: 452, height: 106)
+        )
 
-        let reasonLbl = NSTextField(labelWithString: "")
-        reasonLbl.frame = CGRect(x: 0, y: 38, width: 352, height: 28)
+        let reasonLbl = NSTextField(wrappingLabelWithString: "")
+        reasonLbl.frame = CGRect(x: 0, y: 36, width: 452, height: 28)
         reasonLbl.textColor = NSColor(calibratedWhite: 0.85, alpha: 1.0)
         reasonLbl.font = NSFont.systemFont(ofSize: 11, weight: .regular)
-        reasonLbl.lineBreakMode = .byTruncatingTail
+        reasonLbl.lineBreakMode = .byWordWrapping
         reasonLbl.maximumNumberOfLines = 2
 
         let approveBtn = NSButton(title: "Approve (Click)", target: self, action: #selector(self.approveClicked))
-        approveBtn.frame = CGRect(x: 0, y: 4, width: 140, height: 28)
+        approveBtn.frame = CGRect(x: 0, y: 2, width: 140, height: 28)
         approveBtn.bezelStyle = .rounded
         approveBtn.contentTintColor = .systemGreen
 
         let cancelBtn = NSButton(title: "Cancel", target: self, action: #selector(self.cancelApprovalClicked))
-        cancelBtn.frame = CGRect(x: 150, y: 4, width: 84, height: 28)
+        cancelBtn.frame = CGRect(x: 150, y: 2, width: 84, height: 28)
         cancelBtn.bezelStyle = .rounded
 
-        approvalView.addSubview(titleLbl)
+        approvalView.addSubview(scrollView)
         approvalView.addSubview(reasonLbl)
         approvalView.addSubview(approveBtn)
         approvalView.addSubview(cancelBtn)
@@ -221,14 +220,65 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
         self.statusLabel = label
         self.stopButton = stopBtn
         self.approvalContainer = approvalView
-        self.approvalTitleLabel = titleLbl
+        self.approvalScrollView = scrollView
+        self.approvalTextView = textView
         self.approvalReasonLabel = reasonLbl
+    }
+
+    /// Creates a wrapping, vertically scrollable read-only text view so long commands,
+    /// shell payloads, or button titles are always shown verbatim without truncation.
+    static func makeApprovalScrollView(frame: CGRect) -> (NSScrollView, NSTextView) {
+        let scrollView = NSScrollView(frame: frame)
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = false
+        scrollView.borderType = .noBorder
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = NSColor(calibratedWhite: 0.16, alpha: 1.0)
+        scrollView.wantsLayer = true
+        scrollView.layer?.cornerRadius = 6
+
+        let contentSize = scrollView.contentSize
+        let textView = NSTextView(frame: CGRect(origin: .zero, size: contentSize))
+        textView.minSize = NSSize(width: 0, height: contentSize.height)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.drawsBackground = true
+        textView.backgroundColor = NSColor(calibratedWhite: 0.16, alpha: 1.0)
+        textView.textColor = .systemYellow
+        textView.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .medium)
+        textView.textContainerInset = NSSize(width: 6, height: 6)
+        textView.textContainer?.containerSize = NSSize(
+            width: max(contentSize.width - 12, 120),
+            height: CGFloat.greatestFiniteMagnitude
+        )
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.lineBreakMode = .byCharWrapping
+        scrollView.documentView = textView
+        return (scrollView, textView)
+    }
+
+    static func setApprovalText(_ text: String, on textView: NSTextView) {
+        textView.string = text
+        if let tc = textView.textContainer, let lm = textView.layoutManager {
+            lm.ensureLayout(for: tc)
+            let used = lm.usedRect(for: tc)
+            let targetHeight = max(textView.minSize.height, ceil(used.height + textView.textContainerInset.height * 2))
+            if textView.frame.size.height != targetHeight {
+                textView.setFrameSize(NSSize(width: textView.frame.size.width, height: targetHeight))
+            }
+        }
+        textView.scrollToBeginningOfDocument(nil)
     }
 
     private func layoutPanel(expanded: Bool) {
         guard let p = self.panel else { return }
-        let width: CGFloat = 380
-        let height: CGFloat = expanded ? 148 : 44
+        let width: CGFloat = expanded ? 480 : 380
+        let height: CGFloat = expanded ? 232 : 44
         let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let rect = CGRect(
             x: screen.midX - width / 2,
@@ -237,8 +287,8 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
             height: height
         )
         p.setFrame(rect, display: true)
-        self.statusLabel?.frame = CGRect(x: 14, y: height - 32, width: 280, height: 20)
-        self.stopButton?.frame = CGRect(x: 304, y: height - 36, width: 64, height: 28)
+        self.statusLabel?.frame = CGRect(x: 14, y: height - 32, width: width - 100, height: 20)
+        self.stopButton?.frame = CGRect(x: width - 76, y: height - 36, width: 64, height: 28)
         self.approvalContainer?.isHidden = !expanded
     }
 
@@ -269,7 +319,9 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
             self.pendingApprovalId = approvalId
             self.ensurePanel(status: "Jarvis 2 — Physical Click Required")
             self.statusLabel?.stringValue = "Jarvis 2 — Physical Click Required"
-            self.approvalTitleLabel?.stringValue = "Approve: \(summary)"
+            if let tv = self.approvalTextView {
+                Self.setApprovalText("Approve: \(summary)", on: tv)
+            }
             self.approvalReasonLabel?.stringValue = reason
             self.layoutPanel(expanded: true)
             self.panel?.orderFrontRegardless()

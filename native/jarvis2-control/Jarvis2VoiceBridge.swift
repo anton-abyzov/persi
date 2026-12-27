@@ -10,6 +10,35 @@ enum Jarvis2SpeechProbeState: String {
     case unverifiedUnknown = "unverified_unknown"
 }
 
+/// Bounded exponential backoff policy for speech recognizer restarts so a persistent
+/// recognizer error backs off and closes the mic cleanly instead of looping forever.
+struct Jarvis2VoiceRestartPolicy {
+    let baseDelaySec: Double
+    let maxConsecutiveErrors: Int
+    private(set) var consecutiveErrors: Int = 0
+
+    init(baseDelaySec: Double = 0.15, maxConsecutiveErrors: Int = 4) {
+        self.baseDelaySec = baseDelaySec
+        self.maxConsecutiveErrors = maxConsecutiveErrors
+    }
+
+    mutating func reset() {
+        consecutiveErrors = 0
+    }
+
+    mutating func nextDelay(hadError: Bool) -> Double? {
+        if !hadError {
+            consecutiveErrors = 0
+            return baseDelaySec
+        }
+        consecutiveErrors += 1
+        if consecutiveErrors > maxConsecutiveErrors {
+            return nil
+        }
+        return baseDelaySec * pow(2.0, Double(consecutiveErrors - 1))
+    }
+}
+
 /// Real macOS speech-in (SFSpeechRecognizer + AVAudioEngine) and speech-out (AVSpeechSynthesizer),
 /// serialized on a dedicated queue with monotonic generation guards and pause-after-speech
 /// endpointing so utterances finalize cleanly and stale callbacks cannot stop newer sessions.
@@ -22,9 +51,12 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
     private var listenGeneration: UInt64 = 0
     private var silenceTimer: DispatchWorkItem?
     private var restartTimer: DispatchWorkItem?
+    private var restartPolicy = Jarvis2VoiceRestartPolicy()
+    private var currentUtterance: AVSpeechUtterance?
     private var lastPartialText = ""
     private var isSpeaking = false
     private var keepListening = false
+    private var resumeListeningAfterSpeech = false
     private var micOpen = false
 
     override init() {
@@ -36,6 +68,9 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
         return queue.sync {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return (true, "empty_noop") }
+            if keepListening {
+                resumeListeningAfterSpeech = true
+            }
             keepListening = false
             let wasOpen = micOpen
             teardownRecognitionLocked()
@@ -53,6 +88,7 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
                 utterance.voice = AVSpeechSynthesisVoice(language: Locale.current.identifier) ?? AVSpeechSynthesisVoice(language: "en-US")
             }
             utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+            currentUtterance = utterance
             isSpeaking = true
             synthesizer.speak(utterance)
             return (true, "speaking:\(utterance.voice?.name ?? "default")")
@@ -61,6 +97,8 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
 
     func stopSpeaking() {
         queue.sync {
+            resumeListeningAfterSpeech = false
+            currentUtterance = nil
             if synthesizer.isSpeaking {
                 synthesizer.stopSpeaking(at: .immediate)
             }
@@ -70,20 +108,39 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         queue.async { [weak self] in
-            self?.isSpeaking = false
+            guard let self, utterance === self.currentUtterance else { return }
+            self.currentUtterance = nil
+            self.isSpeaking = false
             Jarvis2Json.emit(Jarvis2SpeechDoneEvent(interrupted: false))
+            if self.resumeListeningAfterSpeech {
+                self.resumeListeningAfterSpeech = false
+                self.restartPolicy.reset()
+                self.keepListening = true
+                let res = self.beginRecognitionLocked()
+                if !res.ok {
+                    self.keepListening = false
+                    Jarvis2Json.emit(Jarvis2MicStateEvent(listening: false, reason: res.detail))
+                } else {
+                    Jarvis2Json.emit(Jarvis2MicStateEvent(listening: true, reason: "resumed_after_tts"))
+                }
+            }
         }
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         queue.async { [weak self] in
-            self?.isSpeaking = false
+            guard let self, utterance === self.currentUtterance else { return }
+            self.currentUtterance = nil
+            self.isSpeaking = false
+            self.resumeListeningAfterSpeech = false
             Jarvis2Json.emit(Jarvis2SpeechDoneEvent(interrupted: true))
         }
     }
 
     func startListening() -> (ok: Bool, detail: String) {
         return queue.sync {
+            resumeListeningAfterSpeech = false
+            restartPolicy.reset()
             keepListening = true
             let res = beginRecognitionLocked()
             if !res.ok {
@@ -98,8 +155,10 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
 
     func stopListening() {
         queue.sync {
-            let wasActive = keepListening || micOpen
+            let wasActive = keepListening || micOpen || resumeListeningAfterSpeech
             keepListening = false
+            resumeListeningAfterSpeech = false
+            restartPolicy.reset()
             teardownRecognitionLocked()
             if wasActive {
                 Jarvis2Json.emit(Jarvis2MicStateEvent(listening: false, reason: "stopped"))
@@ -157,6 +216,7 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
                 if let result {
                     let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !text.isEmpty {
+                        self.restartPolicy.reset()
                         self.lastPartialText = text
                         Jarvis2Json.emit(
                             Jarvis2TranscriptEvent(
@@ -170,9 +230,15 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
                     }
                 }
                 if error != nil || (result?.isFinal ?? false) {
+                    let hadError = error != nil && !(result?.isFinal ?? false)
                     self.teardownRecognitionLocked()
                     if self.keepListening && !self.isSpeaking {
-                        self.scheduleRestartLocked(generation: self.listenGeneration)
+                        if let delaySec = self.restartPolicy.nextDelay(hadError: hadError) {
+                            self.scheduleRestartLocked(generation: self.listenGeneration, delaySec: delaySec)
+                        } else {
+                            self.keepListening = false
+                            Jarvis2Json.emit(Jarvis2MicStateEvent(listening: false, reason: "recognizer_error_limit"))
+                        }
                     } else {
                         let reason = error != nil ? "recognizer_error" : "final_stopped"
                         Jarvis2Json.emit(Jarvis2MicStateEvent(listening: false, reason: reason))
@@ -183,7 +249,7 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
         return (true, "listening:apple-speech")
     }
 
-    private func scheduleRestartLocked(generation: UInt64) {
+    private func scheduleRestartLocked(generation: UInt64, delaySec: Double) {
         restartTimer?.cancel()
         let item = DispatchWorkItem { [weak self] in
             guard let self, self.listenGeneration == generation else { return }
@@ -198,7 +264,7 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
             }
         }
         restartTimer = item
-        queue.asyncAfter(deadline: .now() + 0.15, execute: item)
+        queue.asyncAfter(deadline: .now() + delaySec, execute: item)
     }
 
     private func scheduleSilenceEndpointLocked(generation: UInt64) {
