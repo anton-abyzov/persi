@@ -191,7 +191,7 @@ function ProjectFaviconImage(props: {
           app created used to show their generated assets/icon.svg here; that file
           is no longer served (1750), so the letters keep them recognisable. */}
       {!showImage && fallbackGlyph ? (
-        <ProjectIconGlyphView glyph={fallbackGlyph} size={size} />
+        <ProjectIconGlyphView glyph={fallbackGlyph} size={props.size} />
       ) : null}
       {!showImage && !fallbackGlyph ? (
         <SymbolView
