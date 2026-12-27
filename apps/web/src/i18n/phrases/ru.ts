@@ -6228,4 +6228,18 @@ export const ru: PhraseCatalog = {
   "Use existing folder on {machine}": "Использовать существующую папку на {machine}",
   "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}.":
     "{destName} получит собственную копию как отдельный проект. Она не будет связана с {sourceName}.",
+  "Choose a different folder to clone into": "Выберите другую папку для клонирования",
+  "Could not check {machine} for existing copies. Update Persi on {machine} to check before cloning.":
+    "Не удалось проверить наличие копий на {machine}. Обновите Persi на {machine}, чтобы проверять перед клонированием.",
+  "Checked in {ms} ms": "Проверено за {ms} мс",
+  "Stopped after {ms} ms": "Остановлено через {ms} мс",
+  "{machine} is not connected. Connect it, then try again.":
+    "{machine} не в сети или отключено. Подключите его и попробуйте снова.",
+  "Update Persi on {machine} to check for existing folders.":
+    "Обновите Persi на {machine}, чтобы проверять существующие папки.",
+  "This window does not have permission to inspect folders on {machine}.":
+    "У этого окна нет прав на просмотр папок на {machine}.",
+  "Could not check {machine} for existing copies.":
+    "Не удалось проверить наличие копий на {machine}.",
+  "Choose which machine to add {title} to.": "Выберите устройство, на которое добавить {title}.",
 };

@@ -6239,4 +6239,18 @@ export const ja: PhraseCatalog = {
   "Use existing folder on {machine}": "{machine} の既存フォルダを使用",
   "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}.":
     "{destName} は別プロジェクトとして独自のチェックアウトを持ちます。{sourceName} とはリンクされません。",
+  "Choose a different folder to clone into": "クローン先の別のフォルダーを選択してください",
+  "Could not check {machine} for existing copies. Update Persi on {machine} to check before cloning.":
+    "{machine} 上の既存コピーを確認できませんでした。クローン前に確認するには {machine} の Persi を更新してください。",
+  "Checked in {ms} ms": "{ms} ms で確認完了",
+  "Stopped after {ms} ms": "{ms} ms 後に停止",
+  "{machine} is not connected. Connect it, then try again.":
+    "{machine} はオフラインまたは切断されています。接続してから再試行してください。",
+  "Update Persi on {machine} to check for existing folders.":
+    "既存のフォルダーを確認するには {machine} の Persi を更新してください。",
+  "This window does not have permission to inspect folders on {machine}.":
+    "このウィンドウには {machine} のフォルダーを確認する権限がありません。",
+  "Could not check {machine} for existing copies.":
+    "{machine} 上の既存コピーを確認できませんでした。",
+  "Choose which machine to add {title} to.": "{title} を追加するマシンを選択してください。",
 };

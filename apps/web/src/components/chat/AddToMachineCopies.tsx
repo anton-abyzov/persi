@@ -68,6 +68,8 @@ export function AddToMachineCopies(props: {
   readonly found: ExistingCopy<RegisteredCopyItem>;
   /** Why these machines cannot link now, or null. */
   readonly linkProblem: string | null;
+  /** Optional error from an action such as Compare all files. */
+  readonly error?: string | null;
   /** Optional discovered copy metadata (repository statuses) from `projectCopies.discover`. */
   readonly candidates?: readonly ProjectCopyCandidate[];
   /** Source machine's last local Git status for repository comparison (1435/2002). */
@@ -160,6 +162,11 @@ export function AddToMachineCopies(props: {
           {props.linkProblem && !allLinked && (
             <p role="alert" className="text-sm text-destructive-foreground">
               {props.linkProblem}
+            </p>
+          )}
+          {props.error && (
+            <p role="alert" className="wrap-anywhere text-sm text-destructive-foreground">
+              {props.error}
             </p>
           )}
         </div>

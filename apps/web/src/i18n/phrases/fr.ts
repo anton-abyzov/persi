@@ -6286,4 +6286,18 @@ export const fr: PhraseCatalog = {
   "Use existing folder on {machine}": "Utiliser le dossier existant sur {machine}",
   "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}.":
     "{destName} obtient sa propre copie en tant que projet distinct. Il n'est pas lié à {sourceName}.",
+  "Choose a different folder to clone into": "Choisissez un autre dossier où cloner",
+  "Could not check {machine} for existing copies. Update Persi on {machine} to check before cloning.":
+    "Impossible de vérifier les copies existantes sur {machine}. Mettez à jour Persi sur {machine} pour vérifier avant de cloner.",
+  "Checked in {ms} ms": "Vérifié en {ms} ms",
+  "Stopped after {ms} ms": "Arrêté après {ms} ms",
+  "{machine} is not connected. Connect it, then try again.":
+    "{machine} est hors ligne ou déconnecté. Connectez-le puis réessayez.",
+  "Update Persi on {machine} to check for existing folders.":
+    "Mettez à jour Persi sur {machine} pour rechercher des dossiers existants.",
+  "This window does not have permission to inspect folders on {machine}.":
+    "Cette fenêtre n'a pas l'autorisation d'inspecter les dossiers sur {machine}.",
+  "Could not check {machine} for existing copies.":
+    "Impossible de vérifier les copies existantes sur {machine}.",
+  "Choose which machine to add {title} to.": "Choisissez la machine sur laquelle ajouter {title}.",
 };

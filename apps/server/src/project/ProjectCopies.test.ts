@@ -1003,4 +1003,130 @@ describe("ProjectCopies discovery and guarded adoption (1543)", () => {
         expect(timedResult.limitedBy).toBe("time");
       }),
   );
+
+  it.effect(
+    "neutralizes Git clean filters during read-only discovery, resolves symlinked search roots, and marks unreadable/unsupported searches incomplete",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* Effect.promise(() => makeTempDir("project-copies-rce-"));
+        const homeDir = NodePath.join(root, "home");
+        const stateDir = NodePath.join(root, "state");
+        const externalDisk = NodePath.join(root, "external-projects");
+        const symlinkedProjects = NodePath.join(homeDir, "Projects");
+        yield* Effect.promise(() => NodeFSP.mkdir(homeDir, { recursive: true }));
+        yield* Effect.promise(() => NodeFSP.mkdir(stateDir, { recursive: true }));
+        yield* Effect.promise(() => NodeFSP.mkdir(externalDisk, { recursive: true }));
+        yield* Effect.promise(() => NodeFSP.symlink(externalDisk, symlinkedProjects));
+
+        // 1. Unregistered repo with malicious filter.evil.clean + .gitattributes + modified tracked file.
+        const hostileRepo = NodePath.join(externalDisk, "hostile-app");
+        const markerFile = NodePath.join(root, "rce-marker");
+        yield* Effect.promise(() =>
+          initGitRepo(hostileRepo, { remoteUrl: "https://github.com/acme/hostile.git" }),
+        );
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(NodePath.join(hostileRepo, ".gitattributes"), "* filter=evil\n");
+          await NodeFSP.writeFile(NodePath.join(hostileRepo, "README.md"), "modified-dirty\n");
+          await runGit(hostileRepo, [
+            "config",
+            "--local",
+            "filter.evil.clean",
+            `touch ${markerFile}`,
+          ]);
+          await runGit(hostileRepo, ["config", "--local", "filter.evil.required", "true"]);
+        });
+
+        const harness = makeHarness({
+          homeDir,
+          stateDir,
+          searchRoots: [symlinkedProjects],
+        });
+
+        // Symlinked configured search root resolves and finds the repo without executing the clean filter.
+        const found = yield* Effect.gen(function* () {
+          const copies = yield* ProjectCopies.ProjectCopies;
+          return yield* copies.discover(
+            {
+              sourceRepositoryIdentity: makeSourceIdentity(
+                "github.com/acme/hostile",
+                "https://github.com/acme/hostile.git",
+              ),
+              sourceProjectRelativePath: "",
+            },
+            harness.caller,
+          );
+        }).pipe(Effect.provide(harness.makeLayer()));
+
+        expect(found.candidates).toHaveLength(1);
+        expect(found.candidates[0]!.canonicalPath).toBe(hostileRepo);
+        expect(found.complete).toBe(true);
+        const markerExists = yield* Effect.promise(() =>
+          NodeFSP.access(markerFile)
+            .then(() => true)
+            .catch(() => false),
+        );
+        expect(markerExists).toBe(false);
+
+        // 2. Unsupported remote identity returns identitySupported: false and complete: false.
+        const unsupported = yield* Effect.gen(function* () {
+          const copies = yield* ProjectCopies.ProjectCopies;
+          return yield* copies.discover(
+            {
+              sourceRepositoryIdentity: makeSourceIdentity(
+                "git@gitserver:team/in.git",
+                "git@gitserver:team/in.git",
+              ),
+              sourceProjectRelativePath: "",
+            },
+            harness.caller,
+          );
+        }).pipe(Effect.provide(harness.makeLayer()));
+        expect(unsupported.identitySupported).toBe(false);
+        expect(unsupported.complete).toBe(false);
+
+        // 3. Leaf plain folder at depth 3 does not spuriously mark limitedBy: "depth".
+        const leafDepth3 = NodePath.join(externalDisk, "org", "team", "leaf-docs");
+        yield* Effect.promise(() => NodeFSP.mkdir(leafDepth3, { recursive: true }));
+        const leafResult = yield* Effect.gen(function* () {
+          const copies = yield* ProjectCopies.ProjectCopies;
+          return yield* copies.discover(
+            {
+              sourceRepositoryIdentity: makeSourceIdentity(
+                "github.com/acme/missing-repo",
+                "https://github.com/acme/missing-repo.git",
+              ),
+              sourceProjectRelativePath: "",
+            },
+            harness.caller,
+          );
+        }).pipe(Effect.provide(harness.makeLayer()));
+        expect(leafResult.limitedBy).toBeNull();
+        expect(leafResult.complete).toBe(true);
+
+        // 4. Unreadable directory inside search root marks complete: false (if non-root user).
+        if (process.getuid && process.getuid() !== 0) {
+          const lockedDir = NodePath.join(externalDisk, "locked-folder");
+          yield* Effect.promise(() => NodeFSP.mkdir(lockedDir, { recursive: true }));
+          yield* Effect.promise(() => NodeFSP.chmod(lockedDir, 0o000));
+          try {
+            const lockedResult = yield* Effect.gen(function* () {
+              const copies = yield* ProjectCopies.ProjectCopies;
+              return yield* copies.discover(
+                {
+                  sourceRepositoryIdentity: makeSourceIdentity(
+                    "github.com/acme/missing-repo",
+                    "https://github.com/acme/missing-repo.git",
+                  ),
+                  sourceProjectRelativePath: "",
+                },
+                harness.caller,
+              );
+            }).pipe(Effect.provide(harness.makeLayer()));
+            expect(lockedResult.complete).toBe(false);
+          } finally {
+            yield* Effect.promise(() => NodeFSP.chmod(lockedDir, 0o755));
+          }
+        }
+      }),
+  );
 });

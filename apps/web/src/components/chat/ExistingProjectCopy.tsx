@@ -18,12 +18,15 @@ import {
   type ProjectCopiesUnavailableError,
 } from "../../studio/projectCopiesState";
 import { RemoteFolderBrowser } from "../studio/RemoteFolderBrowser";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Button } from "../ui/button";
 import {
+  Dialog,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogPanel,
+  DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
 import { Radio, RadioGroup } from "../ui/radio-group";
@@ -89,6 +92,15 @@ export function DiscoveryDetails(props: {
             </ul>
           </div>
         )}
+        <p
+          className="text-muted-foreground"
+          data-slot="discovery-timing"
+          data-checked-at={props.result.checkedAt}
+        >
+          {props.result.complete
+            ? tx("Checked in {ms} ms", { ms: props.result.readMs })
+            : tx("Stopped after {ms} ms", { ms: props.result.readMs })}
+        </p>
         {limit && (
           <p className="text-warning-foreground" data-slot="discovery-limit">
             {tx(limit.text, limit.values)}
@@ -170,6 +182,25 @@ export function ExistingProjectUnavailableView(props: {
   readonly onCancel: () => void;
 }) {
   const tx = useTx();
+  const detail =
+    props.error.kind === "offline"
+      ? tx("{machine} is not connected. Connect it, then try again.", {
+          machine: props.destName,
+        })
+      : props.error.kind === "needs-update"
+        ? tx("Update Persi on {machine} to check for existing folders.", {
+            machine: props.destName,
+          })
+        : props.error.kind === "denied"
+          ? props.error.message &&
+            !props.error.message.startsWith("This window does not have permission")
+            ? props.error.message
+            : tx("This window does not have permission to inspect folders on {machine}.", {
+                machine: props.destName,
+              })
+          : props.error.message && !props.error.message.startsWith("Could not check ")
+            ? props.error.message
+            : tx("Could not check {machine} for existing copies.", { machine: props.destName });
   return (
     <>
       <DialogHeader>
@@ -188,7 +219,7 @@ export function ExistingProjectUnavailableView(props: {
           data-slot="existing-copy-unavailable"
           data-unavailable-reason={props.error.kind}
         >
-          {props.error.message}
+          {detail}
         </p>
       </DialogPanel>
       <DialogFooter variant="bare">
@@ -434,6 +465,75 @@ function CandidateSummary(props: {
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+/** Machine chooser used by the machine menu when 2+ machines can receive a cloneable project (1543). */
+export function AddMachinePickerDialog(props: {
+  readonly open: boolean;
+  readonly title: string;
+  readonly machines: ReadonlyArray<{
+    readonly id: EnvironmentId;
+    readonly label: string;
+    readonly unavailable: boolean;
+  }>;
+  readonly onSelect: (environmentId: EnvironmentId) => void;
+  readonly onClose: () => void;
+}) {
+  const tx = useTx();
+  return (
+    <Dialog open={props.open} onOpenChange={(next) => (!next ? props.onClose() : undefined)}>
+      <DialogPopup className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{tx("Choose a machine")}</DialogTitle>
+          <DialogDescription>
+            {tx("Choose which machine to add {title} to.", { title: props.title })}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="space-y-2" data-slot="add-machine-picker">
+            {props.machines.map((machine) => (
+              <Button
+                key={machine.id}
+                variant="outline"
+                className="w-full justify-between"
+                disabled={machine.unavailable}
+                onClick={() => props.onSelect(machine.id)}
+              >
+                <span className="truncate">{machine.label}</span>
+              </Button>
+            ))}
+          </div>
+        </DialogPanel>
+        <DialogFooter variant="bare">
+          <Button variant="outline" onClick={props.onClose}>
+            {tx("Cancel")}
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+export function MachinePlace({
+  kind,
+  name,
+  path,
+}: {
+  readonly kind: Parameters<typeof EnvironmentMachineIcon>[0]["kind"];
+  readonly name: string;
+  readonly path: string;
+}) {
+  return (
+    <div className="flex min-w-0 flex-1 items-start gap-2 rounded-lg border px-2.5 py-2">
+      <EnvironmentMachineIcon kind={kind} aria-hidden className="mt-0.5 size-4 shrink-0" />
+      <div className="min-w-0">
+        <p className="truncate font-medium">{name}</p>
+        <p className="text-muted-foreground">
+          <BreakablePath path={path} />
+        </p>
+      </div>
     </div>
   );
 }

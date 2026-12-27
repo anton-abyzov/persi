@@ -104,6 +104,7 @@ import { sameStaleReason } from "../../studio/staleCopyText";
 import { readPendingCopy, type PendingCopy } from "./handoffFolderCopyPending";
 import { AddHeldByCopy } from "./AddHeldByCopy";
 import { AddToMachineDialog } from "../chat/AddToMachineDialog";
+import { AddMachinePickerDialog } from "../chat/ExistingProjectCopy";
 import { invalidateProjectCopyCaches } from "../../studio/projectCopiesState";
 
 function previewInput(projectId: ProjectId, bundle: MachineHandoffBundle) {
@@ -200,6 +201,7 @@ export function ProjectMachineHandoff({
   const storageKey = machineHandoffStorageKey(project.environmentId, project.id);
   const [open, setOpen] = useState(false);
   const [addDialogMachine, setAddDialogMachine] = useState<EnvironmentId | null>(null);
+  const [addMachinePickerOpen, setAddMachinePickerOpen] = useState(false);
   useEffect(() => () => onOpenChange?.(false), [onOpenChange]);
   // The page stays on this checkout while the dialog is open, even once the coordinator runs
   // on the other machine: a page switched away hides this dialog's page and freezes it.
@@ -1037,15 +1039,26 @@ export function ProjectMachineHandoff({
       ? readPendingCopy(folderCopyStorageKey(project.environmentId, project.id))
       : null;
     const held = unfinished && unfinished.doneSeen !== true ? unfinished : null;
-    const directAddMachine =
-      adding && !kept && !held && addToMachineRoute(project) === "clone"
-        ? (requestedMachineId ?? (addable.length === 1 ? addable[0]!.id : null))
-        : null;
+    const cloneableAdd = adding && !kept && !held && addToMachineRoute(project) === "clone";
+    const directAddMachine = cloneableAdd
+      ? (requestedMachineId ?? (addable.length === 1 ? addable[0]!.id : null))
+      : null;
     if (
       directAddMachine &&
       configs.get(directAddMachine)?.environment.capabilities?.projectCopiesDiscovery === true
     ) {
       setAddDialogMachine(directAddMachine);
+      return;
+    }
+    if (
+      cloneableAdd &&
+      !requestedMachineId &&
+      addable.length >= 2 &&
+      addable.some(
+        (item) => configs.get(item.id)?.environment.capabilities?.projectCopiesDiscovery === true,
+      )
+    ) {
+      setAddMachinePickerOpen(true);
       return;
     }
     setHeldCopy(held);
@@ -1405,6 +1418,20 @@ export function ProjectMachineHandoff({
               }
             : undefined
         }
+      />
+      <AddMachinePickerDialog
+        open={addMachinePickerOpen}
+        title={logicalProjectTitle(project)}
+        machines={addable.map((item) => ({
+          id: item.id,
+          label: item.label,
+          unavailable: item.unavailable !== null,
+        }))}
+        onSelect={(environmentId) => {
+          setAddMachinePickerOpen(false);
+          setAddDialogMachine(environmentId);
+        }}
+        onClose={() => setAddMachinePickerOpen(false)}
       />
       {addDialogMachine ? (
         <AddToMachineDialog

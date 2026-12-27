@@ -491,6 +491,51 @@ export class ProjectCopies extends Context.Service<
   }
 >()("specweave-studio/project/ProjectCopies") {}
 
+const GIT_UNSAFE_CONFIG_REGEX =
+  "^(filter\\..*\\.(clean|smudge|process|required)|diff\\..*\\.(textconv|command)|diff\\.external|core\\.(pager|editor|sshCommand|askPass|gitProxy))$";
+
+/** Neutralize repo-local clean/smudge/process filters and diff/core command hooks before read-only Git status. */
+function safeReadOnlyGit(base: SyncGit): SyncGit {
+  return async (cwd, args, options) => {
+    const needsFilterGuard = args.some(
+      (arg) => arg === "status" || arg === "diff" || arg === "ls-files",
+    );
+    if (!needsFilterGuard) return base(cwd, args, options);
+    const probe = await base(
+      cwd,
+      ["config", "--includes", "--name-only", "--get-regexp", GIT_UNSAFE_CONFIG_REGEX],
+      options,
+    );
+    if (probe.code !== 0 && probe.code !== 1) {
+      return { code: 1, stdout: "", stderr: "Refused Git status after unreadable config." };
+    }
+    const extra: Array<string> = [
+      "-c",
+      "core.fsmonitor=false",
+      "-c",
+      "core.hooksPath=/dev/null",
+      "-c",
+      "core.pager=cat",
+      "-c",
+      "diff.external=",
+      "-c",
+      "core.sshCommand=",
+      "-c",
+      "core.askPass=",
+      "-c",
+      "core.gitProxy=",
+    ];
+    const seen = new Set<string>();
+    for (const raw of probe.stdout.split(/\r?\n/u)) {
+      const key = raw.trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      extra.push("-c", `${key}=${key.toLowerCase().endsWith(".required") ? "false" : ""}`);
+    }
+    return base(cwd, [...extra, ...args], options);
+  };
+}
+
 export const make = (options: ProjectCopiesOptions = {}) =>
   Effect.gen(function* () {
     const projectService = yield* ProjectService.ProjectService;
@@ -499,7 +544,7 @@ export const make = (options: ProjectCopiesOptions = {}) =>
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
     const sensitivePaths = yield* WorkspaceSensitivePaths.sensitivePathGuard;
 
-    const git = offlineGit(options.git ?? runGit);
+    const git = safeReadOnlyGit(offlineGit(options.git ?? runGit));
     const clock = yield* Clock.Clock;
     const homeDir = options.homeDir ?? NodeOS.homedir();
     const now = options.now ?? (() => clock.currentTimeMillisUnsafe());
@@ -515,7 +560,10 @@ export const make = (options: ProjectCopiesOptions = {}) =>
     const pathLocks = yield* KeyedLock.make<string>();
     const receiptLock = yield* KeyedLock.make<string>();
 
-    const environmentId = (yield* serverEnvironment.getDescriptor).environmentId;
+    const descriptor = yield* serverEnvironment.getDescriptor;
+    const environmentId = descriptor.environmentId;
+    const caseInsensitiveFs =
+      descriptor.platform?.os === "darwin" || descriptor.platform?.os === "windows";
     const scratchRootOption = yield* managedFolders.scratchRoot;
     const scratchRoot = Option.isSome(scratchRootOption)
       ? awaitCanonicalOrResolve(scratchRootOption.value)
@@ -576,7 +624,10 @@ export const make = (options: ProjectCopiesOptions = {}) =>
       return null;
     }
 
-    async function resolveRealDirectory(rawPath: string): Promise<{
+    async function resolveRealDirectory(
+      rawPath: string,
+      opts?: { readonly allowSymlinkRoot?: boolean },
+    ): Promise<{
       readonly canonical: string | null;
       readonly unsafeReason: string | null;
       readonly exists: boolean;
@@ -590,14 +641,24 @@ export const make = (options: ProjectCopiesOptions = {}) =>
         return { canonical: null, unsafeReason, exists: false, isSymlinkEscape: false };
       }
       if (stat.isSymbolicLink()) {
-        return {
-          canonical: null,
-          unsafeReason: "Symlinked folders are not adopted automatically.",
-          exists: true,
-          isSymlinkEscape: true,
-        };
-      }
-      if (!stat.isDirectory()) {
+        if (!opts?.allowSymlinkRoot) {
+          return {
+            canonical: null,
+            unsafeReason: "Symlinked folders are not adopted automatically.",
+            exists: true,
+            isSymlinkEscape: true,
+          };
+        }
+        const targetStat = await NodeFSP.stat(absolute).catch(() => null);
+        if (targetStat === null || !targetStat.isDirectory()) {
+          return {
+            canonical: null,
+            unsafeReason: "Symlinked root does not point to a readable folder.",
+            exists: true,
+            isSymlinkEscape: true,
+          };
+        }
+      } else if (!stat.isDirectory()) {
         return {
           canonical: null,
           unsafeReason: "This path is a file, not a folder.",
@@ -619,19 +680,24 @@ export const make = (options: ProjectCopiesOptions = {}) =>
       if (unsafeReason !== null) {
         return { canonical, unsafeReason, exists: true, isSymlinkEscape: false };
       }
-      // Reject symlinks in parent segments only when canonical diverges outside the requested root.
-      const absoluteParentReal = await safeRealpath(NodePath.dirname(absolute));
-      const expectedCanonical =
-        absoluteParentReal !== null
-          ? NodePath.join(absoluteParentReal, NodePath.basename(absolute))
-          : absolute;
-      if (canonical !== expectedCanonical) {
-        return {
-          canonical: null,
-          unsafeReason: "Symlinked paths cannot be adopted automatically.",
-          exists: true,
-          isSymlinkEscape: true,
-        };
+      if (!opts?.allowSymlinkRoot) {
+        // Reject symlinks in parent segments only when canonical diverges outside the requested root.
+        const absoluteParentReal = await safeRealpath(NodePath.dirname(absolute));
+        const expectedCanonical =
+          absoluteParentReal !== null
+            ? NodePath.join(absoluteParentReal, NodePath.basename(absolute))
+            : absolute;
+        const matchesExpected = caseInsensitiveFs
+          ? canonical.toLowerCase() === expectedCanonical.toLowerCase()
+          : canonical === expectedCanonical;
+        if (!matchesExpected) {
+          return {
+            canonical: null,
+            unsafeReason: "Symlinked paths cannot be adopted automatically.",
+            exists: true,
+            isSymlinkEscape: true,
+          };
+        }
       }
       return { canonical, unsafeReason: null, exists: true, isSymlinkEscape: false };
     }
@@ -970,9 +1036,13 @@ export const make = (options: ProjectCopiesOptions = {}) =>
 
             const dedupedRoots: Array<string> = [];
             const seenRoots = new Set<string>();
+            let hadIncompleteSearch = false;
             for (const rawRoot of rawRoots) {
-              const resolved = await resolveRealDirectory(rawRoot);
-              if (resolved.canonical === null || resolved.unsafeReason !== null) continue;
+              const resolved = await resolveRealDirectory(rawRoot, { allowSymlinkRoot: true });
+              if (resolved.canonical === null || resolved.unsafeReason !== null) {
+                if (resolved.exists) hadIncompleteSearch = true;
+                continue;
+              }
               if (seenRoots.has(resolved.canonical)) continue;
               seenRoots.add(resolved.canonical);
               dedupedRoots.push(resolved.canonical);
@@ -1019,7 +1089,10 @@ export const make = (options: ProjectCopiesOptions = {}) =>
                   const children = await NodeFSP.readdir(current.dir, {
                     withFileTypes: true,
                   }).catch(() => null);
-                  if (children === null) continue;
+                  if (children === null) {
+                    hadIncompleteSearch = true;
+                    continue;
+                  }
 
                   for (const entry of children) {
                     entriesChecked += 1;
@@ -1058,7 +1131,22 @@ export const make = (options: ProjectCopiesOptions = {}) =>
                     if (nextDepth < maxDepth) {
                       queue.push({ dir: childPath, depth: nextDepth });
                     } else {
-                      hitDepthLimit = true;
+                      const deeper = await NodeFSP.readdir(childPath, {
+                        withFileTypes: true,
+                      }).catch(() => null);
+                      if (deeper === null) {
+                        hadIncompleteSearch = true;
+                      } else if (
+                        deeper.some(
+                          (sub) =>
+                            !sub.isSymbolicLink() &&
+                            sub.isDirectory() &&
+                            !sub.name.startsWith(".") &&
+                            !SKIPPED_DIRS.has(sub.name),
+                        )
+                      ) {
+                        hitDepthLimit = true;
+                      }
                     }
                   }
                 }
@@ -1074,7 +1162,7 @@ export const make = (options: ProjectCopiesOptions = {}) =>
               candidates,
               suggestedPath: suggestedPathState,
               checkedRoots,
-              complete: limitedBy === null,
+              complete: identitySupported && limitedBy === null && !hadIncompleteSearch,
               limitedBy,
               entriesChecked,
               readMs,

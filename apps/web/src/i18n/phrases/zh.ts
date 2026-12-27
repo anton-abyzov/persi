@@ -5976,4 +5976,17 @@ export const zh: PhraseCatalog = {
   "Use existing folder on {machine}": "使用 {machine} 上的现有文件夹",
   "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}.":
     "{destName} 将作为单独项目拥有自己的检出，不会与 {sourceName} 关联。",
+  "Choose a different folder to clone into": "选择另一个文件夹进行克隆",
+  "Could not check {machine} for existing copies. Update Persi on {machine} to check before cloning.":
+    "无法检查 {machine} 上是否已有副本。请更新 {machine} 上的 Persi 以在克隆前检查。",
+  "Checked in {ms} ms": "已在 {ms} 毫秒内完成检查",
+  "Stopped after {ms} ms": "在 {ms} 毫秒后停止",
+  "{machine} is not connected. Connect it, then try again.":
+    "{machine} 处于离线或断开状态。请连接后再试。",
+  "Update Persi on {machine} to check for existing folders.":
+    "请更新 {machine} 上的 Persi 以检查现有文件夹。",
+  "This window does not have permission to inspect folders on {machine}.":
+    "此窗口没有权限检查 {machine} 上的文件夹。",
+  "Could not check {machine} for existing copies.": "无法检查 {machine} 上是否已有副本。",
+  "Choose which machine to add {title} to.": "选择要将 {title} 添加到哪台设备。",
 };

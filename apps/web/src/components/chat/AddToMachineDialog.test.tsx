@@ -74,8 +74,18 @@ vi.mock("../../studio/projectSync", () => ({
   forgetSyncStatus: () => undefined,
 }));
 vi.mock("../studio/ProjectSyncDialog", () => ({
-  ProjectSyncDialog: (props: { shown: { projectId: string } }) => (
-    <div data-project-sync-dialog={props.shown.projectId} />
+  ProjectSyncDialog: (props: {
+    shown: { projectId: string };
+    targets?: ReadonlyArray<{ machine: { environmentId: string; projectId: string } }>;
+    onCompare?: (target: { environmentId: string; projectId: string }) => void;
+  }) => (
+    <div data-project-sync-dialog={props.shown.projectId}>
+      {props.onCompare && props.targets?.[0] && (
+        <button type="button" onClick={() => props.onCompare!(props.targets![0]!.machine)}>
+          Compare all files
+        </button>
+      )}
+    </div>
   ),
 }));
 vi.mock("../../studio/projectLink", () => ({
@@ -1016,4 +1026,120 @@ it("labels an unlinked registered copy as Project found · not linked", async ()
   await render();
   expect(text()).toContain("Project found · not linked");
   expect(button("Link it")).not.toBeNull();
+});
+
+it("keeps the adoption retry view visible even after the adopted project appears in shell state", async () => {
+  state.environments.mini = machine("Mini", discoveryCaps);
+  state.handlers.projectCopiesDiscover = () =>
+    discoveryResult({
+      candidates: [
+        candidate({
+          canonicalPath: "/Users/me/work/app-existing",
+          inspectionHandle: "handle-retry-keep",
+        }),
+      ],
+    });
+  state.handlers.projectCopiesAdopt = () => {
+    state.projects = [
+      source,
+      {
+        ...copyThere("adopted-in-shell"),
+        workspaceRoot: "/Users/me/work/app-existing",
+      },
+    ];
+    return {
+      projectId: "adopted-in-shell",
+      canonicalPath: "/Users/me/work/app-existing",
+      created: true,
+      idempotentRetry: false,
+      revision: "rev-1",
+    };
+  };
+  state.link = async () => ({ status: "refused", reason: "Temporary link timeout" });
+
+  await render();
+  await settle();
+  await act(async () => button("Use existing folder on Mini")!.click());
+  await settle();
+
+  expect(text()).toContain("Temporary link timeout");
+  expect(button("Retry link")).not.toBeNull();
+  expect(button("Link it")).toBeNull();
+});
+
+it("shows older-machine unchecked notice without projectCopiesDiscovery and distinct wording after declining a copy", async () => {
+  // 1. Older machine without projectCopiesDiscovery shows explicit unchecked notice.
+  state.environments.mini = machine("Mini", {
+    projectCloneTracking: true,
+    cloneDestinationChecks: true,
+    projectCopyLink: true,
+  });
+  await render();
+  await settle();
+  expect(text()).toContain(
+    "Could not check Mini for existing copies. Update Persi on Mini to check before cloning.",
+  );
+
+  // 2. Declining a discovered copy says "Choose a different folder to clone into", not "No copy found".
+  await act(async () => root?.unmount());
+  root = null;
+  state.environments.mini = machine("Mini", discoveryCaps);
+  state.handlers.projectCopiesDiscover = () =>
+    discoveryResult({
+      candidates: [candidate({ canonicalPath: "/Users/me/work/app-found" })],
+    });
+  await render();
+  await settle();
+  await act(async () => button("Choose another folder")!.click());
+  await settle();
+  expect(text()).toContain("Choose a different folder to clone into");
+  expect(text()).not.toContain("No copy found in checked folders");
+});
+
+it("compares all files from Review differences without starting a duplicate scan or sending secrets", async () => {
+  const linkedSource = {
+    ...source,
+    workspaceSettings: {
+      logicalProject: { id: "logical-shared", title: "App", coordinatorId: "c1", members: [] },
+    },
+  } as unknown as EnvironmentProject;
+  const linkedDest = {
+    ...copyThere("existing"),
+    workspaceSettings: {
+      logicalProject: { id: "logical-shared", title: "App", coordinatorId: "c1", members: [] },
+    },
+  };
+  state.projects = [linkedSource, linkedDest];
+  const copyStatus = (copyState: string) => ({
+    operationId: "00000000-0000-4000-8000-000000000001",
+    state: copyState,
+    rows: [],
+    totals: { decisionsNeeded: 0 },
+    disk: null,
+    error: null,
+    checks: [],
+    projectId: copyState === "applied" ? "existing" : null,
+    committed: copyState === "applied",
+  });
+  let applied = false;
+  state.handlers.copyStart = () => copyStatus("previewed");
+  state.handlers.copyStatus = () => copyStatus(applied ? "applied" : "previewed");
+  state.handlers.copyApprove = () => {
+    applied = true;
+    return copyStatus("applying");
+  };
+  await render(linkedSource);
+  await act(async () => button("Review differences")!.click());
+  await act(async () => button("Compare all files")!.click());
+  await settle();
+
+  expect(calls("copyOffer")).toHaveLength(1);
+  expect(calls("copyStart")).toHaveLength(1);
+  await act(async () => button("Apply and link")!.click());
+  await settle();
+  expect(calls("copySecrets")).toEqual([
+    expect.objectContaining({
+      input: expect.objectContaining({ paths: [] }),
+    }),
+  ]);
 });

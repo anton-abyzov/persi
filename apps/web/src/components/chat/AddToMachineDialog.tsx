@@ -20,7 +20,7 @@ import {
 } from "@specweave-studio/contracts";
 import { repositoryPlaceOf, type ExistingCopy } from "@specweave-studio/shared/existingCopy";
 import { ArrowRightIcon } from "lucide-react";
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { newProjectId, randomUUID } from "~/lib/utils";
 import {
@@ -104,6 +104,7 @@ import {
   ExistingProjectCheckingView,
   ExistingProjectCopy,
   ExistingProjectUnavailableView,
+  MachinePlace,
 } from "./ExistingProjectCopy";
 import { useSecretsGate } from "../studio/useSecretsGate";
 
@@ -191,12 +192,14 @@ type Scan =
 
 type Stage =
   | { readonly kind: "setup" }
+  | { readonly kind: "comparing" }
   | { readonly kind: "started" }
   | {
       readonly kind: "consolidate";
       readonly offer: FolderCopyOffer;
       readonly summary: FolderCopySourceSummary;
       readonly status: FolderCopyStatus;
+      readonly fromCompare?: boolean;
     };
 
 type Discovery =
@@ -367,11 +370,9 @@ function AddToMachineBody({
     };
   });
 
-  // Read source machine's local Git status when bounded discovery is active so candidate
-  // comparison uses 1435's exact wording without running any network fetch.
+  // Read source machine's local Git status on open, Check again, and Sync close so comparisons stay fresh.
   useEffect(() => {
-    if (!connected || !discoverySupported || !sourceEnvironment?.serverConfig || sourceStatus)
-      return;
+    if (!connected || !discoverySupported || !sourceEnvironment?.serverConfig) return;
     void refreshSyncStatus([
       { environmentId: source.environmentId, projectId: source.id, label: sourceName },
     ]);
@@ -379,15 +380,22 @@ function AddToMachineBody({
     connected,
     discoverySupported,
     sourceEnvironment?.serverConfig,
-    sourceStatus,
     source.environmentId,
     source.id,
     sourceName,
+    discoveryRound,
   ]);
 
   // Bounded read-only destination discovery (1543): runs before any source scan or clone.
   useEffect(() => {
-    if (!connected || !discoverySupported || separate || stage.kind !== "setup") return;
+    if (
+      !connected ||
+      !discoverySupported ||
+      separate ||
+      stage.kind !== "setup" ||
+      pendingAdoptLink !== null
+    )
+      return;
     let live = true;
     setDiscovery({ status: "checking", result: null, error: null });
     const logicalId = source.workspaceSettings?.logicalProject?.id ?? null;
@@ -517,7 +525,11 @@ function AddToMachineBody({
   // Registered copies show immediately when already known in shell state or returned by discovery;
   // unregistered copies and checking/unavailable discovery states gate setup/clone (and offerAndScan).
   const copiesShown =
-    connected && effectiveFound.kind !== "none" && !separate && !busy && stage.kind === "setup";
+    connected &&
+    effectiveFound.kind !== "none" &&
+    !separate &&
+    pendingAdoptLink === null &&
+    (stage.kind === "comparing" || (!busy && stage.kind === "setup"));
   const checkingShown =
     connected &&
     discoverySupported &&
@@ -559,8 +571,19 @@ function AddToMachineBody({
   useEffect(() => {
     const controller = new AbortController();
     abortRef.current = controller;
-    return () => controller.abort();
-  }, []);
+    return () => {
+      controller.abort();
+      const current = offerRef.current;
+      if (!current || current.applied) return;
+      offerRef.current = null;
+      void cancelCopy(latest.current.commands, {
+        sourceEnvironmentId: source.environmentId,
+        destinationEnvironmentId: current.destinationStarted ? destination : null,
+        operationId: current.operationId,
+        reason: "Add to another machine was closed.",
+      });
+    };
+  }, [source.environmentId, destination]);
 
   useEffect(() => {
     setGuard({ busy: busy || childBusy });
@@ -570,7 +593,13 @@ function AddToMachineBody({
   const inspectionKey = JSON.stringify([folderPath, remoteUrl]);
   // Source scan and destination folder inspection wait until discovery confirms no existing
   // copy is shown or being adopted link-only (1543).
-  const ready = connected && checksSupported && remoteUrl !== null && !existingViewBlocksSetup;
+  const ready =
+    connected &&
+    checksSupported &&
+    remoteUrl !== null &&
+    !existingViewBlocksSetup &&
+    stage.kind !== "comparing" &&
+    !(stage.kind === "consolidate" && stage.fromCompare === true);
 
   useEffect(() => {
     if (!ready || folderPath === "" || remoteUrl === null) return;
@@ -896,7 +925,7 @@ function AddToMachineBody({
         offer={stage.offer}
         summary={stage.summary}
         initialStatus={stage.status}
-        secrets={secrets}
+        secrets={stage.fromCompare ? [] : secrets}
         commands={commands}
         onBusyChange={setChildBusy}
         onApplied={() => {
@@ -933,6 +962,7 @@ function AddToMachineBody({
           title={title}
           found={effectiveFound}
           linkProblem={linkProblem}
+          error={error}
           {...(discovery.result?.candidates ? { candidates: discovery.result.candidates } : {})}
           sourceStatus={sourceStatus}
           onReviewDifferences={(copy) => {
@@ -972,7 +1002,10 @@ function AddToMachineBody({
                 blocked: null,
               },
             ]}
-            onClose={() => setSyncReviewCopy(null)}
+            onClose={() => {
+              setSyncReviewCopy(null);
+              setDiscoveryRound((round) => round + 1);
+            }}
             onCompare={(target) => {
               if (onCompareFiles) {
                 onCompareFiles({
@@ -984,32 +1017,39 @@ function AddToMachineBody({
               }
               const copyFolder = syncReviewCopy.workspaceRoot;
               setSyncReviewCopy(null);
+              setStage({ kind: "comparing" });
               void run(async (signal) => {
-                const operationId = randomUUID();
-                const scanned = await offerAndScan(commands, {
-                  source: { environmentId: source.environmentId, projectId: source.id },
-                  destinationEnvironmentId: destination,
-                  operationId,
-                  ...(signal ? { signal } : {}),
-                });
-                offerRef.current = {
-                  operationId,
-                  destinationStarted: true,
-                  applied: false,
-                };
-                const status = await startCopy(commands, {
-                  offer: scanned.offer,
-                  destinationEnvironmentId: destination,
-                  targetFolder: copyFolder,
-                  selection: addCopySelection("consolidate", copyIgnored),
-                  ...(signal ? { signal } : {}),
-                });
-                setStage({
-                  kind: "consolidate",
-                  offer: scanned.offer,
-                  summary: scanned.summary,
-                  status,
-                });
+                try {
+                  const operationId = randomUUID();
+                  const scanned = await offerAndScan(commands, {
+                    source: { environmentId: source.environmentId, projectId: source.id },
+                    destinationEnvironmentId: destination,
+                    operationId,
+                    ...(signal ? { signal } : {}),
+                  });
+                  offerRef.current = {
+                    operationId,
+                    destinationStarted: true,
+                    applied: false,
+                  };
+                  const status = await startCopy(commands, {
+                    offer: scanned.offer,
+                    destinationEnvironmentId: destination,
+                    targetFolder: copyFolder,
+                    selection: addCopySelection("consolidate", copyIgnored),
+                    ...(signal ? { signal } : {}),
+                  });
+                  setStage({
+                    kind: "consolidate",
+                    offer: scanned.offer,
+                    summary: scanned.summary,
+                    status,
+                    fromCompare: true,
+                  });
+                } catch (cause) {
+                  setStage({ kind: "setup" });
+                  throw cause;
+                }
               });
             }}
           />
@@ -1137,14 +1177,31 @@ function AddToMachineBody({
             />
           </div>
 
+          {!blocker &&
+            connected &&
+            !discoverySupported &&
+            effectiveFound.kind === "none" &&
+            !separate && (
+              <p
+                className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning-foreground"
+                data-slot="discovery-unsupported-notice"
+              >
+                {tx(
+                  "Could not check {machine} for existing copies. Update Persi on {machine} to check before cloning.",
+                  { machine: destName },
+                )}
+              </p>
+            )}
           {!blocker && discovery.result && (
             <div className="space-y-2" data-slot="discovery-summary">
               <p className="text-xs text-muted-foreground">
-                {copyState.kind === "occupied"
-                  ? tx("This folder holds another project")
-                  : !discovery.result.complete
-                    ? tx("Search stopped before checking every folder")
-                    : tx("No copy found in checked folders")}
+                {chooseAnother
+                  ? tx("Choose a different folder to clone into")
+                  : copyState.kind === "occupied"
+                    ? tx("This folder holds another project")
+                    : !discovery.result.complete
+                      ? tx("Search stopped before checking every folder")
+                      : tx("No copy found in checked folders")}
               </p>
               <DiscoveryDetails
                 result={discovery.result}
@@ -1174,6 +1231,9 @@ function AddToMachineBody({
               remoteUrl={remoteUrl!}
               folder={folder}
               onFolderChange={setFolder}
+              onBrowsePicked={(picked) => {
+                if (!separate && !chooseAnother && discoverySupported) setBrowseRoot(picked);
+              }}
               disabled={locked}
               inspectionError={current && "error" in current ? current.error : null}
               plan={plan}
@@ -1276,38 +1336,6 @@ function AddToMachineBody({
   );
 }
 
-function MachinePlace({
-  kind,
-  name,
-  path,
-}: {
-  readonly kind: Parameters<typeof EnvironmentMachineIcon>[0]["kind"];
-  readonly name: string;
-  readonly path: string;
-}) {
-  return (
-    <div className="flex min-w-0 flex-1 items-start gap-2 rounded-lg border px-2.5 py-2">
-      <EnvironmentMachineIcon kind={kind} aria-hidden className="mt-0.5 size-4 shrink-0" />
-      <div className="min-w-0">
-        <p className="truncate font-medium">{name}</p>
-        <p className="break-words font-mono text-muted-foreground text-xs">
-          {/* Break long paths only after a separator, never mid-name. */}
-          {path.split("/").map((segment, index, segments) => (
-            <Fragment key={index}>
-              {segment}
-              {index < segments.length - 1 && (
-                <>
-                  /<wbr />
-                </>
-              )}
-            </Fragment>
-          ))}
-        </p>
-      </div>
-    </div>
-  );
-}
-
 function SetupFields(props: {
   readonly destName: string;
   /** The machine the clone goes to: Browse lists its folders. */
@@ -1321,6 +1349,7 @@ function SetupFields(props: {
   readonly remoteUrl: string;
   readonly folder: string;
   readonly onFolderChange: (folder: string) => void;
+  readonly onBrowsePicked?: (picked: string) => void;
   readonly disabled: boolean;
   readonly inspectionError: string | null;
   readonly plan: ReturnType<typeof destinationPlan> | null;
@@ -1396,11 +1425,12 @@ function SetupFields(props: {
             machine={props.destination}
             start={browseStart}
             disabled={props.disabled}
-            onPick={(picked) =>
+            onPick={(picked) => {
               props.onFolderChange(
                 `${picked.replace(/[\\/]+$/u, "")}${picked.includes("\\") && !picked.includes("/") ? "\\" : "/"}${folderName}`,
-              )
-            }
+              );
+              props.onBrowsePicked?.(picked);
+            }}
           />
         )}
         {props.inspectionError && (

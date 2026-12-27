@@ -6165,4 +6165,17 @@ export const ko: PhraseCatalog = {
   "Use existing folder on {machine}": "{machine}의 기존 폴더 사용",
   "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}.":
     "{destName}은(는) 별도 프로젝트로 자체 체크아웃을 갖게 됩니다. {sourceName}과(와) 연결되지 않습니다.",
+  "Choose a different folder to clone into": "복제할 다른 폴더를 선택하세요",
+  "Could not check {machine} for existing copies. Update Persi on {machine} to check before cloning.":
+    "{machine}에서 기존 사본을 확인할 수 없습니다. 복제 전에 확인하려면 {machine}의 Persi를 업데이트하세요.",
+  "Checked in {ms} ms": "{ms} ms 만에 확인됨",
+  "Stopped after {ms} ms": "{ms} ms 후 중지됨",
+  "{machine} is not connected. Connect it, then try again.":
+    "{machine}이(가) 오프라인이거나 연결이 끊겼습니다. 연결한 후 다시 시도하세요.",
+  "Update Persi on {machine} to check for existing folders.":
+    "기존 폴더를 확인하려면 {machine}의 Persi를 업데이트하세요.",
+  "This window does not have permission to inspect folders on {machine}.":
+    "이 창에는 {machine}의 폴더를 검사할 권한이 없습니다.",
+  "Could not check {machine} for existing copies.": "{machine}에서 기존 사본을 확인할 수 없습니다.",
+  "Choose which machine to add {title} to.": "{title}을(를) 추가할 기기를 선택하세요.",
 };
