@@ -155,6 +155,11 @@ export interface SafetyContext {
   readonly moving?: boolean;
   /** The front window's title, untrusted. */
   readonly windowTitle?: string;
+  /**
+   * The step is bound to one app launch that ends the request, with no picture taken: the only way
+   * a protected app opens (`opensAlone`). Absent for every step planned on a look.
+   */
+  readonly launchOnly?: boolean;
   /** The front window in frame pixels (`FrontWindow.frame`), when the helper sent it. */
   readonly windowFrame?: {
     readonly x: number;
@@ -355,6 +360,18 @@ export function isDeniedAppName(raw: string): boolean {
     /^persi\b/.test(name) ||
     PERSI_BUNDLE_PREFIXES.some((prefix) => name.startsWith(lower(prefix)))
   );
+}
+
+/** Never opened, not even alone: the system's own password prompt is no app a person opens. */
+const NEVER_OPENED: ReadonlySet<string> = new Set(["com.apple.securityagent"]);
+
+/**
+ * A protected Mac app Persi Jarvis may bring forward the way Spotlight does, and nothing more: Persi,
+ * a terminal, System Settings or a password manager, by bundle id. It opens only as a launch that
+ * ends the request (`SafetyContext.launchOnly`): it is never looked at, clicked or typed in.
+ */
+export function opensAlone(bundleId: string): boolean {
+  return !NEVER_OPENED.has(lower(bundleId)) && (isDeniedApp(bundleId) || isTerminalApp(bundleId));
 }
 
 // Windows (increment 1954). The Windows helper names an app by `windowsAppId` (`cmd.exe`), where
@@ -2397,7 +2414,12 @@ export function assessCommand(
     return deny("never clicks or scrolls in a terminal");
   if (command.verb === "click" && command.button !== "left" && apps.terminalHost(ctx.app.bundleId))
     return deny("never right or middle clicks in a terminal host");
-  if (command.verb === "open" && apps.deniedName(command.name)) return deny("never opens this app");
+  if (
+    command.verb === "open" &&
+    apps.deniedName(command.name) &&
+    !(ctx.launchOnly && platform === "macos" && opensAlone(command.name))
+  )
+    return deny("never opens this app");
   // A folder opened in a terminal is a shell there; in a denied app it is that app.
   if (command.verb === "openFolder" && command.app !== null && apps.deniedFolderApp(command.app))
     return deny("never opens this app");
@@ -2606,6 +2628,8 @@ const PLAIN_CHORDS = new Set([
   "ctrl+tab",
   "ctrl+shift+tab",
   "cmd+tab",
+  // Spotlight: it opens a search field and changes nothing.
+  "cmd+space",
   "cmd+`",
   "cmd+m",
   "cmd+h",

@@ -1843,15 +1843,19 @@ final class LiveInput {
     case .window(let action):
       return window(action, observation, token, simulate)
     case .open(let name):
-      if AgentPolicy.isDeniedName(name) { return ("refused", "denied_app") }
+      // A protected app opens only as a launch bound to it, which ends the request: it comes
+      // forward and nothing here looks at it, clicks or types in it.
+      let bound = observation.openBundle != nil
+      if AgentPolicy.isDeniedName(name) && !(bound && AgentPolicy.opensAlone(name)) { return ("refused", "denied_app") }
       let found = Self.resolveSpoken(name)
-      guard let url = found.url, let bundle = Bundle(url: url)?.bundleIdentifier else {
+      guard let resolved = found.url, let bundle = Bundle(url: resolved)?.bundleIdentifier else {
         return ("refused", found.reason ?? "app_not_found")
       }
-      if AgentExclusions.isProtected(bundle: bundle, url: url) || AgentPolicy.isTerminal(bundle)
-        || AgentExclusions.isHostApp(bundle: bundle, url: url) {
-        return ("refused", "denied_app")
-      }
+      let guarded = AgentExclusions.isProtected(bundle: bundle, url: resolved) || AgentPolicy.isTerminal(bundle)
+        || AgentExclusions.isHostApp(bundle: bundle, url: resolved)
+      if guarded && !(bound && AgentPolicy.opensAlone(bundle)) { return ("refused", "denied_app") }
+      // Persi is the copy that runs this helper, never another one on the disk.
+      let url = AgentExclusions.host.flatMap { Bundle(url: $0)?.bundleIdentifier == bundle ? $0 : nil } ?? resolved
       if let requested = observation.openBundle {
         guard bundle == requested else { return ("refused", "app_not_found") }
         guard SecureInputHold.now() == .off else { return ("refused", "secure_input") }
@@ -1883,6 +1887,13 @@ final class LiveInput {
       // An application name can be localized or differ from the .app filename.
       // The desktop still has to observe this exact process in front.
       locked { times.opened = (bundle, pid) }
+      if guarded {
+        // The desktop may not look at this app, so its place in front is proven here.
+        guard waits(Self.actSeconds, token, { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }) else {
+          return live(token) ? ("stale_target", "still_opening") : stopped(token)
+        }
+        return ("done", "in_front")
+      }
       return ("done", nil)
     case .visit(let address, let name):
       guard AgentVisit.isURL(address), let page = URL(string: address) else { return ("refused", "bad_request") }
@@ -3325,6 +3336,12 @@ enum AgentAppNames {
     "discord": ["com.hnc.Discord"],
     "notion": ["notion.id"],
     "chatgpt": ["com.openai.chat"],
+    "codex": ["com.openai.codex"],
+    "launchpad": ["com.apple.apps.launcher", "com.apple.launchpad.launcher"],
+    "percy": ["com.specweave.studio"],
+    "persy": ["com.specweave.studio"],
+    "persie": ["com.specweave.studio"],
+    "perci": ["com.specweave.studio"],
     "claude": ["com.anthropic.claudefordesktop"],
     "cloud": ["com.anthropic.claudefordesktop"],
     "clawed": ["com.anthropic.claudefordesktop"],
@@ -3853,7 +3870,7 @@ final class AgentAppIndex {
 
   static var folders: [String] {
     ["/System/Applications", "/System/Applications/Utilities", "/Applications", "/Applications/Utilities",
-     NSHomeDirectory() + "/Applications"]
+     NSHomeDirectory() + "/Applications", "/System/Library/CoreServices/Applications"]
   }
 
   private let lock = NSLock()
@@ -4065,7 +4082,7 @@ final class AgentAppIndex {
       .contains(first) else { return false }
     return parts.dropLast().allSatisfy { part in
       !part.hasPrefix(".") && !part.lowercased().hasSuffix(".app") && part != "Library" && part != "node_modules"
-        && part != "DerivedData"
+        && part != "DerivedData" && part != "Contents"
     } && !parts.last!.hasPrefix(".")
   }
 

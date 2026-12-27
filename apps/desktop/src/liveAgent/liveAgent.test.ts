@@ -12024,8 +12024,8 @@ describe("opening by name and the progress rule (t80)", () => {
     r.loop.close();
   });
 
-  it("answers a tie or refusal before capture and never uses the launch shortcut for generic names", async () => {
-    for (const app of ["TestApp", "Terminal"]) {
+  it("answers a tie before capture and never uses the launch shortcut for generic names", async () => {
+    for (const app of ["TestApp"]) {
       const r = openRig({
         capabilities: quickOpen,
         answers: {
@@ -12620,9 +12620,114 @@ describe("opening by name and the progress rule (t80)", () => {
     expect(r.rows[0]).toMatchObject({ outcome: "refused", ended: "refused" });
     const said = r.sent.flatMap((body) => (body.op === "say" ? [body.text] : []));
     expect(said).not.toContain(UNSURE_TEXT);
-    // One line for a protected app on every path (t80 review).
-    expect(said.at(-1)).toBe("That app is protected, so I don't open or use it.");
+    // This rig has no bound launch, as an older helper: then a protected app stays closed.
+    expect(said.at(-1)).toBe("Terminal is protected, so I don't open or use it.");
     expect(r.sent.filter((body) => body.op === "act")).toEqual([]);
+  });
+
+  // 2077: on December 27, 2026 four spoken requests in a row found the app and refused to open it.
+  const guarded = [
+    ["Persi", "com.specweave.studio", "persi"],
+    ["Terminal", "com.apple.Terminal", "terminal"],
+    ["System Settings", "com.apple.systempreferences", "settings"],
+    ["Passwords", "com.apple.Passwords", "passwords"],
+  ] as const;
+  /** Every look after the launch is withheld, as the real helper does with a protected app in front. */
+  const guardedRig = (
+    options: Parameters<typeof openRig>[0] = {},
+    act: unknown = {
+      outcome: "done",
+      reason: "in_front",
+      t: 20,
+      opened: { pid: 99, bundleId: "x.y" },
+    },
+  ) =>
+    openRig({
+      capabilities: quickOpen,
+      ...options,
+      answers: {
+        apps: () => ({
+          generation: 1,
+          apps: [
+            ...INDEX.filter((entry) => !guarded.some(([, id]) => id === entry.bundleId)),
+            ...guarded.map(([name, bundleId]) => ({ bundleId, names: [name], running: false })),
+          ],
+        }),
+        act: () => act as never,
+        ...options.answers,
+      },
+    });
+
+  it.each(guarded)(
+    "opens %s by itself when asked, and never looks at it",
+    async (name, id, kind) => {
+      for (const words of [
+        `open ${name}`,
+        `search Spotlight for ${name} and open it`,
+        `use Spotlight to open ${name}`,
+      ]) {
+        const r = guardedRig();
+        r.typed(words);
+        await vi.waitFor(() => expect(r.rows, words).toHaveLength(1));
+        expect(r.acts(), words).toEqual([{ verb: "open", name: id }]);
+        expect(r.rows[0], words).toMatchObject({
+          outcome: "done",
+          resolved: { kind: "app", tier: "exact", guarded: kind },
+        });
+        const ops = r.sent.map((body) => body.op);
+        expect(ops.slice(ops.indexOf("act") + 1), words).not.toContain("observe");
+        expect(r.server.turn, words).not.toHaveBeenCalled();
+        r.loop.close();
+      }
+    },
+  );
+
+  it.each(guarded)(
+    "ends the request once the planner opened %s: no later line runs",
+    async (name, id) => {
+      const r = guardedRig({
+        turns: [stream(`open "${name}"\ntype "ls"\npress return\nclick 10 20\ndone\n`)],
+      });
+      r.typed(`please get me to ${name} and list the files there`);
+      r.advance(400);
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.acts()).toEqual([{ verb: "open", name: id }]);
+      expect(r.says()).toEqual([
+        `${name} is open. I don't look at it or act in it, so the rest is yours.`,
+      ]);
+      expect(r.rows[0]).toMatchObject({ outcome: "done" });
+      expect(r.server.turn).toHaveBeenCalledTimes(1);
+      const ops = r.sent.map((body) => body.op);
+      expect(ops.slice(ops.indexOf("act") + 1)).not.toContain("observe");
+    },
+  );
+
+  it("opens a protected app only as the one step, bound to its launch", async () => {
+    const pair = guardedRig();
+    pair.typed("open Safari and Terminal");
+    await vi.waitFor(() => expect(pair.rows).toHaveLength(1));
+    expect(pair.acts()).toEqual([]);
+    expect(pair.says()).toEqual(["I open Terminal only by itself. Ask for one app at a time."]);
+    // A bundle id the planner wrote takes the same way: bound, alone and the end of the request.
+    const raw = guardedRig({ turns: [stream('open "com.apple.Terminal"\ntype "ls"\ndone\n')] });
+    raw.typed("please list my files for me");
+    raw.advance(400);
+    await vi.waitFor(() => expect(raw.rows).toHaveLength(1));
+    expect(raw.acts()).toEqual([{ verb: "open", name: "com.apple.Terminal" }]);
+    expect(raw.sent.filter((body) => body.op === "facts")[0]).toEqual({
+      op: "facts",
+      openBundle: "com.apple.Terminal",
+    });
+  });
+
+  it("says a protected app is still opening when the helper never saw it in front", async () => {
+    const r = guardedRig({}, { outcome: "stale_target", reason: "still_opening", t: 20 });
+    r.typed("open Persi");
+    await flush();
+    r.advance(20_000);
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.acts()).toHaveLength(1);
+    expect(r.rows[0]?.outcome).not.toBe("done");
   });
 
   it("says one ending when a step ends the request while the model still writes (t80 replay)", async () => {

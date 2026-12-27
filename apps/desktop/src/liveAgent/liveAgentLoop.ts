@@ -130,6 +130,8 @@ import {
   refusalDetail,
   stopText,
   notDoneText,
+  aloneText,
+  alonePairText,
   deniedText,
   partialText,
   type EndReason,
@@ -237,6 +239,7 @@ import {
   scoreCounts,
   stepClass,
   needsRiskScore,
+  opensAlone,
   typedAfterPress,
   reachableElements,
   WINDOWS_CONFIRM_KIND_IDS,
@@ -334,6 +337,7 @@ import {
   type OpenLookup,
   type OpenPlan,
   type OpenResolved,
+  type OpenStepPlan,
   type PendingChoice,
   type PlaceChoice,
 } from "./liveAgentOpen.ts";
@@ -5432,10 +5436,35 @@ export class LiveAgentLoop {
       if (!this.#stale(gen) && !task.finished) this.#finish(task, "refused");
       return;
     }
+    const alone = plan.steps.find((step) => step.alone);
+    if (alone && plan.steps.length > 1) {
+      this.#history(task, openLine(alone), "refused", "opens alone");
+      task.steps.push("refused");
+      await this.#say("exact", alonePairText(alone.label), gen).catch(() => null);
+      if (!this.#stale(gen) && !task.finished) this.#finish(task, "refused");
+      return;
+    }
+    if (alone && this.#mode === "act") return this.#launch(task, alone, gen);
     if (obs) return this.#runLocal(task, plan.steps.map(openLine), obs, gen, "open");
     const step = plan.steps[0];
-    if (!step || plan.steps.length !== 1 || step.command.verb !== "open" || this.#mode !== "act")
-      return this.#finish(task, "refused");
+    if (!step || plan.steps.length !== 1) return this.#finish(task, "refused");
+    return this.#launch(task, step, gen);
+  }
+
+  /**
+   * One app launch bound to its bundle id, with no picture of the screen. It ends the request, so a
+   * protected app that opens this way is never looked at or typed in.
+   */
+  async #launch(task: Task, step: OpenStepPlan, gen: number): Promise<void> {
+    if (step.command.verb !== "open" || this.#mode !== "act") return this.#finish(task, "refused");
+    if (step.alone && !this.#can("openContext")) {
+      // An older helper opens no protected app.
+      this.#history(task, openLine(step), "denied", "never opens this app");
+      task.steps.push("refused");
+      await this.#say("exact", deniedText(step.label), gen).catch(() => null);
+      if (!this.#stale(gen) && !task.finished) this.#finish(task, "refused");
+      return;
+    }
     const openBundle = step.command.name;
     if (!(await this.#grantOk(task, gen))) return;
     const look = await this.#deps.helper.request({ op: "facts", openBundle }).catch(() => null);
@@ -7184,6 +7213,8 @@ export class LiveAgentLoop {
     focused: boolean,
     copied: boolean,
     opened: Pick<ObserveFrame["app"], "pid" | "bundleId"> | undefined,
+    /** The helper saw the protected app it launched in front: nothing else may look at it. */
+    inFront: boolean,
     unasked: boolean,
     harmless: boolean,
     flow: KeyFlow | null,
@@ -7214,7 +7245,8 @@ export class LiveAgentLoop {
       command.verb === "arrange" ||
       command.verb === "place" ||
       command.verb === "window" ||
-      command.verb === "visit"
+      command.verb === "visit" ||
+      (command.verb === "open" && inFront)
     ) {
       // For a layout or a window step, native done means every AX frame was read back. For a
       // page, native done means the browser is frontmost. An unrelated pixel change cannot prove
@@ -7991,7 +8023,11 @@ export class LiveAgentLoop {
       strict: true,
     };
     // A command this Mac already resolved names an app of the index by its bundle id.
-    if (!folder && this.#apps?.entries.some((entry) => entry.bundleId === name))
+    if (
+      !folder &&
+      (turn.obs.op === "facts" ||
+        (!opensAlone(name) && this.#apps?.entries.some((entry) => entry.bundleId === name)))
+    )
       return line as Extract<ParsedLine, { kind: "command" }>;
     const plan = await resolveOpen(
       request,
@@ -8025,6 +8061,14 @@ export class LiveAgentLoop {
       return null;
     }
     const step = plan.steps[plan.steps.length - 1]!;
+    if (step.alone && this.#mode === "act" && this.#share?.kind !== "app") {
+      // The rest of the request, if any, is the person's: nothing after this line runs.
+      turn.halted = true;
+      turn.abort.abort();
+      task.note = aloneText(step.label);
+      await this.#launch(task, step, gen);
+      return null;
+    }
     if (step.denied) {
       this.#history(task, line, "denied", "never opens this app");
       this.#halt(task, turn, "A step was refused: never opens this app.", "refused");
@@ -9149,6 +9193,7 @@ export class LiveAgentLoop {
       ...(task.typedSoFar && !sheet ? { typedSoFar: task.typedSoFar } : {}),
       ...(field && task.typedIn.has(field) ? { typedInTarget: task.typedIn.get(field)! } : {}),
       speculative: task.speculative,
+      ...(obs.op === "facts" || simulated ? { launchOnly: true } : {}),
     };
     let assessment: Assessment = assessCommand(command, context, this.#platform);
     if (assessment.verdict === "allow" && (task.corrected || declines(task.original))) {
@@ -9671,6 +9716,7 @@ export class LiveAgentLoop {
               reply.focusedTarget === true,
               reply.copied === true,
               reply.opened,
+              reply.reason === "in_front",
               unasked,
               harmless,
               unasked ? flow : null,

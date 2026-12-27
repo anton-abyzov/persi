@@ -658,6 +658,10 @@ export function onlyLaunches(text: string): boolean {
   return matchSite(text) !== null || launchTarget(text) !== null;
 }
 
+/** "Open Spotlight": the search field itself, no app of that name. */
+export const SPOTLIGHT_ITSELF =
+  /^(?:open up|open|launch|show|show me|bring up|pull up|start|go to|use) (?:the )?(?:(?:apple|mac|macos) )?spotlight(?: search)?$/i;
+
 /**
  * The lines for a phrase the grammar covers, or null to send it to the planner. Click needs the
  * pointer over the captured display; "again" needs a scroll in the last 15 seconds. On a PC a
@@ -760,6 +764,9 @@ function matchAnyInstant(text: string, ctx: InstantContext): InstantMatch | null
     const keys = browserShortcut(lower, ctx.platform) ?? webSearch(lower, false, ctx.platform);
     if (keys) return { lines: keys };
   }
+
+  if (ctx.platform !== "windows" && !isQuestion && SPOTLIGHT_ITSELF.test(lower))
+    return { lines: ["press cmd+space"] };
 
   const press = /^press (?:the )?(.+?)(?: (?:key|keys))?$/.exec(lower);
   if (press) {

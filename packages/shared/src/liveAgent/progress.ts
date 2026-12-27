@@ -391,6 +391,16 @@ export function notDoneText(blocker: RefusalCode | null): string {
   return `I didn't do that${reason ? `, because ${reason}` : ""}.${next ? ` ${next}` : ""}`;
 }
 
+/** A protected app came forward for a request that may want more there: the rest is the person's. */
+export function aloneText(name: string): string {
+  return `${name} is open. I don't look at it or act in it, so the rest is yours.`;
+}
+
+/** Two apps in one request, one of them protected: it opens only by itself. */
+export function alonePairText(name: string): string {
+  return `I open ${name} only by itself. Ask for one app at a time.`;
+}
+
 /** The one line for a protected app, on every path. `name` is a cleaned app name, if known. */
 export function deniedText(name?: string): string {
   return `${name ? name : "That app"} is protected, so I don't open or use it.`;

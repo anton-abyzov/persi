@@ -9,7 +9,7 @@
  * ("open Zoom and call Anna") is not a plain open and goes to the planner.
  */
 import { APP_ALIASES, compactName } from "./appNames.ts";
-import { speedInstruction, withoutFillers } from "./instantCommands.ts";
+import { SPOTLIGHT_ITSELF, speedInstruction, withoutFillers } from "./instantCommands.ts";
 import { parseRunTests } from "./runTests.ts";
 
 export type OpenStep =
@@ -154,12 +154,56 @@ function folderStep(slot: string, app: string | null): OpenStep | null {
     : null;
 }
 
+const SPOTLIGHT = "(?:the )?(?:(?:apple|mac|macos) )?(?:spotlight|launchpad)(?: search)?";
+const THROUGH = "(?:in|on|with|using|via|through|from)";
+const FIND = "(?:search for|search|look for|look up|find|type)";
+const SPOTLIGHT_FORMS: ReadonlyArray<RegExp> = [
+  // "search Spotlight for Persi", "look in Spotlight for the Persi app"
+  new RegExp(`^()(?:search|look|find)(?: ${THROUGH})? ${SPOTLIGHT} for (.+)$`, "i"),
+  // "find Persi in Spotlight", "open Notes with Spotlight search"
+  new RegExp(`^(${STRICT_VERB}|${FIND}) (.+?) ${THROUGH} ${SPOTLIGHT}( and .+)?$`, "i"),
+  // "use Spotlight to open Persi", "open Spotlight and search for Persi"
+  new RegExp(
+    `^(?:use|open up|open|launch|go to|bring up|pull up|try) ${SPOTLIGHT} (?:to|and then|and|then) (${STRICT_VERB}|${FIND}) (.+)$`,
+    "i",
+  ),
+];
+const THEN_OPEN = new RegExp(
+  ` (?:and then|and|then) ${STRICT_VERB} (?:it|that|that app|the app|this)$`,
+  "i",
+);
+
+/**
+ * An app asked for through Spotlight or Launchpad: the app index holds what they list, so the app is
+ * opened by its name. Without a word that opens it, only the app's own name or a known alias counts:
+ * "find my tax report in Spotlight" is a file, for the planner. Null when the words are not this.
+ */
+function throughSpotlight(s: string): OpenRequest | null {
+  for (const form of SPOTLIGHT_FORMS) {
+    const [, verb, target, tail] = form.exec(s) ?? [];
+    if (target === undefined) continue;
+    if (tail && !THEN_OPEN.test(tail)) return null;
+    const bare = target.replace(THEN_OPEN, "");
+    const opens = bare !== target || !!tail || new RegExp(`^${STRICT_VERB}$`, "i").test(verb ?? "");
+    const name = cleanSlot(bare);
+    if (!name || IN_APP_OBJECTS.test(name)) return null;
+    return {
+      steps: [{ kind: "app", name }],
+      strict: false,
+      ...(opens ? {} : { exact: true as const }),
+    };
+  }
+  return null;
+}
+
 /** The app or folder a plain open names, or null to leave it to the site grammar and the planner. */
 export function parseOpenRequest(text: string): OpenRequest | null {
   // "Run the test" and "run all tests" run tests in the editor in front; no app is called that.
   if (parseRunTests(text)) return null;
   const s = plainOpen(text);
-  if (!s) return null;
+  if (!s || SPOTLIGHT_ITSELF.test(s)) return null;
+  const spotlight = throughSpotlight(s);
+  if (spotlight) return spotlight;
   const go = new RegExp(`^(${VERB}) (.+)$`, "i").exec(s);
   if (!go) return null;
   const strict = new RegExp(`^${STRICT_VERB}$`, "i").test(go[1]!);

@@ -4761,7 +4761,8 @@ it.effect("answers Persi's projects only on a live grant", () => {
 it("tells the planner how to open apps and projects, and gives no turn countdown", () => {
   const text = LiveAgentModels.systemText();
   expect(text).toContain('open folder "Folder name" ["App name"]');
-  expect(text).toContain("never use Spotlight or the Dock");
+  expect(text).toContain("it finds every installed app, as Spotlight does");
+  expect(text).toContain("never say you can't use them");
   expect(text).toContain("If the feedback says an app or folder was not found");
   const context = LiveAgentModels.contextText({
     ...turnBody("session-0001"),
@@ -6667,12 +6668,12 @@ describe("the planner on a PC (1954)", () => {
   const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
   // Hashes of the Mac texts, so a change made for the PC never changes them unseen.
   const MAC_PIXEL = {
-    length: 7476,
-    sha256: "ae09f93d2e7470d434005e70692c0c1c207561b9e5a7e71873ea0a5bb7a7ca7f",
+    length: 7826,
+    sha256: "1814a48ff9853b9c26389fb7849384a428120ba87681177d284989997e338228",
   };
   const MAC_GRID = {
-    length: 7593,
-    sha256: "e747488a27fa522622ac45e28d12ce314e4daf20538e9a903c5374f9a68a32ac",
+    length: 7943,
+    sha256: "3ac6586038b64aba668c78a12ab6323e2fa9e8d2cd49c1c7f7bca7b4307a13e5",
   };
   const MAC_CONTEXT = {
     length: 662,

@@ -43,6 +43,8 @@ import {
   type LiveAgentPlatform,
   type LiveAgentProject,
 } from "@specweave-studio/shared/liveAgent/protocol";
+import { isPersiBundleId } from "@specweave-studio/shared/liveAgent/protectedApps";
+import { isTerminalApp, opensAlone } from "@specweave-studio/shared/liveAgent/safetyRules";
 
 import {
   isDeniedEntryOn,
@@ -63,6 +65,8 @@ export const FOLDER_LOOKUP_LIMIT = 20;
 export interface OpenResolved {
   readonly kind: "app" | "folder" | "file" | "choose" | "none";
   readonly tier?: NameTier;
+  /** The app is a protected one. Its kind only, so the log can say why it was handled apart. */
+  readonly guarded?: "persi" | "terminal" | "settings" | "passwords";
 }
 
 /**
@@ -99,6 +103,11 @@ export interface OpenStepPlan {
   readonly canonical: string;
   /** The app or a folder editor is one the safety rules never open. */
   readonly denied: boolean;
+  /**
+   * A protected Mac app (Persi, a terminal, System Settings, a password manager): it is brought
+   * forward by itself, as Spotlight does, and the request ends there. Never looked at or used.
+   */
+  readonly alone?: true;
   /** The app's own name, cleaned, for the line said when it is denied. */
   readonly label: string;
 }
@@ -195,11 +204,20 @@ const desktopApp = (name: string) => {
   return DESKTOP_APP_SITES.has(compact) || APP_ALIASES[compact] !== undefined;
 };
 
+function guardedKind(bundleId: string): NonNullable<OpenResolved["guarded"]> {
+  if (isPersiBundleId(bundleId)) return "persi";
+  if (isTerminalApp(bundleId)) return "terminal";
+  return /^com\.apple\.(?:systempreferences|settings)$/i.test(bundleId) ? "settings" : "passwords";
+}
+
 function appStep(entry: AppEntry, platform: LiveAgentPlatform): OpenStepPlan {
+  const denied = isDeniedEntryOn(entry, platform);
+  const alone = denied && platform === "macos" && opensAlone(entry.bundleId);
   return {
     command: { verb: "open", name: entry.bundleId },
     canonical: `open ${quoteText(spokenName(entry.names[0] ?? entry.bundleId))}`,
-    denied: isDeniedEntryOn(entry, platform),
+    denied: denied && !alone,
+    ...(alone ? { alone } : {}),
     label: spokenName(entry.names[0] ?? entry.bundleId),
   };
 }
@@ -530,7 +548,16 @@ export async function resolveOpen(
     steps.push(folderStep(folder.id, editor, platform));
     kind = "folder";
   }
-  return { kind: "run", steps, resolved: tier === undefined ? { kind } : { kind, tier } };
+  const alone = steps.find((step) => step.alone);
+  return {
+    kind: "run",
+    steps,
+    resolved: {
+      kind,
+      ...(tier === undefined ? {} : { tier }),
+      ...(alone?.command.verb === "open" ? { guarded: guardedKind(alone.command.name) } : {}),
+    },
+  };
 }
 
 const ORDINAL: Readonly<Record<string, number>> = {
