@@ -9,6 +9,7 @@ import {
   getProjectFaviconResourceKey,
   isProjectFaviconFallbackUrl,
 } from "@specweave-studio/shared/projectFavicon";
+import { projectMarkColor, projectMarkMonogram } from "@specweave-studio/shared/projectMark";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { projectFaviconUrlAtom } from "../state/assets";
@@ -168,6 +169,14 @@ function ProjectFaviconImage(props: {
 
   const requestIsActive = faviconRequest !== null && activeFaviconRequest === faviconRequest;
   const showImage = requestIsActive && status === "loaded";
+  const fallbackGlyph: ProjectIconGlyph | null =
+    props.projectTitle.trim().length > 0
+      ? {
+          kind: "monogram",
+          text: projectMarkMonogram(props.projectTitle),
+          color: projectMarkColor(props.projectTitle),
+        }
+      : null;
 
   return (
     <View
@@ -178,8 +187,13 @@ function ProjectFaviconImage(props: {
         justifyContent: "center",
       }}
     >
-      {/* Folder icon fallback (matches web's FolderIcon) */}
-      {!showImage ? (
+      {/* No image: the project's own letters and colour, as on web. Projects the
+          app created used to show their generated assets/icon.svg here; that file
+          is no longer served (1750), so the letters keep them recognisable. */}
+      {!showImage && fallbackGlyph ? (
+        <ProjectIconGlyphView glyph={fallbackGlyph} size={props.size} />
+      ) : null}
+      {!showImage && !fallbackGlyph ? (
         <SymbolView
           name={{ ios: "folder.fill", android: props.open ? "folder_open" : "folder" }}
           size={props.size}

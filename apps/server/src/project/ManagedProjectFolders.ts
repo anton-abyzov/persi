@@ -21,6 +21,7 @@ import {
 } from "@specweave-studio/contracts";
 import { newProjectFolderName } from "@specweave-studio/shared/path";
 import { machineAssistantOf } from "@specweave-studio/shared/personalAssistant";
+import { projectMarkSvg } from "@specweave-studio/shared/projectMark";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
@@ -324,63 +325,9 @@ const folderWords = (text: string) =>
     .slice(0, 48)
     .replace(/-+$/, "");
 
-// Tailwind 600 shades: dark enough for white initials on every hue.
-const ICON_BACKGROUNDS = [
-  "#dc2626",
-  "#ea580c",
-  "#d97706",
-  "#16a34a",
-  "#059669",
-  "#0d9488",
-  "#0891b2",
-  "#0284c7",
-  "#2563eb",
-  "#4f46e5",
-  "#7c3aed",
-  "#9333ea",
-  "#c026d3",
-  "#db2777",
-  "#e11d48",
-] as const;
-
 const MAX_NAMED_FOLDER_ATTEMPTS = 100;
 /** Where people usually keep projects, most common first. */
 const USUAL_PROJECT_FOLDERS = ["Projects", "projects", "Developer", "dev", "code", "src", "repos"];
-
-function escapeXml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
-/**
- * A rounded square with the name's initials, colored by a hash of the name.
- * It lives at `assets/icon.svg`, a path ProjectFaviconResolver already checks,
- * so every machine that clones the project shows the same icon.
- */
-function namedProjectIconSvg(name: string): string {
-  const words = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const initials =
-    words
-      .slice(0, 2)
-      .map((word) => Array.from(word)[0] ?? "")
-      .join("")
-      .toUpperCase() ||
-    Array.from(name.trim())[0] ||
-    "?";
-  let hash = 0;
-  for (const char of name) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) >>> 0;
-  const background = ICON_BACKGROUNDS[hash % ICON_BACKGROUNDS.length];
-  return [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">`,
-    `  <rect width="64" height="64" rx="14" fill="${background}"/>`,
-    `  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="${initials.length > 1 ? 26 : 32}" font-weight="600" fill="#ffffff">${escapeXml(initials)}</text>`,
-    `</svg>`,
-    "",
-  ].join("\n");
-}
 
 function namedProjectReadme(name: string): string {
   return [
@@ -801,7 +748,9 @@ const make = Effect.gen(function* () {
     yield* fileSystem.makeDirectory(path.join(cwd, "assets"));
     yield* fileSystem.writeFileString(
       path.join(cwd, "assets", "icon.svg"),
-      namedProjectIconSvg(name),
+      // The generated project mark (1750), tagged so the app draws it live
+      // instead of serving this copy; GitHub and other tools show the file.
+      projectMarkSvg(name),
     );
     // Named and forced so a global ignore rule (say `*.svg`) cannot drop one.
     yield* git.execute({

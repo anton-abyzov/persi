@@ -8,6 +8,8 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import { TestClock } from "effect/testing";
 
+import { projectMarkSvg } from "@specweave-studio/shared/projectMark";
+
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as StudioProjectFileLoader from "./StudioProjectFileLoader.ts";
@@ -309,6 +311,53 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
 
         expect(resolved).toBeNull();
         expect(elapsedMs).toBeLessThan(5_000);
+      }),
+    );
+
+    it.effect("skips the mark the app generated so the app draws it live (1750)", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "assets/icon.svg", projectMarkSvg("Pinball Stats"));
+
+        expect(yield* resolver.resolvePath(cwd)).toBeNull();
+      }),
+    );
+
+    it.effect("skips the plain square the app wrote before 1750", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(
+          cwd,
+          "assets/icon.svg",
+          [
+            `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">`,
+            `  <rect width="64" height="64" rx="14" fill="#2563eb"/>`,
+            `  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="26" font-weight="600" fill="#ffffff">PS</text>`,
+            `</svg>`,
+            "",
+          ].join("\n"),
+        );
+
+        expect(yield* resolver.resolvePath(cwd)).toBeNull();
+      }),
+    );
+
+    it.effect("keeps an assets/icon.svg the user made, and a saved generated one", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "assets/icon.svg", "<svg>my own art</svg>");
+        expect(yield* resolver.resolvePath(cwd)).toBe(path.join(cwd, "assets", "icon.svg"));
+
+        const generated = yield* makeTempDir;
+        yield* writeTextFile(generated, "assets/icon.svg", projectMarkSvg("Pinball Stats"));
+        // Picked on purpose in the icon picker: the saved path always wins.
+        expect(yield* resolver.resolvePath(generated, "assets/icon.svg")).toBe(
+          path.join(generated, "assets", "icon.svg"),
+        );
       }),
     );
 

@@ -288,6 +288,7 @@ it.effect("starts a named project as a committed repository, and suffixes a take
           path.join(first.workspaceRoot, "assets", "icon.svg"),
         );
         assert.include(icon, ">PS</text>");
+        assert.include(icon, 'data-generator="persi-project-mark"');
         assert.equal(
           yield* gitOutput(first.workspaceRoot, ["log", "--format=%s"]),
           "Initial commit",

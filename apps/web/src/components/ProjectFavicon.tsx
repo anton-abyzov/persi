@@ -150,7 +150,12 @@ function ProjectFaviconFallback({
   if (projectName && projectName.trim().length > 0) {
     const identity = deriveProjectIdentity(projectName);
     return (
-      <ProjectMonogram text={identity.monogram} color={identity.color} className={className} />
+      <ProjectMonogram
+        text={identity.monogram}
+        color={identity.color}
+        shapes={identity.shapes}
+        className={className}
+      />
     );
   }
 

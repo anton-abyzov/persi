@@ -1325,6 +1325,7 @@ single_repo_ok() {
     ! awk -F '\t' -v l="$label" '$2 == l' "$STUB_LOG" | grep -q . || return 1
   done
   stage_line drafts draft-public | grep -qF -- "-R anton-abyzov/persi --draft --target $SHA_A " &&
+    stage_line drafts notes | grep -qF -- 'notes --public-context' &&
     stage_line drafts draft-public | grep -qF -- '--title Persi 1.6.2 --notes-file' &&
     stage_line merge pr-create | grep -qF -- '--title Release Persi 1.6.2 --body Version bump and release fixes for Persi 1.6.2,' &&
     stage_line drafts draft-public | grep -qF 'notes-public.md' &&

@@ -21,7 +21,10 @@ import {
   type ServerProvider,
 } from "@specweave-studio/contracts";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
-import { latestRootProviderFailure } from "@specweave-studio/shared/orchestrationV2ThreadError";
+import {
+  isSafeguardRefusalMessage,
+  latestRootProviderFailure,
+} from "@specweave-studio/shared/orchestrationV2ThreadError";
 import { canTakeTurn } from "@specweave-studio/shared/providerFallback";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -56,7 +59,7 @@ export type EscalationThread = Pick<
   Partial<
     Pick<
       OrchestrationV2ThreadShell,
-      "routing" | "pendingBackgroundTasks" | "archivedAt" | "lineage"
+      "routing" | "pendingBackgroundTasks" | "archivedAt" | "lineage" | "lastError"
     >
   >;
 
@@ -82,6 +85,8 @@ export function taskRoutingEscalationCommand(
     return null;
   if (thread.status !== "failed" || thread.latestRunId === null) return null;
   if (!thread.lastErrorClass || !ESCALATING_FAILURES.has(thread.lastErrorClass)) return null;
+  // A message the model's safeguards declined is not resent on another model.
+  if (isSafeguardRefusalMessage(thread.lastError)) return null;
   if (thread.activeRunId !== null || thread.pendingRuntimeRequest !== null) return null;
   if (thread.settledOverride === "settled" || thread.archivedAt != null) return null;
   if ((thread.pendingBackgroundTasks?.length ?? 0) > 0) return null;

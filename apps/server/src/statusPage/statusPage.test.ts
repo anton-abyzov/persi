@@ -1,5 +1,6 @@
 // @effect-diagnostics globalDate:off
 import { rollupStatusLevels, type ServerProvider } from "@specweave-studio/contracts";
+import { SAFEGUARD_REFUSAL_MESSAGE } from "@specweave-studio/shared/orchestrationV2ThreadError";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -313,6 +314,14 @@ describe("status catalog", () => {
             status: "failed",
             lastErrorClass: "provider_error",
             updatedAtMs: NOW - 3 * 60 * 60_000,
+          },
+          // A declined message is no provider error: the count stays at 3.
+          {
+            providerInstanceId: "claudeAgent",
+            status: "failed",
+            lastErrorClass: "provider_error",
+            lastError: SAFEGUARD_REFUSAL_MESSAGE,
+            updatedAtMs: NOW - 5 * 60_000,
           },
         ],
       }),

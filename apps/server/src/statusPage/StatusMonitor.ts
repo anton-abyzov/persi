@@ -202,6 +202,7 @@ export const make = Effect.gen(function* () {
           providerInstanceId: thread.providerInstanceId,
           status: thread.status,
           lastErrorClass: thread.lastErrorClass ?? null,
+          lastError: thread.lastError ?? null,
           updatedAtMs: millis(thread.updatedAt),
         })),
       ),
