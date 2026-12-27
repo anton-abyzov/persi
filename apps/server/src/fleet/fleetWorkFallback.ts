@@ -13,6 +13,7 @@
 import {
   teamRulesMachineLinkRefusal,
   teamRulesMachineRefusal,
+  teamRulesReachRefusal,
 } from "@specweave-studio/shared/teamRules";
 
 import {
@@ -132,7 +133,8 @@ export async function addFleetWorkFallback(input: {
   readonly check?: boolean | undefined;
 }): Promise<FleetWorkFallbackResult> {
   const rules = (input.link.teamRules ?? readMachineTeamRules)();
-  const linkRefused = teamRulesMachineLinkRefusal(rules);
+  // With Connect turned off the fallback is never used either, so none is saved.
+  const linkRefused = teamRulesMachineLinkRefusal(rules) ?? teamRulesReachRefusal(rules, "connect");
   if (linkRefused !== null) throw new FleetError("team-rules", linkRefused.message);
 
   const address = parseFleetOrigin(input.address.trim());

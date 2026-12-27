@@ -28,6 +28,7 @@ import {
 import { removeFleetWorkFallback } from "./fleet/fleetWorkFallback.ts";
 import { join } from "./nodePath.ts";
 import {
+  FLEET_WORK_FALLBACK_FILE,
   FLEET_CONFIG_FILE,
   type FleetFetch,
   FleetError,
@@ -560,10 +561,14 @@ export async function removeFleetMachine(input: {
       String(machine.id) === wanted || String(machine.label).trim().toLowerCase() === wanted,
   );
   if (!found) throw new FleetJoinError("unknown-machine");
-  // First, so a machine added again later never starts with it. An unreadable
-  // file gives no fallback anyway; a failed write stops the removal.
-  await removeFleetWorkFallback(input.baseDir, String(found.environmentId)).catch((error) => {
+  // First, so a machine added again later never starts with it. An untrusted
+  // file gives no fallback; it is deleted, or repairing it would bring this one
+  // back. A failed write or delete stops the removal.
+  await removeFleetWorkFallback(input.baseDir, String(found.environmentId)).catch(async (error) => {
     if (!(error instanceof FleetError)) throw error;
+    await NodeFSP.rm(join(input.baseDir, FLEET_WORK_FALLBACK_FILE), { force: true }).catch(() => {
+      throw new FleetJoinError("write");
+    });
   });
   await writeFleetConfigSource(input.baseDir, {
     ...document,

@@ -33,6 +33,7 @@ import {
   removeFleetWorkFallbackOf,
 } from "./fleetWorkFallback.ts";
 import * as FleetWorkerGrants from "./FleetWorkerGrants.ts";
+import { removeFleetMachine } from "../studioFleetJoin.ts";
 import { buildPhoneRoster } from "./phoneLinks.ts";
 import * as RemoteStudioMcpClient from "./RemoteStudioMcpClient.ts";
 
@@ -167,6 +168,27 @@ describe("a machine's Tailscale fallback for work", () => {
     });
   });
 
+  it.skipIf(process.platform === "win32")(
+    "does not come back when a machine is removed while the file is untrusted",
+    async () => {
+      await scoped(fixture(fakeMachine({ origins: both }).fetcher), async (f) => {
+        await f.add();
+        await NodeFSP.chmod(f.fallbackFile, 0o666);
+        await removeFleetMachine({ baseDir: f.baseDir, machine: "m1" });
+        expect(await f.files()).not.toContain("studio-fleet-fallback.json");
+
+        // A link is dropped, never followed.
+        const elsewhere = join(f.baseDir, "elsewhere.json");
+        await NodeFSP.writeFile(elsewhere, "kept");
+        await NodeFSP.symlink(elsewhere, f.fallbackFile);
+        expect(await f.fallback()).toBeUndefined();
+        await removeFleetMachine({ baseDir: f.baseDir, machine: "m2" });
+        expect(await f.files()).not.toContain("studio-fleet-fallback.json");
+        expect(await NodeFSP.readFile(elsewhere, "utf8")).toBe("kept");
+      });
+    },
+  );
+
   it("saves nothing for a machine removed during the check", async () => {
     const machine = fakeMachine({ origins: both });
     const holder: { file?: string } = {};
@@ -200,6 +222,12 @@ describe("a machine's Tailscale fallback for work", () => {
       await expect(
         reachFleetMachine(link, f.entry, { token, workFallback: ORIGIN }),
       ).rejects.toThrow();
+      // Nor is one saved, or the address asked.
+      const files = await f.files();
+      await expect(
+        addFleetWorkFallback({ baseDir: f.baseDir, machine: "m1", address: ORIGIN, link }),
+      ).rejects.toThrow("turn off");
+      expect(await f.files()).toEqual(files);
       expect(machine.calls).toEqual([]);
     });
   });

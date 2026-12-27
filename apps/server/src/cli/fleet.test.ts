@@ -111,6 +111,13 @@ describe("specweave-studio fleet", () => {
             NodeFS.readFileSync(NodePath.join(baseDir, "studio-fleet-fallback.json"), "utf8"),
           ).machines;
         assert.lengthOf(saved(), 1);
+        const forget = ["fleet", "remove-address", "m1", "--base-dir", baseDir];
+        assert.include(yield* captureStdout(runCli(forget)), "Removed the Tailscale address");
+        assert.deepEqual(saved(), []);
+        assert.include(yield* captureStdout(runCli(forget)), "Nothing was changed");
+        assert.strictEqual(NodeFS.readFileSync(file, "utf8"), before);
+        yield* captureStdout(runCli(args));
+        assert.lengthOf(saved(), 1);
         yield* captureStdout(runCli(["fleet", "remove", "m1", "--base-dir", baseDir]));
         assert.deepEqual(saved(), []);
       }).pipe(Effect.scoped),
