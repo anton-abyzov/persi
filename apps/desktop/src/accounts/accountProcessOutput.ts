@@ -49,10 +49,23 @@ const SENSITIVE =
   /token|secret|password|passwd|api[_-]?key|credential|authorization|cookie|session/iu;
 // A redraw can leave the scheme touching the previous word after control removal.
 const SCHEME_END = /(?:bearer|basic|token)$/iu;
+// A value that starts on the next line. The private name must sit right at the separator,
+// so a path that ends in a backslash or a command that goes on stays readable.
+const PRIVATE_NAME = `(?:${SENSITIVE.source})[\\w.-]*["']?`;
+// A shell or properties line continued with a backslash: `token = \`, `API_KEY=abc\`.
+const NAMED_CONTINUED = new RegExp(`${PRIVATE_NAME}\\s*[:=]\\s*\\S*\\\\$`, "iu");
+const VALUE_CONTINUED = /\S\\$/u;
+// A YAML block scalar: `password: |`, `>-`, `|2+`, after a tag or an anchor (`!vault |`),
+// before a comment, or alone on the line after the name.
+const BLOCK_MARKER = "[|>][-+0-9]{0,2}(?:\\s+#.*)?$";
+const NAMED_BLOCK = new RegExp(`${PRIVATE_NAME}\\s*:\\s+(?:[!&]\\S+\\s+)*${BLOCK_MARKER}`, "iu");
+const BARE_BLOCK = new RegExp(`^(?:[!&]\\S+\\s+)*${BLOCK_MARKER}`, "u");
 
 /** What one stream's lines so far mean for the next one. */
 interface RedactState {
   afterFieldName: boolean;
+  /** Inside a block value: lines indented deeper than this belong to it, else null. */
+  blockIndent: number | null;
   quote: '"' | "'" | null;
   escaped: boolean;
 }
@@ -96,6 +109,15 @@ const redact = (input: string, homeDir: string | null, state: RedactState): stri
       out += newline;
       continue;
     }
+    if (state.blockIndent !== null) {
+      // Every more-indented line belongs to the block value, whatever it looks like.
+      if (line.length - line.trimStart().length > state.blockIndent) {
+        state.afterFieldName = false;
+        out += `${VALUE_HIDDEN}${newline}`;
+        continue;
+      }
+      state.blockIndent = null;
+    }
     const controls = CONTROLS.test(line);
     const split = /^[:=]/u.test(trimmed);
     const valueOfName = state.afterFieldName || split;
@@ -110,6 +132,22 @@ const redact = (input: string, homeDir: string | null, state: RedactState): stri
         (/[:=]$/u.test(trimmed) &&
           (split || line.length >= REDACT_CHUNK || SENSITIVE.test(line))) ||
         SCHEME_END.test(trimmed);
+    }
+    // Read through control codes too: the line stays hidden, its meaning for the next ones not.
+    // The end of the line decides, and a bounded read keeps a huge line cheap.
+    const whole = syntax.trim();
+    const read = whole.slice(-512);
+    const indent = syntax.length - syntax.trimStart().length;
+    if (NAMED_BLOCK.test(read)) {
+      state.afterFieldName = false;
+      state.blockIndent = indent;
+    } else if (valueOfName && whole.length <= 512 && BARE_BLOCK.test(whole)) {
+      // The marker is deeper than its name; the value is at least as deep as the marker.
+      state.afterFieldName = false;
+      state.blockIndent = Math.max(0, indent - 1);
+    } else if (NAMED_CONTINUED.test(read) || (valueOfName && VALUE_CONTINUED.test(read))) {
+      // The value goes on, also from a line that was itself a continued value.
+      state.afterFieldName = true;
     }
     const ambiguous = ambiguousQuotes(syntax, state);
     state.escaped = false;
@@ -192,7 +230,12 @@ export function makeAccountProcessOutput(input: {
     let recent = "";
     let timer: ReturnType<typeof setTimeout> | null = null;
     let closed = false;
-    const redactState: RedactState = { afterFieldName: false, quote: null, escaped: false };
+    const redactState: RedactState = {
+      afterFieldName: false,
+      blockIndent: null,
+      quote: null,
+      escaped: false,
+    };
     // The rest of a line whose start was written as a cut fragment or dropped: it is hidden
     // up to its newline, because redacting it apart from its start could miss a token.
     // A non-null suffix means we are discarding the rest of a line. Keep just enough

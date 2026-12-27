@@ -521,4 +521,80 @@ describe("an account process's error output", () => {
       expect(NodeFS.statSync(NodePath.join(dir, file)).size).toBeLessThanOrEqual(maxBytes);
     }
   });
+  it("hides a value continued on the next lines after a backslash or a block marker", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-continued.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { flushMs: 60_000 },
+    });
+    output.write("token = \\\nbackslash_secret99\nshown after one\n");
+    // The continued value is itself continued, across a flush of the open stream.
+    output.write("export API_KEY=\\\n  first_part_secret98\\\n");
+    output.flush();
+    output.write("  second_part_secret97\nshown after two\n");
+    output.write(
+      "config:\n  password: |\n    yaml_secret99\n\n    yaml_more_secret96\n  user: someone\n",
+    );
+    output.write("secret: >-\n  folded_secret95\nshown after four\n");
+    // A comment, a tag or an anchor at the marker, the marker on its own line, a coloured name.
+    output.write("password: | # note\n  commented_secret94\nshown after five\n");
+    output.write("secret: !vault |\n  vault_secret93\n  vault_more_secret92\nshown after six\n");
+    output.write("password: &pw |\n  anchored_secret91\nshown after seven\n");
+    output.write("password:\n  |\n    own_line_secret90\nshown after eight\n");
+    output.write("\u001b[33mpassword\u001b[0m: |\n  coloured_secret89\n  coloured_more_secret88\n");
+    output.write("shown after nine\n");
+    // Not a private name, and a path that ends in a backslash: both stay readable.
+    output.write("description: |\n  plain words\nfolder = C:\\work\\\nplain next line\n");
+    // A private word that names nothing, a command that goes on, an empty block, a hash arrow.
+    output.write("Loading tokenizer from C:\\models\\\nserver on port 3000\n");
+    output.write("Session dir: C:\\a\\\nCopying C:\\b\\\ncopied both\n");
+    output.write("Running: app --session=abc \\\n  --port 3001 \\\n  --verbose\n");
+    output.write("Note: tokens are escaped with \\\nordinary sentence\n");
+    output.write("password: |\nnext: visible\n");
+    output.write("{:session =>\n  {:id=>1}}\n");
+    const tail = output.tail();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    for (const written of [text, tail]) {
+      for (const secret of [
+        "backslash_secret99",
+        "first_part_secret98",
+        "second_part_secret97",
+        "yaml_secret99",
+        "yaml_more_secret96",
+        "folded_secret95",
+        "commented_secret94",
+        "vault_secret93",
+        "vault_more_secret92",
+        "anchored_secret91",
+        "own_line_secret90",
+        "coloured_secret89",
+        "coloured_more_secret88",
+        "abc",
+      ]) {
+        expect(written).not.toContain(secret);
+      }
+      expect(written).toContain("[line after a field name hidden]\nshown after one\n");
+      expect(written).toContain("[line after a field name hidden]\nshown after two\n");
+      expect(written).toContain("  user: someone\n");
+      expect(written).toContain("shown after four\n");
+      expect(written).toContain("  plain words\n");
+      expect(written).toContain("plain next line");
+      for (const shown of ["five", "six", "seven", "eight", "nine"]) {
+        expect(written).toContain(`[line after a field name hidden]\nshown after ${shown}\n`);
+      }
+      for (const shown of [
+        "server on port 3000\n",
+        "Copying C:\\b\\\ncopied both\n",
+        "  --port 3001 \\\n  --verbose\n",
+        "ordinary sentence\n",
+        "next: visible\n",
+        "  {:id=>1}}",
+      ]) {
+        expect(written).toContain(shown);
+      }
+    }
+  });
 });
