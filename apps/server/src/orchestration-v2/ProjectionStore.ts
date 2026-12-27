@@ -1,4 +1,8 @@
-import { turnHandoffSelection, type HandoffHeader, type HandoffReference } from "./turnStartHandoffs.ts";
+import {
+  turnHandoffSelection,
+  type HandoffHeader,
+  type HandoffReference,
+} from "./turnStartHandoffs.ts";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
 import { withReadSnapshot } from "@specweave-studio/shared/nodeSqliteClient";
 import { summarizeLifecycleReceipt } from "@specweave-studio/shared/threadLifecycleEvidence";
@@ -586,9 +590,9 @@ export interface ProjectionStoreV2Shape {
       | "contextTransfers"
       | "turnItems"
     > & {
-        readonly hasConversation: boolean;
-        readonly otherHandoffs?: readonly HandoffReference[];
-      },
+      readonly hasConversation: boolean;
+      readonly otherHandoffs?: readonly HandoffReference[];
+    },
     ProjectionStoreV2Error
   >;
   readonly getTurnStartHistory: (
@@ -4391,7 +4395,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           (window?.historyAnchor !== undefined && window.historyAnchor.threadId !== threadId)
             ? { ...window, rowLimit: 0, anchorItemId: undefined }
             : window;
-        const projection = yield* readCanonicalProjection(threadId, localWindow, undefined, undefined, wire);
+        const projection = yield* readCanonicalProjection(
+          threadId,
+          localWindow,
+          undefined,
+          undefined,
+          wire,
+        );
         const forkedFrom = projection.thread.forkedFrom;
         if (forkedFrom?.type !== "run" || seenThreadIds.has(forkedFrom.threadId)) {
           return withLocalVisibleTurnItems(projection);
@@ -5390,7 +5400,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       " \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
 
     // Startup needs execution metadata, not the transcript or inherited fork history.
-    const getTurnStartContext: ProjectionStoreV2Shape["getTurnStartContext"] = (threadId, runId, options) =>
+    const getTurnStartContext: ProjectionStoreV2Shape["getTurnStartContext"] = (
+      threadId,
+      runId,
+      options,
+    ) =>
       withReadSnapshot(
         sql,
         Effect.gen(function* () {
@@ -5449,16 +5463,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             `.pipe(Effect.flatMap(decodeRows(decodeMessagePayload, threadId)));
           // Do the small index read and the body lookup in this same snapshot.
           // Only delivery for the native session we will use can deduplicate items.
-          const headers = options?.skipHandoffs ? [] : yield* sql<HandoffHeader>`
+          const headers = options?.skipHandoffs
+            ? []
+            : yield* sql<HandoffHeader>`
             SELECT context_handoff_id AS id, target_run_id AS "targetRunId", status,
               to_provider_thread_id AS "toProviderThreadId",
               json_extract(payload_json, '$.delivery.nativeThreadId') AS "nativeId"
             FROM orchestration_v2_projection_context_handoffs
             WHERE thread_id = ${threadId} ORDER BY rowid ASC
           `;
-          const { ids, otherHandoffs } = turnHandoffSelection({runs, messages, providerThreads}, runId, headers);
-          const contextHandoffs = ids.length === 0 ? [] : yield* handoffRows(threadId, ids)
-            .pipe(Effect.flatMap(decodeRows(decodeContextHandoffPayload, threadId)));
+          const { ids, otherHandoffs } = turnHandoffSelection(
+            { runs, messages, providerThreads },
+            runId,
+            headers,
+          );
+          const contextHandoffs =
+            ids.length === 0
+              ? []
+              : yield* handoffRows(threadId, ids).pipe(
+                  Effect.flatMap(decodeRows(decodeContextHandoffPayload, threadId)),
+                );
           const conversation = yield* sql<{ present: number }>`
               SELECT EXISTS(
                 SELECT 1 FROM orchestration_v2_projection_messages
@@ -9072,9 +9096,12 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             return yield* new ProjectionStoreThreadNotFoundError({ threadId });
           const selected = {
             ...projection,
-            contextHandoffs: filter?.contextHandoffIds === undefined
-              ? projection.contextHandoffs
-              : projection.contextHandoffs.filter((row) => filter.contextHandoffIds!.includes(row.id)),
+            contextHandoffs:
+              filter?.contextHandoffIds === undefined
+                ? projection.contextHandoffs
+                : projection.contextHandoffs.filter((row) =>
+                    filter.contextHandoffIds!.includes(row.id),
+                  ),
             providerThreads:
               filter?.providerThreadId === undefined
                 ? projection.providerThreads
@@ -9367,24 +9394,29 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
       getTurnStartContext: (threadId, runId, options) =>
         service.getThreadProjection(threadId).pipe(
           Effect.map((projection) => {
-            const { ids, otherHandoffs } = turnHandoffSelection(projection, runId,
-              options?.skipHandoffs ? [] : projection.contextHandoffs.map((row) => ({
-                ...row, nativeId: row.delivery?.nativeThreadId ?? null,
-              })),
+            const { ids, otherHandoffs } = turnHandoffSelection(
+              projection,
+              runId,
+              options?.skipHandoffs
+                ? []
+                : projection.contextHandoffs.map((row) => ({
+                    ...row,
+                    nativeId: row.delivery?.nativeThreadId ?? null,
+                  })),
             );
             const selected = new Set(ids);
             return {
-            ...projection,
-            contextHandoffs: projection.contextHandoffs.filter((row) => selected.has(row.id)),
-            otherHandoffs,
-            hasConversation: projection.messages.some(
-              (message) =>
-                message.role === "user" &&
-                (message.text.trim().toLowerCase() !== "/compact" ||
-                  message.attachments.length > 0),
-            ),
-            turnItems: projection.turnItems.filter((item) => item.runId === runId),
-          };
+              ...projection,
+              contextHandoffs: projection.contextHandoffs.filter((row) => selected.has(row.id)),
+              otherHandoffs,
+              hasConversation: projection.messages.some(
+                (message) =>
+                  message.role === "user" &&
+                  (message.text.trim().toLowerCase() !== "/compact" ||
+                    message.attachments.length > 0),
+              ),
+              turnItems: projection.turnItems.filter((item) => item.runId === runId),
+            };
           }),
         ),
       getTurnStartHistory: (threadId, runIds) =>
@@ -9425,7 +9457,10 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
               Effect.map((snapshotSequence) => ({
                 schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
                 snapshotSequence,
-                projection: {...projection, contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire)},
+                projection: {
+                  ...projection,
+                  contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
+                },
               })),
             ),
           ),

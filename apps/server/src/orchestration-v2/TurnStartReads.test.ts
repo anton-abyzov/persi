@@ -65,13 +65,14 @@ it.effect.each(["sqlite", "memory"] as const)(
         lastVisitedAt: null,
         deletedAt: null,
       };
+      const providerThreadId = ProviderThreadId.make("target");
       const run: OrchestrationV2Run = {
         id: runId,
         threadId,
         ordinal: 2,
         providerInstanceId: instanceId,
         modelSelection: thread.modelSelection,
-        providerThreadId: null,
+        providerThreadId,
         userMessageId: messageId,
         rootNodeId: NodeId.make("startup:root"),
         activeAttemptId: null,
@@ -196,7 +197,6 @@ it.effect.each(["sqlite", "memory"] as const)(
         occurredAt: now,
         payload: item,
       });
-      const providerThreadId = ProviderThreadId.make("target");
       const handoff: OrchestrationV2ContextHandoff = {
         id: ContextHandoffId.make("old-handoff"),
         threadId,
@@ -209,7 +209,12 @@ it.effect.each(["sqlite", "memory"] as const)(
         summaryMessageId: null,
         summaryText: "old summary",
         history: { messages: [], coverage: "previous", omittedItems: 1, omittedItemIds: [item.id] },
-        delivery: { nativeThreadId: "old-native", status: "inline", itemIds: [], omittedItemIds: [item.id] },
+        delivery: {
+          nativeThreadId: "old-native",
+          status: "inline",
+          itemIds: [],
+          omittedItemIds: [item.id],
+        },
         createdByProviderInstanceId: instanceId,
         createdAt: now,
         updatedAt: now,
@@ -229,19 +234,65 @@ it.effect.each(["sqlite", "memory"] as const)(
       // Ready survives delivery. Old recovery bodies must not ride along on every
       // start or reconnect, but a fresh read must still return the original data.
       const start = yield* store.getTurnStartContext(threadId, runId);
-      assert.deepEqual(start.contextHandoffs.map((row) => row.id), [current.id]);
+      assert.deepEqual(
+        start.contextHandoffs.map((row) => row.id),
+        [current.id],
+      );
       assert.deepEqual(start.contextHandoffs[0]?.history, current.history);
       const window = yield* store.getThreadSnapshotWindow(threadId, { rowLimit: 1 });
       const full = yield* store.getThreadSnapshot(threadId);
       for (const snapshot of [window, full]) {
-        assert.deepEqual(snapshot.projection.contextHandoffs.map((row) => row.id), [handoff.id, current.id]);
+        assert.deepEqual(
+          snapshot.projection.contextHandoffs.map((row) => row.id),
+          [handoff.id, current.id],
+        );
         for (const row of snapshot.projection.contextHandoffs) {
           assert.isUndefined(row.history);
           assert.isUndefined(row.delivery);
           assert.equal(row.summaryText, "");
         }
       }
-      assert.deepEqual((yield* store.getThreadProjection(threadId)).contextHandoffs[0]?.delivery, handoff.delivery);
+      assert.deepEqual(
+        (yield* store.getThreadProjection(threadId)).contextHandoffs[0]?.delivery,
+        handoff.delivery,
+      );
+      assert.deepEqual(
+        (yield* store.getThreadRecords(threadId, ["contextHandoffs"], {
+          contextHandoffIds: (start.otherHandoffs ?? []).map((row) => row.id),
+        })).contextHandoffs.map((row) => row.id),
+        [handoff.id],
+      );
+      const driver = ProviderDriverKind.make("codex");
+      yield* store.apply({
+        id: EventId.make("provider-with-receipts"),
+        type: "provider-thread.updated",
+        threadId,
+        driver,
+        occurredAt: now,
+        payload: {
+          id: providerThreadId,
+          driver,
+          providerInstanceId: instanceId,
+          providerSessionId: null,
+          appThreadId: threadId,
+          ownerNodeId: null,
+          nativeThreadRef: { driver, nativeId: "old-native", strength: "strong" },
+          nativeConversationHeadRef: null,
+          status: "active",
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 2,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      const resumed = yield* store.getTurnStartContext(threadId, runId);
+      assert.deepEqual(resumed.contextHandoffs[0]?.delivery, handoff.delivery);
+      assert.deepEqual(
+        (yield* store.getTurnStartContext(threadId, runId, { skipHandoffs: true })).contextHandoffs,
+        [],
+      );
       if (storage === "sqlite") {
         const sql = yield* SqlClient.SqlClient;
         yield* sql`INSERT INTO orchestration_v2_projection_messages
