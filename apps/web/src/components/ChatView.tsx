@@ -452,6 +452,7 @@ import { PullRequestDetailGhost } from "./pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "./pullRequest/PullRequestsUnavailableState";
 import { RightPanelTabs } from "./RightPanelTabs";
 import { FeatureSlot, lazyFeature } from "./LazyFeature";
+import { ModPaneTabContent } from "../mods/ModPaneTab";
 import { LinkPullRequestDialogHost } from "./pullRequest/LinkPullRequestDialog";
 import { ThreadPullRequestsPanel } from "./pullRequest/ThreadPullRequestsPanel";
 import { useDeviceState } from "~/state/device";
@@ -16346,6 +16347,8 @@ export default function ChatView(props: ChatViewProps) {
       </FeatureSlot>
     ) : renderedRightPanelSurface?.kind === "pull-requests" && activeThreadTarget ? (
       <ThreadPullRequestsPanel threadRef={activeThreadTarget} />
+    ) : renderedRightPanelSurface?.kind === "mod-pane" ? (
+      <ModPaneTabContent key={renderedRightPanelSurface.id} surface={renderedRightPanelSurface} />
     ) : renderedRightPanelSurface?.kind === "page" ? (
       <Suspense fallback={null}>
         <PinnedPageTab

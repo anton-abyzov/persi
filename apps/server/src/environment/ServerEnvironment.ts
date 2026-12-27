@@ -404,6 +404,7 @@ export const make = Effect.gen(function* () {
       studioMods: true,
       studioModsSpecweave: true,
       studioModsSummaries: true,
+      studioModsLive: true,
       telegramChannel: true,
       googleAccount: true,
       slack: true,
