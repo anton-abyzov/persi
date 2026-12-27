@@ -31,6 +31,7 @@ import {
 import {
   HANDOFF_BUNDLE_PARTS_CAPABILITY,
   HANDOFF_CONTEXT_FIT_CAPABILITY,
+  HANDOFF_NEEDS_CAPABILITY,
   HANDOFF_CAPABILITIES,
   HANDOFF_PROTOCOL_VERSION,
   HANDOFF_WORKTREE_SET_CAPABILITY,
@@ -645,6 +646,7 @@ describe(`the automatic track start with a machine on ${PREVIOUS_RELEASE}, and w
   it("names its own capability, beside the transfer record's and the plan's", () => {
     expect(HANDOFF_TRACK_START_CAPABILITY).toBe("handoff.track-start");
     expect(HANDOFF_CAPABILITIES).toEqual([
+      HANDOFF_NEEDS_CAPABILITY,
       HANDOFF_V2_CAPABILITY,
       HANDOFF_PLAN_CAPABILITY,
       HANDOFF_TRACK_START_CAPABILITY,
