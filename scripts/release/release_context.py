@@ -25,7 +25,7 @@ COPY = {
         'A working chat can join a project and keep running unless the move starts a new thread. '
         'To move back to Chats, wait for the thread and its helpers to finish. The project folder '
         'only needs to be available if one of them works there.'),
-    '7afa1796cf2a56f71e02f1cce4372fb9344a4f15': ('2067', 'highlight',
+    '7afa1796cf2a56f71e02f1cce4372fb9344a4f15': ('2067', '',
         'Check routines before moving a thread',
         'If a routine posts '
         'to a helper and the move keeps the same thread, pause or redirect the routine first. Both moves require an online machine.'),
