@@ -92,6 +92,10 @@ function fakeHost(platform: "linux" | "darwin" = "linux"): Fake {
       files.has(path) ||
       links.has(path) ||
       [...files.keys()].some((entry) => entry.startsWith(`${path}/`)),
+    fileSize: async (path) => {
+      const file = files.get(resolve(path));
+      return file === undefined ? null : Buffer.byteLength(file.text, "utf8");
+    },
     isExecutable: async (path) => isExec(path),
     readLink: async (path) => links.get(path) ?? null,
     realPath: async (path) => resolve(path),
