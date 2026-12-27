@@ -81,6 +81,7 @@ import {
   nativeSessionTooFullForHandoff,
 } from "./ContextHandoffBudget.ts";
 import { executedHistory, historyRange } from "./handoffRunHistory.ts";
+import { safeguardRefusalState, withoutRefusedRuns } from "./safeguardRefusal.ts";
 import {
   importedSessionToFork,
   importHistoryHeldByFork,
@@ -917,26 +918,35 @@ export const layer: Layer.Layer<
       // rejected the session's restored history (a missing Gemini thought
       // signature). Loading that session again fails identically, so this
       // turn opens fresh and resumes through the handoff fallback below.
-      const nativeHistoryInvalid =
+      const priorItems =
         providerThread.nativeThreadRef === null
-          ? false
-          : yield* projectionStore.getTurnStartHistory(projection.thread.id).pipe(
-              Effect.map((items) => {
-                const latestPriorRun = history.findLast(
-                  (candidate) => candidate.providerThreadId === providerThread.id,
-                );
-                if (latestPriorRun === undefined || latestPriorRun.status !== "failed") {
-                  return false;
-                }
-                return items.some(
-                  (item) =>
-                    item.type === "error" &&
-                    item.runId === latestPriorRun.id &&
-                    item.failure.code === ORCHESTRATION_V2_NATIVE_HISTORY_INVALID_FAILURE_CODE,
-                );
-              }),
-              Effect.orElseSucceed(() => false),
-            );
+          ? null
+          : yield* projectionStore
+              .getTurnStartHistory(projection.thread.id)
+              .pipe(Effect.orElseSucceed(() => null));
+      const latestPriorRun = history.findLast(
+        (candidate) => candidate.providerThreadId === providerThread.id,
+      );
+      const nativeHistoryInvalid =
+        priorItems !== null &&
+        latestPriorRun?.status === "failed" &&
+        priorItems.some(
+          (item) =>
+            item.type === "error" &&
+            item.runId === latestPriorRun.id &&
+            item.failure.code === ORCHESTRATION_V2_NATIVE_HISTORY_INVALID_FAILURE_CODE,
+        );
+      // A model's safeguards declined a message in this native session. The
+      // declined turn stays in the session, so every turn resumed there is
+      // declined as well. This turn opens fresh through the same handoff
+      // fallback, and the handoff leaves the declined runs out.
+      const refusals = safeguardRefusalState({
+        history,
+        attempts: projection.attempts,
+        items: priorItems ?? [],
+        providerThread,
+      });
+      const safeguardRefused = refusals.sessionHoldsRefusal;
       const sessionResult = yield* Effect.result(
         Effect.gen(function* () {
           if (
@@ -965,7 +975,9 @@ export const layer: Layer.Layer<
             ...(existingSessionProjection === undefined
               ? {}
               : { resumeFromSession: existingSessionProjection }),
-            ...(providerThread.nativeThreadRef?.nativeId == null || nativeHistoryInvalid
+            ...(providerThread.nativeThreadRef?.nativeId == null ||
+            nativeHistoryInvalid ||
+            safeguardRefused
               ? {}
               : {
                   // A fork not yet made carries its source to another home.
@@ -1333,8 +1345,11 @@ export const layer: Layer.Layer<
         });
         const readHistory = Effect.gen(function* () {
           const ids = new Set(history.map((source) => source.id));
-          return (yield* projectionStore.getTurnStartHistory(input.threadId)).filter(
-            (item) => item.runId === null || ids.has(item.runId),
+          return withoutRefusedRuns(
+            (yield* projectionStore.getTurnStartHistory(input.threadId)).filter(
+              (item) => item.runId === null || ids.has(item.runId),
+            ),
+            refusals.refusedRunIds,
           );
         });
         // A cost optimization must not discard the native session if durable
@@ -1366,7 +1381,12 @@ export const layer: Layer.Layer<
         );
         const coordinatorIdle = idle && resolvedRuntimePolicy.isCoordinator;
         const resumed = yield* Effect.result(
-          uncertainDelivery || sessionFull || nativeHistoryInvalid || coordinatorIdle || coldReturn
+          uncertainDelivery ||
+            sessionFull ||
+            nativeHistoryInvalid ||
+            safeguardRefused ||
+            coordinatorIdle ||
+            coldReturn
             ? Effect.fail(
                 new ProviderAdapterTurnStartError({
                   driver: session.driver,
@@ -1375,7 +1395,9 @@ export const layer: Layer.Layer<
                   runId,
                   cause: nativeHistoryInvalid
                     ? "Native session history is invalid for the model"
-                    : uncertainDelivery
+                    : safeguardRefused
+                      ? "Native session holds a turn the model's safeguards declined"
+                      : uncertainDelivery
                       ? "Uncertain native history injection"
                       : sessionFull
                         ? "Native session too full for the context handoff"
@@ -1441,7 +1463,9 @@ export const layer: Layer.Layer<
           runId,
           reason: nativeHistoryInvalid
             ? "native_history_invalid"
-            : uncertainDelivery
+            : safeguardRefused
+              ? "safeguard_refusal"
+              : uncertainDelivery
               ? "uncertain_history_delivery"
               : sessionFull
                 ? "native_session_full"

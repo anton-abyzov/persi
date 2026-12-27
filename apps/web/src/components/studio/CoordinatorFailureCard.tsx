@@ -10,6 +10,7 @@ import {
   coordinatorFailureActions,
   coordinatorFailureResetAt,
   coordinatorFailureText,
+  coordinatorFailureTitle,
   type CoordinatorFixAction,
 } from "../../studio/coordinatorFailure";
 import type { CoordinatorTurnFailure } from "../../studio/coordinatorTurnState";
@@ -148,7 +149,9 @@ export function CoordinatorFailureCard({
         />
         <div className="min-w-0 flex-1 space-y-3">
           <div>
-            <p className="font-medium">The coordinator did not answer.</p>
+            <p className="font-medium" data-coordinator-failure-title="">
+              {coordinatorFailureTitle(failure)}
+            </p>
             <p
               className="mt-1 leading-relaxed text-muted-foreground"
               data-coordinator-failure-body=""
@@ -158,16 +161,18 @@ export function CoordinatorFailureCard({
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {fix ? <CoordinatorFixButton fix={fix} /> : null}
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={retryDisabled || retrying || fix?.pending === true}
-              aria-busy={retrying}
-              onClick={onRetry}
-            >
-              <RotateCcwIcon aria-hidden />
-              {retrying ? "Checking and retrying…" : actions.retryLabel}
-            </Button>
+            {actions.retryLabel === null ? null : (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={retryDisabled || retrying || fix?.pending === true}
+                aria-busy={retrying}
+                onClick={onRetry}
+              >
+                <RotateCcwIcon aria-hidden />
+                {retrying ? "Checking and retrying…" : actions.retryLabel}
+              </Button>
+            )}
             {actions.relink ? <RelinkProjectFolderButton /> : null}
             {actions.switchModel ? (
               <Button

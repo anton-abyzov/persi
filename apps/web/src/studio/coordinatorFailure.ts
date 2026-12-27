@@ -7,7 +7,10 @@
  * know; it is shown once, never next to a sentence that already says it.
  */
 import type { TimestampFormat } from "@specweave-studio/contracts/settings";
-import { isWorkspaceMissingFailure } from "@specweave-studio/shared/orchestrationV2ThreadError";
+import {
+  isSafeguardRefusalFailure,
+  isWorkspaceMissingFailure,
+} from "@specweave-studio/shared/orchestrationV2ThreadError";
 import { formatDuration } from "@specweave-studio/shared/usageLimits";
 
 import { resolveTimestampLocale } from "../timestampFormat";
@@ -99,11 +102,39 @@ export function isMissingFolderFailure(
   return isWorkspaceMissingFailure(failure);
 }
 
-/** The actions the card offers beside the provider fix. */
+/**
+ * The model's safeguards declined the message. Read from the failure code where
+ * the host sent it, else from the host's sentence. Sending it again is declined again.
+ */
+export function isDeclinedMessageFailure(
+  failure: Parameters<typeof isMissingFolderFailure>[0],
+): boolean {
+  return isSafeguardRefusalFailure(failure);
+}
+
+/** What the card is titled: a declined message is not a coordinator that did not answer. */
+export function coordinatorFailureTitle(
+  failure: Parameters<typeof isMissingFolderFailure>[0],
+): string {
+  return isDeclinedMessageFailure(failure)
+    ? "The model declined this message."
+    : "The coordinator did not answer.";
+}
+
+/**
+ * The actions the card offers beside the provider fix. A declined message has
+ * no retry (`retryLabel` is null): the same message would be declined again.
+ */
 export function coordinatorFailureActions(
   failure: Parameters<typeof isMissingFolderFailure>[0],
   canSwitchModel: boolean,
-): { readonly retryLabel: string; readonly relink: boolean; readonly switchModel: boolean } {
+): {
+  readonly retryLabel: string | null;
+  readonly relink: boolean;
+  readonly switchModel: boolean;
+} {
+  if (isDeclinedMessageFailure(failure))
+    return { retryLabel: null, relink: false, switchModel: canSwitchModel };
   return isMissingFolderFailure(failure)
     ? { retryLabel: "Try again", relink: true, switchModel: false }
     : { retryLabel: "Retry last message", relink: false, switchModel: canSwitchModel };

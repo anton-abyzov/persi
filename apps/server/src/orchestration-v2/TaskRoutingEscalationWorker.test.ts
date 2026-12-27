@@ -14,6 +14,7 @@ import {
   type ServerProvider,
   type TaskRoutingDecision,
 } from "@specweave-studio/contracts";
+import { SAFEGUARD_REFUSAL_MESSAGE } from "@specweave-studio/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -114,6 +115,18 @@ describe("taskRoutingEscalationCommand", () => {
     expect(
       taskRoutingEscalationCommand(failed({ lastErrorClass: "transport_error" }), [ready]),
     ).toBeNull();
+  });
+
+  it("never resends a message the model's safeguards declined", () => {
+    expect(
+      taskRoutingEscalationCommand(failed({ lastError: SAFEGUARD_REFUSAL_MESSAGE }), [ready]),
+    ).toBeNull();
+    expect(
+      taskRoutingEscalationCommand(
+        failed({ lastError: "Claude gave up after repeated API errors." }),
+        [ready],
+      ),
+    ).not.toBeNull();
   });
 
   it("never acts mid-turn, on a thread already moved or escalated, or without a ready target", () => {
