@@ -214,6 +214,10 @@ import {
 } from "./review.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
 import {
+  PROJECT_INSTRUCTION_FILE_RPC_METHODS,
+  projectInstructionFileRpcs,
+} from "./projectInstructionFile.ts";
+import {
   ModsApproveInput,
   ModsDisableInput,
   ModsError,
@@ -502,6 +506,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
 export const WS_METHODS = {
   ...PROJECT_WORKSPACE_RPC_METHODS,
+  ...PROJECT_INSTRUCTION_FILE_RPC_METHODS,
   ...MACHINE_HANDOFF_RPC_METHODS,
   ...GITHUB_SIGN_IN_RPC_METHODS,
   ...MCP_SIGN_IN_RPC_METHODS,
@@ -2627,6 +2632,11 @@ export const WsUsageLimitHistoryRpcGroup = RpcGroup.make(...usageLimitHistoryRpc
   RpcScopeAuthorization,
 );
 
+/** The repository instruction file editor (1688); its own group for the same depth reason. */
+export const WsProjectInstructionFileRpcGroup = RpcGroup.make(
+  ...projectInstructionFileRpcs,
+).middleware(RpcScopeAuthorization);
+
 /** Usage and Git summaries for mods (1626); its own group for the same depth reason. */
 export const WsModSummariesRpcGroup = RpcGroup.make(...modSummaryRpcs).middleware(
   RpcScopeAuthorization,
@@ -2847,6 +2857,7 @@ export const WsRpcGroup = WsCoreRpcGroup.merge(WsComposerDraftsRpcGroup)
   .merge(WsResetAnnouncementRpcGroup)
   .merge(WsFolderCopyRpcGroup)
   .merge(WsProjectKnowledgeRpcGroup)
+  .merge(WsProjectInstructionFileRpcGroup)
   .merge(WsProjectPlanningRpcGroup)
   .merge(WsProjectSkillsActionsRpcGroup)
   .merge(WsProjectFilesRpcGroup)

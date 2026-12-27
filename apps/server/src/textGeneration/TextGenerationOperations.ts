@@ -283,6 +283,19 @@ export function fromRunner(
           instructions: Schema.String,
         }),
       }),
+    // The prompt is built and its reply checked by the caller (InstructionDraft.ts).
+    generateInstructionRules: (input) =>
+      run({
+        operation: "generateInstructionRules",
+        cwd: input.cwd,
+        modelSelection: input.modelSelection,
+        prompt: input.prompt,
+        outputSchema: Schema.Struct({
+          rules: Schema.Array(
+            Schema.Struct({ quote: Schema.String, source: Schema.String, text: Schema.String }),
+          ),
+        }),
+      }),
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

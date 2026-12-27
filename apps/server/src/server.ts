@@ -105,6 +105,7 @@ import * as GitHubCredentials from "./sourceControl/GitHubCredentials.ts";
 import * as GitLabCli from "./sourceControl/GitLabCli.ts";
 import * as ForgejoCli from "./sourceControl/ForgejoCli.ts";
 import * as SkillAuthoringService from "./project/SkillAuthoringService.ts";
+import * as ProjectInstructionFileService from "./project/ProjectInstructionFileService.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as ServiceUpdateClosedQuestions from "./serviceUpdate/ServiceUpdateClosedQuestions.ts";
@@ -1452,6 +1453,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   Layer.provide(SkillAuthoringService.layer),
+  Layer.provide(ProjectInstructionFileService.layer),
   // Every route that checks a presented credential counts its failures here,
   // so a guess at /mcp and a guess at /api share one budget per client.
   Layer.provide(CredentialFailureLimiter.layer),

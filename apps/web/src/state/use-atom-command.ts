@@ -21,3 +21,28 @@ export function useAtomCommand<A, E, W>(
     [command, label, registry, reportDefect, reportFailure],
   );
 }
+
+/**
+ * Like `useAtomCommand`, with a signal per call: aborting it interrupts the
+ * RPC, which tells the server to stop (a model call, for example).
+ */
+export function useAbortableAtomCommand<A, E, W>(
+  command: AtomCommand<W, A, E>,
+  options?: AtomCommandOptions,
+): (value: W, signal?: AbortSignal) => Promise<AtomCommandResult<A, E>> {
+  const registry = useContext(RegistryContext);
+  const label = options?.label ?? command.label;
+  const reportFailure = options?.reportFailure ?? true;
+  const reportDefect = options?.reportDefect ?? true;
+
+  return useCallback(
+    (value: W, signal?: AbortSignal) =>
+      runAtomCommand(registry, command, value, {
+        label,
+        reportFailure,
+        reportDefect,
+        ...(signal ? { signal } : {}),
+      }),
+    [command, label, registry, reportDefect, reportFailure],
+  );
+}
