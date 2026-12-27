@@ -730,4 +730,315 @@ describe("an account process's error output", () => {
       }
     });
   });
+
+  // Each case: what is written (FLUSH is a flush of the open stream), what must stay
+  // out of the log, and what must stay readable in it.
+  const FLUSH = Symbol("flush");
+  type Step = string | typeof FLUSH;
+  const hidesAndShows: ReadonlyArray<{
+    readonly name: string;
+    readonly steps: ReadonlyArray<Step>;
+    readonly pendingBytes?: number;
+    readonly hidden: ReadonlyArray<string>;
+    readonly shown: ReadonlyArray<string>;
+  }> = [
+    {
+      name: "a block line split by a flush",
+      steps: [
+        "password: |\n  first_half_",
+        FLUSH,
+        "second_half_s71\n  third_line_s70\nuser: visible\n",
+      ],
+      hidden: ["second_half_s71", "third_line_s70"],
+      shown: ["user: visible"],
+    },
+    {
+      name: "a labelled block line split by a flush",
+      steps: [
+        "ERR password: |\nERR first_half_",
+        FLUSH,
+        "second_half_s69\nERR third_line_s68\nERR user: visible\n",
+      ],
+      hidden: ["second_half_s69", "third_line_s68"],
+      shown: ["ERR user: visible"],
+    },
+    {
+      name: "a block line split by a flush inside its indent",
+      steps: ["password: |\n  ", FLUSH, "after_spaces_s67\n  second_s66\nuser: visible\n"],
+      hidden: ["after_spaces_s67", "second_s66"],
+      shown: ["user: visible"],
+    },
+    {
+      name: "a labelled block marker followed by a blank",
+      steps: ["ERR password: | \nERR trailing_blank_s65\nERR user: visible\n"],
+      hidden: ["trailing_blank_s65"],
+      shown: ["ERR user: visible"],
+    },
+    {
+      name: "a timed block marker followed by a blank",
+      steps: [
+        "2026-01-02T03:04:05Z [api] secret: >- \n2026-01-02T03:04:06Z [api] timed_blank_s64\n2026-01-02T03:04:07Z [api] level: info\n",
+      ],
+      hidden: ["timed_blank_s64"],
+      shown: ["[api] level: info"],
+    },
+    {
+      name: "a cut line longer than what is kept of it, with blanks inside",
+      pendingBytes: 550,
+      steps: [
+        `${"a".repeat(100)}    ${"b".repeat(400)}`,
+        `${"b".repeat(97)} password: |\n`,
+        "  long_cut_s63\n",
+        "  long_cut_more_s62\n",
+        "shown\n",
+      ],
+      hidden: ["long_cut_s63", "long_cut_more_s62"],
+      shown: ["shown"],
+    },
+    {
+      name: "a dropped line longer than what is kept of it, with blanks inside",
+      pendingBytes: 40,
+      steps: [
+        `${"a".repeat(100)}    ${"b".repeat(497)} password: |\n`,
+        "  long_drop_s61\n",
+        "  long_drop_more_s60\n",
+        "shown\n",
+      ],
+      hidden: ["long_drop_s61", "long_drop_more_s60"],
+      shown: ["shown"],
+    },
+    {
+      name: "a dropped line too long to read, ending in a block marker",
+      pendingBytes: 4_096,
+      steps: [
+        `first\n${"c".repeat(9_000)} password: |\n`,
+        "  huge_drop_s59\n",
+        "  huge_drop_more_s58\n",
+        "shown\n",
+      ],
+      hidden: ["huge_drop_s59", "huge_drop_more_s58"],
+      shown: ["shown"],
+    },
+    {
+      name: "a continued value with a blank before its backslash",
+      steps: ["token = \\\n  first_part \\\n  blank_backslash_s57\nshown\n"],
+      hidden: ["first_part", "blank_backslash_s57"],
+      shown: ["shown"],
+    },
+    {
+      name: "a continued value line that is only a backslash",
+      steps: ["token = \\\n  \\\n  lone_backslash_s56\nshown\n"],
+      hidden: ["lone_backslash_s56"],
+      shown: ["shown"],
+    },
+    {
+      name: "a value on the same line that is continued",
+      steps: ["export API_KEY=abc\\\n  same_line_rest_s55\nshown\n"],
+      hidden: ["same_line_rest_s55"],
+      shown: ["shown"],
+    },
+    {
+      name: "a scheme continued with a backslash",
+      steps: ["Authorization: Bearer \\\n  scheme_value_s54\nshown\n"],
+      hidden: ["scheme_value_s54"],
+      shown: ["shown"],
+    },
+    {
+      name: "a marker on its own line split by a flush",
+      steps: [
+        "password:\n  |",
+        FLUSH,
+        "-\n    bare_split_s53\n    bare_split_more_s52\nuser: visible\n",
+      ],
+      hidden: ["bare_split_s53", "bare_split_more_s52"],
+      shown: ["user: visible"],
+    },
+    {
+      name: "a tagged marker on its own line split by a flush",
+      steps: [
+        "password:\n  !vault",
+        FLUSH,
+        " |\n    tag_split_s51\n    tag_split_more_s50\nuser: visible\n",
+      ],
+      hidden: ["tag_split_s51", "tag_split_more_s50"],
+      shown: ["user: visible"],
+    },
+    {
+      name: "a continued value split by a flush before its backslash",
+      steps: ["token = \\\n  first_part", FLUSH, "\\\n  split_continued_s49\nshown\n"],
+      hidden: ["split_continued_s49"],
+      shown: ["shown"],
+    },
+    {
+      name: "a labelled list item",
+      steps: [
+        "ERR - password: |\nERR   list_item_s48\nERR   list_item_more_s47\nERR - user: visible\n",
+      ],
+      hidden: ["list_item_s48", "list_item_more_s47"],
+      shown: ["ERR - user: visible"],
+    },
+    {
+      name: "a cut marker on its own line",
+      pendingBytes: 40,
+      steps: [
+        "password:\n",
+        "  !very_long_vault_tag_name_0123456789",
+        "_extra |\n",
+        "  cut_bare_s46\n",
+        "  cut_bare_more_s45\n",
+        "shown\n",
+      ],
+      hidden: ["cut_bare_s46", "cut_bare_more_s45"],
+      shown: ["shown"],
+    },
+    {
+      name: "a dropped chunk that ends in a blank line after the marker",
+      pendingBytes: 40,
+      steps: [
+        `${"x".repeat(50)} password: |\n\n`,
+        "  after_blank_s44\n",
+        "  after_blank_more_s43\n",
+        "shown\n",
+      ],
+      hidden: ["after_blank_s44", "after_blank_more_s43"],
+      shown: ["shown"],
+    },
+    {
+      name: "a dropped chunk that holds the marker and the first block line",
+      pendingBytes: 40,
+      steps: [
+        `${"x".repeat(50)}\npassword: |\n  inside_drop_s42\n`,
+        "  after_drop_s41\n",
+        "  after_drop_more_s40\n",
+        "shown\n",
+      ],
+      hidden: ["inside_drop_s42", "after_drop_s41", "after_drop_more_s40"],
+      shown: ["shown"],
+    },
+    {
+      name: "a block value between its name and a deeper marker",
+      steps: ["password:\n  |\n shallow_s39\n shallow_more_s38\nuser: visible\n"],
+      hidden: ["shallow_s39", "shallow_more_s38"],
+      shown: ["user: visible"],
+    },
+    {
+      name: "a comparison that is not a block marker, under a label",
+      steps: ["ERR active_sessions: >0\nERR server listening on port 3000\nERR health check ok\n"],
+      hidden: [],
+      shown: ["ERR server listening on port 3000\nERR health check ok"],
+    },
+    {
+      name: "a comparison that is not a block marker, indented",
+      steps: ["  max_tokens: >32\n    model: sonnet\n    temperature: 0.2\n"],
+      hidden: [],
+      shown: ["    model: sonnet\n    temperature: 0.2"],
+    },
+    {
+      name: "a longer word that starts like the label",
+      steps: [
+        "ERR password: |\nERR label_word_s37\nERROR connection failed\nERRNO 2 missing file\n",
+      ],
+      hidden: ["label_word_s37"],
+      shown: ["ERROR connection failed\nERRNO 2 missing file"],
+    },
+    {
+      name: "a labelled line left of the name",
+      steps: [
+        "ERR   password: |\nERR     dedent_s36\nERR server ready on port 3000\nERR listening\n",
+      ],
+      hidden: ["dedent_s36"],
+      shown: ["ERR server ready on port 3000\nERR listening"],
+    },
+    {
+      name: "a cut line that ends the block",
+      pendingBytes: 40,
+      steps: [
+        "  password: |\n    block_then_cut_s35\n",
+        "ordinary_line_at_indent_0_",
+        "rest_of_ordinary_line\n",
+        "    ordinary_after_1\n",
+        "    ordinary_after_2\n",
+      ],
+      hidden: ["block_then_cut_s35"],
+      shown: ["    ordinary_after_1\n    ordinary_after_2"],
+    },
+    {
+      name: "a flush right after what only looked like a marker",
+      steps: [
+        "  api_key: |",
+        FLUSH,
+        "   not_a_comment\n    ordinary_indented_1\n    ordinary_indented_2\n",
+      ],
+      hidden: [],
+      shown: ["    ordinary_indented_1\n    ordinary_indented_2"],
+    },
+  ];
+  it.each(hidesAndShows.map((entry) => [entry.name, entry] as const))(
+    "hides the value and shows the rest: %s",
+    (_name, entry) => {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+      dirs.push(dir);
+      const filePath = NodePath.join(dir, "account-case.stderr.log");
+      const output = makeAccountProcessOutput({
+        filePath,
+        homeDir: null,
+        limits: {
+          flushMs: 60_000,
+          ...(entry.pendingBytes ? { pendingBytes: entry.pendingBytes } : {}),
+        },
+      });
+      for (const step of entry.steps) {
+        if (step === FLUSH) output.flush();
+        else output.write(step);
+      }
+      const tail = output.tail();
+      const text = NodeFS.readFileSync(filePath, "utf8");
+      for (const written of [text, tail]) {
+        for (const secret of entry.hidden) expect(written).not.toContain(secret);
+        for (const shown of entry.shown) expect(written).toContain(shown);
+      }
+    },
+  );
+
+  it("ends a labelled block after 64 lines", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-cap.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { flushMs: 60_000 },
+    });
+    output.write("ERR password: |\n");
+    for (let line = 1; line <= 66; line += 1) output.write(`ERR words of line ${line}.\n`);
+    output.flush();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    expect(text).not.toContain("words of line 64.");
+    expect(text).toContain("ERR words of line 65.\nERR words of line 66.\n");
+  });
+
+  it("reads a long run of carriage returns in linear time", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const run = "\r".repeat(250_000);
+    const started = performance.now();
+    // Kept and redacted as one line, then dropped whole as a chunk over the limit.
+    const kept = makeAccountProcessOutput({
+      filePath: NodePath.join(dir, "account-kept.stderr.log"),
+      homeDir: null,
+      limits: { flushMs: 60_000 },
+    });
+    kept.write(`${run}\nshown\n`);
+    expect(kept.tail()).toContain("shown");
+    const droppedWhole = makeAccountProcessOutput({
+      filePath: NodePath.join(dir, "account-dropped.stderr.log"),
+      homeDir: null,
+      limits: { flushMs: 60_000, pendingBytes: 4_096 },
+    });
+    droppedWhole.write(run);
+    droppedWhole.write("\nhidden after a drop\nshown\n");
+    expect(droppedWhole.tail()).toContain("shown");
+    // A quadratic read of this takes over twenty seconds.
+    expect(performance.now() - started).toBeLessThanOrEqual(5_000);
+  });
 });
