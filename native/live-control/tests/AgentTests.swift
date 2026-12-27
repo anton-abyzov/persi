@@ -345,6 +345,16 @@ struct AgentTests {
       expect(AgentPolicy.isDeniedName(name) == denied, "isDeniedName \(name)")
     }
 
+    // A bound launch may bring these forward; the system's password prompt never, an ordinary app needs no such rule.
+    for (id, alone) in [("com.specweave.studio", true), ("com.apple.Terminal", true),
+                        ("com.apple.systempreferences", true), ("COM.1PASSWORD.1PASSWORD", true),
+                        ("com.apple.SecurityAgent", false), ("com.apple.Safari", false)] {
+      expect(AgentPolicy.opensAlone(id) == alone, "opensAlone \(id)")
+    }
+    expect(AgentRules.launchLeaves("persi_front") && AgentRules.launchLeaves("denied_app")
+           && !AgentRules.launchLeaves("secure_input") && !AgentRules.launchLeaves("locked")
+           && !AgentRules.launchLeaves("stopped"), "a bound launch passes over the app in front only")
+
     let lists: [(String, [String])] = [
       ("LIVE_AGENT_MODES", AgentWire.modes), ("LIVE_AGENT_PERMISSION_NAMES", AgentWire.permissionNames),
       ("LIVE_AGENT_PERMISSION_STATES", AgentWire.permissionStates),
@@ -621,6 +631,7 @@ struct AgentTests {
       && !AgentAppIndex.admitsSpotlightPath("/Applications/Big.app/Contents/Helpers/Small.app")
       && !AgentAppIndex.admitsSpotlightPath("/Users/someone/Library/Caches/Tool.app")
       && !AgentAppIndex.admitsSpotlightPath("/System/Library/CoreServices/Dock.app")
+      && !AgentAppIndex.admitsSpotlightPath("/Users/someone/Old.app.disabled/Contents/Frameworks/Old Helper.app")
       && !AgentAppIndex.admitsSpotlightPath("/Users/someone/.Trash/Old.app"), "Spotlight apps outside other apps only")
 
     // Folders: the path rule mirrors isFolderPath, and the helper checks the disk again.

@@ -9,7 +9,8 @@
  * ("open Zoom and call Anna") is not a plain open and goes to the planner.
  */
 import { APP_ALIASES, compactName } from "./appNames.ts";
-import { speedInstruction, withoutFillers } from "./instantCommands.ts";
+import { opensSpotlight, speedInstruction, withoutFillers } from "./instantCommands.ts";
+import type { LiveAgentPlatform } from "./platform.ts";
 import { parseRunTests } from "./runTests.ts";
 
 export type OpenStep =
@@ -141,6 +142,12 @@ export function plainOpen(text: string): string | null {
   return s || null;
 }
 
+/** Everything after the opening verb: "Directory Utility" in "open up the Directory Utility". */
+export function openSlot(text: string): string | null {
+  const go = new RegExp(`^${VERB} (.+)$`, "i").exec(plainOpen(text) ?? "");
+  return go ? cleanSlot(go[1]!) : null;
+}
+
 function folderStep(slot: string, app: string | null): OpenStep | null {
   // "the billing project", "my website repo", "project billing", "the folder called billing"
   const named = new RegExp(`^(?:the |my |our )?${NOUN} (?:called |named )?(.+)$`, "i").exec(slot);
@@ -154,12 +161,60 @@ function folderStep(slot: string, app: string | null): OpenStep | null {
     : null;
 }
 
-/** The app or folder a plain open names, or null to leave it to the site grammar and the planner. */
-export function parseOpenRequest(text: string): OpenRequest | null {
+const SPOTLIGHT = "(?:the )?(?:(?:apple|mac|macos) )?(?:spotlight|launchpad)(?: search)?";
+const THROUGH = "(?:in|on|with|using|via|through|from)";
+const FIND = "(?:search for|search|look for|look up|find|type)";
+const SPOTLIGHT_FORMS: ReadonlyArray<RegExp> = [
+  // "search Spotlight for Persi", "look in Spotlight for the Persi app"
+  new RegExp(`^()(?:search|look|find)(?: ${THROUGH})? ${SPOTLIGHT} for (.+)$`, "i"),
+  // "find Persi in Spotlight", "open Notes with Spotlight search"
+  new RegExp(`^(${STRICT_VERB}|${FIND}) (.+?) ${THROUGH} ${SPOTLIGHT}( and .+)?$`, "i"),
+  // "use Spotlight to open Persi", "open Spotlight and search for Persi"
+  new RegExp(
+    `^(?:use|open up|open|launch|go to|bring up|pull up|try) ${SPOTLIGHT} (?:to|and then|and|then) (${STRICT_VERB}|${FIND}) (.+)$`,
+    "i",
+  ),
+];
+const THEN_OPEN = new RegExp(
+  ` (?:and then|and|then) ${STRICT_VERB} (?:it|that|that app|the app|this)$`,
+  "i",
+);
+
+/**
+ * An app asked for through Spotlight or Launchpad: the app index holds what they list, so the app is
+ * opened by its name. Only its own name or a known alias counts ("find the contract in Spotlight and
+ * open it" is a file, never Contacts); any other name goes to the planner. Null when the words are
+ * not this.
+ */
+function throughSpotlight(s: string): OpenRequest | null {
+  for (const form of SPOTLIGHT_FORMS) {
+    const [, , target, tail] = form.exec(s) ?? [];
+    if (target === undefined) continue;
+    if (tail && !THEN_OPEN.test(tail)) return null;
+    const name = cleanSlot(target.replace(THEN_OPEN, ""));
+    if (!name || IN_APP_OBJECTS.test(name)) return null;
+    return { steps: [{ kind: "app", name }], strict: false, exact: true };
+  }
+  return null;
+}
+
+/**
+ * The app or folder a plain open names, or null to leave it to the site grammar and the planner.
+ * Spotlight and Launchpad are the Mac's: on a PC their names are ordinary words.
+ */
+export function parseOpenRequest(
+  text: string,
+  platform: LiveAgentPlatform = "macos",
+): OpenRequest | null {
   // "Run the test" and "run all tests" run tests in the editor in front; no app is called that.
   if (parseRunTests(text)) return null;
   const s = plainOpen(text);
   if (!s) return null;
+  if (platform !== "windows") {
+    if (opensSpotlight(text)) return null;
+    const spotlight = throughSpotlight(s);
+    if (spotlight) return spotlight;
+  }
   const go = new RegExp(`^(${VERB}) (.+)$`, "i").exec(s);
   if (!go) return null;
   const strict = new RegExp(`^${STRICT_VERB}$`, "i").test(go[1]!);

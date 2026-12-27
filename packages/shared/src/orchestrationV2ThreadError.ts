@@ -262,6 +262,8 @@ export function isContinuableProviderFailure(
   failure: Pick<OrchestrationV2ProviderFailure, "class" | "code" | "message"> | null | undefined,
 ): boolean {
   if (failure == null) return false;
+  // The session holds the declined turn: continuing in it is declined again.
+  if (isSafeguardRefusalFailure(failure)) return false;
   if (
     failure.code === LOCAL_STORAGE_FAILURE_CODE ||
     failure.code === PREVIOUS_TURN_ACTIVE_FAILURE_CODE ||
@@ -448,6 +450,33 @@ export function isWorkspaceMissingFailure(failure: {
 }
 
 /**
+ * The model's safeguards declined the message. The class stays `provider_error`,
+ * because older peers decode the class as a closed set; the code carries the
+ * cause. Sending the same message again is declined again, and the declined
+ * turn stays in its native session, so nothing may resend it by itself.
+ */
+export const SAFEGUARD_REFUSAL_FAILURE_CODE = "safeguard_refusal";
+export const SAFEGUARD_REFUSAL_MESSAGE =
+  "The model's safeguards declined this message, so it was not answered and nothing was sent again. Send a different message to continue: your next turn here starts a new session with the earlier history and without the declined message.";
+
+/** By its text, for a surface that holds the failure's message but not its code. */
+export function isSafeguardRefusalMessage(message: string | null | undefined): boolean {
+  return message != null && unwrapProviderErrorMessage(message).trim() === SAFEGUARD_REFUSAL_MESSAGE;
+}
+
+export function isSafeguardRefusalFailure(
+  failure:
+    | { readonly code?: string | null | undefined; readonly message?: string | null | undefined }
+    | null
+    | undefined,
+): boolean {
+  if (failure == null) return false;
+  return (
+    failure.code === SAFEGUARD_REFUSAL_FAILURE_CODE || isSafeguardRefusalMessage(failure.message)
+  );
+}
+
+/**
  * The provider refused its own sign-in (an expired, revoked or reused token).
  * Another model on the same sign-in fails the same way; signing in again on
  * that machine is the fix.
@@ -472,6 +501,7 @@ export function providerFailureDisplayTitle(
   if (failure.code === BACKGROUND_WORK_BLOCKS_CHANGE_FAILURE_CODE)
     return "Background work is still running";
   if (isProviderSignInExpiredFailureCode(failure.code)) return "Sign-in expired";
+  if (isSafeguardRefusalFailure(failure)) return "Message declined";
   if (failure.class === "usage_limit") return "Usage limit reached";
   if (isContextLimitError(failure.message)) return "Context limit reached";
   return "Provider error";

@@ -34,6 +34,7 @@ import { answerFile } from "@specweave-studio/shared/liveAgent/openFiles";
 import {
   parseOpenRequest,
   type OpenRequest,
+  openSlot,
 } from "@specweave-studio/shared/liveAgent/openRequests";
 import {
   LIVE_AGENT_MAX_FOLDER_QUERY,
@@ -43,6 +44,8 @@ import {
   type LiveAgentPlatform,
   type LiveAgentProject,
 } from "@specweave-studio/shared/liveAgent/protocol";
+import { isPersiBundleId } from "@specweave-studio/shared/liveAgent/protectedApps";
+import { isTerminalApp, opensAlone } from "@specweave-studio/shared/liveAgent/safetyRules";
 
 import {
   isDeniedEntryOn,
@@ -63,6 +66,8 @@ export const FOLDER_LOOKUP_LIMIT = 20;
 export interface OpenResolved {
   readonly kind: "app" | "folder" | "file" | "choose" | "none";
   readonly tier?: NameTier;
+  /** The app is a protected one. Its kind only, so the log can say why it was handled apart. */
+  readonly guarded?: "persi" | "terminal" | "settings" | "passwords";
 }
 
 /**
@@ -99,6 +104,11 @@ export interface OpenStepPlan {
   readonly canonical: string;
   /** The app or a folder editor is one the safety rules never open. */
   readonly denied: boolean;
+  /**
+   * A protected Mac app (Persi, a terminal, System Settings, a password manager): it is brought
+   * forward by itself, as Spotlight does, and the request ends there. Never looked at or used.
+   */
+  readonly alone?: true;
   /** The app's own name, cleaned, for the line said when it is denied. */
   readonly label: string;
 }
@@ -195,11 +205,73 @@ const desktopApp = (name: string) => {
   return DESKTOP_APP_SITES.has(compact) || APP_ALIASES[compact] !== undefined;
 };
 
+function guardedKind(bundleId: string): NonNullable<OpenResolved["guarded"]> {
+  if (isPersiBundleId(bundleId)) return "persi";
+  if (isTerminalApp(bundleId)) return "terminal";
+  return /^com\.apple\.(?:systempreferences|settings)$/i.test(bundleId) ? "settings" : "passwords";
+}
+
+/** Words for a kind of protected app: "the command line", "my password manager". */
+const GUARDED_WORDS: Readonly<Record<NonNullable<OpenResolved["guarded"]>, RegExp>> = {
+  persi: /^persi$/i,
+  terminal: /^(?:terminal|command line|shell)$/i,
+  settings: /^(?:settings|preferences)$/i,
+  passwords: /^(?:passwords|password (?:manager|app|vault)|keychain)$/i,
+};
+/** "Don't open Terminal", "not Terminal": the words right before the name refuse it. */
+const REFUSES_NEXT =
+  /\b(?:(?:don['’]?t|do not|not to|never|without|avoid|skip)(?: [\p{L}\p{N}'’]+){0,5}|(?:no|not)(?: [\p{L}\p{N}'’]+)?) ?$/iu;
+/** Words that carry on an open that did not work: "it's there, use Spotlight", "try again". */
+const CARRIES_ON_OPEN =
+  /\b(?:spotlight|launchpad|try again|it['’]?s (?:there|installed)|it is (?:there|installed)|(?:open|launch|find|start) (?:it|that|this|(?:the|that|this) app))\b/i;
+const ASKS_TO_OPEN = /\b(?:open|launch|start|find|bring up|pull up|switch to|go to|get me)\b/i;
+
+/**
+ * Whether the person's own words ask for this protected app: by its name, an alias ("Percy") or its
+ * kind, never by a word that only sounds like it ("item" is not iTerm). A planner line alone never
+ * opens one, because text on the screen could have written it. `said` is this request and then the
+ * ones before it, newest first. The one before counts only when it asked to open the app and this
+ * one carries that on.
+ */
+export function asksForGuarded(said: readonly string[], step: OpenStepPlan): boolean {
+  if (step.command.verb !== "open") return false;
+  const bundleId = step.command.name;
+  const entry: AppEntry = { bundleId, names: [step.label], running: false };
+  const kind = GUARDED_WORDS[guardedKind(bundleId)];
+  const names = (words: string) => {
+    if (kind.test(words)) return true;
+    const match = matchAppOn(words, [entry]);
+    return match.kind === "one" && (match.tier === "exact" || match.tier === "alias");
+  };
+  /** Null when the words do not name the app; false as soon as they refuse it. */
+  const asked = (text: string): boolean | null => {
+    let found: boolean | null = null;
+    for (const clause of text.split(/[,.;:!?\r\n]+|\b(?:and|but|so|then)\b/i)) {
+      const words = clause.trim().split(/\s+/).filter(Boolean).slice(0, 60);
+      for (let at = 0; at < words.length; at++) {
+        const named = [1, 2, 3].some(
+          (size) => at + size <= words.length && names(words.slice(at, at + size).join(" ")),
+        );
+        if (!named) continue;
+        if (REFUSES_NEXT.test(words.slice(0, at).join(" "))) return false;
+        found = true;
+      }
+    }
+    return found;
+  };
+  const [now = "", before = ""] = said;
+  return (
+    asked(now) ?? (CARRIES_ON_OPEN.test(now) && ASKS_TO_OPEN.test(before) && asked(before) === true)
+  );
+}
+
 function appStep(entry: AppEntry, platform: LiveAgentPlatform): OpenStepPlan {
+  const alone = platform === "macos" && opensAlone(entry.bundleId);
   return {
     command: { verb: "open", name: entry.bundleId },
     canonical: `open ${quoteText(spokenName(entry.names[0] ?? entry.bundleId))}`,
-    denied: isDeniedEntryOn(entry, platform),
+    denied: !alone && isDeniedEntryOn(entry, platform),
+    ...(alone ? { alone } : {}),
     label: spokenName(entry.names[0] ?? entry.bundleId),
   };
 }
@@ -452,6 +524,19 @@ export async function resolveOpen(
       steps.push(appStep(entry, platform));
       continue;
     }
+    // "Open Directory Utility": the noun is part of an app's own name, so the app is meant.
+    if (step.noun && step.app === null && request.steps.length === 1 && !chosen.folder) {
+      const full = openSlot(text) ?? "";
+      const named =
+        full && full.toLowerCase() !== step.name.toLowerCase()
+          ? matchApp(full, apps, lookup.front)
+          : null;
+      if (named?.kind === "one" && named.tier === "exact") {
+        steps.push(appStep(named.entry, platform));
+        worst(named.tier);
+        continue;
+      }
+    }
     if (!lookup.folderOpen) return { kind: "pass" };
     // A site the whole request names (such as "linked in" or "Persi GitHub repo"), or a web page
     // without a local folder noun ("linked in profile"), beats a folder lookup unless a local
@@ -530,7 +615,16 @@ export async function resolveOpen(
     steps.push(folderStep(folder.id, editor, platform));
     kind = "folder";
   }
-  return { kind: "run", steps, resolved: tier === undefined ? { kind } : { kind, tier } };
+  const alone = steps.find((step) => step.alone);
+  return {
+    kind: "run",
+    steps,
+    resolved: {
+      kind,
+      ...(tier === undefined ? {} : { tier }),
+      ...(alone?.command.verb === "open" ? { guarded: guardedKind(alone.command.name) } : {}),
+    },
+  };
 }
 
 const ORDINAL: Readonly<Record<string, number>> = {
@@ -564,7 +658,7 @@ export function answerChoice(
 ): AppEntry | FolderEntry | null {
   if (typeof text !== "string" || text.length > 200) return null;
   // After a question about a window place, "open X" is a new request to open X, not an answer.
-  if (choice.place !== undefined && parseOpenRequest(text) !== null) return null;
+  if (choice.place !== undefined && parseOpenRequest(text, platform) !== null) return null;
   const words = nameWords(withoutFillers(text).text).filter(
     (word) => !/^(?:please|thanks|thank|you|ok|okay|yes|yeah|now)$/.test(word),
   );
@@ -588,7 +682,7 @@ export function answerChoice(
     return entries.find((entry) => entry.id === path) ?? null;
   }
   // "VS Code", "open the insiders one", "the billing one"
-  const plain = parseOpenRequest(text);
+  const plain = parseOpenRequest(text, platform);
   const spoken = plain?.steps.length === 1 ? plain.steps[0]!.name : withoutFillers(text).text;
   const name = spoken.replace(/\s+one$/i, "").trim();
   if (!compactName(name)) return null;

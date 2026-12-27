@@ -3,11 +3,13 @@ import {
   BUILT_IN_THEME_IDS,
   BUILT_IN_THEMES,
   STUDIO_CHAT_THEME,
-  STUDIO_CODE_LIGHT_THEME_COLORS,
-  STUDIO_CODE_DARK_THEME_COLORS,
   MOBILE_THEME_IDS,
   getThemeColorsForAppearance,
 } from "@specweave-studio/shared/themePalettes";
+import {
+  MOBILE_DEFAULT_DARK_THEME_COLORS,
+  MOBILE_DEFAULT_LIGHT_THEME_COLORS,
+} from "./mobileDefaultPalette";
 import { readDefaultMobileThemeVariables } from "./mobileTheme.test-support";
 import { getMobileThemeRuntimeVariables } from "./mobileThemeVariables";
 
@@ -72,8 +74,8 @@ describe("mobile themes", () => {
       const colors = theme
         ? getThemeColorsForAppearance(theme, appearance)!
         : appearance === "dark"
-          ? STUDIO_CODE_DARK_THEME_COLORS
-          : STUDIO_CODE_LIGHT_THEME_COLORS;
+          ? MOBILE_DEFAULT_DARK_THEME_COLORS
+          : MOBILE_DEFAULT_LIGHT_THEME_COLORS;
       const variables =
         themeId === DEFAULT_MOBILE_THEME_ID
           ? readDefaultMobileThemeVariables(appearance)

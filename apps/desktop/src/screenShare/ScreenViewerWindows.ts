@@ -174,7 +174,7 @@ export class ScreenViewerWindows {
       show: false,
       autoHideMenuBar: true,
       title,
-      backgroundColor: dark ? "#0a0a0a" : "#ffffff",
+      backgroundColor: dark ? "#16131d" : "#f8f7f9",
       ...(this.deps.platform === "darwin"
         ? {
             titleBarStyle: "hiddenInset" as const,

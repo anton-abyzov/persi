@@ -12,6 +12,7 @@ import {
 } from "@specweave-studio/contracts";
 import type { StudioFleetSnapshot } from "@specweave-studio/contracts/studioFleet";
 import { isTailnetHost } from "@specweave-studio/shared/hostClassification";
+import { isSafeguardRefusalMessage } from "@specweave-studio/shared/orchestrationV2ThreadError";
 
 import type { FeedReading } from "./feeds.ts";
 
@@ -129,6 +130,8 @@ export interface ObservedThread {
   readonly providerInstanceId: string;
   readonly status: string;
   readonly lastErrorClass: string | null;
+  /** The thread's failure text, to tell a declined message from a provider error. */
+  readonly lastError?: string | null;
   readonly updatedAtMs: number;
 }
 
@@ -372,6 +375,8 @@ function observedComponent(
   for (const thread of input.threads) {
     if (!instanceIds.has(thread.providerInstanceId)) continue;
     if (thread.status !== "failed" || input.now - thread.updatedAtMs > OBSERVED_WINDOW_MS) continue;
+    // A message the model's safeguards declined says nothing about the provider's health.
+    if (isSafeguardRefusalMessage(thread.lastError)) continue;
     if (thread.lastErrorClass === "usage_limit") limits += 1;
     else if (
       thread.lastErrorClass === "provider_error" ||

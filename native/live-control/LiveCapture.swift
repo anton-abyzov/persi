@@ -64,6 +64,12 @@ enum AgentPolicy {
   static func isDenied(_ id: String) -> Bool { denylist.contains(id.lowercased()) || isPersi(id) }
   static func isTerminal(_ id: String) -> Bool { terminals.contains(id.lowercased()) }
 
+  /// Protected apps a bound launch may bring forward (`opensAlone` in safetyRules.ts), by bundle
+  /// id. Never the system's own password prompt.
+  static func opensAlone(_ id: String) -> Bool {
+    id.lowercased() != "com.apple.securityagent" && (isDenied(id) || isTerminal(id))
+  }
+
   /// Editors with an integrated terminal (TERMINAL_HOST_BUNDLE_IDS), lower case.
   static let terminalHosts: Set<String> = [
     "com.microsoft.vscode", "com.microsoft.vscodeinsiders", "com.vscodium", "com.todesktop.230313mzl4w4u92",
