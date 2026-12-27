@@ -132,10 +132,9 @@ function makeCtx(host: ProvisionHost): Ctx {
       loginShellPath: () => "/usr/bin:/bin",
       runtime: { version: "v22.20.0", execPath: "/usr/bin/node" },
     },
-    runId: "test-run",
-    resumed: false,
-    startedAt: "2026-12-27T12:00:00.000Z",
+    wantedServer: "1.0.0",
     log: async () => {},
+    emit: () => {},
   };
 }
 
