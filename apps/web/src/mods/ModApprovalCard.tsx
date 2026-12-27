@@ -20,7 +20,7 @@ import {
   squashAtomCommandFailure,
 } from "@specweave-studio/client-runtime/state/runtime";
 import { ChevronDownIcon, PuzzleIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   PersonOnlyTailnetNote,
@@ -37,12 +37,13 @@ import { useEnvironmentCardAnswerPresence } from "../state/session";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import {
-  listedModSha256,
+  modApprovalFailure,
   modApprovalOutcome,
   type ModApprovalOutcome,
   modApprovalReview,
   modFirstAction,
   modLiveState,
+  modReadAgainKey,
   type QuestionItem,
 } from "./modApproval";
 import { modApproveBlocked } from "./ModApproveAction";
@@ -113,24 +114,27 @@ export function ModApprovalCard(props: {
   const respond = useOrchestrationCommand(threadEnvironment.respondToUserInput, {
     reportFailure: false,
   });
-  // The list follows every change on the mod's machine: when the mod's hash
-  // there moves, the files shown here are read again.
+  // The list follows every change on the mod's machine.
   const listed = list?.mods;
-  const listedSha256 = card === null ? null : listedModSha256(listed ?? null, card.name);
   const { refresh } = review;
   const waiting = outcome === "waiting";
   // A card can appear before this window's list heard of the mod.
   useEffect(() => {
     if (waiting) refreshList();
   }, [refreshList, waiting]);
-  const readAtRef = useRef<string | null | undefined>(undefined);
+  // Read again whenever the files read and the machine's list name different
+  // contents: after an edit, and for a card that mounts on another card's
+  // earlier read of the same mod. Once per disagreement, so one that stays
+  // (a deleted folder) does not read forever.
+  const readAgain = modReadAgainKey({
+    waiting,
+    readSha256: review.data === null ? undefined : review.data.sha256,
+    listed: listed ?? null,
+    name: card?.name ?? null,
+  });
   useEffect(() => {
-    // The first value is where the list stands; the read is already under way.
-    if (waiting && readAtRef.current !== undefined && readAtRef.current !== listedSha256) {
-      refresh();
-    }
-    readAtRef.current = listedSha256;
-  }, [listedSha256, refresh, waiting]);
+    if (readAgain !== null) refresh();
+  }, [readAgain, refresh]);
   const blockedOn = usePersonOnlyAcceptBlockFor(environmentId);
   // Who the mod's machine says this window's session is: only a person's may approve.
   const notAPerson = modApproveBlocked(useEnvironmentCardAnswerPresence(environmentId));
@@ -152,6 +156,7 @@ export function ModApprovalCard(props: {
   const badge =
     live !== null ? LIVE_BADGE[live] : OUTCOME_BADGE[outcome as keyof typeof OUTCOME_BADGE];
   const recorded = item.questions[0]?.question ?? "";
+  const failure = modApprovalFailure(item);
 
   const answer = async (label: string) => {
     setSending(label);
@@ -248,8 +253,10 @@ export function ModApprovalCard(props: {
       ) : null}
       {outcome === "stale" ? (
         <p role="status" className="text-warning-foreground text-xs">
-          Nothing was approved: the mod's contents changed after this card was shown. Ask the agent
-          to propose it again, or review it in Settings &gt; Mods.
+          {/* The machine's own reason: changed files, a mod that is gone, or a failed save. */}
+          Nothing was approved
+          {failure === null ? ". " : `: ${failure} `}
+          Ask the agent to propose it again, or review it in Settings &gt; Mods.
         </p>
       ) : null}
       {outcome === "declined" ? (

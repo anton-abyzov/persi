@@ -14,7 +14,7 @@ Ask in any thread on the machine, for example "make me a pane that lists the ses
 
 Nothing of the mod runs before you approve. Approve is yours alone: an agent, a routine or code cannot answer it, also in a thread on Full access. It approves exactly the hash on the card. If the files changed after the card was shown, nothing is approved and the card says so; ask the agent to propose the mod again. A proposal for a mod that is already approved at other contents pauses it ("Changed, paused") until you approve the new contents.
 
-A proposal with a starter's name is saved as a local folder like any other. It hides that starter, is pending whatever the starter's state was, and never has the starter's approval; delete the folder and the starter is back.
+An agent cannot propose a mod under a starter's name: the proposal is refused before anything is written, and the agent is told to choose another name. Only a folder you put in the mods folder yourself hides a starter.
 
 The tool returns to the agent at once and never reports an approval; your answer reaches the agent as its next message. `scope` is `"machine"`; `"project"` is not available yet.
 
@@ -308,4 +308,4 @@ An agent can write a pending mod with `mod_propose`, and nothing more. The appro
 
 `node scripts/studio-mods/verify.mjs <report-dir>` checks all of this headless against a freshly built server in a private home, including a probe mod that tries to reach the network and to navigate.
 
-`node scripts/studio-mods/verify-live.mjs <report-dir>` walks a mod made from chat, headless, with a scripted stand-in agent and one window that loads once: the agent calls `mod_propose`, a proposal that replaces another closes the earlier card, an edit under a waiting card turns Approve off, a session that is not a person's is refused, the person approves on the card, the mod runs and its pane opens as a tab, and an edit pauses it. It records how long the last two take (targets: 2 s and 5 s).
+`node scripts/studio-mods/verify-live.mjs <report-dir>` walks a mod made from chat, headless, with a scripted stand-in agent and one window that loads once: the agent calls `mod_propose`, a proposal that replaces another closes the earlier card, an edit under a waiting card turns Approve off, a session that is not a person's is refused in Settings, on the card and when it answers the card itself, the person approves on the card, the mod runs and its pane opens as a tab, an edit pauses it, and the edited contents run again once they are proposed and approved. It records how long approval to running and edit to paused take (targets: 2 s and 5 s).

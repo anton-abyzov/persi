@@ -376,6 +376,13 @@ const make = Effect.gen(function* () {
             "The name must be lowercase letters, digits and dashes, starting with a letter (at most 64 characters).",
           );
         }
+        // A folder of this name would hide the starter and stop it in every window
+        // before anyone approved anything. Only a person's own folder may do that.
+        if (starters.some((starter) => starter.name === input.name)) {
+          return refused(
+            `"${input.name}" is a built-in Persi starter. Choose another name for this mod.`,
+          );
+        }
         // Checked before anything is written: `main` is only then a plain file name.
         const checked = inspectModContents(input.name, input.manifestText, () => input.source);
         if (checked.problems.length > 0 || checked.manifest === null) {

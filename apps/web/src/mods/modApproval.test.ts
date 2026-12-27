@@ -4,7 +4,10 @@ import { assert, describe, it } from "vite-plus/test";
 import {
   isModApprovalItem,
   modApprovalOutcome,
+  coordinatorPendingQuestion,
+  modApprovalFailure,
   modApprovalReview,
+  modReadAgainKey,
   modFirstAction,
   modLiveState,
   type QuestionItem,
@@ -126,6 +129,104 @@ describe("a waiting mod approval card", () => {
       "changed",
     );
     assert.equal(modApprovalReview({ card, readSha256: null, listed: [] }), "changed");
+  });
+
+  it("says changed, not loading, when neither the list nor the files name the card's hash", () => {
+    const THIRD = "c".repeat(64);
+    // The proposed folder was deleted: the list falls back to a starter, the read finds nothing.
+    assert.equal(
+      modApprovalReview({
+        card,
+        readSha256: null,
+        listed: [{ name: "usage-pane", sha256: OTHER }],
+      }),
+      "changed",
+    );
+    // The files were edited twice and the list is one edit behind: still not the card's.
+    assert.equal(
+      modApprovalReview({
+        card,
+        readSha256: OTHER,
+        listed: [{ name: "usage-pane", sha256: THIRD }],
+      }),
+      "changed",
+    );
+    // An edit put back: the read is the card's again while the list catches up.
+    assert.equal(
+      modApprovalReview({ card, readSha256: SHA, listed: [{ name: "usage-pane", sha256: OTHER }] }),
+      "loading",
+    );
+    assert.equal(
+      modApprovalReview({ card, readSha256: OTHER, listed: [{ name: "usage-pane", sha256: SHA }] }),
+      "loading",
+    );
+  });
+
+  it("reads the files again when a card mounts on an older read of the same mod", () => {
+    const listed = [{ name: "usage-pane", sha256: SHA }];
+    const base = { waiting: true, name: "usage-pane", listed };
+    // A second card for new contents gets the first card's read from the cache.
+    assert.equal(modReadAgainKey({ ...base, readSha256: OTHER }), `${OTHER}|${SHA}`);
+    // The same disagreement is the same key: one read, not a loop.
+    assert.equal(
+      modReadAgainKey({ ...base, readSha256: OTHER }),
+      modReadAgainKey({ ...base, readSha256: OTHER }),
+    );
+    assert.equal(modReadAgainKey({ ...base, readSha256: null }), `none|${SHA}`);
+    // Nothing to settle when they agree, before either is known, or once answered.
+    assert.isNull(modReadAgainKey({ ...base, readSha256: SHA }));
+    assert.isNull(modReadAgainKey({ ...base, readSha256: undefined }));
+    assert.isNull(modReadAgainKey({ ...base, listed: null, readSha256: OTHER }));
+    assert.isNull(modReadAgainKey({ ...base, waiting: false, readSha256: OTHER }));
+  });
+
+  it("gives the machine's reason when an Approve approved nothing", () => {
+    assert.equal(
+      modApprovalFailure(
+        answered("Approve, but nothing was approved: Could not save the mod approval."),
+      ),
+      "Could not save the mod approval.",
+    );
+    assert.isNull(modApprovalFailure(answered("Approve. The usage-pane mod is approved.")));
+    assert.isNull(modApprovalFailure(answered("Decline. The usage-pane mod stays pending.")));
+    assert.isNull(modApprovalFailure(item({})));
+  });
+
+  it("counts a waiting mod card as handled on the coordinator page", () => {
+    const base = { hasPendingUserInput: true, connected: true, detailIsCurrent: true };
+    // The mod card is on the page: no question failed to load, nothing to reload.
+    assert.deepEqual(
+      coordinatorPendingQuestion({ ...base, questionShown: false, waitingModCards: 1 }),
+      { hasPendingUserInput: false },
+    );
+    // A question card beside it is still the coordinator's question.
+    assert.deepEqual(
+      coordinatorPendingQuestion({ ...base, questionShown: true, waitingModCards: 1 }),
+      { hasPendingUserInput: true },
+    );
+    // No card of either kind: the old reasons stand.
+    assert.deepEqual(
+      coordinatorPendingQuestion({ ...base, questionShown: false, waitingModCards: 0 }),
+      { hasPendingUserInput: true, questionCard: "missing" },
+    );
+    assert.equal(
+      coordinatorPendingQuestion({
+        ...base,
+        connected: false,
+        questionShown: false,
+        waitingModCards: 0,
+      }).questionCard,
+      "unreachable",
+    );
+    assert.equal(
+      coordinatorPendingQuestion({
+        ...base,
+        detailIsCurrent: false,
+        questionShown: false,
+        waitingModCards: 0,
+      }).questionCard,
+      "loading",
+    );
   });
 
   it("does not call a new proposal changed because the list is older than it", () => {

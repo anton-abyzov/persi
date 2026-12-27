@@ -18,13 +18,15 @@
 //      changed and Approve is off. The proposed bytes are put back and it is
 //      offered again;
 //   3. a session that is not a person's (the startup link) is told where to
-//      approve and has no working Approve (`verify.mjs` proves the server's
-//      own refusal of that session's call);
+//      approve and has no working Approve, in Settings and on the card in the
+//      thread, and its own raw Approve answer to the card is refused;
 //   4. the person presses Approve on the card. The mod's toast shows it
 //      running and its pane opens as a tab beside the thread:
 //      `approveToRunningMs`, target 2,000;
 //   5. the module is edited again: the card says "Changed, paused" and the
-//      mod's frame is gone: `editToPausedMs`, target 5,000.
+//      mod's frame is gone: `editToPausedMs`, target 5,000;
+//   6. the agent proposes the edited contents, the person approves them on the
+//      new card, and the mod runs again with its pane tab open again.
 //
 // The timings land in receipt.json.
 import * as NodeAssert from "node:assert/strict";
@@ -52,7 +54,10 @@ const manifest = {
   version: "0.1.0",
   description: "Says when it runs and opens one pane",
   main: "./register.js",
+  // Asked for so the card's plain words for a permission are checked; the mod reads nothing.
+  permissions: ["usage:read"],
 };
+const USAGE_WORDS = "See each provider's kind (Claude, Codex), used percent, reset time";
 const moduleSource = (mark) => `export function register(on) {
   on("app.start", ($, e, next) => {
     $.ui.toast("${MOD} runs ${mark}");
@@ -540,6 +545,11 @@ async function run(out) {
     await card.getByText(/^Source \(/).click();
     await card.locator("pre").getByText(`${MOD} runs v2`).waitFor({ timeout: 10000 });
     check("the card shows the source it would approve", true);
+    check(
+      "the card says the permission it asks for in plain words",
+      (await card.textContent()).includes(USAGE_WORDS) &&
+        !(await card.textContent()).includes("usage:read"),
+    );
     check("nothing of a pending mod runs", (await modFrames(page)) === 0);
     await page.screenshot({ path: NodePath.join(out, "live-card-waiting.png") });
 
@@ -576,6 +586,40 @@ async function run(out) {
       await refusedDialog.getByRole("button", { name: "Approve", exact: true }).isDisabled(),
     );
     await codeWindow.screenshot({ path: NodePath.join(out, "live-refused.png") });
+    // The same session on the card itself, then past the card with its own answer.
+    await codeWindow.goto(`${origin}/${environmentId}/${threadId}`);
+    const codeCard = codeWindow
+      .locator("[data-mod-approval-card]")
+      .filter({ hasText: "Needs your review" })
+      .first();
+    await codeCard.waitFor({ timeout: 30000 });
+    await codeCard.locator("[data-mod-approve-blocked]").waitFor({ timeout: 15000 });
+    check(
+      "the card in the startup link's window has no working Approve either",
+      await codeCard.getByRole("button", { name: "Approve", exact: true }).isDisabled(),
+    );
+    await codeWindow.screenshot({ path: NodePath.join(out, "live-refused-card.png") });
+    const codeSession = {
+      origin,
+      cookie: (await codeWindow.context().cookies())
+        .map((cookie) => `${cookie.name}=${cookie.value}`)
+        .join("; "),
+    };
+    const rawApprove = await rpc(codeSession, "orchestration.dispatchCommand", {
+      type: "runtime-request.respond",
+      commandId: "mods-live-code-approve",
+      threadId,
+      requestId: calls[1].outcome.approvalRequestId,
+      answers: { approval: "Approve" },
+    }).then(
+      (value) => ({ refused: false, detail: JSON.stringify(value) }),
+      (error) => ({ refused: true, detail: String(error?.message ?? error) }),
+    );
+    check(
+      "a raw Approve answer to the card from that session is refused",
+      rawApprove.refused && /Only you can answer this card/u.test(rawApprove.detail),
+      rawApprove.detail,
+    );
     const approvalsPath = NodePath.join(state, "userdata/mod-approvals.json");
     check(
       "nothing was approved from the startup link's window",
@@ -617,6 +661,43 @@ async function run(out) {
     check("the edited contents never ran", (await page.getByText(`${MOD} runs v3`).count()) === 0);
     check("its pane tab is gone with it", (await page.locator("[data-mod-pane]").count()) === 0);
     await page.screenshot({ path: NodePath.join(out, "live-paused.png") });
+
+    // 6. The agent proposes the edited contents; the person approves them on the new card.
+    await send("Propose the edited one. PROPOSE:v3", "mods-live-ask-again");
+    const again = await until("the agent proposed the edited contents", async () => {
+      const lines = NodeFS.readFileSync(toolLog, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      return { ok: lines.length === 3, value: lines[2]?.outcome, seen: lines.length };
+    });
+    check(
+      "the edited contents get their own card, and the agent is told the mod is paused",
+      again.status === "asked" && /paused/u.test(again.replaced ?? ""),
+      again,
+    );
+    const nextCard = cards.filter({ hasText: "Needs your review" }).first();
+    await nextCard.waitFor({ timeout: 30000 });
+    check(
+      "the new card names the edited contents",
+      (await nextCard.textContent()).includes(again.sha256),
+    );
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll("[data-mod-approval-card] button")].some(
+          (button) => button.textContent?.trim() === "Approve" && !button.disabled,
+        ),
+      undefined,
+      { timeout: 15000 },
+    );
+    await nextCard.getByRole("button", { name: "Approve", exact: true }).click();
+    await page.getByText(`${MOD} runs v3`, { exact: true }).first().waitFor({ timeout: 15000 });
+    await page.locator("[data-mod-pane]").getByText("Usage pane v3").waitFor({ timeout: 15000 });
+    check(
+      "approved again, the mod runs the edited contents and its pane tab opens again",
+      (await modFrames(page)) === 1,
+    );
+    await page.screenshot({ path: NodePath.join(out, "live-reapproved.png") });
 
     check(
       "the window was never reloaded",

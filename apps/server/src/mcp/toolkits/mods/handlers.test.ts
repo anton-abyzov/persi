@@ -301,9 +301,9 @@ it.layer(NodeServices.layer)("mod_propose", (it) => {
   );
 
   it.effect(
-    "gives a proposal with a starter's name its own pending card, never the starter's approval",
+    "refuses a proposal with a starter's name and leaves the approved starter running",
     () =>
-      withToolkit(({ modsDir, propose }) =>
+      withToolkit(({ modsDir, dispatched, propose }) =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
@@ -311,8 +311,7 @@ it.layer(NodeServices.layer)("mod_propose", (it) => {
           const name = "focus-timer";
           const starter = (yield* mods.list).mods.find((mod) => mod.name === name);
           expect(starter).toMatchObject({ starter: true, status: "pending" });
-          const approved = yield* mods.approve({ name, sha256: starter!.sha256! });
-          expect(approved.mods.find((mod) => mod.name === name)?.status).toBe("approved");
+          yield* mods.approve({ name, sha256: starter!.sha256! });
 
           // The starter's own two files, proposed by an agent under the starter's name.
           const folder = path.resolve(import.meta.dirname, "../../../../../../examples/mods", name);
@@ -322,20 +321,23 @@ it.layer(NodeServices.layer)("mod_propose", (it) => {
             source: yield* fs.readFileString(path.join(folder, "register.js")),
             scope: "machine",
           });
-          // Asked, not "unchanged": the approval was for the starter, not for this folder.
-          expect(result.status).toBe("asked");
-          expect(result.sha256).not.toBe(starter!.sha256);
-          const listed = (yield* mods.list).mods.filter((mod) => mod.name === name);
-          expect(listed).toHaveLength(1);
-          expect(listed[0]).toMatchObject({ status: "pending", sha256: result.sha256 });
-          expect(listed[0]?.starter).toBeUndefined();
-          expect(listed[0]?.source).toBeUndefined();
-          // The starter's hash approves nothing of the local folder.
-          yield* mods.approve({ name, sha256: starter!.sha256! }).pipe(Effect.flip);
-          expect((yield* mods.list).mods.find((mod) => mod.name === name)?.status).toBe("pending");
-          // The card's hash stops matching once the folder is gone and the starter is back.
-          yield* fs.remove(path.join(modsDir, name), { recursive: true });
-          yield* mods.approve({ name, sha256: String(result.sha256) }).pipe(Effect.flip);
+          expect(result.status).toBe("invalid");
+          expect(String((result.problems as ReadonlyArray<string>)[0])).toMatch(
+            /built-in Persi starter\. Choose another name/u,
+          );
+          // Nothing on disk, no card, and the starter the person approved still runs.
+          expect(yield* fs.readDirectory(modsDir)).toEqual([]);
+          expect(dispatched).toEqual([]);
+          const after = (yield* mods.list).mods.filter((mod) => mod.name === name);
+          expect(after).toHaveLength(1);
+          expect(after[0]).toMatchObject({ starter: true, status: "approved" });
+
+          // A folder the person puts there by hand still takes the name (1877 AC-02).
+          yield* fs.copy(folder, path.join(modsDir, name));
+          const local = (yield* mods.list).mods.filter((mod) => mod.name === name);
+          expect(local).toHaveLength(1);
+          expect(local[0]?.starter).toBeUndefined();
+          expect(local[0]?.status).toBe("pending");
         }),
       ),
   );

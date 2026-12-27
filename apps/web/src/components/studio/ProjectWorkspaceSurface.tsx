@@ -47,7 +47,7 @@ import { CoordinatorComposer } from "./CoordinatorComposer";
 import { CoordinatorQuestionCard, focusCoordinatorPrompt } from "./CoordinatorQuestionCard";
 import { useCoordinatorQuestion } from "./useCoordinatorQuestion";
 import { ModApprovalCard } from "../../mods/ModApprovalCard";
-import { waitingModApprovalItems } from "../../mods/modApproval";
+import { coordinatorPendingQuestion, waitingModApprovalItems } from "../../mods/modApproval";
 import {
   durableCoordinatorDraftSentElsewhere,
   useDurableCoordinatorDraft,
@@ -1748,18 +1748,18 @@ export function ProjectWorkspaceSurface({
     coordinator
       ? {
           ...coordinator,
-          hasPendingUserInput: obsoleteQuestionAttention ? false : coordinator.hasPendingUserInput,
           // The summary runs ahead of the detail: say so instead of offering a
-          // button that opens a list with nothing in it (1676).
-          ...(coordinatorQuestion === null
-            ? {
-                questionCard: !connected
-                  ? ("unreachable" as const)
-                  : detailIsCurrent
-                    ? ("missing" as const)
-                    : ("loading" as const),
-              }
-            : {}),
+          // button that opens a list with nothing in it (1676). A waiting mod
+          // card is on this page already, so it is no question that failed to load.
+          ...coordinatorPendingQuestion({
+            hasPendingUserInput: obsoleteQuestionAttention
+              ? false
+              : coordinator.hasPendingUserInput,
+            questionShown: coordinatorQuestion !== null,
+            waitingModCards: waitingModApprovals.length,
+            connected,
+            detailIsCurrent,
+          }),
         }
       : null,
   );
@@ -2450,16 +2450,18 @@ export function ProjectWorkspaceSurface({
                       : "Message the project coordinator"
                 }
                 question={
-                  coordinatorQuestion ? (
-                    <CoordinatorQuestionCard
-                      question={coordinatorQuestion}
-                      environmentId={project.environmentId}
-                      cwd={project.workspaceRoot ?? undefined}
-                      onAnswerElsewhere={openCoordinatorPage}
-                    />
-                  ) : waitingModApprovals.length > 0 ? (
-                    // A mod the coordinator proposed is approved only on its own card.
+                  coordinatorQuestion || waitingModApprovals.length > 0 ? (
+                    // A mod the coordinator proposed is approved only on its own card,
+                    // which shows whether or not a question waits beside it.
                     <div className="flex flex-col gap-2">
+                      {coordinatorQuestion ? (
+                        <CoordinatorQuestionCard
+                          question={coordinatorQuestion}
+                          environmentId={project.environmentId}
+                          cwd={project.workspaceRoot ?? undefined}
+                          onAnswerElsewhere={openCoordinatorPage}
+                        />
+                      ) : null}
                       {waitingModApprovals.map((item) => (
                         <ModApprovalCard
                           key={item.requestId}

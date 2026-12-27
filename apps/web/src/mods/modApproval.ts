@@ -19,7 +19,8 @@ export function isModApprovalItem(item: OrchestrationV2TurnItem): item is Questi
  *
  * - `waiting`: nobody answered yet.
  * - `approved`: the person approved this card's exact contents.
- * - `stale`: Approve was chosen, but the files had changed, so nothing was approved.
+ * - `stale`: Approve was chosen, but nothing was approved: the files had changed,
+ *   or the approval failed for the reason `modApprovalFailure` gives.
  * - `declined`: the mod stays pending.
  * - `closed`: dismissed or ended without an answer.
  */
@@ -47,6 +48,20 @@ export function modApprovalOutcome(
   // "Approve." approved; "Approve, but nothing was approved: …" did not.
   if (answer.startsWith(`${MOD_APPROVE_LABEL}.`) || answer === MOD_APPROVE_LABEL) return "approved";
   return answer.startsWith(MOD_APPROVE_LABEL) ? "stale" : "closed";
+}
+
+const NOTHING_APPROVED = `${MOD_APPROVE_LABEL}, but nothing was approved: `;
+
+/**
+ * Why an Approve approved nothing, in the machine's own words: the files
+ * changed, the mod is gone, or the approval could not be saved. Null for any
+ * other outcome, and for a card resolved without a reason.
+ */
+export function modApprovalFailure(item: Pick<QuestionItem, "questionAnswer">): string | null {
+  const answer = firstAnswer(item.questionAnswer?.answers?.[MOD_APPROVE_QUESTION_ID]);
+  if (answer === null || !answer.startsWith(NOTHING_APPROVED)) return null;
+  const reason = answer.slice(NOTHING_APPROVED.length).trim();
+  return reason.length > 0 ? reason : null;
 }
 
 /**
@@ -97,11 +112,12 @@ export function modFirstAction(
 /**
  * What a waiting card may show and whether Approve is offered.
  *
- * - `loading`: the files are not read yet, or the machine's list has moved on
- *   from what was read and the files are being read again. Approve is off.
+ * - `loading`: the files are not read yet, or the machine's list and the read
+ *   disagree while one of them still names the card's hash, so the other is
+ *   catching up. Approve is off.
  * - `matches`: the files read are exactly the card's hash, and the list agrees.
- * - `changed`: the files differ from the card's hash, or the mod is gone.
- *   Nothing can be approved from the card.
+ * - `changed`: neither the files nor the list name the card's hash: the files
+ *   differ, or the mod is gone. Nothing can be approved from the card.
  */
 export type ModApprovalReview = "loading" | "matches" | "changed";
 
@@ -114,9 +130,32 @@ export function modApprovalReview(input: {
 }): ModApprovalReview {
   const { card, readSha256, listed } = input;
   if (readSha256 === undefined) return "loading";
-  // The list and the read disagree: one of them is older. The card reads again.
-  if (listed !== null && listedModSha256(listed, card.name) !== readSha256) return "loading";
-  return readSha256 === card.sha256 ? "matches" : "changed";
+  if (listed === null) return readSha256 === card.sha256 ? "matches" : "changed";
+  const listedSha256 = listedModSha256(listed, card.name);
+  if (listedSha256 === readSha256) return readSha256 === card.sha256 ? "matches" : "changed";
+  // The list and the read disagree. While one of them names the card's hash the
+  // other is older and the card reads again. When neither does, no later read
+  // brings the card's contents back (a deleted folder leaves the list on a
+  // starter and the read on nothing, for good), so it is not a wait.
+  return listedSha256 === card.sha256 || readSha256 === card.sha256 ? "loading" : "changed";
+}
+
+/**
+ * Names the disagreement a waiting card should settle by reading the files
+ * again: the files as read and the machine's list name different contents.
+ * Null when they agree or one is not known yet. The same disagreement gives
+ * the same key, so a card reads once for it, not in a loop.
+ */
+export function modReadAgainKey(input: {
+  readonly waiting: boolean;
+  readonly readSha256: string | null | undefined;
+  readonly listed: ReadonlyArray<Pick<ModEntry, "name" | "sha256">> | null;
+  readonly name: string | null;
+}): string | null {
+  const { waiting, readSha256, listed, name } = input;
+  if (!waiting || name === null || readSha256 === undefined || listed === null) return null;
+  const listedSha256 = listedModSha256(listed, name);
+  return listedSha256 === readSha256 ? null : `${readSha256 ?? "none"}|${listedSha256 ?? "none"}`;
 }
 
 /** The hash the machine lists for a mod now; null when it is gone or unreadable. */
@@ -138,4 +177,29 @@ export function waitingModApprovalItems(
     (item): item is QuestionItem =>
       isModApprovalItem(item) && modApprovalOutcome(item) === "waiting",
   );
+}
+
+/**
+ * What a coordinator page says about a pending question it shows no question
+ * card for. A waiting mod card is on the page itself, so the question is
+ * neither missing nor something to load: it counts as handled there.
+ * Otherwise the summary runs ahead of the detail, and `questionCard` says why
+ * no card is shown.
+ */
+export function coordinatorPendingQuestion(input: {
+  readonly hasPendingUserInput: boolean;
+  readonly questionShown: boolean;
+  readonly waitingModCards: number;
+  readonly connected: boolean;
+  readonly detailIsCurrent: boolean;
+}): {
+  readonly hasPendingUserInput: boolean;
+  readonly questionCard?: "loading" | "unreachable" | "missing";
+} {
+  if (input.questionShown) return { hasPendingUserInput: input.hasPendingUserInput };
+  if (input.waitingModCards > 0) return { hasPendingUserInput: false };
+  return {
+    hasPendingUserInput: input.hasPendingUserInput,
+    questionCard: !input.connected ? "unreachable" : input.detailIsCurrent ? "missing" : "loading",
+  };
 }
