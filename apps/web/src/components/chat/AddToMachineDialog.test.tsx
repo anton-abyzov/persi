@@ -11,6 +11,10 @@ import {
   linkRefusalsForTest as refusalsKept,
   resetLinkRefusalsForTest,
 } from "../../studio/linkRefusals";
+import {
+  listPendingCopyAdoptions,
+  resetProjectCopiesDiscoveryForTest,
+} from "../../studio/projectCopiesState";
 import { AddToMachineDialog } from "./AddToMachineDialog";
 
 const state = vi.hoisted(() => ({
@@ -35,6 +39,44 @@ vi.mock("../../state/sourceControl", () => ({
 }));
 vi.mock("../../studio/machineHandoff", () => ({
   machineHandoff: new Proxy({}, { get: (_target, name) => name }),
+}));
+vi.mock("../../studio/projectCopies", async () => {
+  const pure = await import("../../studio/projectCopiesState");
+  const invoke = (name: string) => async (request: unknown) => {
+    state.calls.push([name, request]);
+    try {
+      return {
+        _tag: "Success" as const,
+        value: await (state.handlers[name] ?? (() => null))(request),
+      };
+    } catch (error) {
+      return { _tag: "Failure" as const, error };
+    }
+  };
+  return {
+    ...pure,
+    projectCopies: {
+      discover: "projectCopiesDiscover",
+      adopt: "projectCopiesAdopt",
+    },
+    useProjectCopiesCommands: () => ({
+      discover: invoke("projectCopiesDiscover"),
+      adopt: invoke("projectCopiesAdopt"),
+    }),
+  };
+});
+vi.mock("../../studio/projectSync", () => ({
+  syncMachineKey: (m: { environmentId: string; projectId: string }) =>
+    `${m.environmentId}:${m.projectId}`,
+  syncStatusRead: () => undefined,
+  useSyncStatusReads: () => () => undefined,
+  refreshSyncStatus: async () => undefined,
+  forgetSyncStatus: () => undefined,
+}));
+vi.mock("../studio/ProjectSyncDialog", () => ({
+  ProjectSyncDialog: (props: { shown: { projectId: string } }) => (
+    <div data-project-sync-dialog={props.shown.projectId} />
+  ),
 }));
 vi.mock("../../studio/projectLink", () => ({
   projectLink: new Proxy({}, { get: (_target, name) => `link:${String(name)}` }),
@@ -128,6 +170,7 @@ const capabilities = {
 };
 const machine = (label: string, caps: Record<string, boolean> = capabilities) => ({
   label,
+  connection: { phase: "connected", error: null },
   serverConfig: { environment: { platform: { machine: "laptop" }, capabilities: caps } },
 });
 const source = {
@@ -467,6 +510,7 @@ it.each([
   } finally {
     state.link = async () => ({ status: "linked" });
     resetLinkRefusalsForTest();
+    resetProjectCopiesDiscoveryForTest();
   }
 });
 
@@ -640,4 +684,291 @@ it.each([
   expect(before).not.toBeNull();
   expect(stored() !== null).toBe(row.kept);
   expect(onAdded).not.toHaveBeenCalled();
+});
+
+const discoveryCaps = {
+  ...capabilities,
+  projectCopiesDiscovery: true,
+};
+
+function candidate(overrides: Record<string, unknown> = {}) {
+  return {
+    canonicalPath: "/Users/me/code/app",
+    displayName: "app",
+    confidence: "exact",
+    registration: "unregistered",
+    existingProjectId: null,
+    isLinkedWorktree: false,
+    inspectionHandle: "handle-1",
+    revision: "rev-1",
+    repositories: [
+      {
+        relativePath: ".",
+        canonicalKey: "github.com/acme/app",
+        branch: "main",
+        head: "a".repeat(40),
+        ahead: 0,
+        behind: 0,
+        dirtyCount: 0,
+        unread: false,
+      },
+    ],
+    scanLimited: false,
+    ...overrides,
+  };
+}
+
+function discoveryResult(overrides: Record<string, unknown> = {}) {
+  return {
+    checkedRoots: ["/Users/me/Projects", "/Users/me/code"],
+    suggestedProjectsRoot: "/Users/me/Projects",
+    candidates: [candidate()],
+    suggestedPath: null,
+    limited: false,
+    limitedBy: null,
+    checkedAt: "2026-12-27T12:00:00.000Z",
+    ...overrides,
+  };
+}
+
+it("gates source scan while checking and adopts a single unregistered exact copy without cloning", async () => {
+  state.environments.mini = machine("Mini", discoveryCaps);
+  let resolveDiscover!: (value: unknown) => void;
+  state.handlers.projectCopiesDiscover = () =>
+    new Promise((resolve) => {
+      resolveDiscover = resolve;
+    });
+  state.handlers.projectCopiesAdopt = () => ({
+    projectId: "adopted-1",
+    canonicalPath: "/Users/me/code/app",
+    created: true,
+    reusedExisting: false,
+  });
+
+  await render();
+  // While discovery is in flight, neither source copyOffer nor destination inspectDestination runs.
+  expect(text()).toContain("Checking App on Mini");
+  expect(calls("copyOffer")).toEqual([]);
+  expect(calls("inspectDestination")).toEqual([]);
+
+  await act(async () => {
+    resolveDiscover(discoveryResult());
+    await Promise.resolve();
+  });
+  await settle();
+
+  expect(text()).toContain("Folder found on Mini");
+  expect(text()).toContain("/Users/me/code/app");
+  expect(text()).toContain("Local files and secrets not checked");
+  expect(calls("copyOffer")).toEqual([]);
+  expect(calls("startProjectClone")).toEqual([]);
+
+  await act(async () => button("Use existing folder on Mini")!.click());
+  await settle();
+
+  expect(calls("projectCopiesAdopt")).toEqual([
+    expect.objectContaining({
+      environmentId: "mini",
+      input: expect.objectContaining({
+        inspectionHandle: "handle-1",
+        expectedRevision: "rev-1",
+        operationId: "00000000-0000-4000-8000-000000000001",
+      }),
+    }),
+  ]);
+  const linkCalls1 = calls("linkCopyAsWorkers") as Array<{
+    newOperationId: () => string;
+    joining: unknown;
+  }>;
+  expect(linkCalls1).toHaveLength(1);
+  expect(linkCalls1[0]!.joining).toEqual({ environmentId: "mini", projectId: "adopted-1" });
+  expect(linkCalls1[0]!.newOperationId()).toBe("00000000-0000-4000-8000-000000000001");
+  expect(calls("startProjectClone")).toEqual([]);
+  expect(listPendingCopyAdoptions()).toEqual([]);
+  expect(onAdded).toHaveBeenCalledWith({ environmentId: "mini", projectId: "adopted-1" });
+});
+
+it("requires explicit radio pick for multiple unregistered candidates or a linked worktree", async () => {
+  state.environments.mini = machine("Mini", discoveryCaps);
+  state.handlers.projectCopiesDiscover = () =>
+    discoveryResult({
+      candidates: [
+        candidate({
+          canonicalPath: "/Users/me/code/app",
+          inspectionHandle: "handle-1",
+          revision: "rev-1",
+        }),
+        candidate({
+          canonicalPath: "/Users/me/worktrees/app-wt",
+          isLinkedWorktree: true,
+          inspectionHandle: "handle-2",
+          revision: "rev-2",
+        }),
+      ],
+    });
+  state.handlers.projectCopiesAdopt = () => ({
+    projectId: "adopted-wt",
+    canonicalPath: "/Users/me/worktrees/app-wt",
+    created: true,
+    reusedExisting: false,
+  });
+
+  await render();
+  await settle();
+
+  expect(text()).toContain("Choose a folder on Mini");
+  expect(button("Use existing folder on Mini")!.disabled).toBe(true);
+  await act(async () =>
+    document.body.querySelectorAll<HTMLElement>('[data-slot="radio"]')[1]!.click(),
+  );
+  expect(button("Use existing folder on Mini")!.disabled).toBe(false);
+  await act(async () => button("Use existing folder on Mini")!.click());
+  await settle();
+
+  expect(calls("projectCopiesAdopt")).toEqual([
+    expect.objectContaining({
+      input: expect.objectContaining({
+        inspectionHandle: "handle-2",
+        expectedRevision: "rev-2",
+      }),
+    }),
+  ]);
+});
+
+it("returns cleanly to review and re-discovers when a candidate drifts before adopt", async () => {
+  state.environments.mini = machine("Mini", discoveryCaps);
+  let discoverCount = 0;
+  state.handlers.projectCopiesDiscover = () => {
+    discoverCount += 1;
+    return discoveryResult({
+      candidates: [candidate({ revision: `rev-${discoverCount}` })],
+    });
+  };
+  state.handlers.projectCopiesAdopt = () => {
+    throw {
+      _tag: "ProjectCopiesError",
+      code: "drifted",
+      message: "That folder changed since it was checked.",
+    };
+  };
+
+  await render();
+  await settle();
+  expect(discoverCount).toBe(1);
+
+  await act(async () => button("Use existing folder on Mini")!.click());
+  await settle();
+
+  expect(discoverCount).toBe(2);
+  expect(text()).toContain("That folder changed since it was checked.");
+  expect(calls("startProjectClone")).toEqual([]);
+  expect(onAdded).not.toHaveBeenCalled();
+});
+
+it("keeps durable pending adoption and retries link with the same projectId and operationId", async () => {
+  state.environments.mini = machine("Mini", discoveryCaps);
+  state.handlers.projectCopiesDiscover = () => discoveryResult();
+  state.handlers.projectCopiesAdopt = () => ({
+    projectId: "adopted-retry",
+    canonicalPath: "/Users/me/code/app",
+    created: true,
+    reusedExisting: false,
+  });
+  state.link = async () => {
+    throw new Error("Mini disconnected while linking.");
+  };
+
+  await render();
+  await settle();
+  await act(async () => button("Use existing folder on Mini")!.click());
+  await settle();
+
+  expect(text()).toContain("Added on Mini; linking needs retry");
+  expect(listPendingCopyAdoptions()).toHaveLength(1);
+  expect(listPendingCopyAdoptions()[0]).toMatchObject({
+    operationId: "00000000-0000-4000-8000-000000000001",
+    destination: { environmentId: "mini", projectId: "adopted-retry" },
+  });
+
+  state.link = async () => ({ status: "linked" });
+  await act(async () => button("Retry link")!.click());
+  await settle();
+
+  // Adopt was NOT called a second time; link reused the exact projectId and operationId.
+  expect(calls("projectCopiesAdopt")).toHaveLength(1);
+  expect(calls("linkCopyAsWorkers")).toHaveLength(2);
+  const retryCall = calls("linkCopyAsWorkers")[1] as {
+    newOperationId: () => string;
+    joining: unknown;
+  };
+  expect(retryCall.joining).toEqual({ environmentId: "mini", projectId: "adopted-retry" });
+  expect(retryCall.newOperationId()).toBe("00000000-0000-4000-8000-000000000001");
+  expect(listPendingCopyAdoptions()).toEqual([]);
+  expect(onAdded).toHaveBeenCalledWith({ environmentId: "mini", projectId: "adopted-retry" });
+});
+
+it("shows unavailable state when discovery fails and never says no copy found", async () => {
+  state.environments.mini = machine("Mini", discoveryCaps);
+  state.handlers.projectCopiesDiscover = () => {
+    throw { _tag: "EnvironmentAuthorizationError", message: "Folder access denied." };
+  };
+
+  await render();
+  await settle();
+
+  expect(text()).toContain("Could not check Mini");
+  expect(text()).toContain("Folder access denied.");
+  expect(text()).not.toContain("No copy found");
+  expect(button("Retry")).not.toBeNull();
+  expect(button("Clone to Mini")).toBeNull();
+});
+
+it("shows checked folders and limit note when discovery finds no copy", async () => {
+  state.environments.mini = machine("Mini", discoveryCaps);
+  state.handlers.projectCopiesDiscover = () =>
+    discoveryResult({
+      candidates: [],
+      limited: true,
+      limitedBy: "entries",
+    });
+
+  await render();
+  await settle();
+
+  expect(text()).toContain("No copy found in checked folders");
+  expect(text()).toContain("Stopped after checking the folder entry limit.");
+  expect(button("Clone to Mini")).not.toBeNull();
+});
+
+it("shows Already on Mini with Review differences and Open it for an already-linked copy", async () => {
+  const linkedSource = {
+    ...source,
+    workspaceSettings: {
+      logicalProject: { id: "logical-shared", title: "App", coordinatorId: "c1", members: [] },
+    },
+  } as unknown as EnvironmentProject;
+  const linkedDest = {
+    ...copyThere("existing"),
+    workspaceSettings: {
+      logicalProject: { id: "logical-shared", title: "App", coordinatorId: "c1", members: [] },
+    },
+  };
+  state.projects = [linkedSource, linkedDest];
+  await render(linkedSource);
+
+  expect(text()).toContain("Already on Mini");
+  expect(button("Review differences")).not.toBeNull();
+  expect(button("Open it")).not.toBeNull();
+  expect(button("Add as a separate project")).toBeNull();
+  expect(button("Clone to Mini")).toBeNull();
+
+  await act(async () => button("Review differences")!.click());
+  expect(document.body.querySelector("[data-project-sync-dialog='app']")).not.toBeNull();
+});
+
+it("labels an unlinked registered copy as Project found · not linked", async () => {
+  state.projects = [source, copyThere("existing")];
+  await render();
+  expect(text()).toContain("Project found · not linked");
+  expect(button("Link it")).not.toBeNull();
 });

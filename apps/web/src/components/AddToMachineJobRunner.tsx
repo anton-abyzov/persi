@@ -61,6 +61,13 @@ import {
 import { useMachineNicknames } from "~/studio/machineNickname";
 import { linkSide, recordLinkFailure, recordLinkOutcome } from "~/studio/linkRefusals";
 import { copySettled } from "~/studio/folderCopy";
+import {
+  clearPendingCopyAdoption,
+  invalidateProjectCopyCaches,
+  listPendingCopyAdoptions,
+  PENDING_COPY_ADOPTIONS_EVENT,
+  type PendingCopyAdoption,
+} from "~/studio/projectCopiesState";
 import { linkCopyAsWorkers } from "~/studio/projectLink";
 import { ProjectLinkDialog } from "./studio/ProjectLinkDialog";
 import { toastManager } from "./ui/toast";
@@ -87,24 +94,30 @@ interface LinkReview {
  * ignored and secret files the user ticked, then links the clone as a worker
  * copy (AC-03, AC-08). A project added as a separate one gets its files only.
  * Jobs live in localStorage, so a reload resumes them. It also links a copy into
- * an existing checkout whose tab closed after Apply and before the link.
+ * an existing checkout whose tab closed after Apply and before the link, and
+ * recovers an interrupted existing-folder adoption link using its operation ID (1543 AC-09, AC-10).
  */
 export function AddToMachineJobRunner() {
   const [jobs, setJobs] = useState(listAllAddToMachineJobs);
-  // Read once: a copy started in this page load is linked by its own open dialog.
+  // Read once: a copy or adoption started in this page load is linked by its own open dialog.
   const [consolidations] = useState(listPendingConsolidations);
+  const [adoptions, setAdoptions] = useState(listPendingCopyAdoptions);
   const [review, setReview] = useState<LinkReview | null>(null);
   useEffect(() => {
     const refresh = () => setJobs(listAllAddToMachineJobs());
+    const refreshAdoptions = () => setAdoptions(listPendingCopyAdoptions());
     const onStorage = (event: StorageEvent) => {
       if (event.key === null || event.key.includes("add-to-machine")) refresh();
+      if (event.key === null || event.key.includes("project-copy-adopt")) refreshAdoptions();
     };
     refresh();
     window.addEventListener("storage", onStorage);
     window.addEventListener(ADD_TO_MACHINE_JOBS_EVENT, refresh);
+    window.addEventListener(PENDING_COPY_ADOPTIONS_EVENT, refreshAdoptions);
     return () => {
       window.removeEventListener("storage", onStorage);
       window.removeEventListener(ADD_TO_MACHINE_JOBS_EVENT, refresh);
+      window.removeEventListener(PENDING_COPY_ADOPTIONS_EVENT, refreshAdoptions);
     };
   }, []);
 
@@ -131,6 +144,9 @@ export function AddToMachineJobRunner() {
       {consolidations.map((pending) => (
         <ConsolidationLink key={pending.operationId} pending={pending} onReview={setReview} />
       ))}
+      {adoptions.map((pending) => (
+        <AdoptionLink key={pending.operationId} pending={pending} onReview={setReview} />
+      ))}
       {review && (
         <ProjectLinkDialog
           open
@@ -139,11 +155,60 @@ export function AddToMachineJobRunner() {
           initialCandidate={review.destination}
           initialKept="here"
           autoReview
-          onLinked={() => setReview(null)}
+          onLinked={() => {
+            invalidateProjectCopyCaches({
+              sourceEnvironmentId: review.source.environmentId,
+              sourceProjectId: review.source.id,
+              destinationEnvironmentId: review.destination.environmentId,
+              destinationProjectId: review.destination.projectId,
+            });
+            setReview(null);
+          }}
         />
       )}
     </>
   );
+}
+
+/** Recovers an existing-folder adoption whose tab closed or reloaded before linking finished (1543). */
+function AdoptionLink({
+  pending,
+  onReview,
+}: {
+  readonly pending: PendingCopyAdoption;
+  readonly onReview: (review: LinkReview) => void;
+}) {
+  const sourceReady = useEnvironment(pending.source.environmentId)?.serverConfig != null;
+  const destinationReady = useEnvironment(pending.destination.environmentId)?.serverConfig != null;
+  const projects = useProjects();
+  const source = projects.find(
+    (project) =>
+      project.environmentId === pending.source.environmentId &&
+      project.id === pending.source.projectId,
+  );
+  const { environments } = useEnvironments();
+  const names = useMachineNicknames();
+  const linkCommands = useLinkCommands();
+  const latest = useRef({ linkCommands, environments, names, onReview });
+  useEffect(() => {
+    latest.current = { linkCommands, environments, names, onReview };
+  });
+  useEffect(() => {
+    const key = `adopt:${pending.operationId}`;
+    if (!sourceReady || !destinationReady || !source || attempted.has(key)) return;
+    attempted.add(key);
+    void linkAndReport(
+      source,
+      {
+        environmentId: pending.destination.environmentId,
+        projectId: pending.destination.projectId,
+      },
+      latest.current,
+      () => clearPendingCopyAdoption(pending.operationId),
+      pending.operationId,
+    );
+  }, [pending, source, sourceReady, destinationReady]);
+  return null;
 }
 
 /** Links one applied copy an earlier page load left unlinked, once both machines are there. */
@@ -319,6 +384,12 @@ function DestinationJobs({
 function finish(job: AddToMachineJob): void {
   clearAddToMachineJob(job.destination.environmentId, job.destination.projectId);
   writeAddToMachineCopy(job.destination.environmentId, job.destination.projectId, null);
+  invalidateProjectCopyCaches({
+    sourceEnvironmentId: job.source.environmentId,
+    sourceProjectId: job.source.projectId,
+    destinationEnvironmentId: job.destination.environmentId,
+    destinationProjectId: job.destination.projectId,
+  });
   notifyAddToMachineJobs();
 }
 
@@ -465,6 +536,7 @@ async function linkAndReport(
   destination: LinkReview["destination"],
   context: LinkContext,
   done: () => void,
+  operationId?: string,
 ): Promise<void> {
   const sourceSide = { environmentId: source.environmentId, projectId: source.id };
   const sourceName = machineLabel(context, source.environmentId);
@@ -473,6 +545,12 @@ async function linkAndReport(
   const copy = readProject(scopeProjectRef(destination.environmentId, destination.projectId));
   // Linked before the stored work was dropped, or linked by hand since.
   if (copy && copiesListEachOther(source, copy)) {
+    invalidateProjectCopyCaches({
+      sourceEnvironmentId: source.environmentId,
+      sourceProjectId: source.id,
+      destinationEnvironmentId: destination.environmentId,
+      destinationProjectId: destination.projectId,
+    });
     done();
     return;
   }
@@ -483,9 +561,15 @@ async function linkAndReport(
       joining: destination,
       keptLabel: sourceName,
       joiningLabel: destName,
-      newOperationId: randomUUID,
+      newOperationId: operationId ? () => operationId : randomUUID,
     });
     done();
+    invalidateProjectCopyCaches({
+      sourceEnvironmentId: source.environmentId,
+      sourceProjectId: source.id,
+      destinationEnvironmentId: destination.environmentId,
+      destinationProjectId: destination.projectId,
+    });
     // The machine menu says why beside Link, after this notice is gone.
     recordLinkOutcome(linkSide(sourceSide), linkSide(destination), outcome);
     if (outcome.status === "review")

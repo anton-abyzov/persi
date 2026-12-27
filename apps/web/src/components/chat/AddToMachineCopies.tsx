@@ -1,10 +1,23 @@
 import type { EnvironmentProject } from "@specweave-studio/client-runtime/state/shell";
-import { logicalProjectTitle, type ProjectId } from "@specweave-studio/contracts";
+import {
+  logicalProjectTitle,
+  type ProjectCopyCandidate,
+  type ProjectId,
+} from "@specweave-studio/contracts";
 import type { ExistingCopy } from "@specweave-studio/shared/existingCopy";
 import { useRef, useState } from "react";
 
 import { useTx } from "../../i18n";
 import type { MachineCopy } from "../../studio/addToMachine";
+import {
+  machineSyncWords,
+  type MachineSyncFact,
+  type MachineSyncStatus,
+} from "../../studio/machineRowState";
+import {
+  compareCopyWithSource,
+  invalidateProjectCopyCaches,
+} from "../../studio/projectCopiesState";
 import { ProjectLinkDialog, type ProjectLinkTarget } from "../studio/ProjectLinkDialog";
 import { Button } from "../ui/button";
 import {
@@ -15,11 +28,20 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Radio, RadioGroup } from "../ui/radio-group";
+import { BreakablePath } from "./ExistingProjectCopy";
+
+const SYNC_TONE_CLASS: Record<MachineSyncFact["tone"], string> = {
+  same: "border-success/40 text-success-foreground",
+  differs: "border-border text-foreground",
+  limited: "border-warning/40 bg-warning/10 text-warning-foreground",
+  unknown: "border-border text-muted-foreground",
+};
 
 /**
  * Add to another machine, when that machine already has the project: link the copy
- * that is there (or open it, when it is linked). The link is always reviewed in
- * ProjectLinkDialog. Another project there needs "Add as a separate project".
+ * that is there (or open it / review differences when it is already linked). The link
+ * is always reviewed in ProjectLinkDialog. Another project there needs
+ * "Add as a separate project".
  */
 export function AddToMachineCopies(props: {
   readonly source: EnvironmentProject;
@@ -29,6 +51,12 @@ export function AddToMachineCopies(props: {
   readonly found: ExistingCopy<MachineCopy>;
   /** Why these machines cannot link now, or null. */
   readonly linkProblem: string | null;
+  /** Optional discovered copy metadata (repository statuses) from `projectCopies.discover`. */
+  readonly candidates?: readonly ProjectCopyCandidate[];
+  /** Source machine's last local Git status for repository comparison (1435/2002). */
+  readonly sourceStatus?: MachineSyncStatus | null;
+  /** Opens Sync / Compare all files for an already linked copy (AC-04, AC-06). */
+  readonly onReviewDifferences?: (copy: MachineCopy) => void;
   /** The copy is linked, or already was: use it. */
   readonly onUse: (projectId: ProjectId) => void;
   readonly onSeparate: () => void;
@@ -47,7 +75,13 @@ export function AddToMachineCopies(props: {
   const shared = source.workspaceSettings?.logicalProject?.id;
   const isLinked = (copy: MachineCopy) =>
     shared !== undefined && copy.workspaceSettings?.logicalProject?.id === shared;
-  const allLinked = copies.every(isLinked);
+  const allLinked = copies.length > 0 && copies.every(isLinked);
+
+  const candidateFor = (copy: MachineCopy): ProjectCopyCandidate | null =>
+    props.candidates?.find(
+      (candidate) =>
+        candidate.projectId === copy.id || candidate.canonicalPath === copy.workspaceRoot,
+    ) ?? null;
 
   return (
     <>
@@ -74,18 +108,36 @@ export function AddToMachineCopies(props: {
               aria-label={tx("Copies on {machine}", { machine: props.destName })}
               value={picked ?? ""}
               onValueChange={(value) => setPicked(String(value))}
+              className="space-y-2"
             >
               {copies.map((copy) => (
-                <label key={copy.id} className="flex cursor-pointer items-start gap-2 text-sm">
-                  <Radio value={copy.id} className="mt-0.5" />
-                  <CopyPlace copy={copy} />
+                <label
+                  key={copy.id}
+                  className="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm"
+                >
+                  <Radio value={copy.id} className="mt-0.5 shrink-0" />
+                  <CopyPlace
+                    copy={copy}
+                    linked={isLinked(copy)}
+                    destName={props.destName}
+                    sourceName={props.sourceName}
+                    candidate={candidateFor(copy)}
+                    sourceStatus={props.sourceStatus ?? null}
+                  />
                 </label>
               ))}
             </RadioGroup>
           ) : (
             chosen && (
-              <div className="rounded-lg border px-2.5 py-2 text-sm">
-                <CopyPlace copy={chosen} />
+              <div className="rounded-lg border px-3 py-2.5 text-sm">
+                <CopyPlace
+                  copy={chosen}
+                  linked={isLinked(chosen)}
+                  destName={props.destName}
+                  sourceName={props.sourceName}
+                  candidate={candidateFor(chosen)}
+                  sourceStatus={props.sourceStatus ?? null}
+                />
               </div>
             )
           )}
@@ -100,20 +152,29 @@ export function AddToMachineCopies(props: {
         <Button variant="outline" onClick={props.onCancel}>
           {tx("Cancel")}
         </Button>
-        <Button variant="outline" onClick={props.onSeparate}>
-          {tx("Add as a separate project")}
-        </Button>
         {chosen && isLinked(chosen) ? (
-          <Button onClick={() => props.onUse(chosen.id)}>{tx("Open it")}</Button>
+          <>
+            {props.onReviewDifferences && (
+              <Button variant="outline" onClick={() => props.onReviewDifferences!(chosen)}>
+                {tx("Review differences")}
+              </Button>
+            )}
+            <Button onClick={() => props.onUse(chosen.id)}>{tx("Open it")}</Button>
+          </>
         ) : (
-          <Button
-            disabled={!chosen || props.linkProblem !== null}
-            onClick={() =>
-              chosen && setTarget({ environmentId: chosen.environmentId, projectId: chosen.id })
-            }
-          >
-            {tx("Link it")}
-          </Button>
+          <>
+            <Button variant="outline" onClick={props.onSeparate}>
+              {tx("Add as a separate project")}
+            </Button>
+            <Button
+              disabled={!chosen || props.linkProblem !== null}
+              onClick={() =>
+                chosen && setTarget({ environmentId: chosen.environmentId, projectId: chosen.id })
+              }
+            >
+              {tx("Link it")}
+            </Button>
+          </>
         )}
       </DialogFooter>
       {target && (
@@ -128,6 +189,12 @@ export function AddToMachineCopies(props: {
           initialCandidate={target}
           onLinked={() => {
             linked.current = true;
+            invalidateProjectCopyCaches({
+              sourceEnvironmentId: source.environmentId,
+              sourceProjectId: source.id,
+              destinationEnvironmentId: target.environmentId,
+              destinationProjectId: target.projectId,
+            });
           }}
         />
       )}
@@ -135,12 +202,57 @@ export function AddToMachineCopies(props: {
   );
 }
 
-function CopyPlace({ copy }: { readonly copy: MachineCopy }) {
+function CopyPlace({
+  copy,
+  linked,
+  destName,
+  sourceName,
+  candidate,
+  sourceStatus,
+}: {
+  readonly copy: MachineCopy;
+  readonly linked: boolean;
+  readonly destName: string;
+  readonly sourceName: string;
+  readonly candidate: ProjectCopyCandidate | null;
+  readonly sourceStatus: MachineSyncStatus | null;
+}) {
+  const tx = useTx();
+  const comparison = candidate
+    ? compareCopyWithSource({
+        sourceStatus,
+        candidate,
+        sourceName,
+        destName,
+      })
+    : null;
   return (
-    <span className="block min-w-0">
-      <span className="block truncate font-medium">{logicalProjectTitle(copy)}</span>
-      <span className="wrap-anywhere block font-mono text-muted-foreground text-xs">
-        {copy.workspaceRoot}
+    <span className="flex min-w-0 flex-1 flex-col gap-1">
+      <span className="flex flex-wrap items-center gap-1.5">
+        <span className="truncate font-medium">{logicalProjectTitle(copy)}</span>
+        <span
+          className="shrink-0 rounded-full border border-border px-1.5 py-0.5 text-xs text-muted-foreground"
+          data-slot="copy-registration-state"
+        >
+          {linked
+            ? tx("Already on {machine}", { machine: destName })
+            : tx("Project found · not linked")}
+        </span>
+      </span>
+      <BreakablePath path={copy.workspaceRoot} className="text-muted-foreground" />
+      <span className="flex flex-wrap items-center gap-1.5">
+        {comparison && (
+          <span
+            className={`max-w-full rounded-full border px-1.5 py-0.5 text-xs ${SYNC_TONE_CLASS[comparison.fact.tone]}`}
+            data-slot="copy-sync-fact"
+            data-tone={comparison.fact.tone}
+          >
+            {machineSyncWords(comparison.fact, tx)}
+          </span>
+        )}
+        <span className="text-xs text-muted-foreground" data-slot="local-files-not-checked">
+          {tx("Local files and secrets not checked")}
+        </span>
       </span>
     </span>
   );

@@ -16,6 +16,14 @@ import {
   type AddToMachineJob,
 } from "../studio/addToMachine";
 import { listPendingConsolidations, writePendingConsolidation } from "../studio/addToMachineCopy";
+import {
+  listPendingCopyAdoptions,
+  projectCopiesDiscoveryKey,
+  readProjectCopiesDiscovery,
+  resetProjectCopiesDiscoveryForTest,
+  writePendingCopyAdoption,
+  writeProjectCopiesDiscovery,
+} from "../studio/projectCopiesState";
 import { AddToMachineJobRunner } from "./AddToMachineJobRunner";
 
 const state = vi.hoisted(() => ({
@@ -153,6 +161,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   resetLinkRefusalsForTest();
+  resetProjectCopiesDiscoveryForTest();
   await act(async () => root?.unmount());
   root = null;
 });
@@ -435,4 +444,49 @@ describe("when the runner gives up or the app starts again", () => {
     expect(calls("linkCopyAsWorkers")).toHaveLength(2);
     expect(listAddToMachineJobs()).toEqual([]);
   });
+});
+
+it("recovers a durable pending adoption on mount with its exact operationId and invalidates caches", async () => {
+  const discoveryKey = projectCopiesDiscoveryKey(env("m4"), "app" as ProjectId, env("mini"));
+  writeProjectCopiesDiscovery(discoveryKey, {
+    result: {
+      checkedRoots: ["/Users/me/code"],
+      candidates: [],
+      suggestedPath: null,
+      complete: true,
+      limitedBy: null,
+      entriesChecked: 4,
+      readMs: 12,
+      checkedAt: "2026-12-27T12:00:00.000Z",
+      identitySupported: true,
+    },
+    checkedAt: Date.now(),
+  });
+  writePendingCopyAdoption({
+    version: 1,
+    operationId: "00000000-0000-4000-8000-000000000099",
+    source: { environmentId: env("m4"), projectId: "app" as ProjectId },
+    destination: {
+      environmentId: env("mini"),
+      projectId: "adopted-1" as ProjectId,
+      canonicalPath: "/Users/me/code/app",
+    },
+    createdAt: new Date().toISOString(),
+  });
+  state.projects = [source, destinationProject("adopted-1")];
+  state.clones = [];
+
+  await mountRunner();
+
+  const adoptedLinkCalls = calls("linkCopyAsWorkers") as Array<{
+    newOperationId: () => string;
+    kept: unknown;
+    joining: unknown;
+  }>;
+  expect(adoptedLinkCalls).toHaveLength(1);
+  expect(adoptedLinkCalls[0]!.kept).toEqual({ environmentId: "m4", projectId: "app" });
+  expect(adoptedLinkCalls[0]!.joining).toEqual({ environmentId: "mini", projectId: "adopted-1" });
+  expect(adoptedLinkCalls[0]!.newOperationId()).toBe("00000000-0000-4000-8000-000000000099");
+  expect(listPendingCopyAdoptions()).toEqual([]);
+  expect(readProjectCopiesDiscovery(discoveryKey)).toBeUndefined();
 });

@@ -103,6 +103,8 @@ import { refusedBusyOf } from "./handoffCopySteps";
 import { sameStaleReason } from "../../studio/staleCopyText";
 import { readPendingCopy, type PendingCopy } from "./handoffFolderCopyPending";
 import { AddHeldByCopy } from "./AddHeldByCopy";
+import { AddToMachineDialog } from "../chat/AddToMachineDialog";
+import { invalidateProjectCopyCaches } from "../../studio/projectCopiesState";
 
 function previewInput(projectId: ProjectId, bundle: MachineHandoffBundle) {
   return {
@@ -197,6 +199,7 @@ export function ProjectMachineHandoff({
   const release = useAtomCommand(machineHandoff.copyRelease, { reportFailure: false });
   const storageKey = machineHandoffStorageKey(project.environmentId, project.id);
   const [open, setOpen] = useState(false);
+  const [addDialogMachine, setAddDialogMachine] = useState<EnvironmentId | null>(null);
   useEffect(() => () => onOpenChange?.(false), [onOpenChange]);
   // The page stays on this checkout while the dialog is open, even once the coordinator runs
   // on the other machine: a page switched away hides this dialog's page and freezes it.
@@ -559,6 +562,11 @@ export function ProjectMachineHandoff({
       if (acknowledged._tag === "Failure") throw squashAtomCommandFailure(acknowledged);
     }
     rememberMachine(target.environmentId);
+    invalidateProjectCopyCaches({
+      sourceEnvironmentId: project.environmentId,
+      sourceProjectId: project.id,
+      destinationEnvironmentId: target.environmentId,
+    });
     markUnpublished(null);
     setReceipt(completed);
     setPhase("complete");
@@ -1029,6 +1037,17 @@ export function ProjectMachineHandoff({
       ? readPendingCopy(folderCopyStorageKey(project.environmentId, project.id))
       : null;
     const held = unfinished && unfinished.doneSeen !== true ? unfinished : null;
+    const directAddMachine =
+      adding && !kept && !held && addToMachineRoute(project) === "clone"
+        ? (requestedMachineId ?? (addable.length === 1 ? addable[0]!.id : null))
+        : null;
+    if (
+      directAddMachine &&
+      configs.get(directAddMachine)?.environment.capabilities?.projectCopiesDiscovery === true
+    ) {
+      setAddDialogMachine(directAddMachine);
+      return;
+    }
     setHeldCopy(held);
     changeOpen(true, held !== null);
     setMoveAsked(false);
@@ -1249,7 +1268,14 @@ export function ProjectMachineHandoff({
                 setCopyDone(done);
                 setCopyDoneAt(doneAt ?? null);
                 setCopyDoneProject(done ? (projectId ?? null) : null);
-                if (done && machine) rememberMachine(machine);
+                if (done && machine) {
+                  rememberMachine(machine);
+                  invalidateProjectCopyCaches({
+                    sourceEnvironmentId: project.environmentId,
+                    sourceProjectId: project.id,
+                    destinationEnvironmentId: machine,
+                  });
+                }
               }}
               savedProject={(environmentId, folder) =>
                 folderProjects.find(
@@ -1380,6 +1406,44 @@ export function ProjectMachineHandoff({
             : undefined
         }
       />
+      {addDialogMachine ? (
+        <AddToMachineDialog
+          open
+          source={project}
+          destinationEnvironmentId={addDialogMachine}
+          onOpenChange={(next) => {
+            if (!next) setAddDialogMachine(null);
+          }}
+          onAdded={({ environmentId, projectId }) => {
+            rememberMachine(environmentId);
+            invalidateProjectCopyCaches({
+              sourceEnvironmentId: project.environmentId,
+              sourceProjectId: project.id,
+              destinationEnvironmentId: environmentId,
+            });
+            setAddDialogMachine(null);
+            const added = folderProjects.find(
+              (item) => item.environmentId === environmentId && item.id === projectId,
+            );
+            const logicalId =
+              added?.workspaceSettings?.logicalProject?.id ??
+              project.workspaceSettings?.logicalProject?.id ??
+              null;
+            const projectKey = logicalId
+              ? `logical-project:${logicalId}`
+              : added?.workspaceRoot
+                ? derivePhysicalProjectKeyFromPath(environmentId, added.workspaceRoot)
+                : null;
+            if (projectKey) {
+              void navigate({
+                to: "/projects/$projectKey",
+                params: { projectKey },
+                search: projectWorkspaceSearch(null, `${environmentId}:${projectId}`),
+              }).catch(showError);
+            }
+          }}
+        />
+      ) : null}
     </>
   );
 }

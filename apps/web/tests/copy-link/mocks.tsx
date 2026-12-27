@@ -126,6 +126,10 @@ export const linkCopyAsWorkers = async () => ({ status: "linked" });
 export const unlinkUndoneCopy = async () => undefined;
 const command = async () => ({ _tag: "Success", value: null });
 export const useAtomCommand = () => command;
+export const createEnvironmentRpcCommand = () => ({ label: "mock" });
+export const runAtomCommand = async () => ({ _tag: "Success", value: null });
+export const connectionAtomRuntime = {};
+export const appAtomRegistry = {};
 export const isAtomCommandInterrupted = () => false;
 export const squashAtomCommandFailure = (failure: { readonly error?: unknown }) => failure.error;
 
@@ -166,6 +170,7 @@ export const ProjectLinkDialog = (props: {
 // Parts of these screens no view reaches.
 const nothing = () => null;
 export const ProjectMachineHandoff = nothing;
+export const ProjectSyncDialog = nothing;
 export const RenameMachineDialog = nothing;
 export const RemoteFolderBrowser = nothing;
 export const DestinationReadiness = nothing;

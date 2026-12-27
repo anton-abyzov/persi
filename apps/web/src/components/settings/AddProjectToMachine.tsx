@@ -1,11 +1,20 @@
+import { scopeProjectRef } from "@specweave-studio/client-runtime/environment";
 import type { EnvironmentProject } from "@specweave-studio/client-runtime/state/shell";
-import type { EnvironmentId } from "@specweave-studio/contracts";
+import type { EnvironmentId, ProjectId } from "@specweave-studio/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { ChevronDownIcon, FolderPlusIcon } from "lucide-react";
 import { useMemo } from "react";
 
 import { useTx } from "../../i18n";
-import { useEnvironmentShellLive, useProjects, useServerConfigs } from "../../state/entities";
+import { derivePhysicalProjectKeyFromPath } from "../../logicalProject";
+import {
+  readProject,
+  useEnvironmentShellLive,
+  useProjects,
+  useServerConfigs,
+} from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
+import { projectWorkspaceSearch } from "../../studio/projectPaneThreads";
 import { AddToMachineDialog } from "../chat/AddToMachineDialog";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -58,14 +67,38 @@ export function AddProjectToMachine(props: {
 /**
  * The Add to another machine dialog for a project chosen on a machine's card.
  * Rendered once by the page, outside the cards, so it stays open while the
- * clone runs whatever happens to the card that opened it.
+ * clone or existing-folder adoption runs whatever happens to the card that opened it.
+ * Once added or adopted, opens that machine's project (AC-03).
  */
 export function AddProjectToMachineDialog(props: {
   readonly target: AddProjectTarget | null;
   readonly onClose: () => void;
 }) {
   const { target, onClose } = props;
+  const navigate = useNavigate();
   if (target === null) return null;
+  const openAdded = (added: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  }) => {
+    onClose();
+    const destinationProject = readProject(scopeProjectRef(added.environmentId, added.projectId));
+    const logicalId =
+      destinationProject?.workspaceSettings?.logicalProject?.id ??
+      target.source.workspaceSettings?.logicalProject?.id ??
+      null;
+    const projectKey = logicalId
+      ? `logical-project:${logicalId}`
+      : destinationProject?.workspaceRoot
+        ? derivePhysicalProjectKeyFromPath(added.environmentId, destinationProject.workspaceRoot)
+        : null;
+    if (!projectKey) return;
+    void navigate({
+      to: "/projects/$projectKey",
+      params: { projectKey },
+      search: projectWorkspaceSearch(null, `${added.environmentId}:${added.projectId}`),
+    });
+  };
   return (
     <AddToMachineDialog
       open
@@ -74,7 +107,7 @@ export function AddProjectToMachineDialog(props: {
       }}
       source={target.source}
       destinationEnvironmentId={target.environmentId}
-      onAdded={onClose}
+      onAdded={openAdded}
     />
   );
 }

@@ -13,6 +13,8 @@ import {
   type FolderCopyOffer,
   type FolderCopySourceSummary,
   type FolderCopyStatus,
+  type ProjectCopiesDiscoverResult,
+  type ProjectCopyCandidate,
   type ProjectId,
   type SourceControlInspectDestinationResult,
 } from "@specweave-studio/contracts";
@@ -44,6 +46,7 @@ import {
   type AddToMachineJob,
   type CloneProtocol,
   type DestinationPlan,
+  type MachineCopy,
 } from "~/studio/addToMachine";
 import {
   addCopySelection,
@@ -57,12 +60,28 @@ import {
   startCopy,
   unwrap,
   useCopyCommands,
+  useLinkCommands,
 } from "~/studio/addToMachineCopy";
 import { useMachineNicknames } from "~/studio/machineNickname";
+import {
+  classifyProjectCopiesError,
+  clearPendingCopyAdoption,
+  deriveDestinationCopyState,
+  invalidateProjectCopyCaches,
+  projectCopiesDiscoveryKey,
+  projectCopiesErrorCode,
+  useProjectCopiesCommands,
+  writePendingCopyAdoption,
+  writeProjectCopiesDiscovery,
+  type ProjectCopiesUnavailableError,
+} from "~/studio/projectCopies";
+import { linkCopyAsWorkers } from "~/studio/projectLink";
+import { refreshSyncStatus, syncMachineKey, useSyncStatusReads } from "~/studio/projectSync";
 import { hasProjectFolder } from "~/studio/sendToMachine";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { HandoffSecretsStep } from "../studio/HandoffSecretsStep";
 import { receivableSecretFiles } from "../studio/handoffCopySecrets";
+import { ProjectSyncDialog } from "../studio/ProjectSyncDialog";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import {
@@ -81,6 +100,12 @@ import { RemoteFolderBrowser } from "../studio/RemoteFolderBrowser";
 import { DestinationReadiness } from "../machineTools/DestinationReadiness";
 import { AddToMachineConsolidate } from "./AddToMachineConsolidate";
 import { AddToMachineCopies } from "./AddToMachineCopies";
+import {
+  DiscoveryDetails,
+  ExistingProjectCheckingView,
+  ExistingProjectCopy,
+  ExistingProjectUnavailableView,
+} from "./ExistingProjectCopy";
 import { useSecretsGate } from "../studio/useSecretsGate";
 
 const INSPECT_DEBOUNCE_MS = 300;
@@ -92,6 +117,11 @@ export interface AddToMachineDialogProps {
   readonly destinationEnvironmentId: EnvironmentId;
   /** "Add as a separate project" was already chosen: opens there, not on the copies. */
   readonly initialSeparate?: boolean;
+  /** Optional hook to open Compare all files / Sync for an already linked copy. */
+  readonly onReviewDifferences?: (copy: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  }) => void;
   readonly onAdded: (target: {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
@@ -105,10 +135,10 @@ interface CloseGuard {
 }
 
 /**
- * Run on → Add to another machine (AC-03..AC-08): clone the project's repository
- * onto a machine that lacks it, or link and consolidate a checkout already there.
- * A machine that already has the project is asked to link that copy; another project
- * there is made only by choosing "Add as a separate project".
+ * Run on → Add to another machine (AC-03..AC-08) and existing-copy discovery (1543):
+ * checks the destination for registered or unregistered copies before starting any
+ * source scan or clone, offers link-only adoption without copying repository files,
+ * or clones / consolidates when no copy is used.
  */
 export function AddToMachineDialog(props: AddToMachineDialogProps) {
   const guard = useRef<CloseGuard>({ busy: false, onClose: null });
@@ -165,6 +195,22 @@ type Stage =
       readonly status: FolderCopyStatus;
     };
 
+type Discovery =
+  | { readonly status: "idle"; readonly result: null; readonly error: null }
+  | { readonly status: "checking"; readonly result: null; readonly error: null }
+  | { readonly status: "ready"; readonly result: ProjectCopiesDiscoverResult; readonly error: null }
+  | {
+      readonly status: "error";
+      readonly result: null;
+      readonly error: ProjectCopiesUnavailableError;
+    };
+
+interface PendingAdoptLink {
+  readonly operationId: string;
+  readonly projectId: ProjectId;
+  readonly canonicalPath: string;
+}
+
 export function remoteAccessMessage(machine: string, detail: string | null): string {
   const fix = `${machine} can't read this repository. Sign in to GitHub on ${machine} (gh auth login or an SSH key), then try again.`;
   return detail ? `${fix} ${detail}` : fix;
@@ -174,6 +220,7 @@ function AddToMachineBody({
   source,
   destinationEnvironmentId: destination,
   initialSeparate = false,
+  onReviewDifferences,
   onAdded,
   setGuard,
   close,
@@ -192,6 +239,7 @@ function AddToMachineBody({
   const capabilities = destinationEnvironment?.serverConfig?.environment.capabilities;
   const connected = destinationEnvironment?.serverConfig != null;
   const checksSupported = capabilities?.cloneDestinationChecks === true;
+  const discoverySupported = capabilities?.projectCopiesDiscovery === true;
 
   const urls = useMemo(
     () => (source.repositoryIdentity ? cloneUrlsFor(source.repositoryIdentity) : null),
@@ -199,7 +247,15 @@ function AddToMachineBody({
   );
   const [protocol, setProtocol] = useState<CloneProtocol>(() => urls?.preferred ?? "https");
   const remoteUrl = urls ? cloneUrlFor(urls, protocol) : null;
-  const [folder, setFolder] = useState(() => defaultDestinationFolder(source.workspaceRoot));
+  const initialSuggestedFolder = useMemo(
+    () =>
+      defaultDestinationFolder(
+        source.workspaceRoot,
+        destinationEnvironment?.serverConfig?.suggestedProjectsRoot,
+      ),
+    [source.workspaceRoot, destinationEnvironment?.serverConfig?.suggestedProjectsRoot],
+  );
+  const [folder, setFolder] = useState(initialSuggestedFolder);
   const [copyIgnored, setCopyIgnored] = useState(false);
   // Secrets travel by default, shown as one checked line; unticking it leaves them here.
   const [includeSecrets, setIncludeSecrets] = useState(true);
@@ -214,6 +270,17 @@ function AddToMachineBody({
   const [error, setError] = useState<string | null>(null);
   // Chosen by the person: the clone becomes a project of its own and is never linked.
   const [separate, setSeparate] = useState(initialSeparate);
+  // Chosen by the person from an unregistered copy view to enter setup/clone instead.
+  const [chooseAnother, setChooseAnother] = useState(false);
+  const [browseRoot, setBrowseRoot] = useState<string | null>(null);
+  const [discoveryRound, setDiscoveryRound] = useState(0);
+  const [discovery, setDiscovery] = useState<Discovery>(() =>
+    connected && discoverySupported && !initialSeparate
+      ? { status: "checking", result: null, error: null }
+      : { status: "idle", result: null, error: null },
+  );
+  const [pendingAdoptLink, setPendingAdoptLink] = useState<PendingAdoptLink | null>(null);
+  const [syncReviewCopy, setSyncReviewCopy] = useState<MachineCopy | null>(null);
   // A clone request with no answer: it may have started, so a retry asks for the same project.
   const unanswered = useRef<{ readonly projectId: ProjectId; readonly folder: string } | null>(
     null,
@@ -225,9 +292,12 @@ function AddToMachineBody({
     () => copiesOnMachine({ source, environmentId: destination, projects }),
     [source, destination, projects],
   );
-  // The clone made here joins that list too, so a running or started one keeps its view.
-  const copiesShown =
-    connected && found.kind !== "none" && !separate && !busy && stage.kind === "setup";
+  const syncReadOf = useSyncStatusReads();
+  const sourceSyncRead = syncReadOf(
+    syncMachineKey({ environmentId: source.environmentId, projectId: source.id }),
+  );
+  const sourceStatus = sourceSyncRead?.kind === "status" ? sourceSyncRead.status : null;
+
   // Known before anything is made there: an unlinked clone would be listed as a second project.
   const linkBlocked = linkSidesProblem([
     { label: destName, capabilities },
@@ -273,10 +343,165 @@ function AddToMachineBody({
     reportFailure: false,
   });
   const commands = useCopyCommands();
-  const latest = useRef({ commands, inspectDestination, sourceName });
-  useEffect(() => {
-    latest.current = { commands, inspectDestination, sourceName };
+  const linkCommands = useLinkCommands();
+  const projectCopiesCommands = useProjectCopiesCommands();
+  const latest = useRef({
+    commands,
+    inspectDestination,
+    projectCopiesCommands,
+    sourceName,
+    destName,
   });
+  useEffect(() => {
+    latest.current = {
+      commands,
+      inspectDestination,
+      projectCopiesCommands,
+      sourceName,
+      destName,
+    };
+  });
+
+  // Read source machine's local Git status when bounded discovery is active so candidate
+  // comparison uses 1435's exact wording without running any network fetch.
+  useEffect(() => {
+    if (!connected || !discoverySupported || !sourceEnvironment?.serverConfig || sourceStatus)
+      return;
+    void refreshSyncStatus([
+      { environmentId: source.environmentId, projectId: source.id, label: sourceName },
+    ]);
+  }, [
+    connected,
+    discoverySupported,
+    sourceEnvironment?.serverConfig,
+    sourceStatus,
+    source.environmentId,
+    source.id,
+    sourceName,
+  ]);
+
+  // Bounded read-only destination discovery (1543): runs before any source scan or clone.
+  useEffect(() => {
+    if (!connected || !discoverySupported || separate || stage.kind !== "setup") return;
+    let live = true;
+    setDiscovery({ status: "checking", result: null, error: null });
+    const logicalId = source.workspaceSettings?.logicalProject?.id ?? null;
+    const linkedProjectId = found.kind === "linked" ? found.copy.id : null;
+    void latest.current.projectCopiesCommands
+      .discover({
+        environmentId: destination,
+        input: {
+          sourceRepositoryIdentity: source.repositoryIdentity ?? null,
+          sourceProjectRelativePath: place,
+          sourceLogicalProjectId: logicalId,
+          ...(linkedProjectId ? { linkedProjectId } : {}),
+          ...(initialSuggestedFolder ? { suggestedPath: initialSuggestedFolder } : {}),
+          ...(browseRoot ? { browseRoot } : {}),
+        },
+      })
+      .then((res) => {
+        if (!live) return;
+        if (res._tag === "Success") {
+          writeProjectCopiesDiscovery(
+            projectCopiesDiscoveryKey(source.environmentId, source.id, destination),
+            {
+              result: res.value,
+              checkedAt: Date.now(),
+              suggestedPath: initialSuggestedFolder,
+              ...(browseRoot ? { browseRoot } : {}),
+            },
+          );
+          setDiscovery({ status: "ready", result: res.value, error: null });
+        } else if (!isAtomCommandInterrupted(res)) {
+          setDiscovery({
+            status: "error",
+            result: null,
+            error: classifyProjectCopiesError(
+              squashAtomCommandFailure(res),
+              latest.current.destName,
+            ),
+          });
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [
+    connected,
+    discoverySupported,
+    separate,
+    stage.kind,
+    destination,
+    source.environmentId,
+    source.id,
+    source.repositoryIdentity,
+    source.workspaceSettings?.logicalProject?.id,
+    place,
+    found.kind,
+    initialSuggestedFolder,
+    browseRoot,
+    discoveryRound,
+  ]);
+
+  const copyState = useMemo(
+    () =>
+      deriveDestinationCopyState({
+        connected,
+        destName,
+        discoverySupported,
+        discoveryState: discovery.status,
+        discoveryError: discovery.error,
+        discoveryResult: discovery.result,
+        registeredCopies: found,
+        sourceLogicalProjectId: source.workspaceSettings?.logicalProject?.id ?? null,
+      }),
+    [
+      connected,
+      destName,
+      discoverySupported,
+      discovery.status,
+      discovery.error,
+      discovery.result,
+      found,
+      source.workspaceSettings?.logicalProject?.id,
+    ],
+  );
+
+  // Registered copies show immediately when already known in shell state; unregistered copies
+  // and checking/unavailable discovery states gate the setup/clone view (and offerAndScan).
+  const copiesShown =
+    connected && found.kind !== "none" && !separate && !busy && stage.kind === "setup";
+  const checkingShown =
+    connected &&
+    discoverySupported &&
+    !separate &&
+    !chooseAnother &&
+    !copiesShown &&
+    stage.kind === "setup" &&
+    pendingAdoptLink === null &&
+    copyState.kind === "checking";
+  const unavailableShown =
+    connected &&
+    discoverySupported &&
+    !separate &&
+    !chooseAnother &&
+    !copiesShown &&
+    stage.kind === "setup" &&
+    pendingAdoptLink === null &&
+    copyState.kind === "unavailable";
+  const unregisteredShown =
+    connected &&
+    discoverySupported &&
+    !separate &&
+    !chooseAnother &&
+    !copiesShown &&
+    stage.kind === "setup" &&
+    (pendingAdoptLink !== null ||
+      copyState.kind === "unregistered" ||
+      copyState.kind === "several");
+
+  const existingViewBlocksSetup =
+    copiesShown || checkingShown || unavailableShown || unregisteredShown;
 
   // The dialog's copy offer: withdrawn on close unless a consolidation applied it.
   const offerRef = useRef<{
@@ -297,7 +522,9 @@ function AddToMachineBody({
 
   const folderPath = folder.trim();
   const inspectionKey = JSON.stringify([folderPath, remoteUrl]);
-  const ready = connected && checksSupported && remoteUrl !== null && !copiesShown;
+  // Source scan and destination folder inspection wait until discovery confirms no existing
+  // copy is shown or being adopted link-only (1543).
+  const ready = connected && checksSupported && remoteUrl !== null && !existingViewBlocksSetup;
 
   useEffect(() => {
     if (!ready || folderPath === "" || remoteUrl === null) return;
@@ -410,6 +637,93 @@ function AddToMachineBody({
     }
   };
 
+  /** Links a newly adopted destination project using its durable operationId and exact projectId. */
+  const finishAdoptLink = async (pending: PendingAdoptLink) => {
+    const outcome = await linkCopyAsWorkers(linkCommands, {
+      kept: { environmentId: source.environmentId, projectId: source.id },
+      joining: { environmentId: destination, projectId: pending.projectId },
+      keptLabel: sourceName,
+      joiningLabel: destName,
+      newOperationId: () => pending.operationId,
+    });
+    if (outcome.status === "linked") {
+      clearPendingCopyAdoption(pending.operationId);
+      setPendingAdoptLink(null);
+      invalidateProjectCopyCaches({
+        sourceEnvironmentId: source.environmentId,
+        sourceProjectId: source.id,
+        destinationEnvironmentId: destination,
+        destinationProjectId: pending.projectId,
+      });
+      try {
+        await waitForProject(scopeProjectRef(destination, pending.projectId), 5_000);
+      } catch {
+        /* Project was already registered and linked; open it directly. */
+      }
+      onAdded({ environmentId: destination, projectId: pending.projectId });
+      return;
+    }
+    setError(outcome.reason);
+  };
+
+  /** Registers an unregistered destination checkout link-only (no file copy) and links it (AC-03, AC-09). */
+  const adoptCandidate = (candidate: ProjectCopyCandidate) =>
+    run(async () => {
+      if (!candidate.inspectionHandle || linkProblem !== null) return;
+      const operationId = randomUUID();
+      const res = await projectCopiesCommands.adopt({
+        environmentId: destination,
+        input: {
+          operationId,
+          inspectionHandle: candidate.inspectionHandle,
+          title: source.title,
+          expectedRevision: candidate.revision,
+        },
+      });
+      if (res._tag === "Failure") {
+        const cause = squashAtomCommandFailure(res);
+        const code = projectCopiesErrorCode(cause);
+        setError(classifyProjectCopiesError(cause, destName).message);
+        if (
+          code === "drifted" ||
+          code === "identity-changed" ||
+          code === "handle-expired" ||
+          code === "handle-invalid" ||
+          code === "missing-folder" ||
+          code === "already-registered"
+        ) {
+          setDiscoveryRound((round) => round + 1);
+        }
+        return;
+      }
+      const adopted = res.value;
+      const pending: PendingAdoptLink = {
+        operationId,
+        projectId: adopted.projectId,
+        canonicalPath: adopted.canonicalPath,
+      };
+      // Persisted before linking so a reload or disconnect recovers the link against the same projectId.
+      writePendingCopyAdoption({
+        version: 1,
+        operationId,
+        source: { environmentId: source.environmentId, projectId: source.id },
+        destination: {
+          environmentId: destination,
+          projectId: adopted.projectId,
+          canonicalPath: adopted.canonicalPath,
+        },
+        createdAt: new Date().toISOString(),
+      });
+      setPendingAdoptLink(pending);
+      await finishAdoptLink(pending);
+    });
+
+  const retryAdoptLink = () =>
+    run(async () => {
+      if (!pendingAdoptLink) return;
+      await finishAdoptLink(pendingAdoptLink);
+    });
+
   /** AC-04 and AC-06 again at click time: the folder or the sign-in may have changed. */
   const precheck = async () => {
     if (remoteUrl === null) return null;
@@ -493,6 +807,12 @@ function AddToMachineBody({
         return;
       }
       setStage({ kind: "started" });
+      invalidateProjectCopyCaches({
+        sourceEnvironmentId: source.environmentId,
+        sourceProjectId: source.id,
+        destinationEnvironmentId: destination,
+        destinationProjectId: projectId,
+      });
       notifyAddToMachineJobs();
       try {
         await waitForProject(scopeProjectRef(destination, projectId), 10_000);
@@ -537,6 +857,12 @@ function AddToMachineBody({
           if (offerRef.current) offerRef.current.applied = true;
         }}
         onLinked={(projectId) => {
+          invalidateProjectCopyCaches({
+            sourceEnvironmentId: source.environmentId,
+            sourceProjectId: source.id,
+            destinationEnvironmentId: destination,
+            destinationProjectId: projectId,
+          });
           setGuard({ onClose: () => onAdded({ environmentId: destination, projectId }) });
         }}
         onUndone={() => {
@@ -553,34 +879,120 @@ function AddToMachineBody({
 
   if (copiesShown)
     return (
-      <AddToMachineCopies
-        source={source}
+      <>
+        <AddToMachineCopies
+          source={source}
+          sourceName={sourceName}
+          destName={destName}
+          title={title}
+          found={found}
+          linkProblem={linkProblem}
+          {...(discovery.result?.candidates ? { candidates: discovery.result.candidates } : {})}
+          sourceStatus={sourceStatus}
+          onReviewDifferences={(copy) => {
+            if (onReviewDifferences) {
+              onReviewDifferences({ environmentId: copy.environmentId, projectId: copy.id });
+              close();
+            } else {
+              setSyncReviewCopy(copy);
+            }
+          }}
+          onUse={(projectId) => {
+            setGuard({ onClose: () => onAdded({ environmentId: destination, projectId }) });
+            close();
+          }}
+          onSeparate={() => {
+            setError(null);
+            setSeparate(true);
+          }}
+          onCancel={close}
+        />
+        {syncReviewCopy && (
+          <ProjectSyncDialog
+            projectTitle={title}
+            shown={{
+              environmentId: source.environmentId,
+              projectId: source.id,
+              label: sourceName,
+            }}
+            shownBlocked={null}
+            targets={[
+              {
+                machine: {
+                  environmentId: syncReviewCopy.environmentId,
+                  projectId: syncReviewCopy.id,
+                  label: destName,
+                },
+                blocked: null,
+              },
+            ]}
+            onClose={() => setSyncReviewCopy(null)}
+            onCompare={null}
+          />
+        )}
+      </>
+    );
+
+  if (checkingShown)
+    return <ExistingProjectCheckingView title={title} destName={destName} onCancel={close} />;
+
+  if (unavailableShown && copyState.kind === "unavailable")
+    return (
+      <ExistingProjectUnavailableView
+        destName={destName}
+        error={{ kind: copyState.reason, message: copyState.message }}
+        busy={busy}
+        onRetry={() => setDiscoveryRound((round) => round + 1)}
+        onCancel={close}
+      />
+    );
+
+  if (unregisteredShown && discovery.result) {
+    const mode = copyState.kind === "unregistered" ? "single" : "several";
+    const candidates =
+      copyState.kind === "unregistered"
+        ? [copyState.candidate]
+        : copyState.kind === "several"
+          ? copyState.candidates
+          : discovery.result.candidates.filter((item) => item.registration === "unregistered");
+    return (
+      <ExistingProjectCopy
+        title={title}
         sourceName={sourceName}
         destName={destName}
-        title={title}
-        found={found}
+        destinationEnvironmentId={destination}
+        sourceStatus={sourceStatus}
+        mode={mode}
+        candidates={candidates}
+        result={discovery.result}
         linkProblem={linkProblem}
-        onUse={(projectId) => {
-          setGuard({ onClose: () => onAdded({ environmentId: destination, projectId }) });
-          close();
-        }}
-        onSeparate={() => {
+        busy={busy}
+        error={error}
+        pendingLink={pendingAdoptLink}
+        onAdopt={(candidate) => void adoptCandidate(candidate)}
+        onRetryLink={() => void retryAdoptLink()}
+        onChooseAnother={() => {
           setError(null);
-          setSeparate(true);
+          setChooseAnother(true);
+        }}
+        onBrowseRoot={(picked) => {
+          setError(null);
+          setBrowseRoot(picked);
+        }}
+        onRecheck={() => {
+          setError(null);
+          setDiscoveryRound((round) => round + 1);
         }}
         onCancel={close}
       />
     );
+  }
 
   const primary =
     plan?.kind === "consolidate" ? (
       <Button
         disabled={
-          locked ||
-          !ready ||
-          !projectsListed ||
-          cloneLinkProblem !== null ||
-          scan.state !== "ready"
+          locked || !ready || !projectsListed || cloneLinkProblem !== null || scan.state !== "ready"
         }
         onClick={() => void consolidate()}
       >
@@ -640,6 +1052,25 @@ function AddToMachineBody({
               path={result?.path ?? folderPath}
             />
           </div>
+
+          {!blocker && discovery.result && (
+            <div className="space-y-2" data-slot="discovery-summary">
+              <p className="text-xs text-muted-foreground">
+                {copyState.kind === "occupied"
+                  ? tx("This folder holds another project")
+                  : tx("No copy found in checked folders")}
+              </p>
+              <DiscoveryDetails
+                result={discovery.result}
+                busy={busy}
+                onRecheck={() => {
+                  setError(null);
+                  setChooseAnother(false);
+                  setDiscoveryRound((round) => round + 1);
+                }}
+              />
+            </div>
+          )}
 
           {blocker ? (
             <p role="alert" className="text-sm text-destructive-foreground">
@@ -723,13 +1154,14 @@ function AddToMachineBody({
       </DialogPanel>
       {stage.kind === "setup" && (
         <DialogFooter variant="bare">
-          {separate ? (
+          {separate || chooseAnother ? (
             <Button
               variant="outline"
               disabled={busy}
               onClick={() => {
                 setError(null);
                 setSeparate(false);
+                setChooseAnother(false);
               }}
             >
               {tx("Back")}
