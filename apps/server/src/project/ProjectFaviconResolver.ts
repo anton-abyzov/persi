@@ -224,7 +224,7 @@ export const make = Effect.gen(function* () {
     const existing = yield* findExistingFile(projectCwd, [relativePath], "workspace");
     if (!existing) return null;
     const stats = yield* fileSystem.stat(existing).pipe(Effect.option);
-    if (Option.isSome(stats) && Number(stats.value.size) > APP_GENERATED_ICON_MAX_BYTES) {
+    if (Option.isNone(stats) || Number(stats.value.size) > APP_GENERATED_ICON_MAX_BYTES) {
       return existing;
     }
     const contents = yield* fileSystem.readFileString(existing).pipe(Effect.option);

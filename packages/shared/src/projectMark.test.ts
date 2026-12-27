@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  PROJECT_MARK_COLORS,
   isAppGeneratedProjectIcon,
   projectMark,
   projectMarkColor,
@@ -10,11 +9,15 @@ import {
 
 // The colour every project had before 1750, computed the old way. The mark
 // must keep it, or every existing project changes colour on update.
+const LEGACY_ORDER = [
+  "gray", "red", "orange", "amber", "yellow", "lime", "green", "emerald", "teal",
+  "cyan", "sky", "blue", "indigo", "violet", "purple", "fuchsia", "pink", "rose",
+];
 function legacyColor(name: string): string {
   const seed = name.normalize("NFKC").trim().toLocaleLowerCase("en-US") || "project";
   let index = 0;
   for (const glyph of seed) index = (index * 31 + (glyph.codePointAt(0) ?? 0)) % 18;
-  return PROJECT_MARK_COLORS[index] ?? "blue";
+  return LEGACY_ORDER[index] ?? "blue";
 }
 
 // What ManagedProjectFolders wrote into new folders before 1750.
@@ -59,6 +62,16 @@ describe("projectMark (1750)", () => {
     expect(svg).not.toContain("<x>");
     expect(svg).not.toContain("currentColor");
     expect(isAppGeneratedProjectIcon(svg)).toBe(true);
+    for (let index = 0; index < 300; index += 1) {
+      expect(isAppGeneratedProjectIcon(projectMarkSvg(`Project ${index} & Co`))).toBe(true);
+    }
+    // Artwork replaced inside the tagged file, or the tag only mentioned: the user's.
+    expect(isAppGeneratedProjectIcon(svg.replace(/<g[\s\S]*<\/g>/, '<circle r="4"/>'))).toBe(false);
+    expect(
+      isAppGeneratedProjectIcon(
+        '<svg xmlns="http://www.w3.org/2000/svg"><!-- data-generator="persi-project-mark" --><circle r="4"/></svg>',
+      ),
+    ).toBe(false);
   });
 
   it("recognises the plain square written before 1750, and only that", () => {

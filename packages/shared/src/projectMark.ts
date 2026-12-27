@@ -173,7 +173,7 @@ function motifShapes(motif: ProjectMarkMotif, variant: number): ProjectMarkShape
       const bx = 8 + px * Math.cos(a) - py * Math.sin(a);
       const by = 8 + px * Math.sin(a) + py * Math.cos(a);
       return [
-        { kind: "ellipse", cx: 8, cy: 8, rx, ry, rotate: tilt, opacity: 0.55, strokeWidth: 0.8 },
+        { kind: "ellipse", cx: 8, cy: 8, rx, ry, rotate: tilt, opacity: 0.4, strokeWidth: 0.7 },
         { kind: "circle", cx: round(bx), cy: round(by), r: 1.15, fill: true, opacity: 0.95 },
       ];
     }
@@ -184,7 +184,7 @@ function motifShapes(motif: ProjectMarkMotif, variant: number): ProjectMarkShape
         cy,
         r,
         fill: false,
-        opacity: 0.5 - index * 0.1,
+        opacity: round(0.5 - index * 0.1),
         strokeWidth: 0.8,
       }));
     case "beams": {
@@ -195,7 +195,7 @@ function motifShapes(motif: ProjectMarkMotif, variant: number): ProjectMarkShape
         kind: "path" as const,
         d: `M${cx + sx * offset} ${cy}L${cx} ${cy + sy * offset}`,
         fill: false,
-        opacity: 0.55 - index * 0.12,
+        opacity: round(0.55 - index * 0.12),
         strokeWidth: 0.85,
       }));
     }
@@ -313,13 +313,29 @@ export function projectMarkSvg(projectName: string): string {
 // The plain square the app wrote into new folders before 1750, matched exactly
 // so a file the user drew is never mistaken for it.
 const LEGACY_GENERATED_ICON =
-  /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 64 64">\r?\n {2}<rect width="64" height="64" rx="14" fill="#[0-9a-f]{6}"\/>\r?\n {2}<text x="32" y="32" dy="0\.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="(?:26|32)" font-weight="600" fill="#ffffff">[^<]{0,40}<\/text>\r?\n<\/svg>\s*$/;
+  /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 64 64">\r?\n {2}<rect width="64" height="64" rx="14" fill="#[0-9a-f]{6}"\/>\r?\n {2}<text x="32" y="32" dy="0\.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="(?:26|32)" font-weight="600" fill="#ffffff">[^<]{0,40}<\/text>\r?\n<\/svg>$/;
+
+// The mark this module writes, matched by its whole structure: the tag on the
+// root element alone would also catch a file whose artwork the user replaced.
+const NUM = "-?[0-9.]+";
+const PAINT = `(?:fill="#ffffff" fill-opacity="${NUM}"|fill="none" stroke="#ffffff" stroke-opacity="${NUM}" stroke-width="${NUM}" stroke-linecap="round")`;
+const SHAPE = `(?:<circle cx="${NUM}" cy="${NUM}" r="${NUM}" ${PAINT}/>|<ellipse cx="${NUM}" cy="${NUM}" rx="${NUM}" ry="${NUM}" transform="rotate\\(${NUM} ${NUM} ${NUM}\\)" ${PAINT}/>|<path d="[MLCZ0-9 .-]+" ${PAINT}/>)`;
+const GENERATED_MARK = new RegExp(
+  [
+    `^<svg xmlns="http://www\\.w3\\.org/2000/svg" viewBox="0 0 16 16" width="64" height="64" data-generator="${PROJECT_MARK_GENERATOR}">`,
+    ` {2}<clipPath id="tile"><rect width="16" height="16" rx="4"/></clipPath>`,
+    ` {2}<g clip-path="url\\(#tile\\)">`,
+    ` {4}<rect width="16" height="16" fill="#[0-9a-f]{6}"/>`,
+    ` {4}<rect width="16" height="16" fill="#ffffff" fill-opacity="0\\.08"/>`,
+    `(?: {4}${SHAPE}\\r?\\n){1,4} {2}</g>`,
+    ` {2}<text x="8" y="10\\.8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="(?:6\\.6|7\\.4)" font-weight="700" fill="#ffffff">[^<]{0,40}</text>`,
+    `</svg>$`,
+  ].join("\\r?\\n"),
+);
 
 /** True for an icon file the app itself generated (this mark, or the plain square before it). */
 export function isAppGeneratedProjectIcon(svg: string): boolean {
   if (svg.length > 4096) return false;
-  return (
-    svg.includes(`data-generator="${PROJECT_MARK_GENERATOR}"`) ||
-    LEGACY_GENERATED_ICON.test(svg.trim())
-  );
+  const text = svg.trim();
+  return GENERATED_MARK.test(text) || LEGACY_GENERATED_ICON.test(text);
 }
