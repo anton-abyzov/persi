@@ -12757,6 +12757,20 @@ describe("opening by name and the progress rule (t80)", () => {
     ["Terminal", "com.apple.Terminal", ["it's there, use Spotlight", "open Terminal"], true],
     ["Persi", "com.specweave.studio", ["it's not working, get me Percy"], true],
     ["Persi", "com.specweave.studio", ["summarise this page"], false],
+    // A word that only sounds like the name is no request for it.
+    ["iTerm", "com.googlecode.iterm2", ["click the first item on this page"], false],
+    ["Warp", "dev.warp.Warp-Stable", ["wrap this text"], false],
+    ["kitty", "net.kovidgoyal.kitty", ["what is the weather in this city"], false],
+    ["System Settings", "com.apple.systempreferences", ["check the systems diagram"], false],
+    ["Terminal", "com.apple.Terminal", ["please don't try to open the Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["check the logs, not Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["no Terminal please"], false],
+    ["Terminal", "com.apple.Terminal", ["avoid Terminal"], false],
+    // An earlier request counts only when this one carries on its open.
+    ["Terminal", "com.apple.Terminal", ["summarise this email", "open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["open it", "read the terminal output"], false],
+    ["Terminal", "com.apple.Terminal", ["try again", "open Terminal"], true],
+    ["Terminal", "com.apple.Terminal", ["try again", "zoom in", "open Terminal"], false],
     ["System Settings", "com.apple.systempreferences", ["I need the settings"], true],
     ["System Settings", "com.apple.systempreferences", ["what is on my screen"], false],
     ["Passwords", "com.apple.Passwords", ["reset my password on this site"], false],
@@ -12830,6 +12844,30 @@ describe("opening by name and the progress rule (t80)", () => {
     expect(r.rows[0]).toMatchObject({ outcome: "done" });
   });
 
+  it.each(["open Keychain", "open Termnal", "open Warp Preview"])(
+    "launches a protected app with no picture when asked by a close name: %s",
+    async (words) => {
+      const r = guardedRig({
+        answers: {
+          apps: () => ({
+            generation: 1,
+            apps: [
+              ["com.apple.keychainaccess", "Keychain Access"],
+              ["com.apple.Terminal", "Terminal"],
+              ["dev.warp.warp-preview", "Warp Preview"],
+            ].map(([bundleId, name]) => ({ bundleId, names: [name], running: false })),
+          }),
+        } as never,
+      });
+      r.typed(words);
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.acts()).toHaveLength(1);
+      expect(r.sent.map((body) => body.op)).not.toContain("observe");
+      expect(r.rows[0]).toMatchObject({ outcome: "done" });
+      expect(r.rows[0]?.resolved).toHaveProperty("guarded");
+    },
+  );
+
   it("opens an app whose own name holds the word directory or folder", async () => {
     const lookup = (names: string) => ({
       apps: async () => [
@@ -12840,16 +12878,22 @@ describe("opening by name and the progress rule (t80)", () => {
       folderOpen: true,
       home: "/Users/someone",
     });
-    const words = "open Directory Utility";
-    const plan = await resolveOpen(
-      parseOpenRequest(words)!,
-      words,
-      lookup("Directory Utility") as never,
-    );
-    expect(plan).toMatchObject({
-      kind: "run",
-      steps: [{ command: { verb: "open", name: "com.apple.DirectoryUtility" } }],
-    });
+    for (const words of [
+      "open Directory Utility",
+      "open up the Directory Utility",
+      "bring up Directory Utility",
+      "switch to Directory Utility",
+    ]) {
+      const plan = await resolveOpen(
+        parseOpenRequest(words)!,
+        words,
+        lookup("Directory Utility") as never,
+      );
+      expect(plan, words).toMatchObject({
+        kind: "run",
+        steps: [{ command: { verb: "open", name: "com.apple.DirectoryUtility" } }],
+      });
+    }
     // A folder the planner names is never read as an app of that name.
     const folder = await resolveOpen(
       { steps: [{ kind: "folder", name: "Zoom", app: null, noun: true }], strict: true },

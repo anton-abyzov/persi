@@ -4095,7 +4095,11 @@ export class LiveAgentLoop {
           return this.#followUp(task, miss, first, gen);
         }
         if (isUnmatched(plan)) return this.#lookForName(task, plan, null, gen);
-        if (plan.kind === "ask" || (plan.kind === "run" && plan.steps[0]?.denied))
+        // A protected app, by any name that found it, is launched with no picture taken.
+        if (
+          plan.kind === "ask" ||
+          (plan.kind === "run" && (plan.steps[0]?.denied || plan.steps[0]?.alone))
+        )
           return this.#openPlan(task, plan, null, gen);
         if (
           plan.kind === "run" &&
@@ -8082,9 +8086,8 @@ export class LiveAgentLoop {
     const step = plan.steps[plan.steps.length - 1]!;
     if (step.alone && this.#mode === "act" && this.#share?.kind !== "app") {
       // Words on the screen could have written this line, so the person's own words must ask for it.
-      const before = this.#recent.map((past) => past.request).reverse();
-      const said = [task.original, task.text, ...before];
-      if (!asksForGuarded(said, step)) {
+      const before = this.#recent.at(-1)?.request ?? "";
+      if (!asksForGuarded([task.original, before], step)) {
         this.#history(task, line, "denied", "opens only when the person names it");
         this.#halt(task, turn, NOT_ASKED_FOR, "refused");
         return null;
@@ -9955,7 +9958,8 @@ export class LiveAgentLoop {
           // It was handed over and the app is still starting. Asking twice would open it twice.
           const index = task.steps.push("unseen") - 1;
           this.#open(task, turn, command, index, "unseen", null, reply.opened);
-          await this.#settle(task, turn, gen, STILL_OPENING_MS);
+          // A launch with no picture has nothing to compare: it ends here, still opening.
+          if (turn.obs.op !== "facts") await this.#settle(task, turn, gen, STILL_OPENING_MS);
           if (this.#stale(gen) || task.finished) return;
           this.#feedback(
             task,

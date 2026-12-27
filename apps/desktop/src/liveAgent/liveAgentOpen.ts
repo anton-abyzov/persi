@@ -34,7 +34,7 @@ import { answerFile } from "@specweave-studio/shared/liveAgent/openFiles";
 import {
   parseOpenRequest,
   type OpenRequest,
-  plainOpen,
+  openSlot,
 } from "@specweave-studio/shared/liveAgent/openRequests";
 import {
   LIVE_AGENT_MAX_FOLDER_QUERY,
@@ -218,33 +218,34 @@ const GUARDED_WORDS: Readonly<Record<NonNullable<OpenResolved["guarded"]>, RegEx
   settings: /^(?:settings|preferences)$/i,
   passwords: /^(?:passwords|password (?:manager|app|vault)|keychain)$/i,
 };
-/** "Don't open Terminal": the words right before the name refuse it. */
-const REFUSES_NEXT = /\b(?:don['’]?t|do not|never|without|not to)(?: [\p{L}\p{N}'’]+){0,3} ?$/iu;
+/** "Don't open Terminal", "not Terminal": the words right before the name refuse it. */
+const REFUSES_NEXT =
+  /\b(?:(?:don['’]?t|do not|never|without)(?: [\p{L}\p{N}'’]+){0,5}|(?:no|not|avoid|skip)(?: [\p{L}\p{N}'’]+)?) ?$/iu;
+/** Words that carry on an open that did not work: "it's there, use Spotlight", "try again". */
+const CARRIES_ON_OPEN =
+  /\b(?:spotlight|launchpad|try again|it['’]?s (?:there|installed)|it is (?:there|installed)|(?:open|launch|find|start) (?:it|that|this|(?:the|that|this) app))\b/i;
+const ASKS_TO_OPEN = /\b(?:open|launch|start|find|bring up|pull up|switch to|go to|get me)\b/i;
 
 /**
- * Whether the person's own words ask for this protected app: by its name, an alias, a slip of
- * speech ("Persy") or its kind. A planner line alone never opens one, because text on the screen
- * could have written it. `said` is this request and then the ones before it, newest first: the
- * first that names the app decides, so "don't open Terminal" wins over an earlier request.
+ * Whether the person's own words ask for this protected app: by its name, an alias ("Percy") or its
+ * kind, never by a word that only sounds like it ("item" is not iTerm). A planner line alone never
+ * opens one, because text on the screen could have written it. `said` is this request and then the
+ * ones before it, newest first. The one before counts only when it asked to open the app and this
+ * one carries that on.
  */
 export function asksForGuarded(said: readonly string[], step: OpenStepPlan): boolean {
   if (step.command.verb !== "open") return false;
   const bundleId = step.command.name;
   const entry: AppEntry = { bundleId, names: [step.label], running: false };
-  const guarded = guardedKind(bundleId);
-  const kind = GUARDED_WORDS[guarded];
+  const kind = GUARDED_WORDS[guardedKind(bundleId)];
   const names = (words: string) => {
     if (kind.test(words)) return true;
     const match = matchAppOn(words, [entry]);
-    return (
-      match.kind === "one" &&
-      (match.tier === "exact" ||
-        match.tier === "alias" || // "Reset my password" is no slip for the Passwords app.
-        (match.tier === "spelling" && guarded !== "passwords"))
-    );
+    return match.kind === "one" && (match.tier === "exact" || match.tier === "alias");
   };
-  for (const text of said) {
-    let asked = false;
+  /** Null when the words do not name the app; false as soon as they refuse it. */
+  const asked = (text: string): boolean | null => {
+    let found: boolean | null = null;
     for (const clause of text.split(/[,.;:!?\r\n]+|\b(?:and|but|so|then)\b/i)) {
       const words = clause.trim().split(/\s+/).filter(Boolean).slice(0, 60);
       for (let at = 0; at < words.length; at++) {
@@ -253,21 +254,23 @@ export function asksForGuarded(said: readonly string[], step: OpenStepPlan): boo
         );
         if (!named) continue;
         if (REFUSES_NEXT.test(words.slice(0, at).join(" "))) return false;
-        asked = true;
+        found = true;
       }
     }
-    if (asked) return true;
-  }
-  return false;
+    return found;
+  };
+  const [now = "", before = ""] = said;
+  return (
+    asked(now) ?? (CARRIES_ON_OPEN.test(now) && ASKS_TO_OPEN.test(before) && asked(before) === true)
+  );
 }
 
 function appStep(entry: AppEntry, platform: LiveAgentPlatform): OpenStepPlan {
-  const denied = isDeniedEntryOn(entry, platform);
-  const alone = denied && platform === "macos" && opensAlone(entry.bundleId);
+  const alone = platform === "macos" && opensAlone(entry.bundleId);
   return {
     command: { verb: "open", name: entry.bundleId },
     canonical: `open ${quoteText(spokenName(entry.names[0] ?? entry.bundleId))}`,
-    denied: denied && !alone,
+    denied: !alone && isDeniedEntryOn(entry, platform),
     ...(alone ? { alone } : {}),
     label: spokenName(entry.names[0] ?? entry.bundleId),
   };
@@ -523,7 +526,7 @@ export async function resolveOpen(
     }
     // "Open Directory Utility": the noun is part of an app's own name, so the app is meant.
     if (step.noun && step.app === null && request.steps.length === 1 && !chosen.folder) {
-      const full = /^\S+ (?:the |my |our )?(.+)$/i.exec(plainOpen(text) ?? "")?.[1] ?? "";
+      const full = openSlot(text) ?? "";
       const named =
         full && full.toLowerCase() !== step.name.toLowerCase()
           ? matchApp(full, apps, lookup.front)

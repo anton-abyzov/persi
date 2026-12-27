@@ -142,6 +142,12 @@ export function plainOpen(text: string): string | null {
   return s || null;
 }
 
+/** Everything after the opening verb: "Directory Utility" in "open up the Directory Utility". */
+export function openSlot(text: string): string | null {
+  const go = new RegExp(`^${VERB} (.+)$`, "i").exec(plainOpen(text) ?? "");
+  return go ? cleanSlot(go[1]!) : null;
+}
+
 function folderStep(slot: string, app: string | null): OpenStep | null {
   // "the billing project", "my website repo", "project billing", "the folder called billing"
   const named = new RegExp(`^(?:the |my |our )?${NOUN} (?:called |named )?(.+)$`, "i").exec(slot);
