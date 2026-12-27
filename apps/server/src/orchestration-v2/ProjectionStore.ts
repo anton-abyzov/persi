@@ -595,6 +595,7 @@ export interface ProjectionStoreV2Shape {
     },
     ProjectionStoreV2Error
   >;
+  /** Handoff view only. Dynamic tools contribute receipt references, never their input/output. */
   readonly getTurnStartHistory: (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
@@ -5519,8 +5520,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
 
     const getTurnStartHistory: ProjectionStoreV2Shape["getTurnStartHistory"] = (threadId, runIds) =>
       Effect.gen(function* () {
+        // historicalMessage and handoffBrief only reference a dynamic tool by
+        // identity, name and status. Drop its bodies before SQLite allocates JS
+        // strings for every row. Command text and other evidence are replayed.
         const rows = yield* sql<PayloadRow>`
-          SELECT payload_json FROM orchestration_v2_projection_turn_items
+          SELECT CASE WHEN type = 'dynamic_tool'
+            THEN json_set(payload_json, '$.input', NULL, '$.output', NULL)
+            ELSE payload_json END AS payload_json
+          FROM orchestration_v2_projection_turn_items
           WHERE thread_id = ${threadId}
             AND type IN ('user_message','assistant_message','command_execution','error',
               'run_interrupt_result','file_change','proposed_plan','todo_list','thread_created','subagent',
@@ -9441,6 +9448,8 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                     "user_input_request",
                   ].includes(item.type) &&
                   (runIds === undefined || (item.runId !== null && runIds.includes(item.runId))),
+              ).map((item) =>
+                item.type === "dynamic_tool" ? { ...item, input: null, output: null } : item,
               ),
             ),
           ),

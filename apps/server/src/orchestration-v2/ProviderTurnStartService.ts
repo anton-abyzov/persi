@@ -921,21 +921,28 @@ export const layer: Layer.Layer<
                   DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
               )[0]?.providerInstanceId;
       const manualCodexCreditIntent = run.manualCodexCreditIntent;
-      // The latest run on this native session failed because the model
-      // rejected the session's restored history (a missing Gemini thought
-      // signature). Loading that session again fails identically, so this
-      // turn opens fresh and resumes through the handoff fallback below.
+      // Invalid native history and safeguard refusals both require a failed
+      // run. Legacy refusals also need the assistant's reply. Don't read a
+      // whole transcript here and then again for the fresh-session handoff.
+      const failedRunIds = history
+        .filter((prior) => prior.status === "failed")
+        .map((prior) => prior.id);
       const priorItems =
-        providerThread.nativeThreadRef === null
-          ? null
+        providerThread.nativeThreadRef === null || failedRunIds.length === 0
+          ? []
           : yield* projectionStore
-              .getTurnStartHistory(projection.thread.id)
-              .pipe(Effect.orElseSucceed(() => null));
+              .getThreadRecords(projection.thread.id, ["turnItems"], {
+                turnItemRunIds: failedRunIds,
+                turnItemTypes: ["error", "assistant_message"],
+              })
+              .pipe(
+                Effect.map((rows) => rows.turnItems),
+                Effect.orElseSucceed(() => []),
+              );
       const latestPriorRun = history.findLast(
         (candidate) => candidate.providerThreadId === providerThread.id,
       );
       const nativeHistoryInvalid =
-        priorItems !== null &&
         latestPriorRun?.status === "failed" &&
         priorItems.some(
           (item) =>
@@ -950,7 +957,7 @@ export const layer: Layer.Layer<
       const refusals = safeguardRefusalState({
         history,
         attempts: projection.attempts,
-        items: priorItems ?? [],
+        items: priorItems,
         providerThread,
       });
       const safeguardRefused = refusals.sessionHoldsRefusal;

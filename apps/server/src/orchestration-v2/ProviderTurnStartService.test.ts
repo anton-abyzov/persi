@@ -1317,6 +1317,14 @@ function makeLocalCommandHarness(input: {
       : Effect.die("A local command must not start a native turn."),
   );
   const storeReads = { recoveryProjection: 0, singleRun: 0 };
+  const readHistory = vi.fn(() =>
+    Effect.fail(
+      new ProjectionStore.ProjectionStoreReadError({
+        threadId,
+        cause: input.historyReadFailureAfterFallback,
+      }),
+    ),
+  );
   const failReadIfRunning = Effect.suspend(() =>
     input.failReadsAfterRunning === true &&
     projection.runs.find((candidate) => candidate.id === runId)?.status === "running"
@@ -1448,13 +1456,7 @@ function makeLocalCommandHarness(input: {
                 ),
               });
             }),
-          getTurnStartHistory: () =>
-            Effect.fail(
-              new ProjectionStore.ProjectionStoreReadError({
-                threadId,
-                cause: input.historyReadFailureAfterFallback,
-              }),
-            ),
+          getTurnStartHistory: readHistory,
           getThreadRecords: (_threadId, _fields, filter) =>
             filter?.runIds === undefined
               ? Effect.sync(() => projection as never)
@@ -1519,6 +1521,7 @@ function makeLocalCommandHarness(input: {
     newInstanceId,
     attemptId,
     storeReads,
+    readHistory,
     projection: () => projection,
     editProjection: (
       edit: (value: OrchestrationV2ThreadProjection) => OrchestrationV2ThreadProjection,
@@ -2048,6 +2051,8 @@ effectIt.effect(
       });
       // The fresh session's full-thread handoff reads history; that read fails here.
       const error = yield* full.start.pipe(Effect.flip);
+      // The failure scan must not load a second copy of the transcript before fallback.
+      expect(full.readHistory).toHaveBeenCalledOnce();
       expect((error.cause as { _tag?: string } | undefined)?._tag).toBe("ProjectionStoreReadError");
       expect(full.resumeThread).not.toHaveBeenCalled();
       expect(full.fallbackEnsureThread).toHaveBeenCalledOnce();
