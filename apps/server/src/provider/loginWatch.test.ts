@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import * as DateTime from "effect/DateTime";
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -18,8 +18,8 @@ import {
   anthropicProfileDirectory,
   anthropicProfileMark,
   claudeLoginIdentity,
-  codexLoginIdentity,
   loginFileMark,
+  loginFileStatMark,
   museLoginEmail,
   museLoginIdentity,
   readLoginIdentity,
@@ -34,29 +34,12 @@ function claudeConfig(account: { accountUuid: string; emailAddress: string } | n
   });
 }
 
-function jwt(claims: object): string {
-  return `e30.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`;
-}
-
-function codexAuth(accountId: string, email: string, accessToken: string) {
-  return JSON.stringify({
-    auth_mode: "chatgpt",
-    OPENAI_API_KEY: null,
-    tokens: {
-      id_token: jwt({ email }),
-      access_token: accessToken,
-      refresh_token: "r",
-      account_id: accountId,
-    },
-    last_refresh: DateTime.formatIso(DateTime.makeUnsafe(0)),
-  });
-}
-
 /**
  * How long a test waits for a real file-system watch event. A loaded release
  * machine delivered these after almost 3 seconds, so the wait is far above that.
  */
 const WATCH_EVENT_WAIT = "20 seconds";
+const windowsHost = HostProcessPlatform.defaultValue() === "win32";
 
 describe("login identities", () => {
   it("ignores Claude bookkeeping writes and sees a different account", () => {
@@ -72,16 +55,6 @@ describe("login identities", () => {
     assert.notStrictEqual(first, other);
     assert.notStrictEqual(first, signedOut);
     assert.strictEqual(claudeLoginIdentity("{not json"), undefined);
-  });
-
-  it("ignores Codex token rotation and sees a different account", () => {
-    const first = codexLoginIdentity(codexAuth("acct-1", "a@x.dev", "t1"));
-    const rotated = codexLoginIdentity(codexAuth("acct-1", "a@x.dev", "t2"));
-    const other = codexLoginIdentity(codexAuth("acct-2", "b@x.dev", "t3"));
-    const sameWorkspaceOtherPerson = codexLoginIdentity(codexAuth("acct-1", "b@x.dev", "t4"));
-    assert.strictEqual(first, rotated);
-    assert.notStrictEqual(first, other);
-    assert.notStrictEqual(first, sameWorkspaceOtherPerson);
   });
 });
 
@@ -122,6 +95,65 @@ describe("the Muse Code account", () => {
   });
 });
 
+describe("loginFileStatMark", () => {
+  it.live("tracks create, same-size atomic replacement, and removal without opening the file", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const realFs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* realFs.makeTempDirectoryScoped();
+        const filePath = path.join(dir, "auth.json");
+        const statOnlyFs: FileSystem.FileSystem = {
+          ...realFs,
+          readFile: (target) =>
+            target === filePath
+              ? Effect.die(`loginFileStatMark must not read ${target}`)
+              : realFs.readFile(target),
+          readFileString: (target, encoding) =>
+            target === filePath
+              ? Effect.die(`loginFileStatMark must not read ${target}`)
+              : realFs.readFileString(target, encoding),
+          open: (target, options) =>
+            target === filePath
+              ? Effect.die(`loginFileStatMark must not open ${target}`)
+              : realFs.open(target, options),
+        };
+        const mark = loginFileStatMark(filePath).pipe(
+          Effect.provideService(FileSystem.FileSystem, statOnlyFs),
+        );
+
+        assert.strictEqual(yield* mark, "none");
+
+        yield* realFs.writeFileString(filePath, '{"token":"aaaa"}');
+        if (!windowsHost) yield* realFs.chmod(filePath, 0o000);
+        const first = yield* mark;
+        assert.notStrictEqual(first, "none");
+        assert.strictEqual(yield* mark, first);
+
+        // Keep the old inode alive via a hard link while atomically renaming a
+        // same-size replacement over auth.json so the new inode differs even if
+        // the filesystem timestamp matches.
+        const pinPath = path.join(dir, "pin.json");
+        yield* realFs.link(filePath, pinPath);
+        const staged = path.join(dir, "auth.json.tmp");
+        yield* realFs.writeFileString(staged, '{"token":"bbbb"}');
+        if (!windowsHost) yield* realFs.chmod(staged, 0o000);
+        yield* realFs.rename(staged, filePath);
+        const replaced = yield* mark;
+        assert.notStrictEqual(replaced, first);
+        assert.notStrictEqual(replaced, "none");
+
+        yield* realFs.remove(filePath);
+        assert.strictEqual(yield* mark, "none");
+
+        // A directory at the login path is not a regular file.
+        yield* realFs.makeDirectory(filePath);
+        assert.strictEqual(yield* mark, "none");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
 describe("loginFileMark", () => {
   it.live("changes with any rewrite, also by the same account, and never fails", () =>
     Effect.scoped(
@@ -129,14 +161,13 @@ describe("loginFileMark", () => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const dir = yield* fs.makeTempDirectoryScoped();
-        const filePath = path.join(dir, "auth.json");
+        const filePath = path.join(dir, "account.json");
         assert.strictEqual(yield* loginFileMark(filePath), "none");
 
-        yield* fs.writeFileString(filePath, codexAuth("acct-1", "a@x.dev", "t1"));
+        yield* fs.writeFileString(filePath, museAuth("a@x.dev", true));
         const first = yield* loginFileMark(filePath);
         assert.strictEqual(yield* loginFileMark(filePath), first);
-        // The same account signs in again: new tokens, same identity.
-        yield* fs.writeFileString(filePath, codexAuth("acct-1", "a@x.dev", "t2"));
+        yield* fs.writeFileString(filePath, museAuth("a@x.dev", false));
         const again = yield* loginFileMark(filePath);
         assert.notStrictEqual(again, first);
         // A short hash and a length: no part of the file can be read from the mark.
@@ -206,8 +237,8 @@ describe("watchLoginChanges", () => {
         const path = yield* Path.Path;
         const dir = yield* fs.makeTempDirectoryScoped();
         yield* watchLoginChanges({
-          filePath: path.join(dir, "missing", "auth.json"),
-          readIdentity: codexLoginIdentity,
+          filePath: path.join(dir, "missing", ".claude.json"),
+          readIdentity: claudeLoginIdentity,
           onChange: Effect.die("must not run"),
         });
         yield* Effect.sleep("50 millis");
@@ -266,6 +297,66 @@ describe("Anthropic profile folder", () => {
 });
 
 describe("watchMarkChanges", () => {
+  it.live("watches a Codex auth.json stat mark without ever opening auth.json", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const realFs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* realFs.makeTempDirectoryScoped();
+        const authPath = path.join(dir, "auth.json");
+        yield* realFs.writeFileString(authPath, '{"token":"first"}');
+        if (!windowsHost) yield* realFs.chmod(authPath, 0o000);
+
+        const noReadAuthFs: FileSystem.FileSystem = {
+          ...realFs,
+          readFile: (target) =>
+            target === authPath
+              ? Effect.die(`watcher must not read ${target}`)
+              : realFs.readFile(target),
+          readFileString: (target, encoding) =>
+            target === authPath
+              ? Effect.die(`watcher must not read ${target}`)
+              : realFs.readFileString(target, encoding),
+          open: (target, options) =>
+            target === authPath
+              ? Effect.die(`watcher must not open ${target}`)
+              : realFs.open(target, options),
+        };
+
+        const changes = yield* Queue.unbounded<void>();
+        yield* watchMarkChanges({
+          watches: [{ directory: dir, fileName: "auth.json" }],
+          readMark: loginFileStatMark(authPath).pipe(
+            Effect.provideService(FileSystem.FileSystem, noReadAuthFs),
+          ),
+          onChange: Queue.offer(changes, undefined).pipe(Effect.asVoid),
+          debounce: "30 millis",
+        }).pipe(Effect.provideService(FileSystem.FileSystem, noReadAuthFs));
+
+        // Unrelated files in CODEX_HOME do not change the auth.json stat mark.
+        yield* realFs.writeFileString(path.join(dir, "history.jsonl"), "{}\n");
+        assert.strictEqual(yield* Queue.size(changes), 0);
+
+        // Atomic replacement (like `codex login`) fires once.
+        const staged = path.join(dir, "auth.json.tmp");
+        yield* realFs.writeFileString(staged, '{"token":"second"}');
+        if (!windowsHost) yield* realFs.chmod(staged, 0o000);
+        yield* realFs.rename(staged, authPath);
+        yield* Queue.take(changes).pipe(Effect.timeout(WATCH_EVENT_WAIT));
+        assert.strictEqual(yield* Queue.size(changes), 0);
+
+        // Removal (like `codex logout`) fires once.
+        yield* realFs.remove(authPath);
+        yield* Queue.take(changes).pipe(Effect.timeout(WATCH_EVENT_WAIT));
+
+        // Recreation fires once.
+        yield* realFs.writeFileString(authPath, '{"token":"third"}');
+        if (!windowsHost) yield* realFs.chmod(authPath, 0o000);
+        yield* Queue.take(changes).pipe(Effect.timeout(WATCH_EVENT_WAIT));
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.live("sees a switch in any watched folder, also when another folder is missing", () =>
     Effect.scoped(
       Effect.gen(function* () {

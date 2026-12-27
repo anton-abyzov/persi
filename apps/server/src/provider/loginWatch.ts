@@ -5,9 +5,10 @@
  * away instead of showing the previous account's meter until the next probe.
  *
  * Watches the directory that holds the login file, because CLIs replace the
- * file rather than edit it in place. Each change re-reads the file and only a
- * different account identity triggers `onChange`; the CLIs also rewrite these
- * files for token refreshes and session bookkeeping.
+ * file rather than edit it in place. Callers either compare a stat-only mark
+ * (`loginFileStatMark`) without opening the file, or compare an account
+ * identity read from a non-secret config file, triggering `onChange` when the
+ * mark changes.
  *
  * @module provider/loginWatch
  */
@@ -64,33 +65,6 @@ export function claudeLoginIdentity(contents: string): string | undefined {
   ]);
 }
 
-function jwtEmail(token: unknown): string | null {
-  const payload = typeof token === "string" ? token.split(".")[1] : undefined;
-  if (!payload) return null;
-  try {
-    const claims = parseObject(Buffer.from(payload, "base64url").toString("utf8"));
-    return text(claims?.email)?.toLowerCase() ?? null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The signed-in Codex account recorded in `auth.json`. Tokens rotate on every
- * refresh, so only the mode, workspace, email and whether a key is set count.
- */
-export function codexLoginIdentity(contents: string): string | undefined {
-  const parsed = parseObject(contents);
-  if (!parsed) return undefined;
-  const tokens = parsed.tokens;
-  return JSON.stringify([
-    text(parsed.auth_mode),
-    text(parsed.OPENAI_API_KEY) !== null,
-    text(field(tokens, "account_id")),
-    jwtEmail(field(tokens, "id_token")),
-  ]);
-}
-
 /**
  * Muse Code keeps its account beside its settings: `$XDG_CONFIG_HOME/muse`,
  * or `~/.config/muse` by default.
@@ -141,6 +115,28 @@ function textHash(value: string): string {
   low = Math.imul(low ^ (low >>> 16), 2246822507) ^ Math.imul(high ^ (high >>> 13), 3266489909);
   return (4294967296 * (2097151 & low) + (high >>> 0)).toString(16);
 }
+
+/**
+ * A stat-only mark of a login file (`size`, `mtime`, `ino`, `dev`). Never opens
+ * or reads the file, so no token or account claim can be read back from it.
+ * Changes on create, rewrite, atomic replace (new inode even with the same size
+ * and timestamp) and removal. Never fails: a missing or non-regular file marks
+ * as `"none"`.
+ */
+export const loginFileStatMark = (
+  filePath: string,
+): Effect.Effect<string, never, FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const info = yield* fs.stat(filePath);
+    if (info.type !== "File") return "none";
+    const modified = Option.match(info.mtime, {
+      onNone: () => "",
+      onSome: (time) => String(time.getTime()),
+    });
+    const node = Option.getOrElse(info.ino, () => 0);
+    return `${Number(info.size)}:${modified}:${node}:${info.dev}`;
+  }).pipe(Effect.orElseSucceed(() => "none"));
 
 /**
  * A mark of the whole login file. Unlike an identity it also changes when the
