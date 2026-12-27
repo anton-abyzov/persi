@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
@@ -26,21 +27,12 @@ import org.junit.runner.RunWith
 class MarkdownCollapseLayoutTest {
     @get:Rule val compose = createComposeRule()
 
-    /** Pixels that are not the surface: beside "Show more", in the text above it, and in the clear band the fade ends in. */
-    private fun ink(): Triple<Int, Int, Int> {
-        val root = compose.onNodeWithTag("root").fetchSemanticsNode().boundsInRoot
-        val more = compose.onNodeWithTag("markdown.showMore").fetchSemanticsNode().boundsInRoot
-        val pixels = compose.onNodeWithTag("root").captureToImage().toPixelMap()
-        val split = (more.top - root.top).toInt()
-        val left = (more.right - root.left).toInt() + 2
-        fun count(rows: IntRange, from: Int) = rows.sumOf { y -> (from until pixels.width).count { x -> pixels[x, y] != Color.White } }
-        val bottom = (more.bottom - root.top).toInt().coerceAtMost(pixels.height)
-        val clear = with(compose.density) { 10.dp.roundToPx() }
-        return Triple(count(split + 1 until bottom, left), count(0 until split, left), count(split - clear until split - 1, 0))
-    }
+    private fun PixelMap.ink(rows: IntRange, from: Int = 0) =
+        rows.sumOf { y -> (from until width).count { x -> this[x, y] != Color.White } }
 
     @Test fun aCollapsedReplyNeverDrawsUnderShowMore() {
-        val reply = List(12) { "Paragraph $it keeps going so that it wraps across several lines of a narrow phone column." }.joinToString("\n\n")
+        // One paragraph below the collapse budget keeps the same line breaks in both states.
+        val reply = "Long replies keep wrapping across the page as you type. ".repeat(14)
         compose.setContent {
             WeaveTheme(appearance = AppearancePreference.Light) {
                 Column(Modifier.testTag("root").width(320.dp).background(Color.White)) {
@@ -50,15 +42,25 @@ class MarkdownCollapseLayoutTest {
         }
         compose.waitForIdle()
 
-        val (beside, above, clear) = ink()
-        assertTrue("the opening of the reply must still show", above > 0)
-        assertEquals("the reply is drawn under Show more", 0, beside)
-        assertEquals("the reply must fade out before Show more", 0, clear)
+        val rootNode = compose.onNodeWithTag("root")
+        val button = compose.onNodeWithTag("markdown.showMore")
+        val root = rootNode.fetchSemanticsNode().boundsInRoot
+        val more = button.fetchSemanticsNode().boundsInRoot
+        val collapsed = rootNode.captureToImage().toPixelMap()
+        val split = (more.top - root.top).toInt()
+        val left = (more.right - root.left).toInt() + 2
+        val bottom = (more.bottom - root.top).toInt().coerceAtMost(collapsed.height)
+        val clear = with(compose.density) { 10.dp.roundToPx() }
+        val fadeRows = (split - clear).coerceAtLeast(0) until split - 1
+        assertTrue("the opening of the reply must still show", collapsed.ink(0 until split, left) > 0)
+        assertEquals("the reply is drawn under Show more", 0, collapsed.ink(split + 1 until bottom, left))
+        assertEquals("the reply must fade out before Show more", 0, collapsed.ink(fadeRows))
 
-        // Opening it lays the whole reply out above the button, unclipped.
-        val collapsedTop = compose.onNodeWithTag("markdown.showMore").fetchSemanticsNode().positionInRoot.y
-        compose.onNodeWithTag("markdown.showMore").performClick()
+        // Check the original rows again to rule out a blank gap in the text.
+        button.performClick()
         compose.waitForIdle()
-        assertTrue(compose.onNodeWithTag("markdown.showMore").fetchSemanticsNode().positionInRoot.y > collapsedTop)
+        assertTrue(button.fetchSemanticsNode().positionInRoot.y > more.top)
+        val expanded = rootNode.captureToImage().toPixelMap()
+        assertTrue("the expanded reply must show text in the same rows", expanded.ink(fadeRows) > 0)
     }
 }
