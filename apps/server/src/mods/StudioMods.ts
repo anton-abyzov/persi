@@ -386,16 +386,21 @@ const make = Effect.gen(function* () {
    * project that is gone, archived or no longer eligible is let go of.
    */
   const followProjects = (shared: ReadonlyArray<ModProject>) =>
-    Ref.set(followedProjects, projectsKey(shared)).pipe(
-      Effect.andThen(
-        watcher.sync(
-          shared.map((project) => ({
-            path: projectModsPath(project.workspaceRoot),
-            usable: () => resolveProjectModsFolder(project.workspaceRoot).kind === "folder",
-          })),
-        ),
-      ),
-    );
+    Effect.gen(function* () {
+      const key = projectsKey(shared);
+      const before = yield* Ref.getAndSet(followedProjects, key);
+      yield* watcher.sync(
+        shared.map((project) => ({
+          path: projectModsPath(project.workspaceRoot),
+          usable: () => resolveProjectModsFolder(project.workspaceRoot).kind === "folder",
+        })),
+      );
+      // Whoever sees the projects change first tells every window, once: a
+      // listing that lands before the project's event must not swallow it.
+      // The first listing has nothing to compare with, and most changes to a
+      // project change nothing a mod's listing shows.
+      if (before !== null && before !== key) yield* watcher.notify;
+    });
   const inventory = Effect.gen(function* () {
     const shared = yield* projects.list;
     // The folder is never made here: a pull or a checkout that brings one is noticed.
@@ -403,11 +408,7 @@ const make = Effect.gen(function* () {
     return yield* readModsDirectory(modsDir, shared);
   }).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.provideService(Path.Path, path));
   const projectsChanged = Effect.gen(function* () {
-    const shared = yield* projects.list;
-    // Most changes to a project change nothing a mod's listing shows.
-    if ((yield* Ref.get(followedProjects)) === projectsKey(shared)) return;
-    yield* followProjects(shared);
-    yield* watcher.notify;
+    yield* followProjects(yield* projects.list);
   });
   const followProjectChanges = <E>(changes: Stream.Stream<unknown, E>) =>
     Effect.gen(function* () {
@@ -680,9 +681,29 @@ const make = Effect.gen(function* () {
             // approved, which pause the mod, never a half-written file.
             yield* fs.rename(path.join(staging, mainFile), path.join(target, mainFile));
             yield* fs.rename(path.join(staging, "mod.json"), path.join(target, "mod.json"));
-          } else {
+          } else if (shared === null) {
             yield* fs.remove(target, { recursive: true, force: true });
             yield* fs.rename(staging, target);
+          } else {
+            // The folder was not there when this proposal was checked. One
+            // that a pull or a person made since is theirs: it is never
+            // removed, and never written into unseen.
+            const appeared = {
+              ...checked,
+              sha256: null,
+              problems: [
+                `${input.name} appeared in ${place} while this proposal was being written, so nothing was written there. Propose it again.`,
+              ],
+            } satisfies InspectedMod;
+            if (
+              Option.isSome(yield* fs.readLink(target).pipe(Effect.option)) ||
+              (yield* fs.exists(target))
+            ) {
+              return appeared;
+            }
+            // A folder made in the instant after that look stops the move when it holds anything.
+            const moved = yield* fs.rename(staging, target).pipe(Effect.option);
+            if (Option.isNone(moved)) return appeared;
           }
           // The hash a card names is the hash of what is on disk now.
           return inspectModFolder(target, input.name);

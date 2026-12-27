@@ -26,7 +26,11 @@ const files = (name: string) => ({ "mod.json": manifestText(name), "register.js"
  * that records what it is asked to follow and each time clients are told to
  * list again.
  */
-const machine = Effect.fn(function* (titles: ReadonlyArray<string>) {
+const machine = Effect.fn(function* (
+  titles: ReadonlyArray<string>,
+  /** Runs once, when a proposal starts writing its files. */
+  whileWriting?: Effect.Effect<void>,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "project-mods-changes-" });
@@ -72,6 +76,20 @@ const machine = Effect.fn(function* (titles: ReadonlyArray<string>) {
         ),
       ),
       Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
+    ),
+  ).pipe(
+    Effect.provideService(
+      FileSystem.FileSystem,
+      whileWriting === undefined
+        ? fs
+        : FileSystem.FileSystem.of({
+            ...fs,
+            // The staging folder is made after every check and before the move.
+            makeDirectory: (folder, options) =>
+              (path.basename(folder).startsWith(".proposal-") ? whileWriting : Effect.void).pipe(
+                Effect.andThen(fs.makeDirectory(folder, options)),
+              ),
+          }),
     ),
   );
   const shared = (title: string) => ProjectMods.projectModsPath(path.join(root, title));
@@ -309,6 +327,78 @@ it.layer(NodeServices.layer)("project mods as projects and their folders change"
         ["team-pane"],
         "nothing is left over",
       );
+    }),
+  );
+
+  it.effect("never removes a project folder that appears while a proposal is written", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      let folder = "";
+      let pulled: Readonly<Record<string, string>> = {};
+      const { mods, shared, write } = yield* machine(
+        ["atlas"],
+        // A pull, or a person, makes the folder after the proposal looked.
+        Effect.suspend(() => write(folder, pulled)).pipe(Effect.orDie),
+      );
+      const proposal = (name: string) => ({
+        name,
+        manifestText: manifestText(name),
+        source: `${MODULE}// proposed\n`,
+        projectId: "project:atlas",
+      });
+      for (const [name, contents] of [
+        ["with-notes", { "NOTES.md": "a teammate's notes\n" }],
+        ["with-a-mod", files("with-a-mod")],
+        ["empty", {}],
+      ] as const) {
+        folder = path.join(shared("atlas"), name);
+        pulled = contents;
+        const refused = yield* mods.propose(proposal(name));
+        assert.isFalse(refused.written, name);
+        assert.match(String(refused.problems?.[0]), /appeared in .* while this proposal/u, name);
+        assert.sameMembers(yield* fs.readDirectory(folder), Object.keys(contents), name);
+        for (const [file, text] of Object.entries(contents)) {
+          assert.equal(yield* fs.readFileString(path.join(folder, file)), text, name);
+        }
+      }
+      // Nothing of the proposals is left beside them.
+      assert.sameMembers(yield* fs.readDirectory(shared("atlas")), [
+        "with-notes",
+        "with-a-mod",
+        "empty",
+      ]);
+    }),
+  );
+
+  it.effect("tells windows of a project change once, whichever call sees it first", () =>
+    Effect.gen(function* () {
+      const { mods, shared, write, state, project, notifications } = yield* machine([
+        "atlas",
+        "borealis",
+      ]);
+      const path = yield* Path.Path;
+      yield* write(path.join(shared("atlas"), "team-pane"), files("team-pane"));
+      // The first listing, and listings after it, tell nobody anything.
+      yield* mods.list;
+      yield* mods.list;
+      yield* mods.read({ name: "team-pane", projectId: "project:atlas" });
+      assert.equal(notifications(), 0);
+
+      // Archived. A window lists before the project's event is handled.
+      state.projects = [project("borealis")];
+      yield* mods.list;
+      assert.equal(notifications(), 1, "the listing that saw the change tells the other windows");
+      yield* mods.projectsChanged;
+      yield* mods.list;
+      assert.equal(notifications(), 1, "and the event that follows does not tell them again");
+
+      // The other order: the event first, then the listings it causes.
+      state.projects = [project("borealis"), { ...project("atlas"), title: "Atlas 2" }];
+      yield* mods.projectsChanged;
+      yield* mods.list;
+      yield* mods.projectsChanged;
+      assert.equal(notifications(), 2);
     }),
   );
 
