@@ -180,6 +180,7 @@ vi.mock("./ProjectModels", () => ({
   ),
 }));
 vi.mock("./ProjectUsage", () => ({ ProjectUsage: () => <p>Recorded usage</p> }));
+vi.mock("./ProjectInstructionFile", () => ({ ProjectInstructionFile: () => null }));
 vi.mock("./ProjectKnowledge", () => ({
   ProjectKnowledge: () => (
     <section>
