@@ -101,6 +101,7 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
     private var approvalScrollView: NSScrollView?
     private var approvalTextView: NSTextView?
     private var approvalOverflowLabel: NSTextField?
+    private var approvalScrollObserver: NSObjectProtocol?
     private var approvalReasonLabel: NSTextField?
     private var pendingApprovalId: String?
     private var lastHudStatus: String = "Jarvis 2 Active"
@@ -232,6 +233,21 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
         self.approvalTextView = textView
         self.approvalOverflowLabel = overflowLbl
         self.approvalReasonLabel = reasonLbl
+        if let existing = self.approvalScrollObserver {
+            NotificationCenter.default.removeObserver(existing)
+        }
+        self.approvalScrollObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, let tv = self.approvalTextView else { return }
+            Self.updateOverflowNotice(
+                textView: tv,
+                scrollView: self.approvalScrollView,
+                overflowLabel: self.approvalOverflowLabel
+            )
+        }
     }
 
     /// Creates a wrapping, vertically scrollable read-only text view so long commands,
@@ -268,6 +284,7 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
         )
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.lineBreakMode = .byCharWrapping
+        scrollView.contentView.postsBoundsChangedNotifications = true
         scrollView.documentView = textView
         return (scrollView, textView)
     }
@@ -295,17 +312,32 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
                 hiddenLines = max(1, Int(ceil(overflowHeight / lineHeight)))
             }
         }
-        if let label = overflowLabel {
-            if hiddenLines > 0 {
-                label.stringValue = "More text below (~\(hiddenLines) more line\(hiddenLines == 1 ? "" : "s")); scroll above to read full command"
-                label.isHidden = false
-            } else {
-                label.stringValue = ""
-                label.isHidden = true
-            }
-        }
         textView.scrollToBeginningOfDocument(nil)
+        updateOverflowNotice(textView: textView, scrollView: scrollView, overflowLabel: overflowLabel)
         return hiddenLines
+    }
+
+    @discardableResult
+    static func updateOverflowNotice(
+        textView: NSTextView,
+        scrollView: NSScrollView?,
+        overflowLabel: NSTextField?
+    ) -> Int {
+        guard let label = overflowLabel else { return 0 }
+        let docHeight = textView.frame.size.height
+        let visibleRect = scrollView?.documentVisibleRect ?? CGRect(origin: .zero, size: textView.minSize)
+        let remainingHeight = docHeight - visibleRect.maxY
+        if remainingHeight > 2.0 {
+            let lineHeight = max(14.0, (textView.font?.boundingRectForFont.height ?? 15.0))
+            let hiddenLines = max(1, Int(ceil(remainingHeight / lineHeight)))
+            label.stringValue = "More text below (~\(hiddenLines) more line\(hiddenLines == 1 ? "" : "s")); scroll above to read full command"
+            label.isHidden = false
+            return hiddenLines
+        } else {
+            label.stringValue = ""
+            label.isHidden = true
+            return 0
+        }
     }
 
     private func layoutPanel(expanded: Bool) {
@@ -368,6 +400,12 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
             self.pendingApprovalId = nil
             self.statusLabel?.stringValue = self.lastHudStatus
             self.layoutPanel(expanded: false)
+        }
+    }
+
+    deinit {
+        if let observer = approvalScrollObserver {
+            NotificationCenter.default.removeObserver(observer)
         }
     }
 

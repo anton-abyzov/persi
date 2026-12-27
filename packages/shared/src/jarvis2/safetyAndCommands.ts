@@ -131,23 +131,65 @@ const PROTECTED_APP_PATTERNS = [
   "com.apple.passwords",
 ] as const;
 
-const BROWSER_APP_PATTERNS = [
-  "safari",
-  "chrome",
-  "chromium",
-  "firefox",
-  "arc",
-  "brave",
-  "edge",
-  "opera",
-  "vivaldi",
-  "orion",
-  "com.apple.safari",
-  "com.google.chrome",
-  "org.mozilla.firefox",
-  "company.thebrowser.browser",
-  "com.brave.browser",
-  "com.microsoft.edgemac",
+/**
+ * Named native macOS apps where Accessibility navigation roles (AXTab, AXRow, AXCell, etc.)
+ * represent local app chrome rather than untrusted web page controls. Any app outside this
+ * allowlist (including all browsers and Electron web wrappers) must match the strict click
+ * label allowlist or require physical click approval.
+ */
+const SAFE_NATIVE_NAV_APP_PATTERNS = [
+  "finder",
+  "notes",
+  "textedit",
+  "preview",
+  "calculator",
+  "calendar",
+  "reminders",
+  "contacts",
+  "music",
+  "photos",
+  "keynote",
+  "pages",
+  "numbers",
+  "freeform",
+  "activity monitor",
+  "console",
+  "books",
+  "maps",
+  "weather",
+  "stocks",
+  "clock",
+  "podcasts",
+  "voice memos",
+  "xcode",
+  "blender",
+  "garageband",
+  "com.apple.finder",
+  "com.apple.notes",
+  "com.apple.textedit",
+  "com.apple.preview",
+  "com.apple.calculator",
+  "com.apple.ical",
+  "com.apple.reminders",
+  "com.apple.addressbook",
+  "com.apple.music",
+  "com.apple.photos",
+  "com.apple.iwork.keynote",
+  "com.apple.iwork.pages",
+  "com.apple.iwork.numbers",
+  "com.apple.freeform",
+  "com.apple.activitymonitor",
+  "com.apple.console",
+  "com.apple.ibooksx",
+  "com.apple.maps",
+  "com.apple.weather",
+  "com.apple.stocks",
+  "com.apple.clock",
+  "com.apple.podcasts",
+  "com.apple.voicememos",
+  "com.apple.dt.xcode",
+  "org.blenderfoundation.blender",
+  "com.apple.garageband10",
 ] as const;
 
 const COMMS_APP_PATTERNS = [
@@ -177,7 +219,7 @@ const IRREVERSIBLE_KINDS = new Set<Jarvis2ActionKind>([
 ]);
 
 const RISKY_LABEL_PATTERN =
-  /\b(send|post|publish|reply|forward|delete|erase|remove|trash|empty\s+trash|move\s+to\s+trash|pay|purchase|checkout|buy|order|place\s+order|submit|confirm|transfer|wire|sign\s*in|log\s*in|sign\s*out|log\s*out|authorize|grant|allow|approve|install|uninstall|reset|format|quit|shut\s*down|restart|sudo|rm\s+-rf|merge|deploy|discard|unsubscribe|don't\s+save|dont\s+save)\b/i;
+  /\b(send|post|publish|reply|forward|delete|erase|remove|trash|empty\s+trash|move\s+to\s+trash|pay|purchase|checkout|buy|order|place\s+order|submit|confirm|transfer|wire|sign\s*in|log\s*in|sign\s*out|log\s*out|authorize|grant|allow|approve|install|uninstall|reset|format|quit|shut\s*down|restart|sudo|rm\s+-rf|merge|deploy|discard|unsubscribe|don['’]t\s+save|dont\s+save)\b/i;
 
 const RISKY_SHELL_PATTERN = /\|\s*(?:sh|bash|zsh)\b|;\s*rm\b|&&\s*rm\b|`[^`]+`|\$\([^)]+\)/i;
 
@@ -513,8 +555,8 @@ export function classifyJarvis2Action(
             reason: `Allowlisted focus/disclosure control (${role}).`,
           };
         }
-        const isBrowserApp = matchesAnyApp(effectiveApps, BROWSER_APP_PATTERNS);
-        if (!isBrowserApp && SAFE_NAVIGATION_ROLES.has(role) && cleanPointerTitle.length > 0) {
+        const isSafeNativeNavApp = matchesAnyApp(effectiveApps, SAFE_NATIVE_NAV_APP_PATTERNS);
+        if (isSafeNativeNavApp && SAFE_NAVIGATION_ROLES.has(role) && cleanPointerTitle.length > 0) {
           return {
             decision: "harmless_immediate",
             reason: `Allowlisted native navigation control (${role} "${cleanPointerTitle}").`,
@@ -547,7 +589,7 @@ export function classifyJarvis2Action(
           reason: `Allowlisted focus/disclosure control (${role}).`,
         };
       }
-      if (!matchesAnyApp(effectiveApps, BROWSER_APP_PATTERNS) && SAFE_NAVIGATION_ROLES.has(role)) {
+      if (matchesAnyApp(effectiveApps, SAFE_NATIVE_NAV_APP_PATTERNS) && SAFE_NAVIGATION_ROLES.has(role)) {
         return {
           decision: "harmless_immediate",
           reason: `Allowlisted native navigation control (${role} "${effectiveLabel}").`,
@@ -579,27 +621,39 @@ export function classifyJarvis2Action(
  * Formats the real action payload for the physical-click approval prompt so a planner-supplied
  * harmless `label` can never conceal typed shell commands, hotkeys, or real button titles.
  */
+const UNICODE_FORMAT_CHAR_PATTERN = /^\p{Cf}$/u;
+
 function escapeJarvis2ApprovalText(value: string): string {
   let out = "";
-  for (let i = 0; i < value.length; i++) {
-    const ch = value[i]!;
-    const code = value.charCodeAt(i);
+  let prevWasCr = false;
+  for (const ch of value) {
+    const code = ch.codePointAt(0)!;
     if (ch === "\r") {
-      if (value[i + 1] === "\n") {
-        i += 1;
+      out += "\\n";
+      prevWasCr = true;
+      continue;
+    }
+    if (ch === "\n") {
+      if (!prevWasCr) {
+        out += "\\n";
       }
-      out += "\\n";
-    } else if (ch === "\n") {
-      out += "\\n";
-    } else if (ch === "\t") {
+      prevWasCr = false;
+      continue;
+    }
+    prevWasCr = false;
+    if (ch === "\t") {
       out += "\\t";
     } else if (
       code <= 0x1f ||
       (code >= 0x7f && code <= 0x9f) ||
       code === 0x2028 ||
-      code === 0x2029
+      code === 0x2029 ||
+      UNICODE_FORMAT_CHAR_PATTERN.test(ch)
     ) {
-      out += `\\u${code.toString(16).padStart(4, "0")}`;
+      out +=
+        code <= 0xffff
+          ? `\\u${code.toString(16).padStart(4, "0")}`
+          : `\\u{${code.toString(16)}}`;
     } else {
       out += ch;
     }

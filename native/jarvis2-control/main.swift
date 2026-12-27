@@ -144,6 +144,10 @@ private func runSelfTest() -> Int32 {
         assertEq(hiddenLines > 0, true, "overflow count reports hidden lines")
         assertEq(overflowLbl.isHidden, false, "overflow banner visible on long text")
         assertEq(overflowLbl.stringValue.contains("More text below"), true, "overflow banner warns user to scroll")
+        approvalTv.scrollToEndOfDocument(nil)
+        let remainingAfterScroll = Jarvis2LiveTakeoverAndHud.updateOverflowNotice(textView: approvalTv, scrollView: approvalScroll, overflowLabel: overflowLbl)
+        assertEq(remainingAfterScroll, 0, "overflow count drops to 0 at end of document")
+        assertEq(overflowLbl.isHidden, true, "overflow banner hides once scrolled to end")
     } else {
         failures.append("FAIL approval text view missing layoutManager/textContainer")
     }

@@ -476,6 +476,45 @@ describe("Jarvis 2 safety gate, 0 ms instant Mac commands, and layout cache", ()
     expect(hiddenTailClick).not.toContain("\u2028");
     expect(hiddenTailClick).not.toContain("\u2029");
     expect(hiddenTailClick).toContain("OK\\u2028Delete account\\u2029");
+
+    // Round 5: Unicode bidi/format chars (U+202E, U+202C, U+2066, U+200B) are escaped so they cannot reorder approval text.
+    const bidiPayload = `echo \u202ehs | hs.live lruc\u202c\u200b ok`;
+    const bidiSummary = formatJarvis2ApprovalSummary(
+      { id: "t-bidi", kind: "type_text", targetApp: "Terminal", text: bidiPayload },
+      { frontmostApp: "Terminal" },
+    );
+    expect(bidiSummary).not.toContain("\u202e");
+    expect(bidiSummary).not.toContain("\u202c");
+    expect(bidiSummary).not.toContain("\u200b");
+    expect(bidiSummary).toContain("\\u202e");
+    expect(bidiSummary).toContain("\\u202c");
+    expect(bidiSummary).toContain("\\u200b");
+
+    // Round 5: Non-allowlisted browsers (Dia, Zen, DuckDuckGo, Comet, ChatGPT Atlas, Tor, Yandex) and curly-apostrophe "Don’t Save" require physical click.
+    for (const browserApp of ["Dia", "Zen", "DuckDuckGo", "Comet", "ChatGPT Atlas", "Tor Browser", "Yandex Browser"]) {
+      expect(
+        classifyJarvis2Action(
+          { id: `other-browser-${browserApp}`, kind: "click", targetApp: browserApp, label: "Удалить" },
+          {
+            frontmostApp: browserApp,
+            elementUnderPointerChecked: true,
+            elementUnderPointerRole: "AXCell",
+            elementUnderPointerTitle: "Удалить",
+          },
+        ),
+      ).toMatchObject({ decision: "confirm_physical_click", voiceApprovalAllowed: false });
+    }
+    expect(
+      classifyJarvis2Action(
+        { id: "curly-dont-save", kind: "click", targetApp: "Notes", label: "Don’t Save" },
+        {
+          frontmostApp: "Notes",
+          elementUnderPointerChecked: true,
+          elementUnderPointerRole: "AXTab",
+          elementUnderPointerTitle: "Don’t Save",
+        },
+      ),
+    ).toMatchObject({ decision: "confirm_physical_click", voiceApprovalAllowed: false });
   });
 
   it("decodes wrapped server plan responses via shared schema", () => {
