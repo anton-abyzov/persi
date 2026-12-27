@@ -972,6 +972,202 @@ describe("an account process's error output", () => {
       hidden: [],
       shown: ["    ordinary_indented_1\n    ordinary_indented_2"],
     },
+    {
+      name: "a block that a large dropped chunk goes on with",
+      steps: [
+        "password: |\n",
+        `  ${"k".repeat(98)}\n`.repeat(3_000),
+        "  after_large_s34\n  after_large_more_s33\nuser: visible\n",
+      ],
+      hidden: ["after_large_s34", "after_large_more_s33"],
+      shown: ["user: visible"],
+    },
+    {
+      name: "a block that starts in a large dropped chunk",
+      steps: [
+        `password: |\n${`  ${"k".repeat(98)}\n`.repeat(3_000)}`,
+        "  in_large_s32\n  in_large_more_s31\nuser: visible\n",
+      ],
+      hidden: ["in_large_s32", "in_large_more_s31"],
+      shown: ["user: visible"],
+    },
+    {
+      name: "a long dropped line that names a block, then a blank line",
+      pendingBytes: 4_096,
+      steps: [
+        `${"a".repeat(9_000)} password: |\n\n`,
+        "  long_blank_s30\n  long_blank_more_s29\nshown\n",
+      ],
+      hidden: ["long_blank_s30", "long_blank_more_s29"],
+      shown: ["shown"],
+    },
+    {
+      name: "a long dropped line that names a block, then a block line",
+      pendingBytes: 4_096,
+      steps: [
+        `${"a".repeat(9_000)} password: |\n  in_drop_s28\n`,
+        "  long_line_s27\n  long_line_more_s26\nshown\n",
+      ],
+      hidden: ["in_drop_s28", "long_line_s27", "long_line_more_s26"],
+      shown: ["shown"],
+    },
+    {
+      name: "an escaped quote split by a flush inside a quoted value",
+      steps: [
+        'secret = "hello\\',
+        FLUSH,
+        '" quoted_split_s25\nquoted_split_more_s24\n"\nordinary after the quote\n',
+      ],
+      hidden: ["quoted_split_s25", "quoted_split_more_s24"],
+      shown: ["ordinary after the quote"],
+    },
+    {
+      name: "an escaped quote split by a flush outside a quoted value",
+      steps: ["msg = \\", FLUSH, '"after_escaped_quote\nordinary line 1\nordinary line 2\n'],
+      hidden: [],
+      shown: ["ordinary line 1\nordinary line 2"],
+    },
+    {
+      name: "a line of only control codes inside a block",
+      steps: [
+        "password: |\n  codes_s23\n\u001b[0m\n  codes_more_s22\n  codes_last_s21\nuser: visible\n",
+      ],
+      hidden: ["codes_s23", "codes_more_s22", "codes_last_s21"],
+      shown: ["user: visible"],
+    },
+    {
+      name: "a line of only control codes inside a labelled block",
+      steps: [
+        "ERR password: |\nERR label_codes_s20\n\u001b[0m\nERR label_codes_more_s19\nERR user: visible\n",
+      ],
+      hidden: ["label_codes_s20", "label_codes_more_s19"],
+      shown: ["ERR user: visible"],
+    },
+    {
+      name: "a control code split by a flush at the start of a block line",
+      steps: [
+        "  password: |\n\u001b[",
+        FLUSH,
+        "31m    code_split_s18\n    code_split_more_s17\n    code_split_last_s16\nuser: visible\n",
+      ],
+      hidden: ["code_split_s18", "code_split_more_s17", "code_split_last_s16"],
+      shown: ["user: visible"],
+    },
+    {
+      name: "a control code split by a flush at the start of a labelled block line",
+      steps: [
+        "ERR password: |\n\u001b[",
+        FLUSH,
+        "31mERR code_label_s15\nERR code_label_more_s14\nERR code_label_last_s13\nERR user: visible\n",
+      ],
+      hidden: ["code_label_s15", "code_label_more_s14", "code_label_last_s13"],
+      shown: ["ERR user: visible"],
+    },
+    {
+      name: "a control code split by a cut at the start of a block line",
+      pendingBytes: 40,
+      steps: [
+        "  password: |\n",
+        `${"\u001b[0m".repeat(9)}\u001b[`,
+        "31m    code_cut_s12\n",
+        "    code_cut_more_s11\n",
+        "    code_cut_last_s10\n",
+        "user: visible\n",
+      ],
+      hidden: ["code_cut_s12", "code_cut_more_s11", "code_cut_last_s10"],
+      shown: ["user: visible"],
+    },
+    {
+      name: "a block line after more control codes than are kept",
+      steps: [
+        `password: |\n${"\u001b[0m".repeat(300)}  many_codes_s09`,
+        FLUSH,
+        "\n  many_codes_more_s08\n  many_codes_last_s07\nuser: visible\n",
+      ],
+      hidden: ["many_codes_s09", "many_codes_more_s08", "many_codes_last_s07"],
+      shown: ["user: visible"],
+    },
+    {
+      name: "a quote inside a block line split by a flush",
+      steps: [
+        'password: |\n  {"secret": "quote_in_block_s06',
+        FLUSH,
+        '_rest"}\nuser: visible\nstatus: healthy\n',
+      ],
+      hidden: ["quote_in_block_s06"],
+      shown: ["user: visible\nstatus: healthy"],
+    },
+    {
+      name: "an apostrophe inside a block line split by a flush",
+      steps: ["password: |\n  don", FLUSH, "'t_tell_s05\nuser: visible\nstatus: healthy\n"],
+      hidden: ["t_tell_s05"],
+      shown: ["user: visible\nstatus: healthy"],
+    },
+    {
+      name: "an apostrophe inside a cut block line",
+      pendingBytes: 40,
+      steps: [
+        "password: |\n",
+        `  ${"a".repeat(30)}`,
+        "don't_cut_s04\n",
+        "user: visible\nstatus: healthy\n",
+      ],
+      hidden: ["t_cut_s04"],
+      shown: ["user: visible\nstatus: healthy"],
+    },
+    {
+      name: "an apostrophe inside a long dropped block line",
+      pendingBytes: 4_096,
+      steps: [
+        `password: |\n  don't_${"x".repeat(9_000)}\n`,
+        "  dropped_quote_s03\n",
+        "user: visible\nstatus: ok\n",
+      ],
+      hidden: ["dropped_quote_s03"],
+      shown: ["user: visible\nstatus: ok"],
+    },
+    {
+      name: "a Windows line end after a flush in the middle of a line",
+      steps: ["Server starting on ", FLUSH, "port 3000\r\nReady to accept connections\r\n"],
+      hidden: [],
+      shown: ["Ready to accept connections"],
+    },
+    {
+      name: "a scheme and the start of its value, continued",
+      steps: ["Authorization: Bearer eyJhbGciOiJIUzI1NiJ9\\\n  .scheme_rest_s02\nshown\n"],
+      hidden: ["scheme_rest_s02"],
+      shown: ["shown"],
+    },
+    {
+      name: "a value and a blank before the backslash on the line of its name",
+      steps: ["token = first_part \\\n  apart_rest_s01\nshown\n"],
+      hidden: ["apart_rest_s01"],
+      shown: ["shown"],
+    },
+    {
+      name: "a flag with a scheme word in a command that goes on",
+      steps: ["Running: app --token abc \\\n  --port 3002 \\\n  --quiet\n"],
+      hidden: [],
+      shown: ["  --port 3002 \\\n  --quiet"],
+    },
+    {
+      name: "what looks like a block marker inside a quoted value",
+      steps: ['msg = "begin\npassword: |\n  end"\nordinary line 1\nordinary line 2\n'],
+      hidden: [],
+      shown: ["ordinary line 1\nordinary line 2"],
+    },
+    {
+      name: "a short value line split by a flush",
+      steps: ["password:\n  short_value_s00", FLUSH, "_rest\nordinary after the value\n"],
+      hidden: ["short_value_s00"],
+      shown: ["ordinary after the value"],
+    },
+    {
+      name: "a coloured ordinary line split by a flush",
+      steps: ["\u001b[32mStarting server", FLUSH, " on port 3000\nListening on localhost\n"],
+      hidden: [],
+      shown: ["Listening on localhost"],
+    },
   ];
   it.each(hidesAndShows.map((entry) => [entry.name, entry] as const))(
     "hides the value and shows the rest: %s",
@@ -1011,10 +1207,12 @@ describe("an account process's error output", () => {
     });
     output.write("ERR password: |\n");
     for (let line = 1; line <= 66; line += 1) output.write(`ERR words of line ${line}.\n`);
-    output.flush();
+    const tail = output.tail();
     const text = NodeFS.readFileSync(filePath, "utf8");
-    expect(text).not.toContain("words of line 64.");
-    expect(text).toContain("ERR words of line 65.\nERR words of line 66.\n");
+    for (const written of [text, tail]) {
+      expect(written).not.toContain("words of line 64.");
+      expect(written).toContain("ERR words of line 65.\nERR words of line 66.");
+    }
   });
 
   it("reads a long run of carriage returns in linear time", () => {

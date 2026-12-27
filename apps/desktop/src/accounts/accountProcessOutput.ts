@@ -54,7 +54,11 @@ const SCHEME_END = /(?:bearer|basic|token)$/iu;
 const PRIVATE_NAME = `(?:${SENSITIVE.source})[\\w.-]*["']?`;
 // A shell or properties line continued with a backslash: `token = \`, `API_KEY=abc\`.
 const NAMED_CONTINUED = new RegExp(`${PRIVATE_NAME}\\s*[:=]\\s*\\S*\\\\$`, "iu");
-const SCHEME_CONTINUED = /(?:bearer|basic|token)\s*\\$/iu;
+// With a blank before the backslash (`token = abc \`). A command's flag reads the same
+// (`--session=abc \`), and what follows that is the command, so the name must not be one.
+const NAMED_CONTINUED_APART = new RegExp(`${PRIVATE_NAME}\\s*[:=]\\s*\\S+\\s+\\\\$`, "iu");
+const SCHEME_CONTINUED =
+  /(?:bearer|basic|token)\s*\\$|(?<![-\w.])(?:bearer|basic|token)\s+\S+\s*\\$/iu;
 // A YAML block scalar: `password: |`, `>-`, `|2+`, after a tag or an anchor (`!vault |`),
 // before a comment, or alone on the line after the name. Only what YAML reads as a block
 // header: `>32` is a comparison.
@@ -65,6 +69,8 @@ const BARE_BLOCK = new RegExp(`^(?:[!&]\\S+\\s+)*${BLOCK_MARKER}`, "u");
 // logger's label, and its end. A bounded read keeps a huge line cheap.
 const HEAD_CHARS = 256;
 const END_CHARS = 512;
+// What is kept of a line that is not written, as it came, to read that start and end from.
+const RAW_CHARS = 1_024;
 // A logger can put its own label or time before every line of a block (`ERR password: |`,
 // then `ERR value`). Such a block has no indent to end it: it ends at the next field, at a
 // line without the label, or after this many lines.
@@ -76,6 +82,12 @@ const NEXT_FIELD = /^(?:[-?]\s+)*["']?[\w.-]+["']?\s*[:=](?:\s|$)/u;
 // Times and counters differ from line to line; their shape does not.
 const shape = (label: string) => label.replace(/\d/gu, "0");
 const indentOf = (line: string) => line.length - line.trimStart().length;
+// A Windows line end is not a redraw: where the line stops before its carriage returns.
+const beforeReturns = (text: string, from: number, to: number) => {
+  let stop = to;
+  while (stop > from && text.charCodeAt(stop - 1) === 13) stop -= 1;
+  return stop;
+};
 
 /** What the lines so far mean for the next one. */
 interface LineState {
@@ -91,15 +103,31 @@ interface LineState {
   blockLinesLeft: number;
 }
 
-/** What one stream's lines so far mean for the next one. */
-interface RedactState extends LineState {
-  /** The state before a last line that had no newline yet: its end can change its meaning. */
-  beforeOpenLine: LineState | null;
+/** An open quoted value, which can span lines. */
+interface QuoteState {
   quote: '"' | "'" | null;
   escaped: boolean;
 }
 
-const lineState = (state: LineState): LineState => ({
+/** What one stream's lines so far mean for the next one. */
+interface RedactState extends LineState, QuoteState {
+  /** The state before a last line that had no newline yet: its end can change its meaning. */
+  beforeOpenLine: (LineState & QuoteState) | null;
+}
+
+/** A line that is not written: its start and end without control codes. */
+interface UnwrittenLine {
+  readonly head: string;
+  readonly tail: string;
+  /** All of it as it came, when it is short and nothing of it was dropped. */
+  readonly whole: string | null;
+  /** Not all of it was read: the next line is not trusted. */
+  readonly unread: boolean;
+}
+
+const lineState = (state: LineState & QuoteState): LineState & QuoteState => ({
+  quote: state.quote,
+  escaped: state.escaped,
   afterFieldName: state.afterFieldName,
   nameIndent: state.nameIndent,
   blockIndent: state.blockIndent,
@@ -145,20 +173,32 @@ function insideBlock(head: string, state: LineState): boolean {
   return !NEXT_FIELD.test(rest.trimStart());
 }
 
+/** Whether a line names a value that the next line holds, by the name or scheme it ends in. */
+function namesNextLine(line: string, syntax: string, valueOfName: boolean): boolean {
+  const plain = syntax.trim();
+  // A hidden line can itself introduce another value.
+  if (CONTROLS.test(line)) {
+    return /[:=]/u.test(line) || SCHEME_END.test(plain) || (valueOfName && plain === "");
+  }
+  const named = /^[:=]/u.test(plain) || line.length >= REDACT_CHUNK || SENSITIVE.test(line);
+  return (/[:=]$/u.test(plain) && named) || SCHEME_END.test(plain);
+}
+
 /**
  * What a finished line means for the next ones: a block value, or a value that goes on.
  * `head` and `tail` are its start and end without control codes; `whole` says that `tail`
- * is all of it.
+ * is all of it. Inside a quoted value nothing opens a block: its closing quote would be lost.
  */
 function observeEnd(
   head: string,
   tail: string,
   whole: boolean,
   valueOfName: boolean,
+  quoted: boolean,
   state: LineState,
 ): void {
   const end = tail.trimEnd();
-  const named = NAMED_BLOCK.exec(end);
+  const named = quoted ? null : NAMED_BLOCK.exec(end);
   if (named !== null) {
     state.afterFieldName = false;
     state.blockIndent = indentOf(head);
@@ -172,7 +212,7 @@ function observeEnd(
     state.blockLabel = shape(label);
     state.blockLabelIndent = before.length - label.length;
     state.blockLinesLeft = LABELLED_BLOCK_LINES;
-  } else if (valueOfName && whole && BARE_BLOCK.test(end.trimStart())) {
+  } else if (!quoted && valueOfName && whole && BARE_BLOCK.test(end.trimStart())) {
     // The value is deeper than its name. Without the name's line, the marker's stands in.
     state.afterFieldName = false;
     state.blockIndent = state.nameIndent ?? Math.max(0, indentOf(head) - 1);
@@ -180,11 +220,46 @@ function observeEnd(
   } else if (
     NAMED_CONTINUED.test(end) ||
     SCHEME_CONTINUED.test(end) ||
+    namedApart(end) ||
     (valueOfName && end.endsWith("\\"))
   ) {
     // The value goes on, also from a line that was itself a continued value.
     state.afterFieldName = true;
   }
+}
+
+function namedApart(end: string): boolean {
+  const named = NAMED_CONTINUED_APART.exec(end);
+  if (named === null) return false;
+  const name = /[\w.-]*$/u.exec(end.slice(0, named.index));
+  return end[name?.index ?? named.index] !== "-";
+}
+
+/**
+ * Reads a line that is not written, for what it means for the next ones. Returns whether
+ * it was a line of its own: a blank line or a line of a block value has no quotes to read.
+ */
+function readUnwritten(line: UnwrittenLine, quoted: boolean, state: LineState): boolean {
+  const blankHead = line.head.trim() === "";
+  if (blankHead && line.tail.trim() === "") return false;
+  if (state.blockIndent !== null) {
+    // A start of only blanks or control codes is deeper than any name.
+    if (blankHead || insideBlock(line.head, state)) {
+      state.afterFieldName = false;
+      return false;
+    }
+    state.blockIndent = null;
+    state.blockLabel = null;
+  }
+  const end = line.tail.trimEnd();
+  const valueOfName = state.afterFieldName || /^[:=]/u.test(line.head.trimStart());
+  state.afterFieldName =
+    line.whole !== null && !line.unread
+      ? namesNextLine(line.whole, line.tail, valueOfName)
+      : state.afterFieldName || line.unread || /[:=]$/u.test(end) || SCHEME_END.test(end);
+  observeEnd(line.head, line.tail, line.whole !== null, valueOfName, quoted, state);
+  if (!valueOfName) state.nameIndent = state.afterFieldName ? indentOf(line.head) : null;
+  return true;
 }
 
 // Treat a leading separator as a continuation even when the name was on a discarded
@@ -197,10 +272,7 @@ const redact = (text: string, homeDir: string | null, state: RedactState): strin
     const lineEnd = text.indexOf("\n", start);
     const end = lineEnd === -1 ? text.length : lineEnd + 1;
     const newline = lineEnd === -1 ? "" : "\n";
-    // A Windows line end is not a redraw.
-    let lineStop = end - newline.length;
-    if (newline !== "")
-      while (lineStop > start && text.charCodeAt(lineStop - 1) === 13) lineStop -= 1;
+    const lineStop = newline === "" ? end : beforeReturns(text, start, end - newline.length);
     const line = text.slice(start, lineStop);
     start = end;
     state.beforeOpenLine = newline === "" ? lineState(state) : null;
@@ -213,7 +285,8 @@ const redact = (text: string, homeDir: string | null, state: RedactState): strin
     const syntax = controls ? terminalSyntax(line) : line;
     const head = syntax.slice(0, HEAD_CHARS);
     if (state.blockIndent !== null) {
-      if (insideBlock(head, state)) {
+      // A line of only control codes is a blank line of the block.
+      if (syntax.trim() === "" || insideBlock(head, state)) {
         state.afterFieldName = false;
         out += `${VALUE_HIDDEN}${newline}`;
         continue;
@@ -223,22 +296,21 @@ const redact = (text: string, homeDir: string | null, state: RedactState): strin
     }
     const split = /^[:=]/u.test(trimmed);
     const valueOfName = state.afterFieldName || split;
-    // A hidden line can itself introduce another value.
-    if (controls) {
-      const plain = syntax.trim();
-      state.afterFieldName =
-        /[:=]/u.test(line) || SCHEME_END.test(plain) || (valueOfName && plain === "");
-    } else {
-      state.afterFieldName =
-        (/[:=]$/u.test(trimmed) &&
-          (split || line.length >= REDACT_CHUNK || SENSITIVE.test(line))) ||
-        SCHEME_END.test(trimmed);
-    }
+    const quoted = state.quote !== null;
+    state.afterFieldName = namesNextLine(line, syntax, valueOfName);
     // Read through control codes too: the line stays hidden, its meaning for the next ones not.
-    observeEnd(head, syntax.slice(-END_CHARS), syntax.length <= END_CHARS, valueOfName, state);
+    observeEnd(
+      head,
+      syntax.slice(-END_CHARS),
+      syntax.length <= END_CHARS,
+      valueOfName,
+      quoted,
+      state,
+    );
     if (!valueOfName) state.nameIndent = state.afterFieldName ? indentOf(head) : null;
     const ambiguous = ambiguousQuotes(syntax, state);
-    state.escaped = false;
+    // An escape at the end of a line without its newline yet still holds for what comes.
+    if (newline !== "") state.escaped = false;
     if (line.length >= REDACT_CHUNK) {
       out += `[line of ${line.length} characters hidden]\n`;
       continue;
@@ -335,23 +407,37 @@ export function makeAccountProcessOutput(input: {
     // open. Only its start and its end are kept, enough to know at its newline what it
     // means for the next lines, across arbitrary pipe boundaries.
     let cut: {
+      /** As it came: control codes can straddle two parts. */
       head: string;
       tail: string;
       length: number;
-      /** A part held control codes, or was dropped unread: the next line stays hidden. */
-      unread: boolean;
-      before: LineState;
+      controls: boolean;
+      /** A part was dropped unread. */
+      dropped: boolean;
+      /** A carriage return ended the last part: a line end, unless more of the line comes. */
+      carriageReturn: boolean;
+      before: LineState & QuoteState;
     } | null = null;
-    const keepCut = (part: string, before: LineState = lineState(redactState)) => {
-      cut ??= { head: "", tail: "", length: 0, unread: false, before };
-      if (cut.head.length < HEAD_CHARS) {
-        cut.head = (cut.head + terminalSyntax(part.slice(0, 4 * HEAD_CHARS))).slice(0, HEAD_CHARS);
-      }
-      cut.tail = (cut.tail + part.slice(-2 * END_CHARS)).slice(-2 * END_CHARS);
+    const keepCut = (part: string, before = lineState(redactState)) => {
+      cut ??= {
+        head: "",
+        tail: "",
+        length: 0,
+        controls: false,
+        dropped: false,
+        carriageReturn: false,
+        before,
+      };
+      if (part === "") return;
+      if (cut.head.length < RAW_CHARS) cut.head += part.slice(0, RAW_CHARS - cut.head.length);
+      cut.tail = (cut.tail + part.slice(-RAW_CHARS)).slice(-RAW_CHARS);
       cut.length += part.length;
-      cut.unread ||= CONTROLS.test(part);
+      const stop = beforeReturns(part, 0, part.length);
+      cut.controls ||= cut.carriageReturn || CONTROLS.test(part.slice(0, stop));
+      cut.carriageReturn = stop < part.length;
     };
     const observeCut = (part: string) => {
+      keepCut("");
       // Formatting itself can straddle a cut. A quote after a partial escape
       // sequence might open a value even if the previous character is a letter.
       ambiguousQuotes(terminalSyntax(part), redactState, true);
@@ -360,28 +446,21 @@ export function makeAccountProcessOutput(input: {
     // The discarded line is over: read as one line again, from the state before it.
     const endCut = () => {
       if (cut === null) return;
-      const { head, length, unread, before } = cut;
-      const tail = terminalSyntax(cut.tail).slice(-END_CHARS);
+      const { before } = cut;
+      const raw = cut.tail.slice(0, beforeReturns(cut.tail, 0, cut.tail.length));
+      const tail = terminalSyntax(raw);
+      const line: UnwrittenLine = {
+        head: terminalSyntax(cut.head).slice(0, HEAD_CHARS),
+        tail: tail.slice(-END_CHARS),
+        whole: !cut.dropped && cut.length <= END_CHARS ? raw : null,
+        unread: cut.dropped || (cut.controls && cut.length > END_CHARS),
+      };
       cut = null;
-      Object.assign(redactState, before);
-      redactState.beforeOpenLine = null;
-      redactState.escaped = false;
-      if (head.trim() === "" && tail.trim() === "") return;
-      if (redactState.blockIndent !== null) {
-        if (insideBlock(head, redactState)) {
-          redactState.afterFieldName = false;
-          return;
-        }
-        redactState.blockIndent = null;
-        redactState.blockLabel = null;
-      }
-      const end = tail.trimEnd();
-      const valueOfName = before.afterFieldName || /^[:=]/u.test(head.trimStart());
-      // Hidden unread, so the next line is not trusted either when this one was a value.
-      redactState.afterFieldName =
-        before.afterFieldName || unread || /[:=]$/u.test(end) || SCHEME_END.test(end);
-      observeEnd(head, tail, length <= END_CHARS, valueOfName, redactState);
-      if (!valueOfName) redactState.nameIndent = redactState.afterFieldName ? indentOf(head) : null;
+      const { quote, escaped } = redactState;
+      Object.assign(redactState, before, { quote, escaped: false, beforeOpenLine: null });
+      // A line of a block value holds any text: its quotes open and close nothing.
+      if (!readUnwritten(line, before.quote !== null, redactState))
+        redactState.quote = before.quote;
     };
 
     // "lines" keeps an unfinished last line back with no timer, until its newline;
@@ -421,7 +500,9 @@ export function makeAccountProcessOutput(input: {
       if (redactState.beforeOpenLine !== null) {
         // The last line was written without its end. What still comes of it is hidden,
         // and its newline reads the line as a whole.
-        keepCut(raw.slice(raw.lastIndexOf("\n") + 1), redactState.beforeOpenLine);
+        cut = null;
+        keepCut("", redactState.beforeOpenLine);
+        keepCut(raw.slice(raw.lastIndexOf("\n") + 1));
         redactState.beforeOpenLine = null;
       }
       if (fragment !== "") {
@@ -439,50 +520,45 @@ export function makeAccountProcessOutput(input: {
       recent = (recent + text).slice(-limits.tailChars);
       append(text);
     };
-    // A chunk too large to keep. Nothing of it is written, but its lines still decide
-    // what the lines after it are: the end of it is read, the rest only for its quotes.
+    // A chunk too large to keep. Nothing of it is written, but each of its lines is still
+    // read, by its start and its end, for what the lines after it are.
     const drop = (text: string) => {
       dropped += text.length;
-      const firstEnd = text.indexOf("\n");
-      if (firstEnd === -1) {
-        observeCut(text);
-        if (cut !== null) cut.unread = true;
-        return;
-      }
-      // Its first line ends the line that was open, if one was.
-      let readFrom = 0;
+      let from = 0;
       if (cut !== null) {
-        observeCut(text.slice(0, firstEnd));
+        // Its first line ends the line that was open.
+        const lineEnd = text.indexOf("\n");
+        observeCut(lineEnd === -1 ? text : text.slice(0, lineEnd));
+        cut.dropped = true;
+        if (lineEnd === -1) return;
         endCut();
-        readFrom = firstEnd + 1;
+        from = lineEnd + 1;
       }
-      const lastStart = text.lastIndexOf("\n") + 1;
-      // Its last whole line, when that is too long to read: only its start and end are.
-      const longFrom = Math.max(readFrom, text.lastIndexOf("\n", lastStart - 2) + 1);
-      const readTo = lastStart - longFrom > REDACT_CHUNK ? longFrom : lastStart;
-      if (readTo - readFrom > REDACT_CHUNK) {
-        const from = text.indexOf("\n", readTo - REDACT_CHUNK) + 1;
-        // Read for its quotes alone, without keeping it or passing it to the redactor.
-        ambiguousQuotes(terminalSyntax(text.slice(readFrom, from)), redactState, true);
-        Object.assign(redactState, {
-          afterFieldName: true,
-          nameIndent: null,
-          blockIndent: null,
-          blockLabel: null,
-        });
-        readFrom = from;
+      for (let lineEnd = text.indexOf("\n", from); lineEnd !== -1;) {
+        const stop = beforeReturns(text, from, lineEnd);
+        const short = stop - from <= END_CHARS;
+        const tail = terminalSyntax(text.slice(Math.max(from, stop - RAW_CHARS), stop));
+        const line: UnwrittenLine = {
+          head: terminalSyntax(text.slice(from, Math.min(stop, from + RAW_CHARS))).slice(
+            0,
+            HEAD_CHARS,
+          ),
+          tail: tail.slice(-END_CHARS),
+          whole: short ? text.slice(from, stop) : null,
+          unread: !short,
+        };
+        if (readUnwritten(line, redactState.quote !== null, redactState)) {
+          ambiguousQuotes(terminalSyntax(text.slice(from, stop)), redactState, true);
+        }
+        redactState.escaped = false;
+        from = lineEnd + 1;
+        lineEnd = text.indexOf("\n", from);
       }
-      redact(text.slice(readFrom, readTo), input.homeDir, redactState);
-      redactState.beforeOpenLine = null;
-      if (readTo < lastStart) {
-        observeCut(text.slice(readTo, lastStart - 1));
-        endCut();
-      }
-      if (lastStart < text.length) {
-        observeCut(text.slice(lastStart));
-        if (cut !== null) cut.unread = true;
+      if (from < text.length) {
+        observeCut(text.slice(from));
+        if (cut !== null) cut.dropped = true;
       } else if (redactState.blockIndent === null) {
-        // Unread lines came before: the next line is not trusted.
+        // Nothing of it was redacted: the next line is not trusted.
         redactState.afterFieldName = true;
       }
     };
