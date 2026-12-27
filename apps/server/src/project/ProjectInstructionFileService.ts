@@ -289,8 +289,9 @@ export const make = Effect.gen(function* () {
             .execute({
               operation: "ProjectInstructionFile.checkIgnore",
               cwd: root,
-              // -z: names come back whole, never quoted or escaped.
-              args: ["check-ignore", "-z", "--", ...paths],
+              // -z with --stdin: names go in and come back whole, never quoted or escaped.
+              args: ["check-ignore", "-z", "--stdin"],
+              stdin: `${paths.join("\0")}\0`,
               allowNonZeroExit: true,
               timeoutMs: 5_000,
             })

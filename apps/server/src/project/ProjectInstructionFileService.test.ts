@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- real project folders in a temporary home.
+import { spawnSync } from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -147,7 +148,20 @@ const serviceFor = (
             }),
         } as unknown as TextGeneration.TextGeneration["Service"]),
         Layer.succeed(GitVcsDriver.GitVcsDriver, {
-          execute: () => Effect.succeed({ exitCode: 1, stdout: "", stderr: "" }),
+          // The real git: the arguments and the answer's format are what is under test.
+          execute: (input: {
+            readonly cwd: string;
+            readonly args: ReadonlyArray<string>;
+            readonly stdin?: string;
+          }) =>
+            Effect.sync(() => {
+              const result = spawnSync("git", [...input.args], {
+                cwd: input.cwd,
+                input: input.stdin ?? "",
+                encoding: "utf8",
+              });
+              return { exitCode: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+            }),
         } as unknown as GitVcsDriver.GitVcsDriver["Service"]),
       ),
     ),
@@ -179,6 +193,39 @@ describe("ProjectInstructionFileService", () => {
       yield* Effect.promise(() =>
         expect(NodeFSP.access(NodePath.join(fixture.root, "AGENTS.md"))).rejects.toThrow(),
       );
+    }),
+  );
+
+  it.effect("sends no file the folder's .gitignore covers, whatever its name", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture;
+      yield* Effect.promise(async () => {
+        spawnSync("git", ["init", "-q"], { cwd: fixture.root });
+        await NodeFSP.mkdir(NodePath.join(fixture.root, ".github/workflows"), { recursive: true });
+        await NodeFSP.mkdir(NodePath.join(fixture.root, "docs"));
+        await NodeFSP.writeFile(
+          NodePath.join(fixture.root, ".gitignore"),
+          "docs/CONTRIBUTING.md\n.github/workflows/ci-r\u00E8gles.yml\n",
+        );
+        await NodeFSP.writeFile(
+          NodePath.join(fixture.root, "docs/CONTRIBUTING.md"),
+          "Local notes nobody else should read.\n",
+        );
+        await NodeFSP.writeFile(
+          NodePath.join(fixture.root, ".github/workflows/ci-r\u00E8gles.yml"),
+          "name: local only workflow\n",
+        );
+        await NodeFSP.writeFile(
+          NodePath.join(fixture.root, ".github/workflows/ci.yml"),
+          "name: shared workflow\n",
+        );
+      });
+      const service = yield* serviceFor(fixture);
+      yield* service.draft({ projectId });
+      const prompt = fixture.calls[0]!.prompt;
+      expect(prompt).toContain("shared workflow");
+      expect(prompt).not.toContain("Local notes");
+      expect(prompt).not.toContain("local only workflow");
     }),
   );
 

@@ -135,7 +135,11 @@ export function ProjectInstructionFile({
   const dirty = file !== null && (draft !== null || text !== file.contents);
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
-  const empty = file !== null && file.contents.trim().length === 0 && text.trim().length === 0;
+  const empty =
+    file !== null &&
+    file.locked === null &&
+    file.contents.trim().length === 0 &&
+    text.trim().length === 0;
   const busy = disabled || saving || drafting;
 
   async function startDraft() {

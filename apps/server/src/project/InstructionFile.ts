@@ -136,7 +136,13 @@ export async function readRootFile(
     return { kind: "locked", lock: stat.isSymbolicLink() ? "link_outside" : "unreadable" };
   }
   if (!isInside(realRoot, realPath)) return { kind: "locked", lock: "link_outside" };
-  if (stat.isSymbolicLink()) stat = await NodeFSP.stat(realPath);
+  if (stat.isSymbolicLink()) {
+    try {
+      stat = await NodeFSP.stat(realPath);
+    } catch {
+      return { kind: "locked", lock: "unreadable" };
+    }
+  }
   if (!stat.isFile()) return { kind: "locked", lock: "unreadable" };
   if (stat.size > maxBytes) return { kind: "locked", lock: "too_large" };
   let bytes: Uint8Array;
