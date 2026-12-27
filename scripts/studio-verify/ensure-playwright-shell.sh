@@ -21,11 +21,28 @@ done
 RUNNER_OS_NAME="${RUNNER_OS:-$(uname -s)}"
 CLI="apps/server/node_modules/playwright-core/cli.js"
 
+find_shell() {
+  local roots=("$HOME/.cache/ms-playwright" "$HOME/AppData/Local/ms-playwright")
+  if [ -n "${LOCALAPPDATA:-}" ]; then
+    roots+=("$LOCALAPPDATA/ms-playwright")
+  fi
+  local dir found
+  for dir in "${roots[@]}"; do
+    [ -d "$dir" ] || continue
+    found="$(find "$dir" -path '*chromium_headless_shell-*' -type f \( -name 'chrome-headless-shell' -o -name 'chrome-headless-shell.exe' \) 2>/dev/null | sort | tail -n 1 || true)"
+    if [ -n "$found" ]; then
+      printf '%s\n' "$found"
+      return 0
+    fi
+  done
+  return 0
+}
+
 if [ "$RUNNER_OS_NAME" = "Linux" ]; then
-  shell="$(find ~/.cache/ms-playwright -path '*chromium_headless_shell-*' -type f -name chrome-headless-shell 2>/dev/null | sort | tail -n 1 || true)"
+  shell="$(find_shell)"
   if [ "$CACHE_HIT" != "true" ] || [ -z "$shell" ]; then
     node "$CLI" install --only-shell chromium
-    shell="$(find ~/.cache/ms-playwright -path '*chromium_headless_shell-*' -type f -name chrome-headless-shell | sort | tail -n 1)"
+    shell="$(find_shell)"
   fi
   if [ -z "$shell" ]; then
     echo "No Chromium headless shell under ~/.cache/ms-playwright." >&2
@@ -36,6 +53,12 @@ if [ "$RUNNER_OS_NAME" = "Linux" ]; then
   ldd_out="$(ldd "$shell")"
   if printf '%s\n' "$ldd_out" | grep -q 'not found'; then
     sudo node "$CLI" install-deps chromium
+    ldd_after="$(ldd "$shell")"
+    if printf '%s\n' "$ldd_after" | grep -q 'not found'; then
+      echo "Chromium headless shell still has missing shared libraries after install-deps:" >&2
+      printf '%s\n' "$ldd_after" | grep 'not found' >&2
+      exit 1
+    fi
   fi
   if [ "$EXPORT_SERVER_ENV" -eq 1 ]; then
     # The real-browser render tests (HtmlRender, design previews) skip without this. Ubuntu
@@ -45,6 +68,14 @@ if [ "$RUNNER_OS_NAME" = "Linux" ]; then
       echo "STUDIO_TEST_HEADLESS_SHELL=$shell" >> "$GITHUB_ENV"
     fi
   fi
-elif [ "$CACHE_HIT" != "true" ]; then
-  node "$CLI" install --only-shell chromium
+else
+  shell="$(find_shell)"
+  if [ "$CACHE_HIT" != "true" ] || [ -z "$shell" ]; then
+    node "$CLI" install --only-shell chromium
+    shell="$(find_shell)"
+  fi
+  if [ -z "$shell" ]; then
+    echo "No Chromium headless shell found after install." >&2
+    exit 1
+  fi
 fi
