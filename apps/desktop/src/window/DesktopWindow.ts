@@ -225,7 +225,6 @@ function getIconOption(
 }
 
 function getInitialWindowBackgroundColor(shouldUseDarkColors: boolean): string {
-  // The default canvas (shell.css), so the window does not flash another colour before the page paints.
   return shouldUseDarkColors ? "#16131d" : "#f8f7f9";
 }
 

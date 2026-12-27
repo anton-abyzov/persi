@@ -344,7 +344,7 @@ const make = Effect.gen(function* () {
         autoHideMenuBar: true,
         title,
         ...titleBarOptions(environment.platform, shouldUseDarkColors),
-        backgroundColor: shouldUseDarkColors ? "#0a0a0a" : "#ffffff",
+        backgroundColor: shouldUseDarkColors ? "#16131d" : "#f8f7f9",
         ...(hasOwnIcon ? { icon: ownIcon } : iconOption(iconPaths, environment.platform)),
         ...(appShim === undefined ? {} : { appShim }),
         webPreferences: {

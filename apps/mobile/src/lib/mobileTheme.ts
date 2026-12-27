@@ -12,7 +12,7 @@ import {
 import {
   MOBILE_DEFAULT_DARK_THEME_COLORS,
   MOBILE_DEFAULT_LIGHT_THEME_COLORS,
-} from "./mobileDefaultPalette";
+} from "./mobileDefaultPalette.ts";
 import {
   STANDARD_THEME_PREVIEW_COLORS,
   type ThemePreviewColors,

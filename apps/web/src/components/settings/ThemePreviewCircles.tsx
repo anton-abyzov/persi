@@ -2,9 +2,11 @@ import { useTx } from "../../i18n";
 import { MoonIcon, SunIcon } from "lucide-react";
 import type { CSSProperties } from "react";
 import {
-  STANDARD_THEME_PREVIEW_COLORS as SHARED_STANDARD_THEME_PREVIEW_COLORS,
-  THEME_PREVIEW_RENDER_SPECS,
-} from "@specweave-studio/shared/themePreview";
+  STUDIO_CODE_DARK_THEME_COLORS,
+  STUDIO_CODE_LIGHT_THEME_COLORS,
+  type ThemeColors,
+} from "@specweave-studio/shared/themePalettes";
+import { THEME_PREVIEW_RENDER_SPECS } from "@specweave-studio/shared/themePreview";
 import { cn } from "../../lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
@@ -36,24 +38,24 @@ export type ThemeCardDefinition = {
 export type ThemeMode = ThemeAppearance | "system";
 export type ThemeCardPreviewColors = ThemeCardPreview["colors"];
 
+/** The default card shows the default look itself, so it reads the same seed a new theme starts from. */
+function standardPreviewColors(colors: ThemeColors): Readonly<Record<ThemePreviewRole, string>> {
+  return {
+    sidebar: colors.sidebar,
+    canvas: colors.canvas,
+    surface: colors.surface,
+    accentSurface: colors.accentSurface,
+    accent: colors.accent,
+    messageSurface: colors.messageSurface,
+    messageAction: colors.messageAction,
+  };
+}
 const STANDARD_THEME_PREVIEW_COLORS: Record<
   ThemeAppearance,
   Readonly<Record<ThemePreviewRole, string>>
 > = {
-  light: {
-    sidebar: "#fafafa",
-    surface: "#ffffff",
-    accentSurface: "#f4f4f5",
-    messageSurface: "#e4e4e7",
-    ...SHARED_STANDARD_THEME_PREVIEW_COLORS.light,
-  },
-  dark: {
-    sidebar: "#0f0f10",
-    surface: "#121212",
-    accentSurface: "#27272a",
-    messageSurface: "#27272a",
-    ...SHARED_STANDARD_THEME_PREVIEW_COLORS.dark,
-  },
+  light: standardPreviewColors(STUDIO_CODE_LIGHT_THEME_COLORS),
+  dark: standardPreviewColors(STUDIO_CODE_DARK_THEME_COLORS),
 };
 
 export const STANDARD_THEME_CARDS: ReadonlyArray<ThemeCardDefinition> = [

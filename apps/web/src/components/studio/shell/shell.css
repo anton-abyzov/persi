@@ -36,6 +36,8 @@ html[data-theme-id=""] {
   --shell-done: #35704a;
   --shell-failed: #b42318;
   --shell-link: #6d4fb5;
+  /* amber-700 is 4.45:1 on the warning surface over this canvas; this is 5.3:1. */
+  --warning-foreground: #9a4f08;
 }
 html:not([data-theme-id]) [data-app-sidebar],
 html[data-theme-id=""] [data-app-sidebar] {
