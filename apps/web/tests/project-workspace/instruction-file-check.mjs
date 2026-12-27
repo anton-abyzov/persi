@@ -1,4 +1,4 @@
-// The Repository instruction file section on the Memory tab: the file is named before
+// The Repository instruction file section on the Instructions tab: the file is named before
 // anything is typed, "Draft for me" gives an editable list with a source per line, nothing
 // is saved until Save, and Save sends the kept lines with the drafted ids. 1440 px and 390 px.
 import * as NodeAssert from "node:assert/strict";
@@ -48,7 +48,7 @@ try {
     await page.getByLabel("Project settings", { exact: true }).click();
     const dialog = page.getByRole("dialog");
     await dialog.waitFor();
-    await dialog.getByRole("button", { name: "Memory", exact: true }).click();
+    await dialog.getByRole("button", { name: "Instructions", exact: true }).click();
     const section = dialog.locator('[data-settings-section="repository-instruction-file"]');
     await section.waitFor();
 

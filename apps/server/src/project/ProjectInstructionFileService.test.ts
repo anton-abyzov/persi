@@ -37,7 +37,7 @@ type Reply = TextGeneration.InstructionRulesGenerationResult;
 interface Fixture {
   readonly root: string;
   readonly stateDir: string;
-  readonly calls: Array<{ instanceId: string; cwd: string; prompt: string }>;
+  readonly calls: Array<{ instanceId: string; cwd: string; projectRoot: string; prompt: string }>;
 }
 
 const makeFixture = Effect.promise(async (): Promise<Fixture> => {
@@ -140,6 +140,7 @@ const serviceFor = (
               fixture.calls.push({
                 instanceId: input.modelSelection.instanceId,
                 cwd: input.cwd,
+                projectRoot: input.projectRoot,
                 prompt: input.prompt,
               });
               return generate(input);
@@ -170,6 +171,8 @@ describe("ProjectInstructionFileService", () => {
       ]);
       const call = fixture.calls[0]!;
       expect(call.cwd).not.toBe(fixture.root);
+      // Team rules and capacity are checked for the project folder, not the empty one.
+      expect(call.projectRoot).toBe(fixture.root);
       expect(call.prompt).toContain("README.md");
       expect(call.prompt).not.toContain("TOKEN=abc");
       // Nothing is written by a draft.

@@ -267,9 +267,8 @@ export const fingerprintFolder = (folder: string, enclosing?: EnclosingRepositor
           enclosing === undefined || scanned.root === "repository"
             ? Effect.succeed(scanned)
             : enclosingRepository(folder, enclosing).pipe(
-                Effect.map(
-                  (within): RepositoryFingerprint =>
-                    within === undefined ? scanned : { ...scanned, within },
+                Effect.map((within): RepositoryFingerprint =>
+                  within === undefined ? scanned : { ...scanned, within },
                 ),
               ),
         ),

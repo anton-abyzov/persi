@@ -111,7 +111,7 @@ export type InstructionFileState =
     };
 
 /**
- * Reads one root-level file by name. A link is followed only when it stays
+ * Reads one file by its path under the root. A link is followed only when it stays
  * inside the real root; a dangling link is a link, not a missing file.
  */
 export async function readRootFile(
@@ -128,16 +128,15 @@ export async function readRootFile(
     if (code(cause) === "ENOENT") return { kind: "missing" };
     return { kind: "locked", lock: "unreadable" };
   }
-  let realPath = path;
-  if (stat.isSymbolicLink()) {
-    try {
-      realPath = await NodeFSP.realpath(path);
-    } catch {
-      return { kind: "locked", lock: "link_outside" };
-    }
-    if (!isInside(realRoot, realPath)) return { kind: "locked", lock: "link_outside" };
-    stat = await NodeFSP.stat(realPath);
+  // Resolved always: a folder on the way to the file may be the link.
+  let realPath;
+  try {
+    realPath = await NodeFSP.realpath(path);
+  } catch {
+    return { kind: "locked", lock: stat.isSymbolicLink() ? "link_outside" : "unreadable" };
   }
+  if (!isInside(realRoot, realPath)) return { kind: "locked", lock: "link_outside" };
+  if (stat.isSymbolicLink()) stat = await NodeFSP.stat(realPath);
   if (!stat.isFile()) return { kind: "locked", lock: "unreadable" };
   if (stat.size > maxBytes) return { kind: "locked", lock: "too_large" };
   let bytes: Uint8Array;

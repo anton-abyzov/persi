@@ -1,6 +1,6 @@
 # Repository instruction file
 
-Project settings > Memory shows the repository's own instruction file above "Project instructions". The two are different. The file lives in the project folder, and every agent tool that opens the folder reads it. "Project instructions" is text the app stores and adds only to its own threads.
+Project settings > Instructions shows the repository's own instruction file above "Project instructions". The two are different. The file lives in the project folder, and every agent tool that opens the folder reads it. "Project instructions" is text the app stores and adds only to its own threads.
 
 ## Which file is edited
 

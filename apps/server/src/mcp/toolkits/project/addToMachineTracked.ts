@@ -48,8 +48,8 @@ export const projectFolderIsTracked = Effect.fn("mcp.addToMachine.projectFolderI
         appendTruncationMarker: true,
       })
       .pipe(
-        Effect.map(
-          (listed): FolderTracking => (listed.stdout.trim() === "" ? "untracked" : "tracked"),
+        Effect.map((listed): FolderTracking =>
+          listed.stdout.trim() === "" ? "untracked" : "tracked",
         ),
         Effect.orElseSucceed((): FolderTracking => "unknown"),
       );

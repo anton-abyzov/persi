@@ -1,7 +1,13 @@
 import type { FolderCopyStatus } from "@specweave-studio/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import type { CopyStage } from "./handoffCopySteps";
-import { copyStepList, progressStep, resumeNote, stepTone, type CopyStepId } from "./handoffCopyWizard";
+import {
+  copyStepList,
+  progressStep,
+  resumeNote,
+  stepTone,
+  type CopyStepId,
+} from "./handoffCopyWizard";
 
 const copy = (overrides: Partial<FolderCopyStatus> = {}) =>
   ({
@@ -26,7 +32,6 @@ describe("copyStepList", () => {
       "done",
     ]);
   });
-
 });
 
 describe("progressStep", () => {

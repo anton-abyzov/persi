@@ -120,4 +120,31 @@ describe("collectInstructionSample", () => {
     });
     expect(sample.map((file) => file.path).toSorted()).toEqual(["CLAUDE.md", "README.md"]);
   });
+
+  it("does not follow a linked folder on the way to a probed folder", async () => {
+    const root = await folder({ "README.md": "Use pnpm." });
+    const outside = await folder({
+      "workflows/ci.yml": "on: push",
+      "rules/leak.md": "private",
+      "CONTRIBUTING.md": "private",
+    });
+    await NodeFSP.symlink(outside, NodePath.join(root, ".github"));
+    await NodeFSP.symlink(outside, NodePath.join(root, ".cursor"));
+    const sample = await collectInstructionSample({ root, ignored: noIgnores });
+    expect(sample.map((file) => file.path)).toEqual(["README.md"]);
+  });
+
+  it("keeps the cap when lines are left out, and skips bytes that are not text", async () => {
+    const root = await folder({
+      "README.md": "Use pnpm.",
+      ".editorconfig": "token=x\n".repeat(128),
+    });
+    await NodeFSP.writeFile(NodePath.join(root, "Makefile"), Buffer.alloc(1_024, 0x80));
+    const sample = await collectInstructionSample({ root, ignored: noIgnores });
+    expect(sample.map((file) => file.path)).not.toContain("Makefile");
+    for (const file of sample)
+      expect(Buffer.byteLength(file.text)).toBeLessThanOrEqual(
+        INSTRUCTION_SAMPLE_CAPS[file.kind].bytes,
+      );
+  });
 });

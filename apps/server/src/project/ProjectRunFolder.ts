@@ -136,11 +136,16 @@ const walkAbsent = async (start: string, hops: number): Promise<Walked> => {
       const volume = volumeOf(child);
       return {
         kind: "absent",
-        fact: { reason: "deleted", firstMissing: child, ...(volume === undefined ? {} : { volume }) },
+        fact: {
+          reason: "deleted",
+          firstMissing: child,
+          ...(volume === undefined ? {} : { volume }),
+        },
       };
     }
     const parent = NodePath.dirname(current);
-    if (parent === current) return { kind: "absent", fact: { reason: "deleted", firstMissing: current } };
+    if (parent === current)
+      return { kind: "absent", fact: { reason: "deleted", firstMissing: current } };
     child = current;
     current = parent;
   }
@@ -188,7 +193,8 @@ export const resolveRunFolder = async (
   baseDir: string,
   project: { readonly id: string; readonly workspaceRoot: string | null },
 ): Promise<RunFolder> => {
-  if (project.workspaceRoot === null) return { cwd: await ensureProjectRuntimeRoot(baseDir, project) };
+  if (project.workspaceRoot === null)
+    return { cwd: await ensureProjectRuntimeRoot(baseDir, project) };
   const state = await inspectProjectFolder(project.workspaceRoot);
   if (state.kind !== "absent") return { cwd: project.workspaceRoot };
   const { kind: _kind, ...fact } = state;

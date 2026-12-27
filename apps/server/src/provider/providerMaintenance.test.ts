@@ -1141,7 +1141,6 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
         expect(capabilities.update).toBeNull();
       }),
   );
-
 });
 
 it("pins only owned package-manager installs and preserves their execution context", () => {

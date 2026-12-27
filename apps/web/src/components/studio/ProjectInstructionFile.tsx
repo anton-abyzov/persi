@@ -91,7 +91,9 @@ export function ProjectInstructionFile({
     reportFailure: false,
   });
   const canSave = useAtomValue(projectWorkspace.instructionFileSave.permissionAtom(environmentId));
-  const canDraft = useAtomValue(projectWorkspace.instructionFileDraft.permissionAtom(environmentId));
+  const canDraft = useAtomValue(
+    projectWorkspace.instructionFileDraft.permissionAtom(environmentId),
+  );
 
   const [file, setFile] = useState<InstructionFile | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -144,9 +146,10 @@ export function ProjectInstructionFile({
     setError(null);
     setSaved(false);
     const result = await draftCall({ environmentId, input: { projectId } }, controller.signal);
-    stop.current = null;
-    setDrafting(false);
+    // A stopped call that ends late must not touch the call started after it.
     if (controller.signal.aborted) return;
+    if (stop.current === controller) stop.current = null;
+    setDrafting(false);
     if (result._tag === "Failure") {
       setError(failureMessage(result, "The draft could not be written."));
       return;
@@ -212,6 +215,13 @@ export function ProjectInstructionFile({
     setError(null);
   }
 
+  /** Drops the person's text. After a conflict that means the file as it is on disk now. */
+  function discard() {
+    if (conflict !== null) return loadFromDisk();
+    if (file !== null) setText(file.contents);
+    setDraft(null);
+  }
+
   function updateRow(key: string, value: string) {
     setDraft((current) =>
       current === null
@@ -226,12 +236,15 @@ export function ProjectInstructionFile({
   }
 
   return (
-    <section className="project-settings-section" data-settings-section="repository-instruction-file">
+    <section
+      className="project-settings-section"
+      data-settings-section="repository-instruction-file"
+    >
       <h2>Repository instruction file</h2>
       <p className="project-muted">
-        A file in this project's repository that agent tools read when they open the folder:
-        Codex, Claude Code, Copilot, Gemini and others. Saving writes it on the project's machine
-        and commits nothing; the change shows with the folder's other changes. Project instructions
+        A file in this project's repository that agent tools read when they open the folder: Codex,
+        Claude Code, Copilot, Gemini and others. Saving writes it on the project's machine and
+        commits nothing; the change shows with the folder's other changes. Project instructions
         below are different: text only Persi adds to its own threads.
       </p>
       {loadError && (
@@ -258,7 +271,7 @@ export function ProjectInstructionFile({
         </p>
       )}
       {file !== null && (
-        <>
+        <div className="mt-3 flex flex-col gap-3">
           <p className="text-compact" data-testid="instruction-file-name">
             <code className="font-mono">{file.name}</code> {INSTRUCTION_FILE_REASONS[file.reason]}
           </p>
@@ -286,7 +299,13 @@ export function ProjectInstructionFile({
                     {file.ruleSources.map((rule) => (
                       <li key={rule.text}>
                         <span>{rule.text}</span>{" "}
-                        <span className={rule.state === "gone" ? "text-warning-foreground" : "text-muted-foreground"}>
+                        <span
+                          className={
+                            rule.state === "gone"
+                              ? "text-warning-foreground"
+                              : "text-muted-foreground"
+                          }
+                        >
                           {rule.state === "found" ? "From " : "Source line no longer found in "}
                           <code className="font-mono">{rule.source}</code>
                         </span>
@@ -297,7 +316,7 @@ export function ProjectInstructionFile({
               )}
             </>
           ) : (
-            <div data-testid="instruction-draft">
+            <div data-testid="instruction-draft" className="flex flex-col gap-2">
               <h3 className="project-section-title">
                 Draft from {draft.result.sampledFiles}{" "}
                 {draft.result.sampledFiles === 1 ? "file" : "files"}{" "}
@@ -329,7 +348,10 @@ export function ProjectInstructionFile({
                           setDraft((current) =>
                             current === null
                               ? current
-                              : { ...current, rows: current.rows.filter((item) => item.key !== row.key) },
+                              : {
+                                  ...current,
+                                  rows: current.rows.filter((item) => item.key !== row.key),
+                                },
                           )
                         }
                       >
@@ -357,7 +379,10 @@ export function ProjectInstructionFile({
                       ? current
                       : {
                           ...current,
-                          rows: [...current.rows, { key: nextKey(), id: null, text: "", source: null }],
+                          rows: [
+                            ...current.rows,
+                            { key: nextKey(), id: null, text: "", source: null },
+                          ],
                         },
                   )
                 }
@@ -385,7 +410,10 @@ export function ProjectInstructionFile({
           )}
           {drafting && (
             <div className="project-notice" role="status" aria-busy="true">
-              <p>Reading this folder's README, manifests and settings, then asking the project's model…</p>
+              <p>
+                Reading this folder's README, manifests and settings, then asking the project's
+                model…
+              </p>
               <button
                 className="project-control"
                 onClick={() => {
@@ -410,7 +438,9 @@ export function ProjectInstructionFile({
                 </button>
                 <button
                   className="project-control project-danger"
-                  disabled={saving || !canSave || conflict.name !== file.name || conflict.locked !== null}
+                  disabled={
+                    saving || !canSave || conflict.name !== file.name || conflict.locked !== null
+                  }
                   onClick={() => void write(contentsToSave, conflict.hash)}
                 >
                   Save my text over it
@@ -439,16 +469,12 @@ export function ProjectInstructionFile({
                 Save {file.name}
               </button>
               {draft !== null ? (
-                <button className="project-control" disabled={busy} onClick={() => setDraft(null)}>
+                <button className="project-control" disabled={busy} onClick={discard}>
                   Discard draft
                 </button>
               ) : (
                 dirty && (
-                  <button
-                    className="project-control"
-                    disabled={busy}
-                    onClick={() => setText(file.contents)}
-                  >
+                  <button className="project-control" disabled={busy} onClick={discard}>
                     Discard changes
                   </button>
                 )
@@ -474,7 +500,7 @@ export function ProjectInstructionFile({
               A draft needs permission to read files and run work on the project's machine.
             </p>
           )}
-        </>
+        </div>
       )}
     </section>
   );

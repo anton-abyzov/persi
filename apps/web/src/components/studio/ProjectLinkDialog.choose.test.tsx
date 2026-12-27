@@ -294,4 +294,3 @@ it("names the real coordinator for a project already linked with another machine
   // A copy already in this project is not offered again.
   expect(rows()).toEqual(["EasyChamp on m1"]);
 });
-

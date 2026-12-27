@@ -495,9 +495,7 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
   // project, so the provider's own updater could act on the wrong install.
   const fallback =
     nativeUpdate?.fallback === false ||
-    commandPaths.some((commandPath) =>
-      normalizeCommandPath(commandPath).includes("/node_modules/"),
-    )
+    commandPaths.some((commandPath) => normalizeCommandPath(commandPath).includes("/node_modules/"))
       ? manual
       : native;
   if (commandPaths.some(isVitePlusGlobalCommandPath)) {
@@ -652,7 +650,9 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
     });
   }
 
-  if (commandPaths.some((commandPath) => isPersiManagedToolPath(commandPath, definition.provider))) {
+  if (
+    commandPaths.some((commandPath) => isPersiManagedToolPath(commandPath, definition.provider))
+  ) {
     return {
       ...manual,
       manualUpdateReason:

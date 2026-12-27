@@ -36,5 +36,4 @@ describe("boardPaths", () => {
     expect(incrementCopyRoot("/.specweave/increments/1-a/r.html")).toBeNull();
     expect(incrementCopyRoot("/work/app/docs/r.html")).toBeNull();
   });
-
 });

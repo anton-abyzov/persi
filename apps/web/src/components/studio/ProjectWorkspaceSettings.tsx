@@ -504,7 +504,12 @@ export function ProjectWorkspaceSettings({
       revision={baseRevision}
       dirty={dirty}
       navigationBlocked={
-        disabled || dirty || memoryDirty || instructionFileDirty || environmentDraftDirty || connectionDirty
+        disabled ||
+        dirty ||
+        memoryDirty ||
+        instructionFileDirty ||
+        environmentDraftDirty ||
+        connectionDirty
       }
       disabled={disabled}
       admissionBlocked={snapshot.settings.paused || snapshot.settings.archived}
@@ -535,7 +540,13 @@ export function ProjectWorkspaceSettings({
       open
       onOpenChange={(open) => {
         if (!open && !environmentBusy) {
-          if (dirty || memoryDirty || instructionFileDirty || environmentDraftDirty || connectionDirty)
+          if (
+            dirty ||
+            memoryDirty ||
+            instructionFileDirty ||
+            environmentDraftDirty ||
+            connectionDirty
+          )
             setCloseWarning(true);
           else onClose();
         }
@@ -625,7 +636,13 @@ export function ProjectWorkspaceSettings({
                           e.preventDefault();
                           if (!dirty || title.trim() === "") return;
                           void save().then((saved) => {
-                            if (saved && !memoryDirty && !instructionFileDirty && !environmentDraftDirty && !connectionDirty)
+                            if (
+                              saved &&
+                              !memoryDirty &&
+                              !instructionFileDirty &&
+                              !environmentDraftDirty &&
+                              !connectionDirty
+                            )
                               onClose();
                           });
                         }}
@@ -794,7 +811,8 @@ export function ProjectWorkspaceSettings({
                       disabled={
                         disabled ||
                         dirty ||
-                        memoryDirty || instructionFileDirty ||
+                        memoryDirty ||
+                        instructionFileDirty ||
                         environmentDraftDirty ||
                         connectionDirty ||
                         confirmation !== confirmationTitle
@@ -817,7 +835,13 @@ export function ProjectWorkspaceSettings({
                       disabled={disabled}
                       onOpenGlobal={(shared) => {
                         // Unsaved edits get the dialog's own warning first.
-                        if (dirty || memoryDirty || instructionFileDirty || environmentDraftDirty || connectionDirty) {
+                        if (
+                          dirty ||
+                          memoryDirty ||
+                          instructionFileDirty ||
+                          environmentDraftDirty ||
+                          connectionDirty
+                        ) {
                           setCloseWarning(true);
                           return;
                         }
@@ -986,7 +1010,13 @@ export function ProjectWorkspaceSettings({
                   environmentId={project.environmentId}
                   projectId={project.id}
                   onOpenThread={(id) => {
-                    if (dirty || memoryDirty || instructionFileDirty || environmentDraftDirty || connectionDirty) {
+                    if (
+                      dirty ||
+                      memoryDirty ||
+                      instructionFileDirty ||
+                      environmentDraftDirty ||
+                      connectionDirty
+                    ) {
                       setCloseWarning(true);
                       return;
                     }
@@ -1005,7 +1035,13 @@ export function ProjectWorkspaceSettings({
                   // The model a template's routine runs on: the coordinator's, as the picker shows it.
                   modelSelection={coordinator ?? inheritedCoordinator ?? null}
                   onOpenThread={(id, environmentId) => {
-                    if (dirty || memoryDirty || instructionFileDirty || environmentDraftDirty || connectionDirty) {
+                    if (
+                      dirty ||
+                      memoryDirty ||
+                      instructionFileDirty ||
+                      environmentDraftDirty ||
+                      connectionDirty
+                    ) {
                       setCloseWarning(true);
                       return;
                     }

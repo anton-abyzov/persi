@@ -22,6 +22,7 @@ import {
 } from "@specweave-studio/contracts";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import { projectDraftModelSelection } from "@specweave-studio/shared/modelTracks";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -229,7 +230,7 @@ export const make = Effect.gen(function* () {
         }),
       ).pipe(Effect.uninterruptible);
       const lines = instructionRuleLines(input.contents);
-      const now = Date.now();
+      const now = yield* Clock.currentTimeMillis;
       const drafted: Array<StoredRuleSource> = [];
       for (const kept of input.draftedRules ?? []) {
         const entry = pending.get(kept.id);
@@ -288,7 +289,8 @@ export const make = Effect.gen(function* () {
             .execute({
               operation: "ProjectInstructionFile.checkIgnore",
               cwd: root,
-              args: ["check-ignore", "--", ...paths],
+              // -z: names come back whole, never quoted or escaped.
+              args: ["check-ignore", "-z", "--", ...paths],
               allowNonZeroExit: true,
               timeoutMs: 5_000,
             })
@@ -296,7 +298,7 @@ export const make = Effect.gen(function* () {
               // Exit 0: some are ignored; 1: none are; anything else: not a repository.
               Effect.map((result) =>
                 result.exitCode === 0
-                  ? new Set(result.stdout.split(/\r?\n/u).filter((line) => line.length > 0))
+                  ? new Set(result.stdout.split("\0").filter((line) => line.length > 0))
                   : new Set<string>(),
               ),
               Effect.orElseSucceed(() => new Set<string>()),
@@ -322,17 +324,22 @@ export const make = Effect.gen(function* () {
       );
       if (sample.length === 0) return yield* fail(input.projectId, "nothing_to_sample");
       const prompt = buildInstructionDraftPrompt(sample, randomBytes(9).toString("hex"));
+      const generate = generation.generateInstructionRules;
+      if (generate === undefined) return yield* fail(input.projectId, "no_model");
       const reply = yield* Effect.scoped(
         Effect.gen(function* () {
           // An empty folder: a provider CLI started for this call reads no project settings or hooks.
           const cwd = yield* fs
             .makeTempDirectoryScoped({ prefix: "studio-instruction-draft-" })
             .pipe(Effect.mapError(() => fail(input.projectId, "failed")));
-          return yield* generation
-            .generateInstructionRules({ cwd, prompt, modelSelection: model.selection })
-            .pipe(
-              Effect.mapError((cause) => fail(input.projectId, "generation_failed", cause.detail)),
-            );
+          return yield* generate({
+            cwd,
+            projectRoot: root,
+            prompt,
+            modelSelection: model.selection,
+          }).pipe(
+            Effect.mapError((cause) => fail(input.projectId, "generation_failed", cause.detail)),
+          );
         }),
       ).pipe(
         Effect.timeoutOption(INSTRUCTION_DRAFT_TIMEOUT),
@@ -347,7 +354,7 @@ export const make = Effect.gen(function* () {
       const checked = checkDraftedRules(reply, sample);
       if (checked.rules.length === 0 && checked.leftOut.length === 0)
         return yield* fail(input.projectId, "no_rules");
-      const now = Date.now();
+      const now = yield* Clock.currentTimeMillis;
       for (const [id, entry] of pending)
         if (now - entry.at > PENDING_RULE_TTL_MS || pending.size > PENDING_RULES_MAX)
           pending.delete(id);

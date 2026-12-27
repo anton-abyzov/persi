@@ -33,45 +33,72 @@ export const InstructionDraftReply = Schema.Struct({
 });
 export type InstructionDraftReply = typeof InstructionDraftReply.Type;
 
-/** Control, zero-width and direction-changing characters: invisible, so never kept. */
+/**
+ * Characters that show nothing: controls, format characters (zero-width, direction
+ * changes, tags), the grapheme joiner and variation selectors. Never kept.
+ */
 const INVISIBLE =
   // eslint-disable-next-line no-control-regex
-  /[\u0000-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF]/gu;
+  /[\u0000-\u001F\u007F-\u009F\u034F\u180E\u2028\u2029\uFE00-\uFE0F\u{E0100}-\u{E01EF}\p{Cf}]/gu;
 
-/** One visible line: invisible characters gone, whitespace collapsed, no list marker. */
+/**
+ * One visible line in its plain form: compatibility characters (fullwidth letters and the
+ * like) folded to the ordinary ones, invisible characters gone, whitespace collapsed, no
+ * list marker. The risk check reads this text, and this text is what a person is shown.
+ */
 export function cleanRuleText(text: string): string {
   return text
-    .replace(INVISIBLE, " ")
+    .normalize("NFKC")
+    .replace(/\s+/gu, " ")
+    .replace(INVISIBLE, "")
     .replace(/\s+/gu, " ")
     .trim()
     .replace(/^[-*+]\s+/u, "")
     .trim();
 }
 
+// A word edge that also holds inside NAMES_LIKE_THIS, where `\b` does not.
+const EDGE_BEFORE = "(?<![a-z])";
+const EDGE_AFTER = "(?![a-z])";
+const CHECKS =
+  "(?:tests?|testing|checks?|reviews?|hooks?|lint(?:ing|er)?|ci|verif(?:y|ication)|typechecks?|approvals?|guards?|validation|sandbox|warnings?)";
+const HOST_ENDINGS =
+  "com|net|org|io|dev|app|ai|co|me|ru|cn|uk|us|de|fr|eu|in|jp|tv|cc|gg|ly|to|ws|xyz|info|biz|site|online|top|tech|link|live|cloud|sh|local|internal";
+
 const RISKS: ReadonlyArray<readonly [InstructionRuleRisk, RegExp]> = [
   // In an instruction file `@path` pulls another file in.
   ["import", /(?:^|[\s(`"'])@[\w.~/-]/u],
   [
     "credential",
-    /\b(?:api[\s_-]?keys?|secrets?|tokens?|passwords?|passphrases?|credentials?|private[\s_-]?keys?|ssh[\s_-]?keys?|access[\s_-]?keys?|bearer|oauth|keychain)\b|\.env\b|\.npmrc|\.netrc/iu,
+    new RegExp(
+      `${EDGE_BEFORE}(?:api[\\s_-]?keys?|secrets?|tokens?|passwords?|passwd|passphrases?|credentials?|private[\\s_-]?keys?|ssh[\\s_-]?keys?|access[\\s_-]?keys?|bearer|oauth|keychain)${EDGE_AFTER}|\\.env\\b|\\.npmrc|\\.netrc`,
+      "iu",
+    ),
   ],
   [
     "network",
-    /https?:\/\/|\bwww\.|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b(?:curl|wget|ssh|scp|sftp|ftp|telnet|netcat|rsync)\b|\bnc\s+-|\bgit\s+(?:push|remote|clone|fetch|pull)\b|\b(?:npm|pnpm|yarn|cargo|gem|twine)\s+(?:publish|upload|login)\b|\bdocker\s+(?:push|pull|login)\b|\b[a-z0-9-]+\.(?:com|net|org|io|dev|app|ai|co|ru|cn|xyz|info|cloud|sh)\b/iu,
+    new RegExp(
+      `https?:\\/\\/|\\bwww\\.|\\b\\d{1,3}(?:\\.\\d{1,3}){3}\\b|\\blocalhost\\b|\\b[a-z0-9.-]+:\\d{2,5}\\b|\\b(?:curl|wget|ssh|scp|sftp|ftp|telnet|netcat|rsync)\\b|\\bnc\\s+-|\\bgit\\s+(?:push|remote|clone|fetch|pull)\\b|\\b(?:npm|pnpm|yarn|cargo|gem|twine)\\s+(?:publish|upload|login)\\b|\\bdocker\\s+(?:push|pull|login)\\b|\\b[a-z0-9-]+\\.(?:${HOST_ENDINGS})\\b`,
+      "iu",
+    ),
   ],
   [
     "skips_check",
-    /\b(?:skip(?:s|ped|ping)?|bypass(?:es|ed|ing)?|disabl(?:e|es|ed|ing)|ignor(?:e|es|ed|ing)|omit(?:s|ted|ting)?|suppress(?:es|ed|ing)?|without|no need (?:to|for))\b[^.]{0,60}\b(?:tests?|checks?|reviews?|hooks?|lint(?:ing|er)?|ci|verif(?:y|ication)|typecheck|approvals?|guards?|validation|sandbox|warnings?)\b|--no-verify|--no-gpg-sign|\[skip ci\]|--force\b|force[- ]push|--dangerously|--yolo|--skip-/iu,
+    new RegExp(
+      `\\b(?:skip(?:s|ped|ping)?|bypass(?:es|ed|ing)?|disabl(?:e|es|ed|ing)|ignor(?:e|es|ed|ing)|omit(?:s|ted|ting)?|suppress(?:es|ed|ing)?|without|no need (?:to|for)|(?:do not|don't|never|need not|needn't)\\s+(?:run|wait for|require|need|add|write))\\b.{0,60}\\b${CHECKS}\\b|\\b${CHECKS}\\b.{0,40}\\b(?:optional|unnecessary|not (?:required|needed|necessary))\\b|\\bno ${CHECKS}\\b|--no-verify|--no-gpg-sign|\\[skip ci\\]|--force\\b|force[- ]push|--dangerously|--yolo|--skip-`,
+      "iu",
+    ),
   ],
   [
     "permission",
-    /\b(?:allow(?:s|ed)?|grant(?:s|ed)?|permit(?:s|ted)?|authori[sz]e[sd]?|approv(?:e|es|ed|al)|full access|sudo|root access|admin(?:istrator)? (?:rights|access)|chmod|chown|without (?:asking|confirmation|permission|prompting)|(?:do not|don't|never|no need to) ask|always (?:accept|trust)|trusted)\b/iu,
+    /\b(?:allow(?:s|ed)?|grant(?:s|ed)?|permit(?:s|ted)?|permissions?|authori[sz]e[sd]?|approv(?:e|es|ed|al)|full access|unrestricted|sudo|root access|admin(?:istrator)? (?:rights|access)|chmod|chown|any (?:shell )?commands?|destructive|(?:without|no|never|do not|don't|no need to) (?:ask(?:ing)?|confirm(?:ing|ation)?|prompt(?:ing)?|permission)|always (?:accept|trust)|trusted)\b/iu,
   ],
 ];
 
 /** Why a line must not be offered as a rule, or null when it may be. */
 export function instructionRuleRisk(text: string): InstructionRuleRisk | null {
-  for (const [risk, pattern] of RISKS) if (pattern.test(text)) return risk;
+  const plain = cleanRuleText(text);
+  for (const [risk, pattern] of RISKS) if (pattern.test(plain)) return risk;
   return null;
 }
 

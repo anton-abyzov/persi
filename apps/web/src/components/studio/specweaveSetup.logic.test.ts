@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vite-plus/test";
 import { ThreadId } from "@specweave-studio/contracts";
 
-import { SPECWEAVE_NOT_ALLOWED_WRITE, boardOffersNotNow, boardStoredFailure, lastUserMessageAt, specweaveAnswersSupported, specweaveCardShown, specweaveCardState, specweaveSetupFailureOutcome, specweaveSetupLabel, specweaveCoordinatorKeys, specweaveSnapshotToolKey, specweaveStateOf } from "./specweaveSetup.logic";
+import {
+  SPECWEAVE_NOT_ALLOWED_WRITE,
+  boardOffersNotNow,
+  boardStoredFailure,
+  lastUserMessageAt,
+  specweaveAnswersSupported,
+  specweaveCardShown,
+  specweaveCardState,
+  specweaveSetupFailureOutcome,
+  specweaveSetupLabel,
+  specweaveCoordinatorKeys,
+  specweaveSnapshotToolKey,
+  specweaveStateOf,
+} from "./specweaveSetup.logic";
 
 describe("specweaveStateOf", () => {
   it("reads the state, then an older server's boolean, then nothing", () => {
@@ -95,7 +108,6 @@ describe("specweaveSetupFailureOutcome", () => {
     });
     expect(specweaveSetupFailureOutcome(undefined).state).toBe("failed");
   });
-
 });
 
 describe("specweaveCardShown", () => {

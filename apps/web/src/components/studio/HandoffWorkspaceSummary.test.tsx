@@ -2,7 +2,6 @@
 import { expect, it } from "vite-plus/test";
 import { destinationDefaultWorktreeStorage } from "./HandoffWorkspaceSummary";
 
-
 it("uses only a destination-advertised storage default, keeping older servers unknown", () => {
   expect(
     destinationDefaultWorktreeStorage({ defaultWorktreesDirectory: "/target/private/worktrees" }),

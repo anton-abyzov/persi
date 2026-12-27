@@ -276,7 +276,6 @@ describe("repository choices", () => {
 });
 
 describe("copy preview clarity", () => {
-
   it("keeps bulk decisions visible while collapsing individual conflicts without choosing for the person", async () => {
     const onDecide = vi.fn();
     const conflicts = Array.from({ length: 46 }, (_, n) => ({
@@ -314,4 +313,3 @@ describe("copy preview clarity", () => {
     expect(onDecide).toHaveBeenCalledExactlyOnceWith({ "all:repo:api": "take-theirs" });
   });
 });
-

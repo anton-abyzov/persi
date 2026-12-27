@@ -12,6 +12,7 @@ import {
   encodeInstructionText,
   instructionFileHash,
   InstructionWriteRefused,
+  readRootFile,
   resolveInstructionFile,
   writeInstructionFile,
 } from "./InstructionFile.ts";
@@ -172,6 +173,17 @@ describe("writeInstructionFile", () => {
       ),
     ).toBe("outside_project");
     await expect(NodeFSP.access(NodePath.join(outside, "missing.md"))).rejects.toThrow();
+  });
+
+  it("refuses a file reached through a linked folder that leaves the project", async () => {
+    const root = await tempDir();
+    const outside = await tempDir();
+    await NodeFSP.writeFile(NodePath.join(outside, "CONTRIBUTING.md"), "private\n");
+    await NodeFSP.symlink(outside, NodePath.join(root, "docs"));
+    expect(await readRootFile(root, "docs/CONTRIBUTING.md")).toEqual({
+      kind: "locked",
+      lock: "link_outside",
+    });
   });
 
   it("follows a link that stays inside the project folder", async () => {

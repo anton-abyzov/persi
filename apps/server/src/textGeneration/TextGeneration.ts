@@ -220,6 +220,8 @@ export class TextGeneration extends Context.Service<
 export interface InstructionRulesGenerationInput {
   /** An empty folder: the call needs nothing from the project's checkout. */
   readonly cwd: string;
+  /** The project folder the sample came from: team rules and capacity are checked for it. */
+  readonly projectRoot: string;
   readonly prompt: string;
   readonly modelSelection: ModelSelection;
 }
@@ -402,7 +404,10 @@ export const make = Effect.gen(function* () {
         ),
       ),
     generateInstructionRules: (input) =>
-      admittedInstance("generateInstructionRules", input).pipe(
+      admittedInstance("generateInstructionRules", {
+        modelSelection: input.modelSelection,
+        cwd: input.projectRoot,
+      }).pipe(
         Effect.flatMap((textGeneration) =>
           textGeneration.generateInstructionRules === undefined
             ? Effect.fail(

@@ -117,6 +117,19 @@ describe("ProjectInstructionFile", () => {
     });
   });
 
+  it("discarding after a conflict loads the file from disk and ends the conflict", async () => {
+    state.read.mockResolvedValueOnce(ok(file("old\n", "h1")));
+    await mount();
+    await type(host.querySelector("textarea")!, "mine\n");
+    state.save.mockResolvedValueOnce({ _tag: "Failure", error: { code: "conflict" } });
+    state.read.mockResolvedValueOnce(ok(file("theirs\n", "h2")));
+    await click("Save AGENTS.md");
+
+    await click("Discard changes");
+    expect(host.querySelector("textarea")!.value).toBe("theirs\n");
+    expect(button("Save my text over it")).toBeNull();
+  });
+
   it("writes nothing for a draft until Save, then sends the kept lines and their ids", async () => {
     state.read.mockResolvedValue(ok(file("", null)));
     state.draft.mockResolvedValue(
@@ -176,5 +189,23 @@ describe("ProjectInstructionFile", () => {
       ),
     );
     expect(host.querySelector('[data-testid="instruction-draft"]')).toBeNull();
+  });
+
+  it("a stopped draft that ends late leaves the next draft running and stoppable", async () => {
+    state.read.mockResolvedValue(ok(file("", null)));
+    const calls: Array<{ signal: AbortSignal; finish: (value: unknown) => void }> = [];
+    state.draft.mockImplementation(
+      (_value: unknown, signal: AbortSignal) =>
+        new Promise((finish) => calls.push({ signal, finish })),
+    );
+    await mount();
+    await click("Draft for me");
+    await click("Stop");
+    await click("Draft for me");
+    await act(async () => calls[0]!.finish({ _tag: "Failure", error: new Error("stopped") }));
+
+    expect(button("Stop")).not.toBeNull();
+    await click("Stop");
+    expect(calls[1]!.signal.aborted).toBe(true);
   });
 });

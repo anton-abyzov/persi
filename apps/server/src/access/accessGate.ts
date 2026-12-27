@@ -102,7 +102,11 @@ export const sameBundleId = (a: string | undefined, b: string | undefined) =>
 export const appAccessDetail = (bundleId: string) => `${APP_ACCESS_DETAIL} (${bundleId})`;
 
 /** An app name as normalized for sign-in and credential checks, with or without ".app". */
-const plainAppName = (name: string) => name.trim().toLowerCase().replace(/\.app$/i, "");
+const plainAppName = (name: string) =>
+  name
+    .trim()
+    .toLowerCase()
+    .replace(/\.app$/i, "");
 
 /**
  * macOS sign-in, password and privacy-consent prompts: the lock screen, the
@@ -138,7 +142,10 @@ export const isOwnerSignInApp = (
   app: string | { readonly name: string; readonly bundleId?: string | undefined },
 ): boolean => {
   if (typeof app !== "string") {
-    if (app.bundleId !== undefined && OWNER_SIGN_IN_BUNDLE_IDS.has(app.bundleId.trim().toLowerCase()))
+    if (
+      app.bundleId !== undefined &&
+      OWNER_SIGN_IN_BUNDLE_IDS.has(app.bundleId.trim().toLowerCase())
+    )
       return true;
     return OWNER_SIGN_IN_NAMES.has(plainAppName(app.name));
   }
@@ -299,9 +306,7 @@ export const fullAccessCovers = (subject: AccessRequestSubject): boolean => {
   const legacyName = legacyNameFromGrantKey(subject.key);
   if (
     legacyName !== undefined &&
-    (isExcludedAppName(legacyName) ||
-      isOwnerSignInApp(legacyName) ||
-      isSpecWithCodeApp(legacyName))
+    (isExcludedAppName(legacyName) || isOwnerSignInApp(legacyName) || isSpecWithCodeApp(legacyName))
   ) {
     return false;
   }

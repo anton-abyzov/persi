@@ -150,73 +150,71 @@ const readRepositoryThere = Effect.fn("mcp.createOnMachine.readRepositoryThere")
  * several projects here and a failed link change nothing: the answer names the call that
  * links. The project there is kept either way. Empty when no project here is the same.
  */
-const linkRegisteredThere = Effect.fn("mcp.createOnMachine.linkRegisteredThere")(
-  function* (input: {
-    readonly machine: OrchestratorMcpMachineRef;
-    readonly created: FolderProject;
-    readonly existing: boolean;
-    readonly callerProjectId: ProjectId | undefined;
-  }) {
-    const { machine } = input;
-    const created = yield* readRepositoryThere(machine, input.created);
-    if (!created.repositoryIdentity) return {};
-    const matches: FolderProject[] = [];
-    for (const project of yield* localCodeProjects(input.callerProjectId))
-      if (
-        sameRepositoryPlace(project, created) &&
-        (yield* projectFolderIsTracked(project)) === "tracked"
-      )
-        matches.push(project);
-    const [match] = matches;
-    if (match === undefined) return {};
-    const call = (projectId: string) =>
-      `studio_project_add_to_machine {machine:"${machine.label}", projectId:"${projectId}", linkExisting:"${created.id}"}`;
-    if (matches.length > 1)
-      return {
+const linkRegisteredThere = Effect.fn("mcp.createOnMachine.linkRegisteredThere")(function* (input: {
+  readonly machine: OrchestratorMcpMachineRef;
+  readonly created: FolderProject;
+  readonly existing: boolean;
+  readonly callerProjectId: ProjectId | undefined;
+}) {
+  const { machine } = input;
+  const created = yield* readRepositoryThere(machine, input.created);
+  if (!created.repositoryIdentity) return {};
+  const matches: FolderProject[] = [];
+  for (const project of yield* localCodeProjects(input.callerProjectId))
+    if (
+      sameRepositoryPlace(project, created) &&
+      (yield* projectFolderIsTracked(project)) === "tracked"
+    )
+      matches.push(project);
+  const [match] = matches;
+  if (match === undefined) return {};
+  const call = (projectId: string) =>
+    `studio_project_add_to_machine {machine:"${machine.label}", projectId:"${projectId}", linkExisting:"${created.id}"}`;
+  if (matches.length > 1)
+    return {
+      linked: false,
+      linkHint: `Not linked: ${matches.length} projects here are the same repository: ${matches.map(namedProject).join(", ")}. Ask the user which one it belongs to, then call ${call("<its id>")}.`,
+    };
+  const member = match.workspaceSettings?.logicalProject?.members.find(
+    (candidate) => candidate.environmentId === machine.environmentId,
+  );
+  if (member?.projectId === created.id) return { linked: true, linkedTo: match.id };
+  if (member !== undefined)
+    return {
+      linked: false,
+      linkHint: `Not linked: ${namedProject(match)} here is the same repository and is already on ${machine.label} as ${member.projectId}.`,
+    };
+  if (input.existing)
+    return {
+      linked: false,
+      linkHint: `Not linked: that folder was already a project on ${machine.label}. ${namedProject(match)} here is the same repository. When the user wants them as one project, call ${call(match.id)}.`,
+    };
+  // Joining changes the project here: not the assistant's to do to another project (1687).
+  const mayChange = yield* refuseAssistantChangingOtherProject(
+    input.callerProjectId,
+    match.id,
+  ).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
+  if (!mayChange)
+    return {
+      linked: false,
+      linkHint: `Not linked: ${namedProject(match)} here is the same repository. Ask the user to link them in the sidebar (the project's menu > Link…).`,
+    };
+  const outcome = yield* linkCopy({
+    sourceId: match.id,
+    machine,
+    copyId: created.id,
+    place: repositoryPlaceOf(match) ?? "",
+  });
+  return outcome.linked
+    ? { linked: true, linkedTo: match.id }
+    : {
         linked: false,
-        linkHint: `Not linked: ${matches.length} projects here are the same repository: ${matches.map(namedProject).join(", ")}. Ask the user which one it belongs to, then call ${call("<its id>")}.`,
+        linkHint: `Not linked to ${namedProject(match)} here: ${outcome.problem} To try again, call ${call(match.id)}.`,
       };
-    const member = match.workspaceSettings?.logicalProject?.members.find(
-      (candidate) => candidate.environmentId === machine.environmentId,
-    );
-    if (member?.projectId === created.id) return { linked: true, linkedTo: match.id };
-    if (member !== undefined)
-      return {
-        linked: false,
-        linkHint: `Not linked: ${namedProject(match)} here is the same repository and is already on ${machine.label} as ${member.projectId}.`,
-      };
-    if (input.existing)
-      return {
-        linked: false,
-        linkHint: `Not linked: that folder was already a project on ${machine.label}. ${namedProject(match)} here is the same repository. When the user wants them as one project, call ${call(match.id)}.`,
-      };
-    // Joining changes the project here: not the assistant's to do to another project (1687).
-    const mayChange = yield* refuseAssistantChangingOtherProject(
-      input.callerProjectId,
-      match.id,
-    ).pipe(
-      Effect.as(true),
-      Effect.orElseSucceed(() => false),
-    );
-    if (!mayChange)
-      return {
-        linked: false,
-        linkHint: `Not linked: ${namedProject(match)} here is the same repository. Ask the user to link them in the sidebar (the project's menu > Link…).`,
-      };
-    const outcome = yield* linkCopy({
-      sourceId: match.id,
-      machine,
-      copyId: created.id,
-      place: repositoryPlaceOf(match) ?? "",
-    });
-    return outcome.linked
-      ? { linked: true, linkedTo: match.id }
-      : {
-          linked: false,
-          linkHint: `Not linked to ${namedProject(match)} here: ${outcome.problem} To try again, call ${call(match.id)}.`,
-        };
-  },
-);
+});
 
 /**
  * Creates the project on `machine` and says how to start work there. The

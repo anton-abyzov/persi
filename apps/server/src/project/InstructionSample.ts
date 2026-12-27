@@ -110,6 +110,17 @@ export function redactSecretLines(text: string): string {
     .join("\n");
 }
 
+/** `text` cut back to whole lines until it is at most `bytes` long. */
+const withinBytes = (text: string, bytes: number): string => {
+  let kept = text;
+  while (Buffer.byteLength(kept, "utf8") > bytes) {
+    const lastBreak = kept.lastIndexOf("\n");
+    if (lastBreak <= 0) return "";
+    kept = kept.slice(0, lastBreak);
+  }
+  return kept;
+};
+
 export interface InstructionSampleFile {
   readonly path: string;
   readonly kind: InstructionSampleKind;
@@ -122,17 +133,16 @@ const readHead = async (path: string, bytes: number): Promise<string | null> => 
   try {
     const buffer = Buffer.alloc(bytes + 1);
     const { bytesRead } = await handle.read(buffer, 0, bytes + 1, 0);
-    const cut = bytesRead > bytes;
-    const head = buffer.subarray(0, Math.min(bytesRead, bytes));
+    let head = buffer.subarray(0, Math.min(bytesRead, bytes));
+    if (bytesRead > bytes) {
+      // A cut file ends on its last whole line, so no quote or character is cut in two.
+      const lastBreak = head.lastIndexOf(0x0a);
+      if (lastBreak <= 0) return null;
+      head = head.subarray(0, lastBreak);
+    }
     if (head.includes(0)) return null;
-    const text = head
-      .toString("utf8")
-      .replace(/^\uFEFF/u, "")
-      .replace(/\r\n/gu, "\n");
-    if (!cut) return text;
-    // A cut file ends on its last whole line, so no quote can start mid-word.
-    const lastBreak = text.lastIndexOf("\n");
-    return lastBreak > 0 ? text.slice(0, lastBreak) : text;
+    // Bytes that are not UTF-8 text are skipped, not repaired into something longer.
+    return new TextDecoder("utf-8", { fatal: true }).decode(head).replace(/\r\n/gu, "\n");
   } finally {
     await handle.close();
   }
@@ -155,7 +165,8 @@ export async function collectInstructionSample(input: {
     const absolute = NodePath.join(realRoot, folder);
     let entries;
     try {
-      // A probed folder that is itself a link is not followed.
+      // A probed folder that is a link, or is reached through one, is not followed.
+      if (folder !== "" && (await NodeFSP.realpath(absolute)) !== absolute) continue;
       if (folder !== "" && !(await NodeFSP.lstat(absolute)).isDirectory()) continue;
       entries = await NodeFSP.readdir(absolute, { withFileTypes: true });
     } catch {
@@ -186,7 +197,7 @@ export async function collectInstructionSample(input: {
       if (room < 256) break;
       const head = await readHead(NodePath.join(realRoot, candidate.path), room).catch(() => null);
       if (head === null) continue;
-      const text = redactSecretLines(head).trim();
+      const text = withinBytes(redactSecretLines(head).trim(), room);
       if (text.length === 0) continue;
       files.push({ path: candidate.path, kind, text });
       total += Buffer.byteLength(text, "utf8");

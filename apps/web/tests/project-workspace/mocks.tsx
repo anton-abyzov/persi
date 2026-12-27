@@ -1679,6 +1679,9 @@ export const useThreadShell = (ref) =>
 export const readEnvironmentSupportsAutoSettleOptOut = fixtureAnything(
   "readEnvironmentSupportsAutoSettleOptOut",
 );
+export const readEnvironmentSupportsMoveToChats = fixtureAnything(
+  "readEnvironmentSupportsMoveToChats",
+);
 export const readEnvironmentSupportsPinning = pinnedFixture
   ? () => true
   : fixtureAnything("readEnvironmentSupportsPinning");
@@ -2070,3 +2073,4 @@ export const useMachineResources = () => ({
   snapshot: null,
   error: null,
 });
+export const readScratchWorkspaceRoot = fixtureAnything("readScratchWorkspaceRoot");

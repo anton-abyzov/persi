@@ -46,5 +46,4 @@ describe("distinct icons for assistants from before icon choice", () => {
     ).toEqual([]);
     expect(distinctIconCommandId("p-m4")).toBe("assistant-distinct-icon:v1:p-m4");
   });
-
 });
