@@ -110,6 +110,8 @@ function makeCtx(host: ProvisionHost): Ctx {
       key: host.platform === "darwin" ? "darwin-arm64" : "linux-x64",
       reason: null,
       nearest: null,
+      distro: null,
+      codename: null,
     },
     paths: {
       home: `${host.home}/.specwithcode`,
@@ -133,7 +135,7 @@ function makeCtx(host: ProvisionHost): Ctx {
     runId: "test-run",
     resumed: false,
     startedAt: "2026-12-27T12:00:00.000Z",
-    log: () => {},
+    log: async () => {},
   };
 }
 
