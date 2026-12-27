@@ -13,12 +13,7 @@ import type {
   ScreenSharePicture,
 } from "@specweave-studio/contracts";
 import { isMacPlatform } from "@specweave-studio/shared/keybindings";
-import {
-  ActivityIcon,
-  ChevronDownIcon,
-  KeyRoundIcon,
-  MousePointerClickIcon,
-} from "lucide-react";
+import { ActivityIcon, ChevronDownIcon, KeyRoundIcon, MousePointerClickIcon } from "lucide-react";
 import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
 
 import { useLocale, useT, useTx } from "../../i18n";
