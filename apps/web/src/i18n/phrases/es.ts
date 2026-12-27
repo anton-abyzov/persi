@@ -6293,4 +6293,8 @@ export const es: PhraseCatalog = {
   "That folder is already registered on {machine}.": "Esa carpeta ya está registrada en {machine}.",
   "That folder cannot be used from here.": "Esa carpeta no se puede usar desde aquí.",
   "Could not register that folder on {machine}.": "No se pudo registrar esa carpeta en {machine}.",
+  "Connect first": "Conectar primero",
+  "Permission required": "Permiso requerido",
+  "Existing copies on {machine} have not been checked yet.":
+    "Aún no se han comprobado las copias existentes en {machine}.",
 };

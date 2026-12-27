@@ -6264,4 +6264,8 @@ export const ru: PhraseCatalog = {
   "That folder cannot be used from here.": "Эту папку нельзя использовать отсюда.",
   "Could not register that folder on {machine}.":
     "Не удалось зарегистрировать эту папку на {machine}.",
+  "Connect first": "Сначала подключите",
+  "Permission required": "Требуется разрешение",
+  "Existing copies on {machine} have not been checked yet.":
+    "Существующие копии на {machine} ещё не проверены.",
 };

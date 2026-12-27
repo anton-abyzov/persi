@@ -575,7 +575,6 @@ export function compareCopyWithSource(input: {
   };
 }
 
-/** Human-readable description of why a bounded destination search stopped early (AC-01, AC-08). */
 /** Passive picker label derived from an existing session discovery entry; never scans disk. */
 export function cachedCopyFoundLabelKey(
   entry: CachedProjectCopiesDiscovery | undefined,
@@ -642,6 +641,7 @@ export function projectCopiesAdoptErrorText(cause: unknown, destName: string): M
   }
 }
 
+/** Human-readable description of why a bounded destination search stopped early (AC-01, AC-08). */
 export function discoveryLimitNote(reason: ProjectCopiesLimitReason | null): MachineRowText | null {
   switch (reason) {
     case "entries":

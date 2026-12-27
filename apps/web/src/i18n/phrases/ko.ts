@@ -6199,4 +6199,8 @@ export const ko: PhraseCatalog = {
     "해당 폴더는 이미 {machine}에 등록되어 있습니다.",
   "That folder cannot be used from here.": "여기서는 해당 폴더를 사용할 수 없습니다.",
   "Could not register that folder on {machine}.": "{machine}에 해당 폴더를 등록할 수 없습니다.",
+  "Connect first": "먼저 연결하세요",
+  "Permission required": "권한이 필요합니다",
+  "Existing copies on {machine} have not been checked yet.":
+    "{machine}의 기존 복사본을 아직 확인하지 않았습니다.",
 };

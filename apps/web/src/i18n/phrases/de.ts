@@ -6315,4 +6315,8 @@ export const de: PhraseCatalog = {
     "Dieser Ordner kann von hier aus nicht verwendet werden.",
   "Could not register that folder on {machine}.":
     "Dieser Ordner konnte auf {machine} nicht registriert werden.",
+  "Connect first": "Zuerst verbinden",
+  "Permission required": "Berechtigung erforderlich",
+  "Existing copies on {machine} have not been checked yet.":
+    "Vorhandene Kopien auf {machine} wurden noch nicht geprüft.",
 };

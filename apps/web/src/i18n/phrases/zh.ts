@@ -6007,4 +6007,7 @@ export const zh: PhraseCatalog = {
   "That folder is already registered on {machine}.": "该文件夹已在 {machine} 上注册。",
   "That folder cannot be used from here.": "无法从此处使用该文件夹。",
   "Could not register that folder on {machine}.": "无法在 {machine} 上注册该文件夹。",
+  "Connect first": "请先连接",
+  "Permission required": "需要权限",
+  "Existing copies on {machine} have not been checked yet.": "尚未检查 {machine} 上的现有副本。",
 };

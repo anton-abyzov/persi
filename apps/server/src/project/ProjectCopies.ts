@@ -132,7 +132,8 @@ interface InspectionHandleRecord {
   readonly revision: string;
   readonly identityRevision: string;
   readonly partialStatus: boolean;
-  readonly readRepositories: ReadonlyArray<ProjectSyncRepositoryStatus>;
+  readonly discoveredScanLimited: boolean;
+  readonly discoveredRepositories: ReadonlyArray<ProjectSyncRepositoryStatus>;
   readonly expiresAt: number;
 }
 
@@ -768,7 +769,6 @@ export const make = (options: ProjectCopiesOptions = {}) =>
               });
               const partialStatus =
                 timedOut || scanLimited || repositories.some((repo) => repo.unread === true);
-              const readRepositories = repositories.filter((repo) => repo.unread !== true);
               const revision = await computeCandidateRevision({
                 canonicalPath: targetCanonical,
                 repositoryKey: inputCandidate.repoCheckout.repositoryKey,
@@ -790,7 +790,8 @@ export const make = (options: ProjectCopiesOptions = {}) =>
                   revision,
                   identityRevision,
                   partialStatus,
-                  readRepositories,
+                  discoveredScanLimited: scanLimited,
+                  discoveredRepositories: repositories,
                 },
                 now(),
               );
@@ -1278,17 +1279,33 @@ export const make = (options: ProjectCopiesOptions = {}) =>
                 }
               } else {
                 const byPath = new Map(repositories.map((repo) => [repo.path, repo]));
-                for (const prev of record.readRepositories) {
-                  const next = byPath.get(prev.path);
-                  if (
-                    !next ||
-                    next.unread === true ||
-                    next.branch !== prev.branch ||
-                    next.head !== prev.head ||
-                    next.clean !== prev.clean ||
-                    (next.uncommitted ?? null) !== (prev.uncommitted ?? null)
-                  ) {
+                if (!record.discoveredScanLimited) {
+                  if (scanLimited || repositories.length !== record.discoveredRepositories.length) {
                     return { kind: "drifted" as const, currentRevision };
+                  }
+                }
+                for (const prev of record.discoveredRepositories) {
+                  const next = byPath.get(prev.path);
+                  if (!next) {
+                    return { kind: "drifted" as const, currentRevision };
+                  }
+                  if (prev.unread !== true) {
+                    if (
+                      next.unread === true ||
+                      next.branch !== prev.branch ||
+                      next.head !== prev.head ||
+                      next.clean !== prev.clean ||
+                      (next.uncommitted ?? null) !== (prev.uncommitted ?? null) ||
+                      (next.upstream ?? null) !== (prev.upstream ?? null) ||
+                      (next.ahead ?? null) !== (prev.ahead ?? null) ||
+                      (next.behind ?? null) !== (prev.behind ?? null)
+                    ) {
+                      return { kind: "drifted" as const, currentRevision };
+                    }
+                  } else if (prev.branch !== null || prev.head !== null) {
+                    if (next.branch !== prev.branch || next.head !== prev.head) {
+                      return { kind: "drifted" as const, currentRevision };
+                    }
                   }
                 }
               }

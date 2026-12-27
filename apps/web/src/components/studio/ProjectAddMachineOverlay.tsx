@@ -49,6 +49,13 @@ export function ProjectAddMachineOverlay(props: {
   const discoveryOf = useProjectCopiesDiscoveries();
   const { project } = props;
 
+  const translateUnavailable = (reason: string | null): string | null => {
+    if (reason === "Connect first") return tx("Connect first");
+    if (reason === "Permission required") return tx("Permission required");
+    if (reason === "Connecting…") return tx("Connecting…");
+    return reason;
+  };
+
   return (
     <>
       <AddMachinePickerDialog
@@ -61,17 +68,13 @@ export function ProjectAddMachineOverlay(props: {
           return {
             id: item.id,
             label: item.label,
-            unavailableReason: item.unavailable,
+            unavailableReason: translateUnavailable(item.unavailable),
             foundLabel: foundKey ? tx(foundKey) : null,
           };
         })}
         onSelect={(environmentId) => {
           props.onPickerOpenChange(false);
           props.onDialogMachineChange(environmentId);
-        }}
-        onCopyWholeFolder={() => {
-          props.onPickerOpenChange(false);
-          props.onCopyWholeFolder(undefined);
         }}
         onClose={() => props.onPickerOpenChange(false)}
       />

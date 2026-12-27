@@ -1250,3 +1250,112 @@ it("offers Copy the whole folder, shows unsupported-remote wording, and renders 
   await act(async () => button("Copy the whole folder")!.click());
   expect(onPickerCopy).toHaveBeenCalledTimes(1);
 });
+
+it("handles two linked copies without re-linking, isolates cancel-then-restart compare races, and preserves occupied hint behind symlink", async () => {
+  const linkedSource = {
+    ...source,
+    workspaceSettings: {
+      logicalProject: { id: "logical-multi", title: "App", coordinatorId: "c1", members: [] },
+    },
+  } as unknown as EnvironmentProject;
+  const linkedA = {
+    ...copyThere("linked-a"),
+    workspaceRoot: "/Users/me/Projects/app-a",
+    workspaceSettings: {
+      logicalProject: { id: "logical-multi", title: "App", coordinatorId: "c1", members: [] },
+    },
+  };
+  const linkedB = {
+    ...copyThere("linked-b"),
+    workspaceRoot: "/Users/me/Projects/app-b",
+    workspaceSettings: {
+      logicalProject: { id: "logical-multi", title: "App", coordinatorId: "c1", members: [] },
+    },
+  };
+  state.projects = [linkedSource, linkedA, linkedB];
+
+  let rejectFirstOffer!: (reason?: unknown) => void;
+  let resolveSecondOffer!: (value: unknown) => void;
+  let offerCount = 0;
+  const defaultOffer = state.handlers.copyOffer!;
+  state.handlers.copyOffer = (value) => {
+    offerCount += 1;
+    if (offerCount === 1) {
+      return new Promise((_resolve, reject) => {
+        rejectFirstOffer = reject;
+      });
+    }
+    if (offerCount === 2) {
+      return new Promise((resolve) => {
+        resolveSecondOffer = resolve;
+      });
+    }
+    return defaultOffer(value);
+  };
+  const copyStatus = (copyState: string) => ({
+    operationId: "00000000-0000-4000-8000-000000000002",
+    state: copyState,
+    targetFolder: "/Users/me/Projects/app-a",
+    rows: [],
+    totals: { decisionsNeeded: 0 },
+    disk: null,
+    error: null,
+    checks: [],
+    projectId: copyState === "applied" ? "linked-a" : null,
+    committed: copyState === "applied",
+  });
+  state.handlers.copyStart = () => copyStatus("previewed");
+  state.handlers.copyStatus = () => copyStatus("previewed");
+
+  await render(linkedSource);
+  // Pick first of the two linked copies and start Compare #1.
+  const pickFirstRadio = () => document.body.querySelector('[role="radio"]') as HTMLElement | null;
+  await act(async () => pickFirstRadio()!.click());
+  await act(async () => button("Review differences")!.click());
+  await act(async () => button("Compare all files")!.click());
+  expect(text()).toContain("Comparing files on Mini");
+
+  // Cancel #1 before source responds, then start Compare #2 immediately.
+  await act(async () => button("Cancel")!.click());
+  await settle();
+  if (!button("Review differences")) {
+    await act(async () => pickFirstRadio()!.click());
+  }
+  await act(async () => button("Review differences")!.click());
+  await act(async () => button("Compare all files")!.click());
+  expect(text()).toContain("Comparing files on Mini");
+
+  // Late rejection from cancelled Compare #1 must NOT reset Compare #2 or clear its state.
+  await act(async () => {
+    rejectFirstOffer(new Error("late failure from cancelled compare"));
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(text()).toContain("Comparing files on Mini");
+  // Cancelled #1 also sent a follow-up cancel when it settled.
+  expect(calls("copySourceCancel").length).toBeGreaterThanOrEqual(2);
+
+  // Now resolve Compare #2 -> enters consolidate for an already-linked copy (Apply, not Apply and link).
+  await act(async () => {
+    resolveSecondOffer(defaultOffer({}));
+    await Promise.resolve();
+  });
+  await settle();
+  expect(text()).toContain("Compare and apply on Mini");
+  expect(button("Apply")).not.toBeNull();
+  expect(button("Apply and link")).toBeNull();
+
+  // Symlinked ~/Projects: server returns canonical suggestedPath differing from initialSuggestedFolder.
+  await act(async () => root?.unmount());
+  root = createRoot(container);
+  state.projects = [source];
+  state.environments.mini = machine("Mini", discoveryCaps);
+  state.handlers.projectCopiesDiscover = () =>
+    discoveryResult({
+      candidates: [],
+      complete: true,
+      suggestedPath: { path: "/Volumes/Data/Projects/app", status: "occupied-unrelated" },
+    });
+  await render(source);
+  expect(text()).toContain("This folder holds another project");
+});

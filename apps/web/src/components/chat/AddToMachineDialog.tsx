@@ -195,6 +195,7 @@ type Stage =
       readonly status: FolderCopyStatus;
       readonly fromCompare?: boolean;
       readonly compareTargetProjectId?: ProjectId;
+      readonly compareAlreadyLinked?: boolean;
     };
 
 type Discovery =
@@ -949,7 +950,7 @@ function AddToMachineBody({
         summary={stage.summary}
         initialStatus={stage.status}
         secrets={stage.fromCompare ? [] : secrets}
-        alreadyLinked={stage.fromCompare === true && effectiveFound.kind === "linked"}
+        alreadyLinked={stage.fromCompare === true && stage.compareAlreadyLinked === true}
         {...(stage.compareTargetProjectId
           ? { existingProjectId: stage.compareTargetProjectId }
           : {})}
@@ -1053,16 +1054,38 @@ function AddToMachineBody({
               if (compareAbortRef.current !== null) return;
               const copyFolder = syncReviewCopy.workspaceRoot;
               const targetProjectId = target.projectId;
+              const sourceLogicalId = source.workspaceSettings?.logicalProject?.id ?? null;
+              const targetLogicalId = syncReviewCopy.workspaceSettings?.logicalProject?.id ?? null;
+              const targetAlreadyLinked =
+                (sourceLogicalId !== null && targetLogicalId === sourceLogicalId) ||
+                discovery.result?.candidates.some(
+                  (candidate) =>
+                    candidate.projectId === targetProjectId && candidate.registration === "linked",
+                ) === true;
               setSyncReviewCopy(null);
               setStage({ kind: "comparing" });
               const compareController = new AbortController();
               compareAbortRef.current = compareController;
-              void run(async () => {
+              const startCompare = async () => {
+                setBusy(true);
+                setError(null);
                 const operationId = randomUUID();
+                let destinationStarted = false;
                 offerRef.current = {
                   operationId,
                   destinationStarted: false,
                   applied: false,
+                };
+                const cancelThisOffer = (reason: string) => {
+                  if (offerRef.current?.operationId === operationId) {
+                    offerRef.current = null;
+                  }
+                  void cancelCopy(latest.current.commands, {
+                    sourceEnvironmentId: source.environmentId,
+                    destinationEnvironmentId: destinationStarted ? destination : null,
+                    operationId,
+                    reason,
+                  });
                 };
                 try {
                   const scanned = await offerAndScan(commands, {
@@ -1071,7 +1094,11 @@ function AddToMachineBody({
                     operationId,
                     signal: compareController.signal,
                   });
-                  if (compareController.signal.aborted) return;
+                  if (compareController.signal.aborted) {
+                    cancelThisOffer("Comparison was cancelled.");
+                    return;
+                  }
+                  destinationStarted = true;
                   if (offerRef.current?.operationId === operationId) {
                     offerRef.current.destinationStarted = true;
                   }
@@ -1082,7 +1109,11 @@ function AddToMachineBody({
                     selection: addCopySelection("consolidate", copyIgnored),
                     signal: compareController.signal,
                   });
-                  if (compareController.signal.aborted) return;
+                  if (compareController.signal.aborted) {
+                    cancelThisOffer("Comparison was cancelled.");
+                    return;
+                  }
+                  if (compareAbortRef.current !== compareController) return;
                   compareAbortRef.current = null;
                   setStage({
                     kind: "consolidate",
@@ -1091,23 +1122,36 @@ function AddToMachineBody({
                     status,
                     fromCompare: true,
                     compareTargetProjectId: targetProjectId,
+                    compareAlreadyLinked: targetAlreadyLinked,
                   });
                 } catch (cause) {
-                  compareAbortRef.current = null;
-                  const current = offerRef.current;
-                  if (current?.operationId === operationId && !current.applied) {
-                    offerRef.current = null;
-                    void cancelCopy(latest.current.commands, {
-                      sourceEnvironmentId: source.environmentId,
-                      destinationEnvironmentId: current.destinationStarted ? destination : null,
-                      operationId,
-                      reason: "Comparison did not finish.",
-                    });
+                  if (compareController.signal.aborted) {
+                    cancelThisOffer("Comparison was cancelled.");
+                    return;
                   }
-                  setStage({ kind: "setup" });
-                  if (!isAbort(cause) && !compareController.signal.aborted) throw cause;
+                  if (offerRef.current?.operationId === operationId && !offerRef.current.applied) {
+                    cancelThisOffer("Comparison did not finish.");
+                  }
+                  if (compareAbortRef.current === compareController) {
+                    compareAbortRef.current = null;
+                    setStage({ kind: "setup" });
+                    if (!isAbort(cause)) {
+                      setError(messageOf(cause, "Something went wrong."));
+                    }
+                  }
+                } finally {
+                  if (
+                    compareAbortRef.current === null ||
+                    compareAbortRef.current === compareController
+                  ) {
+                    if (compareAbortRef.current === compareController) {
+                      compareAbortRef.current = null;
+                    }
+                    if (!abortRef.current?.signal.aborted) setBusy(false);
+                  }
                 }
-              });
+              };
+              void startCompare();
             }}
           />
         )}
@@ -1261,8 +1305,8 @@ function AddToMachineBody({
                     ? tx("Automatic copy matching is not available for this remote")
                     : copyState.kind === "occupied" &&
                         (!folderPath ||
-                          folderPath ===
-                            (discovery.result.suggestedPath?.path ?? initialSuggestedFolder))
+                          folderPath === initialSuggestedFolder ||
+                          folderPath === discovery.result.suggestedPath?.path)
                       ? tx("This folder holds another project")
                       : !discovery.result.complete
                         ? tx("Search stopped before checking every folder")

@@ -6,12 +6,15 @@ import * as NodePath from "node:path";
 
 import {
   EnvironmentId,
+  ProjectCopiesError,
   ProjectId,
   type OrchestrationProjectShell,
   type Project,
   type RepositoryIdentity,
 } from "@specweave-studio/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { it } from "@effect/vitest";
@@ -1269,6 +1272,219 @@ describe("ProjectCopies discovery and guarded adoption (1543)", () => {
         expect(slowOutcome.discovered.limitedBy).toBe("time");
         expect(slowOutcome.adopted.created).toBe(true);
         expect(slowOutcome.adopted.canonicalPath).toBe(slowRepo);
+      }),
+  );
+
+  it.effect(
+    "refuses non-UTF8 filter names, scans vendor submodules, and detects drift on unread LFS copies",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* Effect.promise(() => makeTempDir("project-copies-r3-"));
+        const homeDir = NodePath.join(root, "home");
+        const stateDir = NodePath.join(root, "state");
+        const projectsRoot = NodePath.join(homeDir, "Projects");
+        yield* Effect.promise(() => NodeFSP.mkdir(projectsRoot, { recursive: true }));
+        yield* Effect.promise(() => NodeFSP.mkdir(stateDir, { recursive: true }));
+
+        // 1. Non-UTF8 filter name in .git/config must refuse status read and never execute clean filter.
+        const badUtf8Repo = NodePath.join(projectsRoot, "bad-utf8");
+        const badUtf8Marker = NodePath.join(root, "bad-utf8-rce");
+        yield* Effect.promise(() =>
+          initGitRepo(badUtf8Repo, { remoteUrl: "https://github.com/acme/bad-utf8.git" }),
+        );
+        yield* Effect.promise(async () => {
+          const attrs = Buffer.concat([
+            Buffer.from("*.txt filter=a"),
+            Buffer.from([0xff]),
+            Buffer.from("\n"),
+          ]);
+          await NodeFSP.writeFile(NodePath.join(badUtf8Repo, ".gitattributes"), attrs);
+          await NodeFSP.writeFile(NodePath.join(badUtf8Repo, "note.txt"), "hello\n");
+          await runGit(badUtf8Repo, ["add", ".gitattributes", "note.txt"]);
+          await runGit(badUtf8Repo, ["commit", "-m", "add note"]);
+          const cfgPath = NodePath.join(badUtf8Repo, ".git", "config");
+          const origCfg = await NodeFSP.readFile(cfgPath);
+          const badSection = Buffer.concat([
+            Buffer.from('\n[filter "a'),
+            Buffer.from([0xff]),
+            Buffer.from(`"]\n\tclean = touch ${badUtf8Marker} && cat\n`),
+          ]);
+          await NodeFSP.writeFile(cfgPath, Buffer.concat([origCfg, badSection]));
+          const notePath = NodePath.join(badUtf8Repo, "note.txt");
+          await NodeFSP.writeFile(notePath, "world\n");
+          const st = await NodeFSP.stat(notePath);
+          await NodeFSP.utimes(notePath, st.atimeMs / 1000 + 5, st.mtimeMs / 1000 + 5);
+        });
+
+        const h1 = makeHarness({ homeDir, stateDir, searchRoots: [projectsRoot] });
+        const r1 = yield* Effect.gen(function* () {
+          const copies = yield* ProjectCopies.ProjectCopies;
+          return yield* copies.discover(
+            {
+              sourceRepositoryIdentity: makeSourceIdentity(
+                "github.com/acme/bad-utf8",
+                "https://github.com/acme/bad-utf8.git",
+              ),
+              sourceProjectRelativePath: "",
+            },
+            h1.caller,
+          );
+        }).pipe(Effect.provide(h1.makeLayer()));
+        expect(r1.candidates).toHaveLength(1);
+        expect(r1.candidates[0]!.repositories[0]!.unread).toBe(true);
+        const badMarkerExists = yield* Effect.promise(() =>
+          NodeFSP.access(badUtf8Marker).then(
+            () => true,
+            () => false,
+          ),
+        );
+        expect(badMarkerExists).toBe(false);
+
+        // 2. Dirty submodule under vendor/ (skipped by folder walk) is still discovered from index.
+        const vendorSubOrigin = NodePath.join(root, "vendor-sub-origin");
+        const vendorParent = NodePath.join(projectsRoot, "vendor-parent");
+        yield* Effect.promise(() =>
+          initGitRepo(vendorSubOrigin, { remoteUrl: "https://github.com/acme/vsub.git" }),
+        );
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(NodePath.join(vendorSubOrigin, "lib.txt"), "v1\n");
+          await runGit(vendorSubOrigin, ["add", "lib.txt"]);
+          await runGit(vendorSubOrigin, ["commit", "-m", "v1"]);
+        });
+        yield* Effect.promise(() =>
+          initGitRepo(vendorParent, { remoteUrl: "https://github.com/acme/vendor-parent.git" }),
+        );
+        yield* Effect.promise(async () => {
+          await runGit(vendorParent, [
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            vendorSubOrigin,
+            "vendor/lib",
+          ]);
+          await runGit(vendorParent, ["commit", "-m", "add vendor/lib"]);
+          await NodeFSP.writeFile(NodePath.join(vendorParent, "vendor/lib/lib.txt"), "dirty\n");
+        });
+        const h2 = makeHarness({ homeDir, stateDir, searchRoots: [projectsRoot] });
+        const r2 = yield* Effect.gen(function* () {
+          const copies = yield* ProjectCopies.ProjectCopies;
+          return yield* copies.discover(
+            {
+              sourceRepositoryIdentity: makeSourceIdentity(
+                "github.com/acme/vendor-parent",
+                "https://github.com/acme/vendor-parent.git",
+              ),
+              sourceProjectRelativePath: "",
+            },
+            h2.caller,
+          );
+        }).pipe(Effect.provide(h2.makeLayer()));
+        expect(r2.candidates).toHaveLength(1);
+        const vendorSubStatus = r2.candidates[0]!.repositories.find((r) => r.path === "vendor/lib");
+        expect(vendorSubStatus).toBeDefined();
+        expect(vendorSubStatus!.clean).toBe(false);
+        expect(vendorSubStatus!.uncommitted).toBeGreaterThan(0);
+
+        // 3. Unread LFS-style copy still detects branch/commit drift and newly added nested repos on adopt.
+        const lfsRepo = NodePath.join(projectsRoot, "lfs-drift");
+        yield* Effect.promise(() =>
+          initGitRepo(lfsRepo, { remoteUrl: "https://github.com/acme/lfs-drift.git" }),
+        );
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(NodePath.join(lfsRepo, ".gitattributes"), "*.bin filter=lfs\n");
+          await NodeFSP.writeFile(NodePath.join(lfsRepo, "asset.bin"), "blob1\n");
+          await runGit(lfsRepo, ["add", ".gitattributes", "asset.bin"]);
+          await runGit(lfsRepo, ["commit", "-m", "add asset"]);
+          await runGit(lfsRepo, ["config", "--local", "filter.lfs.clean", "cat"]);
+          await NodeFSP.writeFile(NodePath.join(lfsRepo, "asset.bin"), "blob2\n");
+          const st = await NodeFSP.stat(NodePath.join(lfsRepo, "asset.bin"));
+          await NodeFSP.utimes(
+            NodePath.join(lfsRepo, "asset.bin"),
+            st.atimeMs / 1000 + 5,
+            st.mtimeMs / 1000 + 5,
+          );
+        });
+        const h3 = makeHarness({ homeDir, stateDir, searchRoots: [projectsRoot] });
+        const lfsLayer = h3.makeLayer();
+        const driftExit = yield* Effect.gen(function* () {
+          const copies = yield* ProjectCopies.ProjectCopies;
+          const discovered = yield* copies.discover(
+            {
+              sourceRepositoryIdentity: makeSourceIdentity(
+                "github.com/acme/lfs-drift",
+                "https://github.com/acme/lfs-drift.git",
+              ),
+              sourceProjectRelativePath: "",
+            },
+            h3.caller,
+          );
+          const cand = discovered.candidates[0]!;
+          expect(cand.repositories[0]!.unread).toBe(true);
+          expect(cand.repositories[0]!.head).not.toBeNull();
+          // Switch branch and commit after discovery.
+          yield* Effect.promise(async () => {
+            await runGit(lfsRepo, ["checkout", "-b", "other"]);
+            await NodeFSP.writeFile(NodePath.join(lfsRepo, "extra.txt"), "new\n");
+            await runGit(lfsRepo, ["add", "extra.txt"]);
+            await runGit(lfsRepo, ["commit", "-m", "branch drift"]);
+          });
+          return yield* Effect.exit(
+            copies.adopt(
+              {
+                operationId: "lfs-drift-1",
+                inspectionHandle: cand.inspectionHandle!,
+                title: "LFS Drift",
+                expectedRevision: cand.revision,
+              },
+              h3.personAdoptCaller,
+            ),
+          );
+        }).pipe(Effect.provide(lfsLayer));
+        expect(Exit.isFailure(driftExit)).toBe(true);
+        if (Exit.isFailure(driftExit)) {
+          const err = Cause.squash(driftExit.cause);
+          expect(err).toBeInstanceOf(ProjectCopiesError);
+          expect((err as ProjectCopiesError).code).toBe("drifted");
+        }
+
+        // Also reject when a nested repository is added after discovery on an unread copy.
+        const nestedDriftExit = yield* Effect.gen(function* () {
+          const copies = yield* ProjectCopies.ProjectCopies;
+          const discovered = yield* copies.discover(
+            {
+              sourceRepositoryIdentity: makeSourceIdentity(
+                "github.com/acme/lfs-drift",
+                "https://github.com/acme/lfs-drift.git",
+              ),
+              sourceProjectRelativePath: "",
+            },
+            h3.caller,
+          );
+          const cand = discovered.candidates[0]!;
+          yield* Effect.promise(() =>
+            initGitRepo(NodePath.join(lfsRepo, "nested-new"), {
+              remoteUrl: "https://github.com/acme/nested-new.git",
+            }),
+          );
+          return yield* Effect.exit(
+            copies.adopt(
+              {
+                operationId: "lfs-drift-2",
+                inspectionHandle: cand.inspectionHandle!,
+                title: "LFS Drift",
+                expectedRevision: cand.revision,
+              },
+              h3.personAdoptCaller,
+            ),
+          );
+        }).pipe(Effect.provide(lfsLayer));
+        expect(Exit.isFailure(nestedDriftExit)).toBe(true);
+        if (Exit.isFailure(nestedDriftExit)) {
+          const err = Cause.squash(nestedDriftExit.cause);
+          expect(err).toBeInstanceOf(ProjectCopiesError);
+          expect((err as ProjectCopiesError).code).toBe("drifted");
+        }
       }),
   );
 });

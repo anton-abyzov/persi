@@ -4,13 +4,19 @@
  *
  * Neutralizes repo-local and inherited clean/smudge/process filters, diff textconv/external
  * commands, and core command hooks via `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`
- * (which never splits filter subsection names containing `=`), prevents parent `git status`
- * from executing submodule filters (`--ignore-submodules=dirty`), and avoids false-positive
- * uncommitted counts on clean Git LFS checkouts whose mtime changed.
+ * (which never splits filter subsection names containing `=`), refuses unreadable or non-UTF-8
+ * config probes, prevents parent `git status` from executing submodule filters
+ * (`--ignore-submodules=dirty`) while enumerating initialized submodules from the Git index so
+ * skipped folders (e.g. `vendor/`, depth > 3, nested submodules) are scanned safely, and avoids
+ * false-positive uncommitted counts on clean Git LFS checkouts whose mtime changed.
  */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
-import type { ProjectSyncRepositoryStatus } from "@specweave-studio/contracts";
+import * as NodePath from "node:path";
+import {
+  PROJECT_SYNC_MAX_REPOSITORIES,
+  type ProjectSyncRepositoryStatus,
+} from "@specweave-studio/contracts";
 import { syncRepositories } from "../fleet/ProjectSync.ts";
 import { scanProjectRepositories } from "../fleet/projectSyncScan.ts";
 
@@ -69,7 +75,7 @@ function modifiedTrackedPathsFromPorcelainZ(stdout: string): Array<string> {
 /**
  * Checks via read-only `git check-attr -z filter` whether any reported modified tracked path
  * relies on one of the disabled `filter.<name>.*` drivers (e.g. Git LFS after `cp -r`).
- * Fails closed (`true`) if `check-attr` itself cannot run cleanly.
+ * Fails closed (`true`) if `check-attr` itself cannot run cleanly or emits non-UTF-8 paths.
  */
 async function anyPathUsesDisabledFilter(
   base: SyncGit,
@@ -86,7 +92,7 @@ async function anyPathUsesDisabledFilter(
     const check = await base(cwd, ["check-attr", "-z", "filter", "--", ...slice], options).catch(
       () => null,
     );
-    if (!check || check.code !== 0) return true;
+    if (!check || check.code !== 0 || check.invalidUtf8 === true) return true;
     const tokens = check.stdout.split("\0");
     // Format per entry: <path>\0<attr>\0<value>\0
     for (let idx = 0; idx + 2 < tokens.length; idx += 3) {
@@ -102,9 +108,10 @@ async function anyPathUsesDisabledFilter(
 /**
  * Wraps an offline `SyncGit` runner so read-only `status`/`diff`/`ls-files` calls:
  * 1. Never recurse into submodule working trees (`--ignore-submodules=dirty`).
- * 2. Override every repo/inherited filter, diff textconv/external, and core hook key using
+ * 2. Refuse when config probing fails or contains non-UTF-8 bytes (preventing key-override bypass).
+ * 3. Override every repo/inherited filter, diff textconv/external, and core hook key using
  *    `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` (immune to `=` in filter names).
- * 3. Signal `FILTER_DISABLED_STATUS_SENTINEL` when a modified tracked file carries a disabled
+ * 4. Signal `FILTER_DISABLED_STATUS_SENTINEL` when a modified tracked file carries a disabled
  *    `filter=<name>` attribute (e.g. clean Git LFS files whose mtime changed), so the caller
  *    reports uncommitted status as unchecked rather than falsely dirty.
  */
@@ -119,7 +126,7 @@ export function safeReadOnlyGit(base: SyncGit): SyncGit {
       ["config", "--includes", "--name-only", "-z", "--get-regexp", GIT_UNSAFE_CONFIG_REGEX],
       options,
     );
-    if (probe.code !== 0 && probe.code !== 1) {
+    if ((probe.code !== 0 && probe.code !== 1) || probe.invalidUtf8 === true) {
       return { code: 1, stdout: "", stderr: "Refused Git status after unreadable config." };
     }
 
@@ -161,13 +168,18 @@ export function safeReadOnlyGit(base: SyncGit): SyncGit {
     }
 
     const result = await base(cwd, safeArgs, { ...options, env: nextEnv });
-    if (isStatus && result.code === 0 && result.stdout.length > 0 && disabledFilters.size > 0) {
-      const modifiedTracked = modifiedTrackedPathsFromPorcelainZ(result.stdout);
-      if (
-        modifiedTracked.length > 0 &&
-        (await anyPathUsesDisabledFilter(base, cwd, modifiedTracked, disabledFilters, options))
-      ) {
+    if (isStatus && result.code === 0 && disabledFilters.size > 0) {
+      if (result.invalidUtf8 === true) {
         return { code: 1, stdout: "", stderr: FILTER_DISABLED_STATUS_SENTINEL };
+      }
+      if (result.stdout.length > 0) {
+        const modifiedTracked = modifiedTrackedPathsFromPorcelainZ(result.stdout);
+        if (
+          modifiedTracked.length > 0 &&
+          (await anyPathUsesDisabledFilter(base, cwd, modifiedTracked, disabledFilters, options))
+        ) {
+          return { code: 1, stdout: "", stderr: FILTER_DISABLED_STATUS_SENTINEL };
+        }
       }
     }
     return result;
@@ -197,6 +209,95 @@ export async function readSafeRepositoryStatus(
 }
 
 const STATUS_PARALLEL = 4;
+
+function isSafeSubmoduleRelativePath(rel: string): boolean {
+  if (!rel || rel.startsWith("/") || rel.includes("\\")) return false;
+  const parts = rel.split("/");
+  return parts.every((part) => part.length > 0 && part !== "." && part !== "..");
+}
+
+function isInsideRealRoot(realRoot: string, candidate: string): boolean {
+  const rel = NodePath.relative(realRoot, candidate);
+  return rel.length > 0 && !rel.startsWith("..") && !NodePath.isAbsolute(rel);
+}
+
+/**
+ * Discovers initialized Git submodules (`160000` gitlinks in the index) missed by the bounded
+ * folder walk (e.g. under `vendor/`, deeper than 3 levels, or nested inside another submodule).
+ * Because `safeReadOnlyGit` passes `--ignore-submodules=dirty` to prevent parent `git status`
+ * from executing submodule filters, enumerating gitlinks here ensures dirty submodule worktrees
+ * are still scanned safely under `safeReadOnlyGit` (or marked `limited` when capped/unreadable).
+ */
+async function discoverMissedSubmodulePaths(
+  git: SyncGit,
+  realFolder: string,
+  initialPaths: ReadonlyArray<string>,
+  expired: () => boolean,
+): Promise<{
+  readonly paths: ReadonlyArray<string>;
+  readonly limited: boolean;
+}> {
+  const seen = new Set<string>(initialPaths);
+  const queue: Array<string> = [...initialPaths];
+  let limited = false;
+
+  while (queue.length > 0) {
+    if (expired()) {
+      limited = true;
+      break;
+    }
+    const rel = queue.shift()!;
+    const cwd = rel === "." ? realFolder : NodePath.join(realFolder, ...rel.split("/"));
+    const ls = await git(cwd, ["ls-files", "--stage", "-z"], { allowFailure: true }).catch(
+      () => null,
+    );
+    if (!ls || ls.code !== 0 || ls.invalidUtf8 === true) {
+      limited = true;
+      continue;
+    }
+    for (const entry of ls.stdout.split("\0")) {
+      if (!entry.startsWith("160000 ")) continue;
+      const tab = entry.indexOf("\t");
+      if (tab === -1) continue;
+      const subRel = entry.slice(tab + 1);
+      if (!isSafeSubmoduleRelativePath(subRel)) {
+        limited = true;
+        continue;
+      }
+      const fullRel = rel === "." ? subRel : `${rel}/${subRel}`;
+      if (seen.has(fullRel)) continue;
+
+      const subFull = NodePath.join(realFolder, ...fullRel.split("/"));
+      const hasGit = await NodeFSP.lstat(NodePath.join(subFull, ".git")).then(
+        () => true,
+        () => false,
+      );
+      // Uninitialized submodule has no local checkout or uncommitted work.
+      if (!hasGit) continue;
+
+      const realSub = await NodeFSP.realpath(subFull).catch(() => null);
+      if (realSub === null || realSub !== subFull || !isInsideRealRoot(realFolder, realSub)) {
+        limited = true;
+        continue;
+      }
+
+      if (seen.size >= PROJECT_SYNC_MAX_REPOSITORIES) {
+        limited = true;
+        break;
+      }
+      seen.add(fullRel);
+      queue.push(fullRel);
+    }
+  }
+
+  const nested = Array.from(seen)
+    .filter((p) => p !== ".")
+    .toSorted();
+  return {
+    paths: [".", ...nested],
+    limited,
+  };
+}
 
 function withDeadlineGit(git: SyncGit, deadlineMs: number | undefined, now: () => number): SyncGit {
   if (deadlineMs === undefined) return git;
@@ -246,7 +347,25 @@ export async function readFolderRepositoryStatuses(
       timedOut: true,
     };
   }
-  const repos = await syncRepositories(statusGit, folder, scanned.paths).catch(() => [
+  const realFolder = await NodeFSP.realpath(folder).catch(() => null);
+  const subScan =
+    realFolder !== null
+      ? await discoverMissedSubmodulePaths(statusGit, realFolder, scanned.paths, expired)
+      : { paths: scanned.paths, limited: true };
+  if (expired()) {
+    return {
+      repositories: subScan.paths.map((path) => ({
+        path,
+        branch: null,
+        head: null,
+        clean: false,
+        unread: true,
+      })),
+      scanLimited: true,
+      timedOut: true,
+    };
+  }
+  const repos = await syncRepositories(statusGit, folder, subScan.paths).catch(() => [
     { path: ".", cwd: folder, unread: true as const },
   ]);
   const statuses: Array<ProjectSyncRepositoryStatus> = new Array(repos.length);
@@ -268,7 +387,11 @@ export async function readFolderRepositoryStatuses(
   await Promise.all(
     Array.from({ length: Math.min(STATUS_PARALLEL, Math.max(1, repos.length)) }, worker),
   );
-  return { repositories: statuses, scanLimited: scanned.scanLimited || timedOut, timedOut };
+  return {
+    repositories: statuses,
+    scanLimited: scanned.scanLimited || subScan.limited || timedOut,
+    timedOut,
+  };
 }
 
 export async function computeIdentityRevision(input: {

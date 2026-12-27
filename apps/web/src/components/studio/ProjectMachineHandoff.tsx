@@ -103,6 +103,10 @@ import { refusedBusyOf } from "./handoffCopySteps";
 import { sameStaleReason } from "../../studio/staleCopyText";
 import { readPendingCopy, type PendingCopy } from "./handoffFolderCopyPending";
 import { AddHeldByCopy } from "./AddHeldByCopy";
+import {
+  projectCopiesDiscoveryKey,
+  useProjectCopiesDiscoveries,
+} from "../../studio/projectCopiesState";
 import { ProjectAddMachineOverlay } from "./ProjectAddMachineOverlay";
 import { invalidateProjectCopyCaches } from "../../studio/projectCopiesState";
 
@@ -167,6 +171,7 @@ export function ProjectMachineHandoff({
   readonly showTrigger?: boolean;
 }) {
   const tx = useTx();
+  const discoveryOf = useProjectCopiesDiscoveries();
   const { environments, isReady: catalogReady } = useNamedEnvironments();
   const projects = useProjects();
   // Copies land in folders: a project with no folder is never a copy or a destination.
@@ -1251,13 +1256,23 @@ export function ProjectMachineHandoff({
                 const entry = activeId ? machines.find((item) => item.id === activeId) : null;
                 if (!entry || entry.unavailable) return null;
                 if (
-                  configs.get(entry.id)?.environment.capabilities?.projectCopiesDiscovery === true
-                )
-                  return null;
-                return tx(
-                  "Could not check {machine} for existing copies. Update Persi on {machine} to check before cloning.",
-                  { machine: entry.label },
-                );
+                  configs.get(entry.id)?.environment.capabilities?.projectCopiesDiscovery !== true
+                ) {
+                  return tx(
+                    "Could not check {machine} for existing copies. Update Persi on {machine} to check before cloning.",
+                    { machine: entry.label },
+                  );
+                }
+                if (
+                  !discoveryOf(
+                    projectCopiesDiscoveryKey(project.environmentId, project.id, entry.id),
+                  )
+                ) {
+                  return tx("Existing copies on {machine} have not been checked yet.", {
+                    machine: entry.label,
+                  });
+                }
+                return null;
               })()}
               project={project}
               coordinatorId={coordinatorId}

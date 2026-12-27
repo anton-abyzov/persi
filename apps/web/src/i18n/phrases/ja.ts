@@ -6276,4 +6276,8 @@ export const ja: PhraseCatalog = {
   "That folder cannot be used from here.": "そのフォルダーはここからは使用できません。",
   "Could not register that folder on {machine}.":
     "{machine} にそのフォルダーを登録できませんでした。",
+  "Connect first": "先に接続してください",
+  "Permission required": "権限が必要です",
+  "Existing copies on {machine} have not been checked yet.":
+    "{machine} 上の既存のコピーはまだ確認されていません。",
 };
