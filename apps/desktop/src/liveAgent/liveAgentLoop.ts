@@ -132,6 +132,7 @@ import {
   notDoneText,
   aloneText,
   alonePairText,
+  EARLIER_UNSURE_TEXT,
   deniedText,
   partialText,
   type EndReason,
@@ -332,6 +333,7 @@ import {
   PROJECTS_TTL_MS,
   answerChoice,
   namesPageOnly,
+  asksForGuarded,
   resolveOpen,
   withAnswer,
   type OpenLookup,
@@ -558,6 +560,10 @@ const ACK_ONLY =
 // "Who should I send it to?" and "Which file should I delete?" intact.
 const APPROVAL_QUESTION =
   /(?:^|[.!?]\s+)(?:(?:should|shall|can|could|may) (?:i|we)|(?:do you want|would you like) me to) (?:go ahead and )?(?:send|post|pay|purchase|buy|delete|remove|transfer|share|invite)\b/i;
+/** The planner asked for a protected app the person never named. */
+const NOT_ASKED_FOR =
+  "A step was refused: that app is protected and opens only when the person names it. Go on with what they asked. If it needs that app, say in one line which app to ask for.";
+
 /** A line that only promises an answer: the answer is still to come, in the summary. */
 const STALLING =
   /^(?:(?:ok(?:ay)?|sure|alright)[, ]+)?(?:let['’]s see|i['’]ll check(?: (?:that|this|it))?|wait a second|sure thing|on it|let me (?:check(?: (?:that|this|it))?|see|look|think|find out)|one (?:moment|second|sec)|just a (?:moment|second|sec)|hold on|checking|looking|here (?:it is|you go)|here['’]s what i found)[\s,.!?…:–—-]*$/i;
@@ -1098,6 +1104,9 @@ interface TestsSpeech {
 type TurnLook =
   | ObserveFrame
   | (ObserveFacts & { readonly elements: readonly []; readonly openBundle: string });
+
+/** Say lines kept for the end of a request. */
+type HeldLines = Pick<Turn, "held" | "exactHeld">;
 
 interface Turn {
   readonly obs: TurnLook;
@@ -3953,7 +3962,9 @@ export class LiveAgentLoop {
         this.#share?.kind === "app" &&
         this.#mode !== "guide" &&
         !testWords &&
-        (parseOpenRequest(task.text) || parseFileRequest(task.text) || onlyLaunches(task.text))
+        (parseOpenRequest(task.text, this.#platform) ||
+          parseFileRequest(task.text) ||
+          onlyLaunches(task.text))
       )
         return this.#outside(task, gen);
       const indexed = this.#mode !== "guide" && this.#can("apps");
@@ -4012,7 +4023,8 @@ export class LiveAgentLoop {
           fileLook = look;
         }
       }
-      const open = indexed && !answer && !testWords ? parseOpenRequest(task.text) : null;
+      const open =
+        indexed && !answer && !testWords ? parseOpenRequest(task.text, this.#platform) : null;
       // A request that only opens an app or a site may look past Persi and a protected app: it
       // types and clicks nothing there. Any other request looks past Persi only. Fix 10: with the
       // app index, an open is matched before any element walk; the look it acts on is kept.
@@ -5455,7 +5467,7 @@ export class LiveAgentLoop {
    * One app launch bound to its bundle id, with no picture of the screen. It ends the request, so a
    * protected app that opens this way is never looked at or typed in.
    */
-  async #launch(task: Task, step: OpenStepPlan, gen: number): Promise<void> {
+  async #launch(task: Task, step: OpenStepPlan, gen: number, held?: HeldLines): Promise<void> {
     if (step.command.verb !== "open" || this.#mode !== "act") return this.#finish(task, "refused");
     if (step.alone && !this.#can("openContext")) {
       // An older helper opens no protected app.
@@ -5492,6 +5504,7 @@ export class LiveAgentLoop {
       { ...look, elements: [], openBundle },
       gen,
       "open",
+      held,
     );
   }
 
@@ -6372,6 +6385,8 @@ export class LiveAgentLoop {
     obs: TurnLook,
     gen: number,
     kind: "instant" | "layout" | "open",
+    /** Lines the planner's own turn still held when it handed over its last step. */
+    held?: HeldLines,
   ): Promise<void> {
     task.committed = true;
     task.local = true;
@@ -6401,7 +6416,7 @@ export class LiveAgentLoop {
       this.#clocks(task, "act");
       return this.#run(task, gen, obs);
     }
-    const turn: Turn = { ...this.#newTurn(obs), planned: false };
+    const turn: Turn = { ...this.#newTurn(obs), planned: false, ...held };
     for (const line of results) {
       if (this.#stale(gen) || task.finished || turn.halted) break;
       await this.#process(task, turn, { line, decision: null }, gen);
@@ -6471,6 +6486,10 @@ export class LiveAgentLoop {
       // A note reports less than asked ("isn't on this Mac, so I opened it in the browser") or a
       // window that went another way: Persi's own words.
       await this.#say("exact", task.note, gen).catch(() => null);
+      if (this.#stale(gen) || task.finished) return;
+    } else if (task.note && obs.op === "facts" && task.steps.at(-1) === "proven") {
+      // The app is in front, but an earlier step of this request was never confirmed.
+      await this.#say("exact", `${task.note} ${EARLIER_UNSURE_TEXT}`, gen).catch(() => null);
       if (this.#stale(gen) || task.finished) return;
     }
     this.#finish(task, outcome);
@@ -7299,8 +7318,8 @@ export class LiveAgentLoop {
           if (this.#stale(gen) || task.finished) return;
           if (!seen || "error" in seen) break;
           if ("withheld" in seen) {
-            // A cold app may still be starting while the companion has focus.
-            if (seen.withheld !== "persi_front") break;
+            // A cold app may still be starting while Persi or a protected app has focus.
+            if (seen.withheld !== "persi_front" && seen.withheld !== "denied_app") break;
           } else if (
             seen.t > dispatch &&
             seen.app.pid === opened.pid &&
@@ -8062,11 +8081,26 @@ export class LiveAgentLoop {
     }
     const step = plan.steps[plan.steps.length - 1]!;
     if (step.alone && this.#mode === "act" && this.#share?.kind !== "app") {
+      // Words on the screen could have written this line, so the person's own words must ask for it.
+      const before = this.#recent.map((past) => past.request).reverse();
+      const said = [task.original, task.text, ...before];
+      if (!asksForGuarded(said, step)) {
+        this.#history(task, line, "denied", "opens only when the person names it");
+        this.#halt(task, turn, NOT_ASKED_FOR, "refused");
+        return null;
+      }
       // The rest of the request, if any, is the person's: nothing after this line runs.
       turn.halted = true;
       turn.abort.abort();
+      // A step just before may have shown its effect only now.
+      await this.#late(task, gen);
+      if (this.#stale(gen) || task.finished) return null;
       task.note = aloneText(step.label);
-      await this.#launch(task, step, gen);
+      const lines = turn.held.splice(0);
+      await this.#launch(task, step, gen, {
+        held: lines.length > 0 ? lines : [...task.answer],
+        exactHeld: turn.exactHeld,
+      });
       return null;
     }
     if (step.denied) {

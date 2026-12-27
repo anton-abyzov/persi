@@ -393,8 +393,11 @@ export function notDoneText(blocker: RefusalCode | null): string {
 
 /** A protected app came forward for a request that may want more there: the rest is the person's. */
 export function aloneText(name: string): string {
-  return `${name} is open. I don't look at it or act in it, so the rest is yours.`;
+  return `${name} is open. I don't act in it, so the rest is yours.`;
 }
+
+/** Added when a step before that launch was not confirmed: the launch alone is no proof of it. */
+export const EARLIER_UNSURE_TEXT = "I could not confirm the steps before it.";
 
 /** Two apps in one request, one of them protected: it opens only by itself. */
 export function alonePairText(name: string): string {

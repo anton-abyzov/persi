@@ -6668,12 +6668,12 @@ describe("the planner on a PC (1954)", () => {
   const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
   // Hashes of the Mac texts, so a change made for the PC never changes them unseen.
   const MAC_PIXEL = {
-    length: 7826,
-    sha256: "1814a48ff9853b9c26389fb7849384a428120ba87681177d284989997e338228",
+    length: 7845,
+    sha256: "da818aadf66bce3f6c4512a6c9c3c18116b90766bbf87d7083f850a1bb92be10",
   };
   const MAC_GRID = {
-    length: 7943,
-    sha256: "3ac6586038b64aba668c78a12ab6323e2fa9e8d2cd49c1c7f7bca7b4307a13e5",
+    length: 7962,
+    sha256: "26cc41a1edf7aac8dc09d6c0ab24f1b121ed0a255455a2f7c196a6836a092835",
   };
   const MAC_CONTEXT = {
     length: 662,

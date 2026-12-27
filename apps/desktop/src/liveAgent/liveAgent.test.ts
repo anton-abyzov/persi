@@ -47,6 +47,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { rig as screenShareRig } from "../screenShare/screenShareSession.testkit.ts";
 import { HELD_WARNING, liveControlGate } from "../window/liveControlGate.ts";
 import type { StartResult } from "./LiveAgentSession.ts";
+import { parseOpenRequest } from "@specweave-studio/shared/liveAgent/openRequests";
+import { asksForGuarded, resolveOpen } from "./liveAgentOpen.ts";
 
 const spawn = vi.fn();
 const execFile = vi.fn();
@@ -12692,9 +12694,7 @@ describe("opening by name and the progress rule (t80)", () => {
       r.advance(400);
       await vi.waitFor(() => expect(r.rows).toHaveLength(1));
       expect(r.acts()).toEqual([{ verb: "open", name: id }]);
-      expect(r.says()).toEqual([
-        `${name} is open. I don't look at it or act in it, so the rest is yours.`,
-      ]);
+      expect(r.says()).toEqual([`${name} is open. I don't act in it, so the rest is yours.`]);
       expect(r.rows[0]).toMatchObject({ outcome: "done" });
       expect(r.server.turn).toHaveBeenCalledTimes(1);
       const ops = r.sent.map((body) => body.op);
@@ -12710,7 +12710,7 @@ describe("opening by name and the progress rule (t80)", () => {
     expect(pair.says()).toEqual(["I open Terminal only by itself. Ask for one app at a time."]);
     // A bundle id the planner wrote takes the same way: bound, alone and the end of the request.
     const raw = guardedRig({ turns: [stream('open "com.apple.Terminal"\ntype "ls"\ndone\n')] });
-    raw.typed("please list my files for me");
+    raw.typed("please list my files in the command line");
     raw.advance(400);
     await vi.waitFor(() => expect(raw.rows).toHaveLength(1));
     expect(raw.acts()).toEqual([{ verb: "open", name: "com.apple.Terminal" }]);
@@ -12718,6 +12718,145 @@ describe("opening by name and the progress rule (t80)", () => {
       op: "facts",
       openBundle: "com.apple.Terminal",
     });
+  });
+
+  it.each([
+    ["the screen could have asked for it", "summarise this email", "1Password"],
+    ["the person refused it", "list my files but don't open Terminal", "Terminal"],
+  ])("never opens a protected app from a planner line alone: %s", async (_why, words, app) => {
+    const r = guardedRig({
+      turns: [stream(`open "${app}"\n`), stream('say "Here it is."\ndone\n')],
+      ...(app === "1Password"
+        ? {
+            answers: {
+              apps: () => ({
+                generation: 1,
+                apps: [
+                  ...INDEX,
+                  { bundleId: "com.1password.1password", names: ["1Password"], running: false },
+                ],
+              }),
+            },
+          }
+        : {}),
+    });
+    r.typed(words);
+    r.advance(400);
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.acts()).toEqual([]);
+    // The planner hears why and goes on with the request itself.
+    expect(r.turnRequests[1]?.feedback).toContain("opens only when the person names it");
+  });
+
+  it.each([
+    // Newest request first; the first that names the app decides.
+    ["Terminal", "com.apple.Terminal", ["open the terminal"], true],
+    ["Terminal", "com.apple.Terminal", ["get me a command line"], true],
+    ["Terminal", "com.apple.Terminal", ["please don't open the terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["never open Terminal", "open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["it's there, use Spotlight", "open Terminal"], true],
+    ["Persi", "com.specweave.studio", ["it's not working, get me Percy"], true],
+    ["Persi", "com.specweave.studio", ["summarise this page"], false],
+    ["System Settings", "com.apple.systempreferences", ["I need the settings"], true],
+    ["System Settings", "com.apple.systempreferences", ["what is on my screen"], false],
+    ["Passwords", "com.apple.Passwords", ["reset my password on this site"], false],
+    ["1Password", "com.1password.1password", ["bring me 1Password"], true],
+    ["1Password", "com.1password.1password", ["show my password manager"], true],
+  ] as const)("asks for %s (%s) in %j: %s", (label, name, said, asked) => {
+    const step = {
+      command: { verb: "open", name },
+      canonical: "",
+      denied: false,
+      alone: true,
+      label,
+    };
+    expect(asksForGuarded(said, step as never)).toBe(asked);
+  });
+
+  it("opens the protected app a slip of speech names, through the planner", async () => {
+    const r = guardedRig({ turns: [stream('open "Persi"\ndone\n')] });
+    r.typed("it is there, get me the Persy one with Spotlight search");
+    r.advance(400);
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.acts()).toEqual([{ verb: "open", name: "com.specweave.studio" }]);
+  });
+
+  it("says the answer it held before the protected app it opened last", async () => {
+    const r = guardedRig({
+      turns: [stream('say "It starts at 3 PM."\nopen "Terminal"\ndone\n')],
+    });
+    r.typed("tell me when this meeting starts and get me to Terminal");
+    r.advance(400);
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.says()).toEqual([
+      "It starts at 3 PM.",
+      "Terminal is open. I don't act in it, so the rest is yours.",
+    ]);
+    expect(r.rows[0]).toMatchObject({ outcome: "done" });
+  });
+
+  it("never ends silently when a step before the protected app was not confirmed", async () => {
+    const r = guardedRig({
+      turns: [stream("click banana\n"), stream('open "Terminal"\ndone\n')],
+    });
+    r.typed("press the banana button and get me to Terminal");
+    r.advance(400);
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.says()).toEqual([
+      "Terminal is open. I don't act in it, so the rest is yours. I could not confirm the steps before it.",
+    ]);
+    expect(r.rows[0]).toMatchObject({ outcome: "unverified" });
+  });
+
+  it("waits for an ordinary app to replace the protected app in front", async () => {
+    let looks = 0;
+    const app = { pid: 99, bundleId: "com.apple.Safari", name: "Safari" };
+    const r = guardedRig(
+      {
+        answers: {
+          facts: (body: { frontOnly?: boolean }) =>
+            body.frontOnly && ++looks === 1
+              ? { withheld: "denied_app" }
+              : { t: 100 + looks, app, window: null },
+        } as never,
+      },
+      { outcome: "done", t: 20, opened: { pid: 99, bundleId: "com.apple.Safari" } },
+    );
+    r.typed("open Safari");
+    await flush();
+    r.advance(1_000);
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(looks).toBe(2);
+    expect(r.rows[0]).toMatchObject({ outcome: "done" });
+  });
+
+  it("opens an app whose own name holds the word directory or folder", async () => {
+    const lookup = (names: string) => ({
+      apps: async () => [
+        { bundleId: "com.apple.DirectoryUtility", names: [names], running: false },
+      ],
+      projects: async () => [],
+      folders: async () => [],
+      folderOpen: true,
+      home: "/Users/someone",
+    });
+    const words = "open Directory Utility";
+    const plan = await resolveOpen(
+      parseOpenRequest(words)!,
+      words,
+      lookup("Directory Utility") as never,
+    );
+    expect(plan).toMatchObject({
+      kind: "run",
+      steps: [{ command: { verb: "open", name: "com.apple.DirectoryUtility" } }],
+    });
+    // A folder the planner names is never read as an app of that name.
+    const folder = await resolveOpen(
+      { steps: [{ kind: "folder", name: "Zoom", app: null, noun: true }], strict: true },
+      "open Zoom",
+      lookup("Zoom") as never,
+    );
+    expect(folder.kind).toBe("ask");
   });
 
   it("says a protected app is still opening when the helper never saw it in front", async () => {
