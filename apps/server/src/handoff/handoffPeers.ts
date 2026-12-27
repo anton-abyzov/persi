@@ -243,6 +243,8 @@ export class HandoffPeerError extends Data.TaggedError("HandoffPeerError")<{
    * whether the grant it held was revoked there or expired.
    */
   readonly grant?: "none" | "revoked" | "expired" | undefined;
+  /** The destination answered, in a form this version cannot read. Still in doubt, but not silent. */
+  readonly answered?: boolean | undefined;
   /** The destination runs a version from before this call existed. */
   readonly needsUpdate?: boolean | undefined;
 }> {}
@@ -543,7 +545,13 @@ export const make = Effect.gen(function* () {
                 uncertain: false,
                 local: true,
               })
-            : unreachable(target.label, false, true),
+            : // Nothing was sent, so this machine's own reason is the one to show.
+              new HandoffPeerError({
+                code: "unreachable",
+                message: `${target.label}: ${error.message}`,
+                uncertain: false,
+                local: true,
+              }),
       ),
     );
 
@@ -672,7 +680,13 @@ export const make = Effect.gen(function* () {
       const url = `${address.origin}${HANDOFF_PEER_PREFIX}/${path}`;
       const authorization = yield* Effect.tryPromise({
         try: () => fleetAuthorization(link, address, "POST", url, credential.accessToken),
-        catch: () => unreachable(target.label, false, true),
+        catch: () =>
+          new HandoffPeerError({
+            code: "unreachable",
+            message: `This machine could not sign its request to ${target.label}.`,
+            uncertain: false,
+            local: true,
+          }),
       });
       const callerCloudUserId =
         options?.personal === true && PERSONAL_SYNC_PATHS.has(path)
@@ -837,6 +851,7 @@ export const make = Effect.gen(function* () {
         code: "unreachable",
         message: `${target.label} sent an answer this version cannot read.`,
         uncertain: true,
+        answered: true,
       });
     });
 

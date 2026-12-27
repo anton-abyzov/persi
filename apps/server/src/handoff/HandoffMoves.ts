@@ -73,6 +73,7 @@ import { bundlePartsHint, replicateBundle } from "./bundleParts.ts";
 import {
   adoptNegotiation,
   createBundle,
+  checkoutHolding,
   checkpointRoot,
   negotiationFacts,
   repositoryPathFor,
@@ -95,7 +96,13 @@ import {
   queuedMessagesFrom,
 } from "./handoffQueueCarry.ts";
 import { HandoffReceiver, type HandoffRefusal, type ReceiverCaller } from "./HandoffReceiver.ts";
-import { readSourceSet, SET_COPY_ON_HANDOFF, shipSetTo } from "./HandoffSetMoves.ts";
+import {
+  isOrphanedSetCheckpoint,
+  readSourceSet,
+  SET_COPY_ON_HANDOFF,
+  SET_REMOVED_HERE,
+  shipSetTo,
+} from "./HandoffSetMoves.ts";
 import {
   HandoffBatchAdmission,
   HandoffFolderWork,
@@ -163,7 +170,16 @@ export function replicateRetryDelay(failures: number): number {
 const failed = (code: HandoffModeErrorCode, message: string) =>
   new HandoffModeError({ code, message: message.slice(0, 1000) });
 
-const fromPeer = (error: HandoffPeerError | HandoffRefusal) => failed(error.code, error.message);
+/** "unreachable" tells the person the machine did not answer, so it is kept for exactly that. */
+const fromPeer = (error: HandoffPeerError | HandoffRefusal) =>
+  failed(
+    error.code === "unreachable" &&
+      error._tag === "HandoffPeerError" &&
+      (error.answered === true || error.local === true)
+      ? "failed"
+      : error.code,
+    error.message,
+  );
 
 /** One line the user reads for every failing check. */
 export function preflightMessage(failures: ReadonlyArray<HandoffPreflightFailure>): string {
@@ -313,12 +329,26 @@ export const make = Effect.gen(function* () {
             });
       if (set !== null && !moving) return yield* failed("invalid", SET_COPY_ON_HANDOFF);
       const worktree = shell.worktreePath;
-      // The cleanup removes a worktree and leaves its path on the thread.
+      if (
+        set === null &&
+        (yield* Effect.promise(() => isOrphanedSetCheckpoint(worktree, checkpoint)))
+      )
+        return yield* failed("invalid", SET_REMOVED_HERE);
+      // The cleanup removes a worktree and leaves its path on the thread. Its repository
+      // may be one nested in the project folder, so the checkpoint's ref says where to read.
       const cwd =
         set?.[0]?.path ??
-        (worktree === null
-          ? projectRoot
-          : yield* Effect.promise(() => checkpointRoot(worktree, projectRoot)));
+        (yield* Effect.promise(async () => {
+          const folder = checkpoint.sourceRoot.workspaceRoot;
+          return (
+            (await checkoutHolding({
+              folders: [folder, worktree ?? projectRoot, projectRoot],
+              projectRoot,
+              ref: checkpoint.ref,
+              commit: checkpoint.commit,
+            })) ?? checkpointRoot(folder, projectRoot)
+          );
+        }));
       const repositoryPath = yield* Effect.tryPromise({
         try: () => repositoryPathFor(projectRoot, cwd),
         catch: (cause) =>
@@ -361,11 +391,8 @@ export const make = Effect.gen(function* () {
         destination === self
           ? receiver.replicate(selfCaller, meta, null)
           : Effect.gen(function* () {
-              const root = yield* Effect.promise(() =>
-                checkpointRoot(checkpoint.sourceRoot.workspaceRoot, cwd),
-              );
               const { candidates, origin } = yield* Effect.tryPromise({
-                try: () => negotiationFacts(root, checkpoint.baseCommit),
+                try: () => negotiationFacts(cwd, checkpoint.baseCommit),
                 catch: (cause) =>
                   new HandoffPeerError({
                     code: "failed",
@@ -404,7 +431,7 @@ export const make = Effect.gen(function* () {
                 Effect.tryPromise({
                   try: () =>
                     createBundle({
-                      root,
+                      root: cwd,
                       ref: checkpoint.ref,
                       commit: checkpoint.commit,
                       exclude: known,
@@ -1037,7 +1064,9 @@ export const make = Effect.gen(function* () {
         );
         return "unknown" as const;
       }
-      return error.code === "unreachable" ? ("silent" as const) : ("awake" as const);
+      return error.code === "unreachable" && error.answered !== true
+        ? ("silent" as const)
+        : ("awake" as const);
     });
 
   /**

@@ -46,6 +46,7 @@ import { writeCheckpoint } from "./checkpointGit.ts";
 import { HandoffConnectivity } from "./handoffConnectivity.ts";
 import { threadTurnKey } from "./handoffIds.ts";
 import { HandoffMode } from "./HandoffMode.ts";
+import { checkpointFolder } from "./HandoffSetMoves.ts";
 import {
   type FolderWorkReceiver,
   HandoffBatchAdmission,
@@ -127,6 +128,8 @@ export type NetworkVerdict =
   | "pass"
   | "lose-request"
   | "lose-answer"
+  /** The other machine handles it and answers in a form this version cannot read. */
+  | "garble-answer"
   | "hang"
   | "deliver-then-hang"
   | { readonly wait: Effect.Effect<void> }
@@ -243,6 +246,14 @@ const silent = (label: string) =>
     uncertain: true,
   });
 
+const garbled = (label: string) =>
+  new HandoffPeerError({
+    code: "unreachable",
+    message: `${label} sent an answer this version cannot read.`,
+    uncertain: true,
+    answered: true,
+  });
+
 const refused = (refusal: HandoffReceiver.HandoffRefusal) =>
   new HandoffPeerError({
     code: refusal.code,
@@ -351,7 +362,10 @@ export const makeRig = (
         checkpoint: (threadId: ThreadId) =>
           Effect.promise(async () => {
             const thread = target.threads.get(threadId);
-            const cwd = thread?.worktreePath ?? target.root;
+            const { path: cwd, inSet } =
+              thread?.worktreePath == null
+                ? { path: target.root, inSet: false }
+                : await checkpointFolder(thread.worktreePath);
             const written = await writeCheckpoint({ cwd, threadId });
             const key = `${target.environmentId}/${threadId}`;
             const sequence = (sequences.get(key) ?? 0) + 1;
@@ -392,6 +406,7 @@ export const makeRig = (
                 workspaceRoot: written.root,
                 branch: written.branch,
               },
+              ...(inSet ? { worktreeSet: true } : {}),
             };
             target.document = {
               ...target.document,
@@ -748,6 +763,9 @@ export const makeRig = (
           typeof verdict === "object" ? verdict.wait.pipe(Effect.andThen(handled)) : handled;
         if (verdict === "deliver-then-hang") {
           return timed.pipe(Effect.result, Effect.andThen(Effect.never));
+        }
+        if (verdict === "garble-answer") {
+          return timed.pipe(Effect.result, Effect.andThen(Effect.fail(garbled(to.label))));
         }
         return verdict === "lose-answer"
           ? timed.pipe(Effect.result, Effect.andThen(Effect.fail(silent(to.label))))

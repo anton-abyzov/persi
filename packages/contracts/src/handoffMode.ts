@@ -265,6 +265,8 @@ export const HandoffCheckpoint = Schema.Struct({
   /** Side effects already done under this thread's turns, so none repeats. */
   sideEffects: Schema.Array(ThreadSideEffect).check(Schema.isMaxLength(200)),
   sourceRoot: ThreadSourceRoot,
+  /** Holds only the first repository of a worktree set. Absent for one repository. */
+  worktreeSet: Schema.optional(Schema.Boolean),
   children: Schema.optional(Schema.Array(HandoffChildDisposition).check(Schema.isMaxLength(200))),
 });
 export type HandoffCheckpoint = typeof HandoffCheckpoint.Type;
