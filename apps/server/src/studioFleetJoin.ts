@@ -560,12 +560,15 @@ export async function removeFleetMachine(input: {
       String(machine.id) === wanted || String(machine.label).trim().toLowerCase() === wanted,
   );
   if (!found) throw new FleetJoinError("unknown-machine");
+  // First, so a machine added again later never starts with it. An unreadable
+  // file gives no fallback anyway; a failed write stops the removal.
+  await removeFleetWorkFallback(input.baseDir, String(found.environmentId)).catch((error) => {
+    if (!(error instanceof FleetError)) throw error;
+  });
   await writeFleetConfigSource(input.baseDir, {
     ...document,
     machines: document.machines.filter((machine) => machine !== found),
   });
-  // A machine added again later starts without it. A file that cannot be read gives no fallback.
-  await removeFleetWorkFallback(input.baseDir, String(found.environmentId)).catch(() => undefined);
   const profileDirs = new Set<string>([
     join(input.baseDir, "userdata"),
     join(input.baseDir, "dev"),

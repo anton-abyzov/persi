@@ -9,6 +9,7 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentId,
 } from "@specweave-studio/contracts";
+import { parseTeamRulesText } from "@specweave-studio/shared/teamRules";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
@@ -24,7 +25,7 @@ import {
   target,
 } from "./fleetMachine.testkit.ts";
 import { loadOrCreateFleetProofKey } from "./fleetProofKey.ts";
-import { makeFleetLink } from "./fleetTransport.ts";
+import { makeFleetLink, reachFleetMachine } from "./fleetTransport.ts";
 import * as FleetTargets from "./FleetTargets.ts";
 import {
   addFleetWorkFallback,
@@ -166,6 +167,43 @@ describe("a machine's Tailscale fallback for work", () => {
     });
   });
 
+  it("saves nothing for a machine removed during the check", async () => {
+    const machine = fakeMachine({ origins: both });
+    const holder: { file?: string } = {};
+    const fetcher = (async (url, init) => {
+      await NodeFSP.writeFile(holder.file!, JSON.stringify({ version: 1, machines: [other] }));
+      return machine.fetcher(url, init);
+    }) as typeof fetch;
+    await scoped(fixture(fetcher), async (f) => {
+      holder.file = f.fleetFile;
+      const files = await f.files();
+      await expect(f.add()).rejects.toThrow("No configured machine");
+      expect(await f.files()).toEqual(files);
+    });
+  });
+
+  it("is not used while Team rules turn Persi Connect off", async () => {
+    const machine = fakeMachine({ origins: both });
+    await scoped(fixture(machine.fetcher), async (f) => {
+      const parsed = parseTeamRulesText(
+        JSON.stringify({ version: 1, owner: "Acme", reach: { connect: false } }),
+      );
+      if (!parsed.ok) throw new Error(parsed.issues.join());
+      const rules = {
+        status: "active" as const,
+        rules: parsed.rules,
+        fingerprint: "3a9f",
+        warnings: [],
+      };
+      const link = { ...f.link, teamRules: () => rules };
+      const token = f.entry.managementToken!;
+      await expect(
+        reachFleetMachine(link, f.entry, { token, workFallback: ORIGIN }),
+      ).rejects.toThrow();
+      expect(machine.calls).toEqual([]);
+    });
+  });
+
   describe("does not reach browsers or phones", () => {
     /** Everything a window or a phone learns or asks for about M1, as this server answers it. */
     const seenByPeople = async (f: Fixture) => {
@@ -195,8 +233,16 @@ describe("a machine's Tailscale fallback for work", () => {
       const made = fixture(machine.fetcher, { accept: machine.acceptManagementToken });
       await scoped(made, async (f) => {
         const before = await seenByPeople(f);
+        // A remembered machine is answered for without reading its name again.
+        const beforeAgain = await seenByPeople(f);
         await f.add();
+        // As in the running server: a work call has just used this shared link.
+        const token = f.entry.managementToken!;
+        const used = await reachFleetMachine(f.link, f.entry, { token, workFallback: ORIGIN });
+        expect(used.origin).toBe(offline.size > 0 ? ORIGIN : CONNECT_ORIGIN);
         machine.calls.length = 0;
+        expect(await seenByPeople(f)).toEqual(beforeAgain);
+        expect(machine.calls.filter((call) => call.url.startsWith(ORIGIN))).toEqual([]);
         // A fresh link, as after a restart: nothing about M1 is remembered.
         const after = await seenByPeople({
           ...f,
@@ -285,6 +331,9 @@ describe("a machine's Tailscale fallback for work", () => {
         // The open session breaks once, then the next call finds the fallback.
         yield* read.pipe(Effect.result);
         expect(yield* read).toEqual({ thread });
+        const opened = remote.initializations();
+        expect(yield* read).toEqual({ thread });
+        expect(remote.initializations()).toBe(opened);
         expect(toTailscale().length).toBeGreaterThan(0);
         for (const request of toTailscale()) {
           expect(request.url).toBe(`${ORIGIN}/mcp`);

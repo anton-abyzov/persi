@@ -309,7 +309,9 @@ export async function reachFleetMachine(
   const connectOff = teamRulesReachOff(connectRules, "connect");
   if (options.token !== undefined && link.connectOnly && connectOff)
     throw new FleetError("team-rules", teamRulesReachRefusal(connectRules, "connect")?.message);
+  // A rule that turns Connect off stops work to a machine added over Connect; so it stays.
   const fallback =
+    !connectOff &&
     options.workFallback !== undefined &&
     options.token !== undefined &&
     tokenProofThumbprint(options.token) !== undefined

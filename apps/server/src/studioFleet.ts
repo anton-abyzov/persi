@@ -246,6 +246,8 @@ export function parseFleetConfig(raw: unknown, options: { tolerant?: boolean } =
 }
 
 export const FLEET_CONFIG_FILE = "studio-fleet.json";
+/** Tailscale addresses for work calls only, kept beside the fleet file (`fleetWorkFallback.ts`). */
+export const FLEET_WORK_FALLBACK_FILE = "studio-fleet-fallback.json";
 
 /**
  * The file as written, parsed but not normalized, or null when there is none.

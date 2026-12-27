@@ -16,6 +16,7 @@ import {
 } from "@specweave-studio/shared/teamRules";
 
 import {
+  FLEET_WORK_FALLBACK_FILE,
   FleetError,
   type FleetTarget,
   parseFleetConfig,
@@ -26,8 +27,6 @@ import { writePrivateFleetFile } from "../studioFleetJoin.ts";
 import { readMachineTeamRules } from "../teamRules/TeamRules.ts";
 import { parseFleetOrigin } from "./fleetOrigin.ts";
 import { type FleetLink, makeFleetAddressBook, reachFleetMachine } from "./fleetTransport.ts";
-
-export const FLEET_WORK_FALLBACK_FILE = "studio-fleet-fallback.json";
 
 export class FleetWorkFallbackError extends Error {}
 
@@ -174,6 +173,10 @@ export async function addFleetWorkFallback(input: {
   // Read strictly here: a file this module did not write is never replaced.
   const saved = await readFallbacks(input.baseDir);
   if (input.check) return { ...result, change: "checked" };
+  // The check can take seconds: the machine may have been removed or moved meanwhile.
+  const { machines: now } = await findMachine(input.baseDir, target.id);
+  if (!now.some((m) => m.environmentId === target.environmentId && m.url === target.url))
+    return refuse("The machine changed during the check. Nothing was saved; try again.");
   await writeFallbacks(input.baseDir, [
     ...saved.filter((other) => other.environmentId !== entry.environmentId),
     entry,
