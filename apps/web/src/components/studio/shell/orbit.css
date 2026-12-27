@@ -2,44 +2,46 @@
    motion for state changes. Loaded after the other shell sheets, so these
    rules settle the look without growing them.
 
-   The marker and the shadows are fixed, not theme roles: a chosen theme keeps
-   its own colours and still gets the same depth and the same marker. */
+   The shadows are fixed, not theme roles: a chosen theme keeps its own colours
+   and still gets the same depth. The marker uses the app's `--gold`. */
 :root {
-  /* Gold has one job in the app: the bar on the row you are on. Never text. */
-  --active-marker: #9a6200;
   /* Ink-tinted, so a light shadow reads as depth and not as grey dirt. */
   --elevation-1: 0 1px 2px rgb(36 21 35 / 6%), 0 1px 1px rgb(36 21 35 / 4%);
   --elevation-2: 0 6px 18px -6px rgb(36 21 35 / 18%), 0 2px 4px rgb(36 21 35 / 6%);
-  --elevation-3: 0 18px 40px -12px rgb(36 21 35 / 28%), 0 4px 10px rgb(36 21 35 / 8%);
-  --motion-settle: 280ms;
-  --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .dark {
-  --active-marker: #ffc24d;
   /* On a dark surface depth is a lit top edge plus a deeper drop. */
   --elevation-1: inset 0 1px 0 rgb(255 255 255 / 4%), 0 1px 2px rgb(0 0 0 / 40%);
   --elevation-2: inset 0 1px 0 rgb(255 255 255 / 5%), 0 10px 24px -8px rgb(0 0 0 / 60%);
-  --elevation-3: inset 0 1px 0 rgb(255 255 255 / 6%), 0 22px 48px -14px rgb(0 0 0 / 70%);
 }
 
-/* Sidebar: 32 px rows, and a bar instead of a heavier fill on the open row. */
+/* Sidebar: 32 px rows where a pointer hovers (touch keeps its 36 px rows from
+   shell.css), and one gold bar on the open row. Gold has that one job here. */
 .sws-side-actions,
 .sws-side-list {
   gap: 2px;
 }
 .sws-side-row {
   position: relative;
-  height: 2rem;
+}
+@media (hover: hover) {
+  .sws-side-row {
+    height: max(32px, 2rem);
+  }
+  /* The 24 px row menu stays centred in the taller row. */
+  :is(.sws-chat-row, .sws-project-row) .sws-chat-menu {
+    top: calc((max(32px, 2rem) - 24px) / 2);
+  }
 }
 .sws-side-row[aria-current="page"]::before {
   content: "";
   position: absolute;
-  left: 0;
+  inset-inline-start: 0;
   top: 7px;
   bottom: 7px;
   width: 2.5px;
   border-radius: 2px;
-  background: var(--active-marker);
+  background: var(--gold);
 }
 
 /* Cards sit one step above the page; the composer two. `:where` keeps the

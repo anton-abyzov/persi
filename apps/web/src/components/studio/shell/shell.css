@@ -28,7 +28,7 @@ html[data-theme-id=""] {
   --sidebar-muted-foreground: #675d69;
   --sidebar-control-surface: #e9e6ef;
   --sidebar-row-hover: #e9e6ef;
-  --sidebar-row-active: #ddd6ec;
+  --sidebar-row-active: #e0d9ef;
   --sidebar-row-selected: #e6defa;
   --sidebar-border: #dedae5;
   --shell-waiting: #9a4f08;
@@ -54,7 +54,7 @@ html[data-theme-id=""] [data-app-sidebar] {
   --sidebar-muted-foreground: #675d69;
   --sidebar-control-surface: #e9e6ef;
   --sidebar-row-hover: #e9e6ef;
-  --sidebar-row-active: #ddd6ec;
+  --sidebar-row-active: #e0d9ef;
   --sidebar-row-selected: #e6defa;
   --sidebar-border: #dedae5;
 }
