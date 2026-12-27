@@ -18,10 +18,8 @@ import {
 } from "@specweave-studio/contracts";
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 
-import { useTx } from "../../i18n";
 import { useServerConfigs } from "../../state/entities";
 import { useOwnDeviceLongId } from "../devices/ownDeviceId";
-import { Button } from "../ui/button";
 import {
   browserMachineKeyPins,
   browserScreenViewerDeps,
@@ -29,6 +27,7 @@ import {
 } from "./screenShareBrowser";
 import { ScreenViewerSession } from "./screenShareClient";
 import { ScreenViewerView, clearScreenFrame, paintScreenFrame } from "./ScreenViewer";
+import { ScreenViewerClaimView } from "./ScreenViewerNotice";
 import { useEndViewsAsked } from "./useEndViewsAsked";
 import { useScreenControlInput } from "./useScreenControlInput";
 import {
@@ -563,7 +562,6 @@ function ScreenViewerClaimed(props: {
   onClose: () => void;
   onRetry: () => void;
 }) {
-  const tx = useTx();
   const receiptRef: ReceiptRef = useRef(null);
   const finishRef: FinishRef = useRef(null);
   const [token] = useState(newViewToken);
@@ -579,38 +577,12 @@ function ScreenViewerClaimed(props: {
       />
     );
   return (
-    <div className="flex min-h-0 flex-1 items-center justify-center bg-muted p-6">
-      <div
-        className="w-full max-w-md rounded-xl border border-border bg-popover p-5 text-center text-popover-foreground shadow-lg"
-        role="status"
-        data-screen-elsewhere={claim}
-      >
-        <p className="text-sm">
-          {claim === "asking"
-            ? tx("Opening the screen of {machine}…", { machine: props.machine })
-            : claim === "failed"
-              ? tx("Could not open the screen of {machine}. Try again.", {
-                  machine: props.machine,
-                })
-              : tx("The screen of {machine} is already open in another window.", {
-                  machine: props.machine,
-                })}
-        </p>
-        {claim === "failed" ? (
-          <div className="mt-4 flex justify-center gap-2">
-            <Button onClick={props.onRetry}>{tx("View again")}</Button>
-            <Button variant="outline" onClick={props.onClose}>
-              {tx("Close")}
-            </Button>
-          </div>
-        ) : null}
-        {claim === "elsewhere" ? (
-          <Button className="mt-4" variant="outline" onClick={props.onClose}>
-            {tx("Close")}
-          </Button>
-        ) : null}
-      </div>
-    </div>
+    <ScreenViewerClaimView
+      claim={claim}
+      machine={props.machine}
+      onRetry={props.onRetry}
+      onClose={props.onClose}
+    />
   );
 }
 

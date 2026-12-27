@@ -1,11 +1,13 @@
 // The screen viewer when it has no picture to show (increment 2074): opening, waiting, code,
 // locked, and every kind of end. Each scene is reached through the viewer's own reducer.
 //   ?scene=connecting|waiting|code|locked|live|ended|stopped|refused|dropped|nokey|keychanged
+//   ?scene=claim-asking|claim-failed|claim-elsewhere, before a view starts
 // verify-states.mjs asserts where the notice sits, which buttons exist and where focus is.
 import { SCREEN_SHARE_RECORD } from "@specweave-studio/contracts";
 import { useRef, useState } from "react";
 
 import { ScreenViewerView } from "../../src/components/screenShare/ScreenViewer";
+import { ScreenViewerClaimView } from "../../src/components/screenShare/ScreenViewerNotice";
 import {
   initialScreenViewer,
   reduceScreenViewer,
@@ -63,6 +65,17 @@ export function StatesPage({ scene }: { scene: string }) {
   const areaRef = useRef<HTMLDivElement | null>(null);
   const [model, setModel] = useState(() => play(SCENES[scene] ?? []));
   const nothing = () => {};
+  if (scene.startsWith("claim-"))
+    return (
+      <div className="flex h-dvh min-h-0 flex-col bg-background text-foreground">
+        <ScreenViewerClaimView
+          claim={scene.slice(6) as "asking" | "failed" | "elsewhere"}
+          machine="studio-host"
+          onRetry={() => void calls.retried++}
+          onClose={() => void calls.closed++}
+        />
+      </div>
+    );
   return (
     <div className="flex h-dvh min-h-0 flex-col bg-background text-foreground">
       <ScreenViewerView

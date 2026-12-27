@@ -1131,7 +1131,7 @@ const REASON_WORDS: Readonly<Record<ScreenShareEndReason, string>> = {
   denied: "The request was denied at {machine}.",
   prompt_timeout: "Nobody answered at {machine}. The request ran out after a minute.",
   stopped_at_machine: "Someone at {machine} pressed Stop.",
-  viewer_ended: "You ended the view.",
+  viewer_ended: "{machine} is no longer shown on this device.",
   viewer_silent: "{machine} stopped hearing from this device and ended the view.",
   time_limit: "The view reached its 2 hour limit. You can start another.",
   device_removed: "This device was removed from the devices that can use {machine}.",
@@ -1160,9 +1160,11 @@ export const screenViewerEndWords = (
     case "reason":
       return {
         title:
-          end.reason === "viewer_ended" || end.reason === "stopped_at_machine"
-            ? "The view has ended"
-            : "The screen is not being shown",
+          end.reason === "viewer_ended"
+            ? "You ended the view"
+            : end.reason === "stopped_at_machine"
+              ? "The view has ended"
+              : "The screen is not being shown",
         detail:
           end.why === "locked_no_grant"
             ? "Someone at {machine} must unlock it and allow this device to view the screen."
@@ -1217,7 +1219,10 @@ export const screenViewerEndWords = (
           "This device has no device key. Sign in to Persi here and approve this device on {machine} first.",
       };
     case "ended_here":
-      return { title: "The view has ended", detail: "You ended the view." };
+      return {
+        title: "You ended the view",
+        detail: "{machine} is no longer shown on this device.",
+      };
   }
 };
 

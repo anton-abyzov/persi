@@ -16,22 +16,23 @@ import { isMacPlatform } from "@specweave-studio/shared/keybindings";
 import {
   ActivityIcon,
   ChevronDownIcon,
-  MonitorIcon,
+  KeyRoundIcon,
+  LockIcon,
   MonitorOffIcon,
   MousePointerClickIcon,
-  ShieldAlertIcon,
 } from "lucide-react";
-import { type FormEvent, type RefObject, useState } from "react";
+import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
 
 import { useLocale, useT, useTx } from "../../i18n";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
-import { Spinner } from "../ui/spinner";
 import { ScreenViewerActions } from "./ScreenViewerActions";
 import { ScreenViewerLinuxKeys } from "./ScreenViewerLinuxKeys";
 import { ScreenViewerLockPanel } from "./ScreenViewerLockPanel";
+import { ScreenViewerNotice, ScreenViewerStage, ScreenViewerTitle } from "./ScreenViewerNotice";
+import { screenViewerEndTone, screenViewerHeaderState } from "./screenViewerTone.logic";
 import {
   screenViewerLockHint,
   screenViewerRefusalHint,
@@ -138,11 +139,11 @@ function CodeForm({
     setCode("");
   };
   return (
-    <form className="mt-4 space-y-2" onSubmit={submit} data-screen-code-form="">
+    <form className="mt-3 space-y-2" onSubmit={submit} data-screen-code-form="">
       <label className="block text-sm font-medium" htmlFor="screen-share-code">
         {tx("Code on that machine's screen")}
       </label>
-      <div className="flex flex-wrap items-center justify-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Input
           id="screen-share-code"
           className="w-36"
@@ -308,10 +309,17 @@ export function ScreenViewerView({
   const relockWarning = screenViewerRelockWords(model);
   const end = phase.kind === "ended" ? phase.end : null;
   const endWords = end === null ? null : screenViewerEndWords(end, platform);
-  const warning =
-    end?.kind === "machine_key_changed" ||
-    end?.kind === "wrong_machine" ||
-    end?.kind === "code_mismatch";
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const noticeRef = useRef<HTMLDivElement | null>(null);
+  const over = end !== null;
+  // The button under the keyboard goes away with the view. Focus moves to the notice, never to
+  // an action: a view can end while keys are still on their way to that machine (2074).
+  useEffect(() => {
+    if (!over) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body || rootRef.current?.contains(active))
+      noticeRef.current?.focus({ preventScroll: true });
+  }, [over]);
   const control = model.control;
   const controlling = live && control.mode === "controlling";
   // What the machine says comes first; otherwise where the keys go now.
@@ -346,12 +354,9 @@ export function ScreenViewerView({
     ) : null;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-screen-viewer={phase.kind}>
+    <div ref={rootRef} className="flex min-h-0 flex-1 flex-col" data-screen-viewer={phase.kind}>
       <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-1.5 sm:px-4">
-        <MonitorIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-        <h2 className="min-w-0 truncate text-sm font-semibold">
-          {tx("Screen of {machine}", { machine })}
-        </h2>
+        <ScreenViewerTitle machine={machine} state={screenViewerHeaderState(phase)} />
         {live ? (
           <Badge
             variant={locked || controlling ? "warning" : "success"}
@@ -463,11 +468,8 @@ export function ScreenViewerView({
           <Button size="compact" variant="destructive-outline" onClick={() => onEnd()}>
             {live ? tx("End") : tx("Cancel")}
           </Button>
-        ) : (
-          <Button size="compact" variant="outline" onClick={onClose}>
-            {tx("Close")}
-          </Button>
-        )}
+        ) : null}
+        {/* Once a view is over the notice holds its actions, Close among them: one of each (2074). */}
       </header>
 
       {expiry ? (
@@ -659,56 +661,48 @@ export function ScreenViewerView({
             data-screen-picture=""
           />
           {showPicture || atLock ? null : (
-            <div
-              className="mx-4 w-full max-w-md rounded-xl border border-border bg-popover p-5 text-center text-popover-foreground shadow-lg"
-              role="status"
-              aria-live="polite"
-              data-screen-message=""
-            >
+            <ScreenViewerStage>
               {endWords && end ? (
-                <>
-                  {warning ? (
-                    <ShieldAlertIcon
-                      className="mx-auto mb-2 size-5 text-warning-foreground"
-                      aria-hidden
-                    />
-                  ) : null}
-                  <h3 className="text-sm font-semibold">{tx(endWords.title, { machine })}</h3>
-                  <p className="mt-1.5 text-sm text-muted-foreground">
-                    {endWords.detail ===
+                <ScreenViewerNotice
+                  ref={noticeRef}
+                  tone={screenViewerEndTone(end)}
+                  title={tx(endWords.title, { machine })}
+                  detail={
+                    endWords.detail ===
                     "Someone at {machine} must unlock it and allow this device to view the screen."
                       ? t(endWords.detail, { machine })
-                      : tx(endWords.detail, { machine })}
-                  </p>
-                  <div className="mt-4 flex flex-wrap justify-center gap-2">
-                    {end.kind === "machine_key_changed" ? (
-                      <Button variant="outline" onClick={onForgetKey}>
-                        {tx("Forget saved key and view again")}
+                      : tx(endWords.detail, { machine })
+                  }
+                  actions={
+                    <>
+                      {end.kind === "machine_key_changed" ? (
+                        <Button variant="outline" onClick={onForgetKey}>
+                          {tx("Forget saved key and view again")}
+                        </Button>
+                      ) : null}
+                      {screenViewerCanRetry(end) ? (
+                        <Button onClick={onRetry}>{tx("View again")}</Button>
+                      ) : null}
+                      <Button variant="outline" onClick={onClose}>
+                        {tx("Close")}
                       </Button>
-                    ) : null}
-                    {screenViewerCanRetry(end) ? (
-                      <Button onClick={onRetry}>{tx("View again")}</Button>
-                    ) : null}
-                    <Button variant="outline" onClick={onClose}>
-                      {tx("Close")}
-                    </Button>
-                  </div>
-                </>
+                    </>
+                  }
+                  data-screen-message=""
+                />
               ) : (
-                <>
-                  {live && phase.locked ? (
-                    <MonitorOffIcon
-                      className="mx-auto mb-2 size-5 text-muted-foreground"
-                      aria-hidden
-                    />
-                  ) : phase.kind === "needs_code" && !phase.sent ? null : (
-                    <Spinner className="mx-auto mb-2 size-4" />
-                  )}
-                  <p className="text-sm">
-                    {tx(words === "" ? "Waiting for the first picture from {machine}…" : words, {
-                      machine,
-                    })}
-                  </p>
+                <ScreenViewerNotice
+                  tone={live && phase.locked ? "caution" : "progress"}
+                  {...(live && phase.locked
+                    ? { icon: hidden ? MonitorOffIcon : LockIcon }
+                    : phase.kind === "needs_code" && !phase.sent
+                      ? { icon: KeyRoundIcon }
+                      : {})}
+                  detail={tx(words === "" ? "Waiting for the first picture from {machine}…" : words, {
+                    machine,
+                  })}
+                  data-screen-message=""
+                >
                   {phase.kind === "waiting_for_approval" && compareId !== null ? (
                     <p className="mt-2 text-xs text-muted-foreground">{compareId}</p>
                   ) : null}
@@ -723,9 +717,9 @@ export function ScreenViewerView({
                       onTypedCode={onTypedCode}
                     />
                   ) : null}
-                </>
+                </ScreenViewerNotice>
               )}
-            </div>
+            </ScreenViewerStage>
           )}
         </div>
       </div>
