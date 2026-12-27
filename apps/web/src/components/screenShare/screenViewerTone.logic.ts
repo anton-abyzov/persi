@@ -61,11 +61,13 @@ export interface ScreenViewerHeaderState {
   readonly variant: "info" | "warning" | "error" | "outline";
 }
 
-/** A link that was up and went away, as against a view that never started or was refused. */
+/**
+ * A link that was up and went away, as against a view that never started or was refused. A
+ * machine that could not keep its notice up chose to stop: its link did not drop.
+ */
 const lostLink = (end: ScreenViewerEnd): boolean =>
   end.kind === "connection_lost" ||
-  (end.kind === "reason" &&
-    (end.reason === "viewer_silent" || end.reason === "app_quit" || end.reason === "banner_lost"));
+  (end.kind === "reason" && (end.reason === "viewer_silent" || end.reason === "app_quit"));
 
 export const screenViewerHeaderState = (
   phase: ScreenViewerPhase,

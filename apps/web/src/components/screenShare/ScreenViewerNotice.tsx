@@ -14,7 +14,7 @@ import {
   UnplugIcon,
   type LucideIcon,
 } from "lucide-react";
-import { type ReactNode, type Ref, useId } from "react";
+import { type ReactNode, type Ref, useEffect, useId, useRef } from "react";
 
 import { useTx } from "../../i18n";
 import { cn } from "../../lib/utils";
@@ -159,8 +159,20 @@ export function ScreenViewerClaimView({
   onClose: () => void;
 }) {
   const tx = useTx();
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const noticeRef = useRef<HTMLDivElement | null>(null);
+  const settled = claim !== "asking";
+  // "View again" went away with the view it retried: the keyboard starts at this notice's
+  // actions, unless it is somewhere else on the page.
+  useEffect(() => {
+    if (!settled) return;
+    const active = document.activeElement;
+    const root = rootRef.current;
+    if (active === null || root === null || root.contains(active) || active.contains(root))
+      noticeRef.current?.focus({ preventScroll: true });
+  }, [settled]);
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-screen-viewer="opening">
+    <div ref={rootRef} className="flex min-h-0 flex-1 flex-col" data-screen-viewer="opening">
       <header className="flex min-h-12 shrink-0 items-center gap-x-3 border-b border-border px-3 py-1.5 sm:px-4">
         <ScreenViewerTitle
           machine={machine}
@@ -176,6 +188,7 @@ export function ScreenViewerClaimView({
       <div className="relative flex min-h-0 flex-1 bg-muted">
         <ScreenViewerStage>
           <ScreenViewerNotice
+            {...(settled ? { ref: noticeRef } : {})}
             tone={claim === "asking" ? "progress" : claim === "failed" ? "error" : "neutral"}
             {...(claim === "elsewhere" ? { icon: AppWindowIcon } : {})}
             detail={

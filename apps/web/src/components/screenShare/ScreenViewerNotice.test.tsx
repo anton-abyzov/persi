@@ -110,6 +110,8 @@ it("gives each claim state its exit", () => {
   expect(claim("asking")).toEqual([]);
   expect(claim("failed")).toEqual(["View again", "Close"]);
   expect(claim("elsewhere")).toEqual(["Close"]);
+  // Nothing else holds the keyboard, so it starts at the notice and Tab reaches Close.
+  expect(document.activeElement).toBe(host.querySelector("[data-screen-elsewhere]"));
   expect(host.querySelector("[data-screen-elsewhere]")?.getAttribute("data-screen-elsewhere")).toBe(
     "elsewhere",
   );

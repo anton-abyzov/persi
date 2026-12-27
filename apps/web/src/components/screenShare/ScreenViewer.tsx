@@ -17,7 +17,6 @@ import {
   ActivityIcon,
   ChevronDownIcon,
   KeyRoundIcon,
-  LockIcon,
   MonitorOffIcon,
   MousePointerClickIcon,
 } from "lucide-react";
@@ -698,7 +697,7 @@ export function ScreenViewerView({
                 <ScreenViewerNotice
                   tone={live && phase.locked ? "caution" : "progress"}
                   {...(live && phase.locked
-                    ? { icon: hidden ? MonitorOffIcon : LockIcon }
+                    ? { icon: MonitorOffIcon }
                     : phase.kind === "needs_code" && !phase.sent
                       ? { icon: KeyRoundIcon }
                       : {})}

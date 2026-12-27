@@ -36,7 +36,7 @@ const browser = await chromium.launch({
   ...(executablePath ? { executablePath } : {}),
 });
 
-const SIZES = { desktop: { width: 1440, height: 900 }, narrow: { width: 390, height: 760 } };
+const SIZES = { desktop: { width: 1440, height: 900 }, narrow: { width: 360, height: 760 } };
 const SCENES = [
   "connecting",
   "waiting",

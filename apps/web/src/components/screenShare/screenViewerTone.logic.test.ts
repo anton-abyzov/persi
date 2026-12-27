@@ -83,6 +83,10 @@ describe("screen viewer tone", () => {
     expect(
       screenViewerHeaderState({ kind: "ended", end: { kind: "reason", reason: "denied" } }),
     ).toEqual({ label: "Not shown", variant: "warning" });
+    // The machine stopped showing its screen by choice: an error, but not a dropped link.
+    expect(
+      screenViewerHeaderState({ kind: "ended", end: { kind: "reason", reason: "banner_lost" } }),
+    ).toEqual({ label: "Not shown", variant: "error" });
     expect(screenViewerHeaderState({ kind: "waiting_for_approval" })?.variant).toBe("info");
     expect(
       screenViewerHeaderState({
