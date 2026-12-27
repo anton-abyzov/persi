@@ -25,6 +25,7 @@ import {
   reachFleetMachine,
   toFleetLink,
 } from "./fleet/fleetTransport.ts";
+import { removeFleetWorkFallback } from "./fleet/fleetWorkFallback.ts";
 import { join } from "./nodePath.ts";
 import {
   FLEET_CONFIG_FILE,
@@ -238,16 +239,22 @@ export function fleetMachineIdFor(label: string, taken: ReadonlySet<string>): st
  */
 export async function writeFleetConfigSource(baseDir: string, value: unknown): Promise<void> {
   parseFleetConfig(value);
-  const target = join(baseDir, FLEET_CONFIG_FILE);
+  await writePrivateFleetFile(baseDir, FLEET_CONFIG_FILE, value);
+}
+
+/** The write itself, also for the files kept beside the fleet file. */
+export async function writePrivateFleetFile(
+  baseDir: string,
+  name: string,
+  value: unknown,
+): Promise<void> {
+  const target = join(baseDir, name);
   const existing = await NodeFSP.lstat(target).catch((error: unknown) => {
     if (isRecord(error) && error.code === "ENOENT") return null;
     throw new FleetJoinError("write");
   });
   if (existing !== null && !existing.isFile()) throw new FleetJoinError("write");
-  const temp = join(
-    baseDir,
-    `.${FLEET_CONFIG_FILE}.${NodeCrypto.randomBytes(6).toString("hex")}.tmp`,
-  );
+  const temp = join(baseDir, `.${name}.${NodeCrypto.randomBytes(6).toString("hex")}.tmp`);
   try {
     const file = await NodeFSP.open(temp, "wx", 0o600);
     try {
@@ -557,6 +564,8 @@ export async function removeFleetMachine(input: {
     ...document,
     machines: document.machines.filter((machine) => machine !== found),
   });
+  // A machine added again later starts without it. A file that cannot be read gives no fallback.
+  await removeFleetWorkFallback(input.baseDir, String(found.environmentId)).catch(() => undefined);
   const profileDirs = new Set<string>([
     join(input.baseDir, "userdata"),
     join(input.baseDir, "dev"),

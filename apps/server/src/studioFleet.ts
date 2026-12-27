@@ -251,8 +251,12 @@ export const FLEET_CONFIG_FILE = "studio-fleet.json";
  * The file as written, parsed but not normalized, or null when there is none.
  * Never follows a symlink or reads group/world-readable management credentials.
  */
-export async function readFleetConfigSource(baseDir: string): Promise<unknown> {
-  const path = join(baseDir, FLEET_CONFIG_FILE);
+export const readFleetConfigSource = (baseDir: string): Promise<unknown> =>
+  readPrivateFleetFile(baseDir, FLEET_CONFIG_FILE);
+
+/** `readFleetConfigSource` for a named file kept beside the fleet file, under the same rules. */
+export async function readPrivateFleetFile(baseDir: string, name: string): Promise<unknown> {
+  const path = join(baseDir, name);
   // Windows has no O_NOFOLLOW and no POSIX mode bits: refuse a link up front,
   // and leave privacy to the profile folder's ACL.
   const windows = process.platform === "win32";

@@ -71,6 +71,7 @@ an OpenAI key saved for live voice without asking, and
 | Show the version                                 | `persi --version`                                                  |
 | Make a line to add this machine to your main one | `persi fleet invite --coordinator '<main-machine-environment-id>'` |
 | Add a machine from its line                      | `persi fleet add '<line>'`                                         |
+| Save a Tailscale fallback for agents             | `persi fleet add-address <machine> https://<name>.ts.net`          |
 | Link this machine to Connect                     | `persi connect link`                                               |
 | Pair a phone                                     | `persi pair`                                                       |
 | Check the background service                     | `persi service status`                                             |

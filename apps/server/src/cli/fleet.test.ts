@@ -69,6 +69,53 @@ describe("specweave-studio fleet", () => {
     }),
   );
 
+  it.effect(
+    "saves a Tailscale fallback only without --check, and removing the machine drops it",
+    () =>
+      Effect.gen(function* () {
+        const baseDir = home();
+        const file = NodePath.join(baseDir, "studio-fleet.json");
+        const connect = "https://prod-0123456789abcdef.spec-weave.com";
+        const tailscale = "https://m1.fixture.ts.net";
+        const before = JSON.stringify({
+          version: 1,
+          machines: [{ id: "m1", label: "Mac M1", environmentId: "environment-m1", url: connect }],
+        });
+        NodeFS.writeFileSync(file, before, { mode: 0o600 });
+        const realFetch = globalThis.fetch;
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            globalThis.fetch = async (url) =>
+              String(url) === `${tailscale}/.well-known/studio/environment`
+                ? Response.json({
+                    environmentId: "environment-m1",
+                    label: "Mac M1",
+                    platform: { os: "darwin", arch: "arm64" },
+                    serverVersion: "0.1.0-test",
+                    capabilities: { repositoryIdentity: true },
+                  })
+                : Promise.reject(new TypeError("offline"));
+          }),
+          () =>
+            Effect.sync(() => {
+              globalThis.fetch = realFetch;
+            }),
+        );
+        const args = ["fleet", "add-address", "Mac M1", tailscale, "--base-dir", baseDir];
+        assert.include(yield* captureStdout(runCli([...args, "--check"])), "Nothing was changed");
+        assert.deepEqual(NodeFS.readdirSync(baseDir), ["studio-fleet.json"]);
+        assert.include(yield* captureStdout(runCli(args)), "Saved.");
+        assert.strictEqual(NodeFS.readFileSync(file, "utf8"), before);
+        const saved = () =>
+          JSON.parse(
+            NodeFS.readFileSync(NodePath.join(baseDir, "studio-fleet-fallback.json"), "utf8"),
+          ).machines;
+        assert.lengthOf(saved(), 1);
+        yield* captureStdout(runCli(["fleet", "remove", "m1", "--base-dir", baseDir]));
+        assert.deepEqual(saved(), []);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("removes a machine by name and leaves an owner-only file", () =>
     Effect.gen(function* () {
       const baseDir = home();

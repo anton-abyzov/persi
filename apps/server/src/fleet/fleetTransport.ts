@@ -25,6 +25,7 @@ import {
 import { checkIdentity, FleetError, type FleetFetch, type FleetTarget } from "../studioFleet.ts";
 import { readMachineTeamRules } from "../teamRules/TeamRules.ts";
 import { type FleetOrigin, parseFleetOrigin } from "./fleetOrigin.ts";
+import { readFleetWorkFallback } from "./fleetWorkFallback.ts";
 import {
   type FleetProofKey,
   FleetProofKeyError,
@@ -106,6 +107,12 @@ export interface FleetLink {
   readonly book: FleetAddressBook;
   readonly now?: () => number;
   readonly connectOnly?: boolean;
+  /**
+   * The Tailscale address saved for work calls to a machine added over Persi
+   * alone (`fleetWorkFallback.ts`). It is not one of the machine's addresses:
+   * only a caller that passes it to `reachFleetMachine` ever uses it.
+   */
+  readonly workFallback?: (target: Reachable) => Promise<string | undefined>;
   /** The rules this machine runs under. Tests provide another value. */
   readonly teamRules?: () => TeamRulesState;
 }
@@ -142,6 +149,7 @@ export function makeFleetLink(input: {
   return {
     fetch: input.fetch,
     book: input.book ?? makeFleetAddressBook(),
+    workFallback: (target) => readFleetWorkFallback(input.baseDir, target),
     proofKey: async () => {
       if (found !== undefined) return found;
       const key = await readFleetProofKey(input.baseDir).catch((error: unknown) => {
@@ -272,12 +280,17 @@ async function tokenRefusal(
  * The first address that answers as `target`: the one that last worked (while
  * fresh), then the configured order (Connect first). With `token`, only
  * addresses that token may be sent to are tried, so an unbound token never
- * leads to a Connect address being contacted at all.
+ * leads to a Connect address being contacted at all. `workFallback` is tried
+ * after them, and only for a token bound to this machine's key.
  */
 export async function reachFleetMachine(
   value: FleetLink | FleetFetch,
   target: Reachable,
-  options: { readonly token?: string; readonly exclude?: ReadonlySet<string> } = {},
+  options: {
+    readonly token?: string;
+    readonly exclude?: ReadonlySet<string>;
+    readonly workFallback?: string | undefined;
+  } = {},
 ): Promise<FleetReached> {
   const link = toFleetLink(value);
   const now = (link.now ?? Date.now)();
@@ -296,7 +309,16 @@ export async function reachFleetMachine(
   const connectOff = teamRulesReachOff(connectRules, "connect");
   if (options.token !== undefined && link.connectOnly && connectOff)
     throw new FleetError("team-rules", teamRulesReachRefusal(connectRules, "connect")?.message);
-  const configured = fleetAddresses(target).filter(
+  const fallback =
+    options.workFallback !== undefined &&
+    options.token !== undefined &&
+    tokenProofThumbprint(options.token) !== undefined
+      ? parseFleetOrigin(options.workFallback)
+      : null;
+  const configured = [
+    ...fleetAddresses(target),
+    ...(fallback?.transport === "tailnet" ? [fallback] : []),
+  ].filter(
     (address) =>
       !options.exclude?.has(address.origin) &&
       (!link.connectOnly || address.transport === "connect") &&
