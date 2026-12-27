@@ -3183,6 +3183,10 @@ enum AgentRules {
     }
   }
 
+  /// Whether a bound app launch may go ahead over this withheld reason: it reads and touches nothing
+  /// of the app in front, so Persi or a protected app there does not hold it.
+  static func launchLeaves(_ reason: String) -> Bool { reason == "persi_front" || reason == "denied_app" }
+
   /// The withheld reason for a frame, checked in this order.
   static func withheld(stopped: Bool, screen: Bool, secureInput: Bool, unlocked: Bool, hostFront: Bool,
                        deniedFront: Bool, otherApp: Bool = false, sharedAway: Bool = false) -> String? {
@@ -4411,7 +4415,7 @@ final class AgentController {
   private func appIdentity(_ id: Int, opening bundle: String?) {
     let front = NSWorkspace.shared.frontmostApplication
     let reason = withheldReason(front: front)
-    if let reason, !(reason == "persi_front" && bundle != nil) {
+    if let reason, !(AgentRules.launchLeaves(reason) && bundle != nil) {
       reply(id, "facts", ["withheld": reason])
       return
     }
@@ -5676,7 +5680,7 @@ final class AgentController {
     if observation.openBundle != nil {
       guard !admission.simulate, focusObs == nil, approval == nil, observation.acts == actsPosted,
             now - observation.created <= 2 else { fail(id, "act", "stale_observation"); return }
-      if let reason = withheldReason(), reason != "persi_front" {
+      if let reason = withheldReason(), !AgentRules.launchLeaves(reason) {
         reply(id, "act", ["outcome": "refused", "reason": reason, "t": helperTime])
         return
       }
@@ -5754,7 +5758,7 @@ final class AgentController {
     if AgentExclusions.isHost(pid: front.processIdentifier, bundle: bundle, url: front.bundleURL) {
       // Only a bound external app launch is independent of the window in front.
       if observation.openBundle == nil { return refuse("persi_front") }
-    } else if AgentExclusions.isProtected(front) { return refuse("denied_app") }
+    } else if AgentExclusions.isProtected(front), observation.openBundle == nil { return refuse("denied_app") }
     if let outcome = AgentRules.approvedFront(approved: held != nil, frontPid: front.processIdentifier,
                                               observedPid: observation.pid) {
       reply(id, "act", ["outcome": outcome, "reason": "front_changed", "t": t()])

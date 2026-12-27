@@ -1,4 +1,4 @@
-import { speedInstruction } from "./instantCommands.ts";
+import { matchInstant, onlyLaunches, speedInstruction } from "./instantCommands.ts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -19,6 +19,7 @@ import {
   refusalCode,
   refusalDetail,
   stopText,
+  aloneText,
   deniedText,
   LIVE_AGENT_HARD_TURNS,
   type RefusalDetail,
@@ -624,6 +625,7 @@ describe("the step limit is a progress rule", () => {
   });
 
   it("says a protected app the same way on every path, and never 'ask in other words'", () => {
+    expect(aloneText("Persi")).toBe("Persi is open. I don't act in it, so the rest is yours.");
     expect(deniedText("System Settings")).toBe(
       "System Settings is protected, so I don't open or use it.",
     );
@@ -815,6 +817,83 @@ describe("spoken requests end to end: words to the app that opens", () => {
     const step = request!.steps[0]!;
     expect(step.kind).toBe("app");
     expect(opened(step.name)).toBe(bundleId);
+  });
+});
+
+describe("apps asked for through Spotlight or Launchpad (2077)", () => {
+  it.each([
+    ["search Spotlight for Zoom", "Zoom"],
+    ["Search for Zoom in Spotlight.", "Zoom"],
+    ["find the Zoom app in spotlight search", "Zoom app"],
+    ["look in Spotlight for Zoom", "Zoom"],
+    ["use Spotlight to find Zoom", "Zoom"],
+    ["search Spotlight for Zoom and open it", "Zoom"],
+    ["find Zoom in Spotlight and launch it", "Zoom"],
+    ["can you use Spotlight search to open Zoom please", "Zoom"],
+    ["open Spotlight and type Zoom", "Zoom"],
+    ["open Zoom using Spotlight", "Zoom"],
+    ["open Zoom from Launchpad", "Zoom"],
+  ] as const)("%s", (text, name) => {
+    // Always by the exact name: "find the contract in Spotlight and open it" is never Contacts.
+    expect(parseOpenRequest(text)).toEqual({
+      steps: [{ kind: "app", name }],
+      strict: false,
+      exact: true,
+    });
+    // Spotlight and Launchpad are the Mac's.
+    expect(parseOpenRequest(text, "windows")?.exact).toBeUndefined();
+  });
+
+  it.each([
+    "find my notes from Tuesday in Spotlight",
+    "search Spotlight for the latest email from Anna",
+    "find Zoom in Spotlight and delete it",
+    "search the web for Spotlight",
+    "open Spotlight",
+    "open Spotlight search",
+    "Open the Spotlight app",
+    "Open Spotlight, please.",
+    "use Spotlight search",
+  ])("leaves %s to the grammar and the planner", (text) => {
+    expect(parseOpenRequest(text)).toBeNull();
+  });
+
+  it("brings up Spotlight itself with its key, on a Mac only", () => {
+    const at = { pointer: null, frame: { width: 1280, height: 800 }, nowMs: 0 };
+    for (const text of [
+      "open Spotlight search",
+      "Open the Spotlight app",
+      "Can you open Spotlight?",
+      "Open Spotlight, please.",
+    ]) {
+      expect(matchInstant(text, at)?.lines, text).toEqual(["press cmd+space"]);
+      // It presses a key, so it never looks past a protected app as a launch does.
+      expect(onlyLaunches(text), text).toBe(false);
+    }
+    // After an app that was not found this means "find it with Spotlight": the planner's.
+    expect(matchInstant("use Spotlight search", at)).toBeNull();
+    expect(parseOpenRequest("open Spotlight", "windows")?.steps).toEqual([
+      { kind: "app", name: "Spotlight" },
+    ]);
+    expect(
+      matchInstant("open Spotlight", { ...at, platform: "windows" })?.lines ?? [],
+    ).not.toContain("press cmd+space");
+  });
+
+  it("knows Persi by the names speech writes, and Codex is never VS Code", () => {
+    const index = [
+      app("com.specweave.studio", ["Persi"]),
+      app("com.microsoft.VSCode", ["Visual Studio Code", "Code"]),
+      app("com.openai.codex", ["ChatGPT"]),
+      app("com.apple.apps.launcher", ["Apps"]),
+    ];
+    for (const [name, id] of [
+      ["Percy", "com.specweave.studio"],
+      ["Percy app", "com.specweave.studio"],
+      ["Codex", "com.openai.codex"],
+      ["Launchpad", "com.apple.apps.launcher"],
+    ] as const)
+      expect(matchApp(name, index), name).toMatchObject({ kind: "one", entry: { bundleId: id } });
   });
 });
 
