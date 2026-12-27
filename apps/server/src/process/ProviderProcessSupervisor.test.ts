@@ -21,6 +21,7 @@ import {
   make,
   makeHost,
 } from "./ProviderProcessSupervisor.ts";
+import * as ProviderProcessLedger from "./ProviderProcessLedger.ts";
 import type { ProcessRow, ReapTarget } from "./providerDescendants.ts";
 
 const row = (pid: number, ppid: number, pgid: number, nice = 0): ProcessRow => ({
@@ -161,6 +162,83 @@ it.effect("never supervises this server, pid 1 or a missing pid", () =>
     assert.deepEqual(state.niced, []);
     assert.deepEqual(state.signals, []);
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "persists tracked spawns, updates descendants, and forgets on close (POSIX and Windows)",
+  () =>
+    Effect.gen(function* () {
+      const events: Array<string> = [];
+      const fakeLedger: ProviderProcessLedger.ProviderProcessLedgerShape = {
+        track: (input) =>
+          Effect.sync(() => {
+            events.push(
+              `track:${input.pid}:${input.threadId ?? ""}:${input.providerInstanceId ?? ""}:${input.shared === true}`,
+            );
+            return {
+              updateDescendants: (pids, groups) =>
+                Effect.sync(() => {
+                  events.push(
+                    `update:${input.pid}:pids=${[...pids].sort((a, b) => a - b).join(",")}:groups=${[...groups].sort((a, b) => a - b).join(",")}`,
+                  );
+                }),
+              forgetIfStopped: Effect.sync(() => {
+                events.push(`forget:${input.pid}`);
+              }),
+            };
+          }),
+        reapBeforeRecovery: () =>
+          Effect.succeed({
+            inspectedEntries: 0,
+            clearedEntries: 0,
+            skippedLiveOwnerEntries: 0,
+            stoppedPids: [],
+            blocked: [],
+            isBlocked: () => false,
+            blockedReasonFor: () => undefined,
+          }),
+        isThreadBlocked: () => false,
+        ensureClearedForThread: () => Effect.succeed({ cleared: true }),
+      };
+
+      // POSIX path: tracks root, updates descendants on sample, forgets on close.
+      const posix = makeFakeHost("darwin");
+      posix.state.table.push(row(200, 100, 200), row(201, 200, 201));
+      const posixSupervisor = yield* make(posix.fake, {
+        sampleInterval: "1 second",
+        grace: "1 second",
+      });
+      const posixScope = yield* Scope.make();
+      const supervisePosix = yield* posixSupervisor.reserve.pipe(
+        Effect.provideService(Scope.Scope, posixScope),
+        Effect.provideService(ProviderProcessLedger.ProviderProcessLedger, fakeLedger),
+      );
+      yield* supervisePosix(200, { threadId: "t-1", providerInstanceId: "claude-default" });
+      yield* TestClock.adjust("1 second");
+      posix.state.table = [...host];
+      yield* closeRuntime(posixScope);
+
+      // Windows path (recordingOnly): still tracks and forgets on close.
+      const win = makeFakeHost("win32");
+      const winSupervisor = yield* make(win.fake);
+      const winScope = yield* Scope.make();
+      const superviseWin = yield* winSupervisor.reserve.pipe(
+        Effect.provideService(Scope.Scope, winScope),
+        Effect.provideService(ProviderProcessLedger.ProviderProcessLedger, fakeLedger),
+      );
+      yield* superviseWin(300, {
+        threadId: "t-win",
+        shared: true,
+        providerInstanceId: "codex-main",
+      });
+      yield* Scope.close(winScope, Exit.void);
+
+      assert.include(events, "track:200:t-1:claude-default:false");
+      assert.isTrue(events.some((e) => e.startsWith("update:200:pids=200,201:groups=200,201")));
+      assert.include(events, "forget:200");
+      assert.include(events, "track:300:t-win:codex-main:true");
+      assert.include(events, "forget:300");
+    }).pipe(Effect.scoped),
 );
 
 const isAlive = (pid: number) => {

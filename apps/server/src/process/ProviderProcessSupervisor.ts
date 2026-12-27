@@ -6,13 +6,17 @@
  * not make builds yield under load. The desktop app separately starts its server
  * with `taskpolicy -a` when available (DesktopBackendConfiguration).
  *
+ * Every supervised spawn is also persisted to {@link ProviderProcessLedger} so that
+ * if this server dies abruptly (`SIGABRT`, `SIGKILL`, OOM) before scope finalizers
+ * run, the restarted server can find and stop surviving provider processes and their
+ * observed descendants before resuming threads.
+ *
  * Until the scope closes, one shared process-table sample every few
  * seconds records what the runtime starts (providerDescendants). The reservation closes
  * after the runtime's own teardown (scopes close in reverse order), so the provider ends
  * gracefully first; then the recorded process groups and processes still running get
- * SIGTERM, and SIGKILL after a grace. Only macOS and Linux are supervised; elsewhere, and
- * whenever `ps` or a signal fails, it does nothing and the runtime's own teardown is
- * unchanged.
+ * SIGTERM, and SIGKILL after a grace, and the durable ledger entry is forgotten only
+ * once exit is confirmed.
  *
  * The default does nothing, so tests and tools that spawn fake providers never sample the
  * host; the server provides `layer`.
@@ -27,6 +31,7 @@ import * as Scope from "effect/Scope";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as ProcessOwners from "../resourceTelemetry/ProcessOwners.ts";
+import * as ProviderProcessLedger from "./ProviderProcessLedger.ts";
 import { signalProcessGroup } from "./processGroup.ts";
 import {
   PROCESS_TABLE_ARGS,
@@ -42,11 +47,13 @@ import {
 /** Best-effort scheduling hint for provider runtimes and their children. */
 export const PROVIDER_NICE = 10;
 
-/** The thread a provider runtime works for, recorded for the machine resource leaderboard. */
+/** The thread or provider instance a provider runtime works for. */
 export interface ProviderProcessOwner {
-  readonly threadId: string;
-  /** One process serving several threads, such as the Codex app-server. */
+  readonly threadId?: string;
+  /** One process serving several threads, such as the Codex app-server or OpenCode 2.x server. */
   readonly shared?: boolean;
+  /** The provider instance owning this runtime, used for fail-closed recovery blocks on shared servers. */
+  readonly providerInstanceId?: string;
 }
 
 /** Only the adapter starting a thread's runtime knows the owner. Probes, inventory
@@ -102,7 +109,7 @@ const recordOwner = (
   owner: ProviderProcessOwner | undefined,
 ) =>
   Effect.gen(function* () {
-    if (owner === undefined) return;
+    if (owner === undefined || owner.threadId === undefined) return;
     const key = `provider:${pid}`;
     yield* owners.registerRoot({
       key,
@@ -117,15 +124,35 @@ const recordOwner = (
     yield* Scope.addFinalizer(reservation, owners.unregister({ key }));
   });
 
-/** Other platforms: no priority or reaping, but the owner is still recorded. */
+const trackDurableLedger = (
+  processLedger: ProviderProcessLedger.ProviderProcessLedgerShape,
+  pid: number,
+  owner: ProviderProcessOwner | undefined,
+) =>
+  processLedger.track({
+    pid,
+    ...(owner?.threadId !== undefined ? { threadId: owner.threadId } : {}),
+    ...(owner?.shared === true ? { shared: true } : {}),
+    ...(owner?.providerInstanceId !== undefined
+      ? { providerInstanceId: owner.providerInstanceId }
+      : {}),
+  });
+
+/** Other platforms (e.g. Windows): no POSIX priority/group sampling, but owner and durable ledger are recorded. */
 const recordingOnly = (serverPid: number): ProviderProcessSupervisorShape => ({
   reserve: Effect.gen(function* () {
     const reservation = yield* Scope.fork(yield* Scope.Scope);
     const owners = yield* ProcessOwners.ProcessOwnerRegistry;
+    const processLedger = yield* ProviderProcessLedger.ProviderProcessLedger;
     return (pid: number | undefined, owner?: ProviderProcessOwner) =>
-      pid === undefined || !Number.isSafeInteger(pid) || pid <= 1 || pid === serverPid
-        ? Effect.void
-        : recordOwner(reservation, owners, pid, owner);
+      Effect.gen(function* () {
+        if (pid === undefined || !Number.isSafeInteger(pid) || pid <= 1 || pid === serverPid) {
+          return;
+        }
+        yield* recordOwner(reservation, owners, pid, owner);
+        const tracked = yield* trackDurableLedger(processLedger, pid, owner);
+        yield* Scope.addFinalizer(reservation, tracked.forgetIfStopped);
+      });
   }),
 });
 
@@ -136,7 +163,10 @@ export const make = Effect.fn("ProviderProcessSupervisor.make")(function* (
   if (host.platform !== "darwin" && host.platform !== "linux") {
     return recordingOnly(host.serverPid);
   }
-  const ledgers = new Set<DescendantLedger>();
+  const activeEntries = new Set<{
+    readonly ledger: DescendantLedger;
+    readonly tracked: ProviderProcessLedger.TrackedProviderProcessHandle;
+  }>();
   const lower = (pid: number) => {
     try {
       host.setNice(pid, PROVIDER_NICE);
@@ -170,10 +200,18 @@ export const make = Effect.fn("ProviderProcessSupervisor.make")(function* (
   };
 
   const sampleAll = Effect.gen(function* () {
-    if (ledgers.size === 0) return;
+    if (activeEntries.size === 0) return;
     const sample = yield* readSample;
     if (sample === undefined) return;
-    for (const ledger of ledgers) observe(ledger, sample);
+    for (const entry of activeEntries) {
+      observe(entry.ledger, sample);
+      if (entry.ledger.processes.size > 1 || entry.ledger.groups.size > 0) {
+        yield* entry.tracked.updateDescendants(
+          [...entry.ledger.processes.keys()],
+          [...entry.ledger.groups],
+        );
+      }
+    }
   });
   yield* sampleAll.pipe(
     Effect.andThen(Effect.sleep(options.sampleInterval ?? "2 seconds")),
@@ -209,6 +247,7 @@ export const make = Effect.fn("ProviderProcessSupervisor.make")(function* (
     reserve: Effect.gen(function* () {
       const reservation = yield* Scope.fork(yield* Scope.Scope);
       const owners = yield* ProcessOwners.ProcessOwnerRegistry;
+      const processLedger = yield* ProviderProcessLedger.ProviderProcessLedger;
       return (pid: number | undefined, owner?: ProviderProcessOwner) =>
         Effect.gen(function* () {
           if (
@@ -221,11 +260,16 @@ export const make = Effect.fn("ProviderProcessSupervisor.make")(function* (
           }
           lower(pid);
           yield* recordOwner(reservation, owners, pid, owner);
+          const tracked = yield* trackDurableLedger(processLedger, pid, owner);
           const ledger = makeDescendantLedger(pid);
-          ledgers.add(ledger);
+          const entry = { ledger, tracked };
+          activeEntries.add(entry);
           yield* Scope.addFinalizer(
             reservation,
-            reap(ledger).pipe(Effect.ensuring(Effect.sync(() => ledgers.delete(ledger)))),
+            reap(ledger).pipe(
+              Effect.andThen(tracked.forgetIfStopped),
+              Effect.ensuring(Effect.sync(() => activeEntries.delete(entry))),
+            ),
           );
         });
     }),

@@ -1742,6 +1742,7 @@ const layerCodexAppServerClientFactoryCommand = (
             yield* superviseProviderProcess(Number(handle.pid), {
               threadId: input.threadId,
               shared: true,
+              providerInstanceId: input.instanceId,
             });
             const context = yield* Layer.build(CodexClient.layerChildProcess(handle, options));
             return yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
@@ -1888,6 +1889,7 @@ export const layerAppServerClientFactory: Layer.Layer<
           yield* superviseProviderProcess(Number(handle.pid), {
             threadId: input.threadId,
             shared: true,
+            providerInstanceId: input.instanceId,
           });
           const protocolLogger = makeCodexAppServerProtocolLogger({
             nativeEventLogger,

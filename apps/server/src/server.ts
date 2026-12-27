@@ -195,6 +195,7 @@ import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
+import * as ProviderProcessLedger from "./process/ProviderProcessLedger.ts";
 import * as ProviderProcessSupervisor from "./process/ProviderProcessSupervisor.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
@@ -2052,6 +2053,8 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(FetchHttpClient.layer),
       // Provider runtimes run below the server and are reaped with their sessions.
       Layer.provide(ProviderProcessSupervisor.layer),
+      // Durable ledger of spawned provider processes so startup recovery stops crash survivors.
+      Layer.provide(ProviderProcessLedger.layer),
       // One owner registry for the whole server (1904): agent sessions, terminals, preview
       // browsers and HTML renders register here, and the leaderboard reads it. A spawn site
       // that misses it records into a silent default, so it stays at the bottom of the graph.
