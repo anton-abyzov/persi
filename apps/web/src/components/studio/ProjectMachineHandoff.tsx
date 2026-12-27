@@ -1411,6 +1411,10 @@ export function ProjectMachineHandoff({
           open
           source={project}
           destinationEnvironmentId={addDialogMachine}
+          onCompareFiles={({ environmentId, projectId }) => {
+            setAddDialogMachine(null);
+            openDialog("sync", environmentId, `${environmentId}:${projectId}`, "copy", true);
+          }}
           onOpenChange={(next) => {
             if (!next) setAddDialogMachine(null);
           }}

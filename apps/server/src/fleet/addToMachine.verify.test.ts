@@ -12,19 +12,31 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ProjectId } from "@specweave-studio/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  type OrchestrationProjectShell,
+  type Project,
+} from "@specweave-studio/contracts";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProjectCopies from "../project/ProjectCopies.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as WorkspaceSensitivePaths from "../workspace/WorkspaceSensitivePaths.ts";
 
 const stackLayer = (root: string) =>
   ProjectCloneTracker.layer.pipe(
@@ -215,5 +227,279 @@ describe("add a project to another machine, server side", () => {
         yield* f.mini.inspectDestination({ path: destination, remoteUrl: f.app }),
       ).toMatchObject({ state: "repository", sameRepository: true });
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  const makeMiniCopies = (
+    miniHome: string,
+    miniState: string,
+    searchRoots: ReadonlyArray<string>,
+  ) =>
+    Effect.gen(function* () {
+      const registered = new Map<
+        ProjectId,
+        { project: Project; shell: OrchestrationProjectShell }
+      >();
+      const projectServiceLayer = Layer.succeed(ProjectService.ProjectService, {
+        listShells: () => Effect.succeed([...registered.values()].map((entry) => entry.shell)),
+        getById: (id: ProjectId) =>
+          Effect.succeed(
+            registered.has(id) ? Option.some(registered.get(id)!.project) : Option.none(),
+          ),
+        create: (input: ProjectService.ProjectCreateInput) =>
+          Effect.sync(() => {
+            const nowIso = "2026-12-27T00:00:00.000Z";
+            const project = {
+              id: input.projectId,
+              title: input.title,
+              workspaceRoot: input.workspaceRoot ?? "",
+              scripts: [],
+              workspaceSettings: {},
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            } as unknown as Project;
+            const shell = {
+              id: input.projectId,
+              title: input.title,
+              workspaceRoot: input.workspaceRoot ?? "",
+              scripts: [],
+              workspaceSettings: {},
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            } as unknown as OrchestrationProjectShell;
+            registered.set(input.projectId, { project, shell });
+            return project;
+          }),
+        update: () => Effect.die("unused"),
+        delete: () => Effect.die("unused"),
+        bootstrap: () => Effect.die("unused"),
+        deleteThreads: () => Effect.die("unused"),
+        getByWorkspaceRoot: () => Effect.succeed(Option.none()),
+        snapshot: Effect.die("unused"),
+        getShell: () => Effect.succeed(Option.none()),
+      } as unknown as ProjectService.ProjectService["Service"]);
+
+      const managedFoldersLayer = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
+        scratchRoot: Effect.succeed(Option.some(`${miniState}/scratch`)),
+        namedProjectsRoot: `${miniState}/projects`,
+        suggestedProjectsRoot: searchRoots[0],
+      } as unknown as ManagedProjectFolders.ManagedProjectFolders["Service"]);
+
+      const configLayer = Layer.succeed(ServerConfig.ServerConfig, {
+        stateDir: miniState,
+        baseDir: miniState,
+        secretsDir: `${miniState}/secrets`,
+        settingsPath: `${miniState}/settings.json`,
+        dbPath: `${miniState}/statev2.sqlite`,
+      } as unknown as ServerConfig.ServerConfig["Service"]);
+
+      const envLayer = Layer.succeed(ServerEnvironment.ServerEnvironment, {
+        getDescriptor: Effect.succeed({ environmentId: EnvironmentId.make("mini") }),
+      } as unknown as ServerEnvironment.ServerEnvironment["Service"]);
+
+      const sensitiveLayer = Layer.succeed(
+        WorkspaceSensitivePaths.SensitivePaths,
+        WorkspaceSensitivePaths.makeSensitivePathGuard({
+          baseDir: miniState,
+          stateDir: miniState,
+          secretsDir: `${miniState}/secrets`,
+          settingsPath: `${miniState}/settings.json`,
+          dbPath: `${miniState}/statev2.sqlite`,
+          homeDir: miniHome,
+          identityCacheMillis: 0,
+        }),
+      );
+
+      const copiesLayer = Layer.effect(
+        ProjectCopies.ProjectCopies,
+        ProjectCopies.make({
+          homeDir: miniHome,
+          searchRoots,
+        }),
+      ).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            projectServiceLayer,
+            managedFoldersLayer,
+            configLayer,
+            envLayer,
+            sensitiveLayer,
+          ),
+        ),
+      );
+      const ctx = yield* Layer.build(copiesLayer);
+      const service = yield* ProjectCopies.ProjectCopies.pipe(Effect.provideContext(ctx));
+      const caller: ProjectCopies.ProjectCopiesCaller = { callerKey: "session-1|desktop|owner|" };
+      const adoptCaller: ProjectCopies.ProjectCopiesAdoptCaller = {
+        ...caller,
+        session: { sessionId: "session-1", presence: "person" },
+        temporarySessionIdOf: () => Effect.succeed(undefined),
+        folderOwnerUntrusted: () => Effect.succeed(false),
+      };
+      return { service, registered, caller, adoptCaller };
+    });
+
+  it.effect(
+    "discovers and adopts a dirty existing clone link-only without leaking secrets or touching files (AC-05, AC-06, AC-07)",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const projectsRoot = f.path.join(f.mini.config.cwd, "projects");
+        const existingClone = f.path.join(projectsRoot, "app-local");
+        yield* f.fs.makeDirectory(projectsRoot, { recursive: true });
+        yield* Effect.sync(() => {
+          f.git(f.base, "clone", "-q", f.app, existingClone);
+          f.git(existingClone, "remote", "set-url", "origin", "https://github.com/acme/app.git");
+        });
+        // Add uncommitted work and a secret file on MINI: neither may be leaked or modified.
+        yield* f.fs.writeFileString(`${existingClone}/README.md`, "mini-local-edits\n");
+        yield* f.fs.writeFileString(
+          `${existingClone}/.env`,
+          "TOP_SECRET_API_KEY=do-not-leak-123\n",
+        );
+
+        const { service, registered, caller, adoptCaller } = yield* makeMiniCopies(
+          f.mini.config.cwd,
+          f.mini.config.stateDir,
+          [projectsRoot],
+        );
+
+        const sourceRepositoryIdentity = {
+          canonicalKey: "github.com/acme/app",
+          locator: {
+            source: "git-remote" as const,
+            remoteName: "origin",
+            remoteUrl: "https://github.com/acme/app.git",
+          },
+          rootPath: f.sourceProject,
+        };
+
+        const discovered = yield* service.discover(
+          {
+            sourceRepositoryIdentity,
+            sourceProjectRelativePath: "",
+            suggestedPath: f.path.join(projectsRoot, "app"),
+          },
+          caller,
+        );
+
+        expect(discovered.candidates).toHaveLength(1);
+        const found = discovered.candidates[0]!;
+        expect(found.canonicalPath).toBe(existingClone);
+        expect(found.registration).toBe("unregistered");
+        expect(found.confidence).toBe("exact");
+        expect(found.repositories[0]?.clean).toBe(false);
+        expect(found.repositories[0]?.uncommitted).toBeGreaterThan(0);
+        // Secret filenames and values never appear in discovery responses.
+        const serialized = JSON.stringify(discovered);
+        expect(serialized).not.toContain("TOP_SECRET_API_KEY");
+        expect(serialized).not.toContain("do-not-leak-123");
+
+        const adopted = yield* service.adopt(
+          {
+            operationId: "00000000-0000-4000-8000-000000000101",
+            inspectionHandle: found.inspectionHandle!,
+            title: "App",
+            expectedRevision: found.revision,
+          },
+          adoptCaller,
+        );
+        expect(adopted.created).toBe(true);
+        expect(adopted.canonicalPath).toBe(existingClone);
+        expect(registered.size).toBe(1);
+
+        // Local edits and secrets are completely untouched.
+        expect(yield* f.fs.readFileString(`${existingClone}/README.md`)).toBe("mini-local-edits\n");
+        expect(yield* f.fs.readFileString(`${existingClone}/.env`)).toBe(
+          "TOP_SECRET_API_KEY=do-not-leak-123\n",
+        );
+
+        // Idempotent retry returns the exact same projectId without duplicating registration.
+        const retried = yield* service.adopt(
+          {
+            operationId: "00000000-0000-4000-8000-000000000101",
+            inspectionHandle: found.inspectionHandle!,
+            title: "App",
+            expectedRevision: found.revision,
+          },
+          adoptCaller,
+        );
+        expect(retried.projectId).toBe(adopted.projectId);
+        expect(retried.idempotentRetry).toBe(true);
+        expect(registered.size).toBe(1);
+
+        // Subsequent discovery sees the adopted copy as registered-unlinked.
+        const after = yield* service.discover(
+          {
+            sourceRepositoryIdentity,
+            sourceProjectRelativePath: "",
+            suggestedPath: f.path.join(projectsRoot, "app"),
+          },
+          caller,
+        );
+        expect(after.candidates[0]?.registration).toBe("registered-unlinked");
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "refuses adoption with drifted when the destination folder changes before apply (AC-09)",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const projectsRoot = f.path.join(f.mini.config.cwd, "projects");
+        const existingClone = f.path.join(projectsRoot, "app-drift");
+        yield* f.fs.makeDirectory(projectsRoot, { recursive: true });
+        yield* Effect.sync(() => {
+          f.git(f.base, "clone", "-q", f.app, existingClone);
+          f.git(existingClone, "remote", "set-url", "origin", "https://github.com/acme/app.git");
+        });
+
+        const { service, registered, caller, adoptCaller } = yield* makeMiniCopies(
+          f.mini.config.cwd,
+          f.mini.config.stateDir,
+          [projectsRoot],
+        );
+
+        const discovered = yield* service.discover(
+          {
+            sourceRepositoryIdentity: {
+              canonicalKey: "github.com/acme/app",
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: "https://github.com/acme/app.git",
+              },
+              rootPath: f.sourceProject,
+            },
+            sourceProjectRelativePath: "",
+            suggestedPath: f.path.join(projectsRoot, "app"),
+          },
+          caller,
+        );
+        expect(discovered.candidates).toHaveLength(1);
+        const found = discovered.candidates[0]!;
+
+        // Mutate destination repo state after discovery.
+        yield* f.fs.writeFileString(`${existingClone}/README.md`, "changed-after-discover\n");
+
+        const exit = yield* Effect.exit(
+          service.adopt(
+            {
+              operationId: "00000000-0000-4000-8000-000000000102",
+              inspectionHandle: found.inspectionHandle!,
+              title: "App",
+              expectedRevision: found.revision,
+            },
+            adoptCaller,
+          ),
+        );
+        expect(exit._tag).toBe("Failure");
+        if (exit._tag === "Failure") {
+          expect(Cause.squash(exit.cause)).toMatchObject({ code: "drifted" });
+        }
+        expect(registered.size).toBe(0);
+        expect(yield* f.fs.readFileString(`${existingClone}/README.md`)).toBe(
+          "changed-after-discover\n",
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

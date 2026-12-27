@@ -122,6 +122,11 @@ export interface AddToMachineDialogProps {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
   }) => void;
+  /** Optional hook to open Compare all files for an already linked copy. */
+  readonly onCompareFiles?: (copy: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  }) => void;
   readonly onAdded: (target: {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
@@ -221,6 +226,7 @@ function AddToMachineBody({
   destinationEnvironmentId: destination,
   initialSeparate = false,
   onReviewDifferences,
+  onCompareFiles,
   onAdded,
   setGuard,
   close,
@@ -927,7 +933,45 @@ function AddToMachineBody({
               },
             ]}
             onClose={() => setSyncReviewCopy(null)}
-            onCompare={null}
+            onCompare={(target) => {
+              if (onCompareFiles) {
+                onCompareFiles({
+                  environmentId: target.environmentId,
+                  projectId: target.projectId,
+                });
+                close();
+                return;
+              }
+              const copyFolder = syncReviewCopy.workspaceRoot;
+              setSyncReviewCopy(null);
+              void run(async (signal) => {
+                const operationId = randomUUID();
+                const scanned = await offerAndScan(commands, {
+                  source: { environmentId: source.environmentId, projectId: source.id },
+                  destinationEnvironmentId: destination,
+                  operationId,
+                  ...(signal ? { signal } : {}),
+                });
+                offerRef.current = {
+                  operationId,
+                  destinationStarted: true,
+                  applied: false,
+                };
+                const status = await startCopy(commands, {
+                  offer: scanned.offer,
+                  destinationEnvironmentId: destination,
+                  targetFolder: copyFolder,
+                  selection: addCopySelection("consolidate", copyIgnored),
+                  ...(signal ? { signal } : {}),
+                });
+                setStage({
+                  kind: "consolidate",
+                  offer: scanned.offer,
+                  summary: scanned.summary,
+                  status,
+                });
+              });
+            }}
           />
         )}
       </>

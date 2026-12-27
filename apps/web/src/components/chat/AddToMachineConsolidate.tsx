@@ -31,6 +31,7 @@ import {
   writePendingConsolidation,
 } from "~/studio/addToMachineCopy";
 import { formatBytes } from "~/studio/folderCopy";
+import { invalidateProjectCopyCaches } from "~/studio/projectCopiesState";
 import { linkSide, recordLinkOutcome } from "~/studio/linkRefusals";
 import { linkCopyAsWorkers, projectLink, unlinkUndoneCopy } from "~/studio/projectLink";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -161,17 +162,23 @@ export function AddToMachineConsolidate(props: {
         source: { environmentId: source.environmentId, projectId: source.id },
         destinationEnvironmentId: destination,
       });
-      const next = await applyCopy(commands, {
-        sourceEnvironmentId: source.environmentId,
-        destinationEnvironmentId: destination,
-        destinationLabel: destName,
-        sourceLabel: sourceName,
-        operationId,
-        secrets,
-        previewRevision: copy?.previewRevision,
-        onStatus: setCopy,
-        ...(signal ? { signal } : {}),
-      });
+      let next: FolderCopyStatus;
+      try {
+        next = await applyCopy(commands, {
+          sourceEnvironmentId: source.environmentId,
+          destinationEnvironmentId: destination,
+          destinationLabel: destName,
+          sourceLabel: sourceName,
+          operationId,
+          secrets,
+          previewRevision: copy?.previewRevision,
+          onStatus: setCopy,
+          ...(signal ? { signal } : {}),
+        });
+      } catch (cause) {
+        if (!isTransient(cause)) clearPendingConsolidation(operationId);
+        throw cause;
+      }
       setCopy(next);
       if (next.state === "failed" || next.state === "cancelled")
         clearPendingConsolidation(operationId);
@@ -231,6 +238,12 @@ export function AddToMachineConsolidate(props: {
         }
         setLink(null);
       }
+      invalidateProjectCopyCaches({
+        sourceEnvironmentId: source.environmentId,
+        sourceProjectId: source.id,
+        destinationEnvironmentId: destination,
+        destinationProjectId: copy.projectId,
+      });
       setCopy(result.status);
       props.onUndone();
     });
