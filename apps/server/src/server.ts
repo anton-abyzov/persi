@@ -105,6 +105,7 @@ import * as GitHubCredentials from "./sourceControl/GitHubCredentials.ts";
 import * as GitLabCli from "./sourceControl/GitLabCli.ts";
 import * as ForgejoCli from "./sourceControl/ForgejoCli.ts";
 import * as SkillAuthoringService from "./project/SkillAuthoringService.ts";
+import * as ProjectInstructionFileService from "./project/ProjectInstructionFileService.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as ServiceUpdateClosedQuestions from "./serviceUpdate/ServiceUpdateClosedQuestions.ts";
@@ -333,6 +334,7 @@ import * as ProjectKeepUp from "./fleet/ProjectKeepUp.ts";
 import * as ProjectSync from "./fleet/ProjectSync.ts";
 import * as ProjectSyncExtras from "./fleet/ProjectSyncExtras.ts";
 import * as ProjectSyncRpc from "./fleet/ProjectSyncRpc.ts";
+import * as ProjectCopies from "./project/ProjectCopies.ts";
 import * as DocumentSession from "./documents/DocumentSession.ts";
 import * as DocumentSessionRpc from "./documents/DocumentSessionRpc.ts";
 import * as LinkedMemoryPeers from "./project/LinkedMemoryPeers.ts";
@@ -1457,6 +1459,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   Layer.provide(SkillAuthoringService.layer),
+  Layer.provide(ProjectInstructionFileService.layer),
   // Every route that checks a presented credential counts its failures here,
   // so a guess at /mcp and a guess at /api share one budget per client.
   Layer.provide(CredentialFailureLimiter.layer),
@@ -1483,6 +1486,10 @@ const layerMakeRoutes = Layer.mergeAll(
         ),
         Layer.provide(layerServerSettings),
         Layer.provideMerge(BundleStore.layer),
+      ),
+      // Existing-copy discovery and guarded adoption (1543): server-wide handle store and receipts.
+      ProjectCopies.layer.pipe(
+        Layer.provide(Layer.mergeAll(layerSensitivePaths, layerServerEnvironment)),
       ),
       layerMachineResources,
     ),

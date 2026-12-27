@@ -172,6 +172,7 @@ import * as ComposerDrafts from "./composerDrafts/ComposerDrafts.ts";
 import * as StatusMonitor from "./statusPage/StatusMonitor.ts";
 import * as VoiceSpeech from "./voice/VoiceSpeech.ts";
 import * as ModGitSummary from "./mods/ModGitSummary.ts";
+import * as ProjectInstructionFileRpc from "./project/ProjectInstructionFileRpc.ts";
 import { readSharedSpecweaveProgress } from "./mods/SpecweaveProgress.ts";
 import * as TelegramChannel from "./channels/TelegramChannel.ts";
 import * as GoogleAccountService from "./integrations/google/GoogleAccountService.ts";
@@ -193,6 +194,8 @@ import * as ScheduledTaskRpc from "./scheduledTasks/ScheduledTaskRpc.ts";
 import * as SnapshotService from "./artifactSnapshots/SnapshotService.ts";
 import * as SnapshotRpc from "./artifactSnapshots/SnapshotRpc.ts";
 import * as BundleService from "./shareBundles/BundleService.ts";
+import * as ProjectCopies from "./project/ProjectCopies.ts";
+import * as ProjectCopiesRpc from "./project/ProjectCopiesRpc.ts";
 import * as BundleRpc from "./shareBundles/BundleRpc.ts";
 import * as MachineResourceActions from "./resourceTelemetry/MachineResourceActions.ts";
 import * as MachineResources from "./resourceTelemetry/MachineResources.ts";
@@ -4104,6 +4107,7 @@ const layerWsRpc = (
     Layer.merge(ScheduledTaskRpc.layerRpcHandlers(currentSession.scopes, answeredBy)),
     Layer.merge(SnapshotRpc.layerRpcHandlers(answeredBy)),
     Layer.merge(BundleRpc.layerRpcHandlers(answeredBy)),
+    Layer.merge(ProjectCopiesRpc.layerRpcHandlers(currentSession, answeredBy)),
     // Machine resource leaderboard (1904): the stream and the owner actions.
     Layer.merge(MachineResourcesRpc.layerRpcHandlers),
     Layer.merge(
@@ -4288,6 +4292,7 @@ const inferredWebSocketLayer = Layer.unwrap(
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const snapshots = yield* SnapshotService.SnapshotService;
     const shareBundles = yield* BundleService.BundleService;
+    const projectCopies = yield* ProjectCopies.ProjectCopies;
     // One sampler and one action runner for every connection (1904): the per-connection
     // handler layer is built per socket, so it only sees what is passed in here.
     const machineResources = yield* MachineResources.MachineResources;
@@ -4297,6 +4302,7 @@ const inferredWebSocketLayer = Layer.unwrap(
     const browserExtension = yield* BrowserExtension.BrowserExtension;
     const designLayers = yield* ProjectWorkspaceRpc.DesignWsHandlers;
     const skillsActionsHandlers = yield* ProjectSkillsActionsRpc.makeSkillsActionsRpcHandlers;
+    const instructionFileHandlers = yield* ProjectInstructionFileRpc.makeRpcHandlers;
     const answerProvenanceOf = yield* CardAnswerIntake.makeAnswerProvenanceResolver;
     // The real device list, in context here as for card answers: voice-only calls check it (1690).
     const deviceTrust = yield* ConnectDeviceTrust.ConnectDeviceTrust;
@@ -4391,6 +4397,7 @@ const inferredWebSocketLayer = Layer.unwrap(
                   UsageResetLedger.layerRpcHandlers,
                   ResetAnnouncementMonitor.layerRpcHandlers,
                   skillsActionsHandlers,
+                  instructionFileHandlers,
                 ),
               ),
               Layer.merge(
@@ -4412,6 +4419,7 @@ const inferredWebSocketLayer = Layer.unwrap(
                   Layer.succeed(PullRequestService.PullRequestService, pullRequests),
                   Layer.succeed(SnapshotService.SnapshotService, snapshots),
                   Layer.succeed(BundleService.BundleService, shareBundles),
+                  Layer.succeed(ProjectCopies.ProjectCopies, projectCopies),
                   Layer.succeed(MachineResources.MachineResources, machineResources),
                   Layer.succeed(
                     MachineResourceActions.MachineResourceActions,

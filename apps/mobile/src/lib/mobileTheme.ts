@@ -1,8 +1,6 @@
 import {
   BUILT_IN_THEMES,
   STUDIO_CHAT_THEME,
-  STUDIO_CODE_LIGHT_THEME_COLORS,
-  STUDIO_CODE_DARK_THEME_COLORS,
   getThemeColorsForAppearance,
   MOBILE_DEFAULT_THEME_ID,
   MOBILE_THEME_IDS as SHARED_MOBILE_THEME_IDS,
@@ -10,6 +8,11 @@ import {
   type ThemeAppearance,
   type ThemeColors,
 } from "@specweave-studio/shared/themePalettes";
+
+import {
+  MOBILE_DEFAULT_DARK_THEME_COLORS,
+  MOBILE_DEFAULT_LIGHT_THEME_COLORS,
+} from "./mobileDefaultPalette.ts";
 import {
   STANDARD_THEME_PREVIEW_COLORS,
   type ThemePreviewColors,
@@ -355,7 +358,7 @@ export function getMobileThemeColors(
   appearance: MobileThemeAppearance,
 ): ThemeColors {
   if (themeId === DEFAULT_MOBILE_THEME_ID) {
-    return appearance === "dark" ? STUDIO_CODE_DARK_THEME_COLORS : STUDIO_CODE_LIGHT_THEME_COLORS;
+    return appearance === "dark" ? MOBILE_DEFAULT_DARK_THEME_COLORS : MOBILE_DEFAULT_LIGHT_THEME_COLORS;
   }
   const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? STUDIO_CHAT_THEME;
   return getThemeColorsForAppearance(theme, appearance) ?? theme.colors;

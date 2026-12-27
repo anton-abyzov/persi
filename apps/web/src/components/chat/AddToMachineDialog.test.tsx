@@ -11,7 +11,12 @@ import {
   linkRefusalsForTest as refusalsKept,
   resetLinkRefusalsForTest,
 } from "../../studio/linkRefusals";
+import {
+  listPendingCopyAdoptions,
+  resetProjectCopiesDiscoveryForTest,
+} from "../../studio/projectCopiesState";
 import { AddToMachineDialog } from "./AddToMachineDialog";
+import { AddMachinePickerDialog } from "./ExistingProjectCopy";
 
 const state = vi.hoisted(() => ({
   calls: [] as Array<[string, unknown]>,
@@ -35,6 +40,54 @@ vi.mock("../../state/sourceControl", () => ({
 }));
 vi.mock("../../studio/machineHandoff", () => ({
   machineHandoff: new Proxy({}, { get: (_target, name) => name }),
+}));
+vi.mock("../../studio/projectCopies", async () => {
+  const pure = await import("../../studio/projectCopiesState");
+  const invoke = (name: string) => async (request: unknown) => {
+    state.calls.push([name, request]);
+    try {
+      return {
+        _tag: "Success" as const,
+        value: await (state.handlers[name] ?? (() => null))(request),
+      };
+    } catch (error) {
+      return { _tag: "Failure" as const, error };
+    }
+  };
+  return {
+    ...pure,
+    projectCopies: {
+      discover: "projectCopiesDiscover",
+      adopt: "projectCopiesAdopt",
+    },
+    useProjectCopiesCommands: () => ({
+      discover: invoke("projectCopiesDiscover"),
+      adopt: invoke("projectCopiesAdopt"),
+    }),
+  };
+});
+vi.mock("../../studio/projectSync", () => ({
+  syncMachineKey: (m: { environmentId: string; projectId: string }) =>
+    `${m.environmentId}:${m.projectId}`,
+  syncStatusRead: () => undefined,
+  useSyncStatusReads: () => () => undefined,
+  refreshSyncStatus: async () => undefined,
+  forgetSyncStatus: () => undefined,
+}));
+vi.mock("../studio/ProjectSyncDialog", () => ({
+  ProjectSyncDialog: (props: {
+    shown: { projectId: string };
+    targets?: ReadonlyArray<{ machine: { environmentId: string; projectId: string } }>;
+    onCompare?: (target: { environmentId: string; projectId: string }) => void;
+  }) => (
+    <div data-project-sync-dialog={props.shown.projectId}>
+      {props.onCompare && props.targets?.[0] && (
+        <button type="button" onClick={() => props.onCompare!(props.targets![0]!.machine)}>
+          Compare all files
+        </button>
+      )}
+    </div>
+  ),
 }));
 vi.mock("../../studio/projectLink", () => ({
   projectLink: new Proxy({}, { get: (_target, name) => `link:${String(name)}` }),
@@ -128,6 +181,7 @@ const capabilities = {
 };
 const machine = (label: string, caps: Record<string, boolean> = capabilities) => ({
   label,
+  connection: { phase: "connected", error: null },
   serverConfig: { environment: { platform: { machine: "laptop" }, capabilities: caps } },
 });
 const source = {
@@ -209,7 +263,11 @@ afterEach(async () => {
 
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 350)));
 
-async function render(from: EnvironmentProject = source, initialSeparate?: boolean) {
+async function render(
+  from: EnvironmentProject = source,
+  initialSeparate?: boolean,
+  onCopyWholeFolder?: (environmentId: EnvironmentId) => void,
+) {
   root = createRoot(container);
   await act(async () =>
     root!.render(
@@ -219,6 +277,7 @@ async function render(from: EnvironmentProject = source, initialSeparate?: boole
         source={from}
         destinationEnvironmentId={"mini" as EnvironmentId}
         {...(initialSeparate === undefined ? {} : { initialSeparate })}
+        {...(onCopyWholeFolder ? { onCopyWholeFolder } : {})}
         onAdded={onAdded}
       />,
     ),
@@ -467,6 +526,7 @@ it.each([
   } finally {
     state.link = async () => ({ status: "linked" });
     resetLinkRefusalsForTest();
+    resetProjectCopiesDiscoveryForTest();
   }
 });
 
@@ -640,4 +700,662 @@ it.each([
   expect(before).not.toBeNull();
   expect(stored() !== null).toBe(row.kept);
   expect(onAdded).not.toHaveBeenCalled();
+});
+
+const discoveryCaps = {
+  ...capabilities,
+  projectCopiesDiscovery: true,
+};
+
+function candidate(overrides: Record<string, unknown> = {}) {
+  return {
+    canonicalPath: "/Users/me/code/app",
+    displayName: "app",
+    confidence: "exact",
+    registration: "unregistered",
+    existingProjectId: null,
+    isLinkedWorktree: false,
+    inspectionHandle: "handle-1",
+    revision: "rev-1",
+    repositories: [
+      {
+        relativePath: ".",
+        canonicalKey: "github.com/acme/app",
+        branch: "main",
+        head: "a".repeat(40),
+        ahead: 0,
+        behind: 0,
+        dirtyCount: 0,
+        unread: false,
+      },
+    ],
+    scanLimited: false,
+    ...overrides,
+  };
+}
+
+function discoveryResult(overrides: Record<string, unknown> = {}) {
+  return {
+    checkedRoots: ["/Users/me/Projects", "/Users/me/code"],
+    candidates: [candidate()],
+    suggestedPath: null,
+    complete: true,
+    limitedBy: null,
+    entriesChecked: 12,
+    readMs: 20,
+    checkedAt: "2026-12-27T12:00:00.000Z",
+    identitySupported: true,
+    ...overrides,
+  };
+}
+
+it("gates source scan while checking and adopts a single unregistered exact copy without cloning", async () => {
+  state.environments.mini = machine("Mini", discoveryCaps);
+  let resolveDiscover!: (value: unknown) => void;
+  state.handlers.projectCopiesDiscover = () =>
+    new Promise((resolve) => {
+      resolveDiscover = resolve;
+    });
+  state.handlers.projectCopiesAdopt = () => ({
+    projectId: "adopted-1",
+    canonicalPath: "/Users/me/code/app",
+    created: true,
+    reusedExisting: false,
+  });
+
+  await render();
+  // While discovery is in flight, neither source copyOffer nor destination inspectDestination runs.
+  expect(text()).toContain("Checking App on Mini");
+  expect(calls("copyOffer")).toEqual([]);
+  expect(calls("inspectDestination")).toEqual([]);
+
+  await act(async () => {
+    resolveDiscover(discoveryResult());
+    await Promise.resolve();
+  });
+  await settle();
+
+  expect(text()).toContain("Folder found on Mini");
+  expect(text()).toContain("/Users/me/code/app");
+  expect(text()).toContain("Local files and secrets not checked");
+  expect(calls("copyOffer")).toEqual([]);
+  expect(calls("startProjectClone")).toEqual([]);
+
+  await act(async () => button("Use existing folder on Mini")!.click());
+  await settle();
+
+  expect(calls("projectCopiesAdopt")).toEqual([
+    expect.objectContaining({
+      environmentId: "mini",
+      input: expect.objectContaining({
+        inspectionHandle: "handle-1",
+        expectedRevision: "rev-1",
+        operationId: "00000000-0000-4000-8000-000000000001",
+      }),
+    }),
+  ]);
+  const linkCalls1 = calls("linkCopyAsWorkers") as Array<{
+    newOperationId: () => string;
+    joining: unknown;
+  }>;
+  expect(linkCalls1).toHaveLength(1);
+  expect(linkCalls1[0]!.joining).toEqual({ environmentId: "mini", projectId: "adopted-1" });
+  expect(linkCalls1[0]!.newOperationId()).toBe("00000000-0000-4000-8000-000000000001");
+  expect(calls("startProjectClone")).toEqual([]);
+  expect(listPendingCopyAdoptions()).toEqual([]);
+  expect(onAdded).toHaveBeenCalledWith({ environmentId: "mini", projectId: "adopted-1" });
+});
+
+it("requires explicit radio pick for multiple unregistered candidates or a linked worktree", async () => {
+  state.environments.mini = machine("Mini", discoveryCaps);
+  state.handlers.projectCopiesDiscover = () =>
+    discoveryResult({
+      candidates: [
+        candidate({
+          canonicalPath: "/Users/me/code/app",
+          inspectionHandle: "handle-1",
+          revision: "rev-1",
+        }),
+        candidate({
+          canonicalPath: "/Users/me/worktrees/app-wt",
+          isLinkedWorktree: true,
+          inspectionHandle: "handle-2",
+          revision: "rev-2",
+        }),
+      ],
+    });
+  state.handlers.projectCopiesAdopt = () => ({
+    projectId: "adopted-wt",
+    canonicalPath: "/Users/me/worktrees/app-wt",
+    created: true,
+    reusedExisting: false,
+  });
+
+  await render();
+  await settle();
+
+  expect(text()).toContain("Choose a folder on Mini");
+  expect(button("Use existing folder on Mini")!.disabled).toBe(true);
+  await act(async () =>
+    document.body.querySelectorAll<HTMLElement>('[data-slot="radio"]')[1]!.click(),
+  );
+  expect(button("Use existing folder on Mini")!.disabled).toBe(false);
+  await act(async () => button("Use existing folder on Mini")!.click());
+  await settle();
+
+  expect(calls("projectCopiesAdopt")).toEqual([
+    expect.objectContaining({
+      input: expect.objectContaining({
+        inspectionHandle: "handle-2",
+        expectedRevision: "rev-2",
+      }),
+    }),
+  ]);
+});
+
+it("returns cleanly to review and re-discovers when a candidate drifts before adopt", async () => {
+  state.environments.mini = machine("Mini", discoveryCaps);
+  let discoverCount = 0;
+  state.handlers.projectCopiesDiscover = () => {
+    discoverCount += 1;
+    return discoveryResult({
+      candidates: [candidate({ revision: `rev-${discoverCount}` })],
+    });
+  };
+  state.handlers.projectCopiesAdopt = () => {
+    throw {
+      _tag: "ProjectCopiesError",
+      code: "drifted",
+      message: "This folder changed since it was checked.",
+    };
+  };
+
+  await render();
+  await settle();
+  expect(discoverCount).toBe(1);
+
+  await act(async () => button("Use existing folder on Mini")!.click());
+  await settle();
+
+  expect(discoverCount).toBe(2);
+  expect(text()).toContain("This folder changed since it was checked.");
+  expect(calls("startProjectClone")).toEqual([]);
+  expect(onAdded).not.toHaveBeenCalled();
+});
+
+it("keeps durable pending adoption and retries link with the same projectId and operationId", async () => {
+  state.environments.mini = machine("Mini", discoveryCaps);
+  state.handlers.projectCopiesDiscover = () => discoveryResult();
+  state.handlers.projectCopiesAdopt = () => ({
+    projectId: "adopted-retry",
+    canonicalPath: "/Users/me/code/app",
+    created: true,
+    reusedExisting: false,
+  });
+  state.link = async () => {
+    throw new Error("Mini disconnected while linking.");
+  };
+
+  await render();
+  await settle();
+  await act(async () => button("Use existing folder on Mini")!.click());
+  await settle();
+
+  expect(text()).toContain("Added on Mini; linking needs retry");
+  expect(listPendingCopyAdoptions()).toHaveLength(1);
+  expect(listPendingCopyAdoptions()[0]).toMatchObject({
+    operationId: "00000000-0000-4000-8000-000000000001",
+    destination: { environmentId: "mini", projectId: "adopted-retry" },
+  });
+
+  state.link = async () => ({ status: "linked" });
+  await act(async () => button("Retry link")!.click());
+  await settle();
+
+  // Adopt was NOT called a second time; link reused the exact projectId and operationId.
+  expect(calls("projectCopiesAdopt")).toHaveLength(1);
+  expect(calls("linkCopyAsWorkers")).toHaveLength(2);
+  const retryCall = calls("linkCopyAsWorkers")[1] as {
+    newOperationId: () => string;
+    joining: unknown;
+  };
+  expect(retryCall.joining).toEqual({ environmentId: "mini", projectId: "adopted-retry" });
+  expect(retryCall.newOperationId()).toBe("00000000-0000-4000-8000-000000000001");
+  expect(listPendingCopyAdoptions()).toEqual([]);
+  expect(onAdded).toHaveBeenCalledWith({ environmentId: "mini", projectId: "adopted-retry" });
+});
+
+it("shows unavailable state when discovery fails and never says no copy found", async () => {
+  state.environments.mini = machine("Mini", discoveryCaps);
+  state.handlers.projectCopiesDiscover = () => {
+    throw { _tag: "EnvironmentAuthorizationError", message: "Folder access denied." };
+  };
+
+  await render();
+  await settle();
+
+  expect(text()).toContain("Could not check Mini");
+  expect(text()).toContain("Folder access denied.");
+  expect(text()).not.toContain("No copy found");
+  expect(button("Retry")).not.toBeNull();
+  expect(button("Clone to Mini")).toBeNull();
+});
+
+it("shows incomplete-search wording and limit note when bounded discovery stops early", async () => {
+  state.environments.mini = machine("Mini", discoveryCaps);
+  state.handlers.projectCopiesDiscover = () =>
+    discoveryResult({
+      candidates: [],
+      complete: false,
+      limitedBy: "entries",
+    });
+
+  await render();
+  await settle();
+
+  expect(text()).toContain("Search stopped before checking every folder");
+  expect(text()).not.toContain("No copy found in checked folders");
+  expect(text()).toContain("Stopped after checking the folder entry limit.");
+  expect(button("Clone to Mini")).not.toBeNull();
+});
+
+it("shows no-copy wording when a complete discovery finds no matching folders", async () => {
+  state.environments.mini = machine("Mini", discoveryCaps);
+  state.handlers.projectCopiesDiscover = () =>
+    discoveryResult({
+      candidates: [],
+      complete: true,
+      limitedBy: null,
+    });
+
+  await render();
+  await settle();
+
+  expect(text()).toContain("No copy found in checked folders");
+  expect(button("Clone to Mini")).not.toBeNull();
+});
+
+it("renders AddToMachineCopies when server discovery finds a registered copy missing from shell cache", async () => {
+  state.environments.mini = machine("Mini", discoveryCaps);
+  // Shell cache only has the source project; destination registered copy arrives via discovery.
+  state.projects = [source];
+  state.handlers.projectCopiesDiscover = () =>
+    discoveryResult({
+      candidates: [
+        candidate({
+          registration: "registered-unlinked",
+          projectId: "dest-server-only",
+          projectTitle: "App on Mini",
+          canonicalPath: "/Users/me/work/app-mini",
+          inspectionHandle: undefined,
+        }),
+      ],
+    });
+
+  await render();
+  await settle();
+
+  expect(text()).toContain("Project found · not linked");
+  expect(text()).toContain("/Users/me/work/app-mini");
+  expect(button("Link it")).not.toBeNull();
+  expect(button("Clone to Mini")).toBeNull();
+});
+
+it("shows Already on Mini with Review differences and Open it for an already-linked copy", async () => {
+  const linkedSource = {
+    ...source,
+    workspaceSettings: {
+      logicalProject: { id: "logical-shared", title: "App", coordinatorId: "c1", members: [] },
+    },
+  } as unknown as EnvironmentProject;
+  const linkedDest = {
+    ...copyThere("existing"),
+    workspaceSettings: {
+      logicalProject: { id: "logical-shared", title: "App", coordinatorId: "c1", members: [] },
+    },
+  };
+  state.projects = [linkedSource, linkedDest];
+  await render(linkedSource);
+
+  expect(text()).toContain("Already on Mini");
+  expect(button("Review differences")).not.toBeNull();
+  expect(button("Open it")).not.toBeNull();
+  expect(button("Add as a separate project")).toBeNull();
+  expect(button("Clone to Mini")).toBeNull();
+
+  await act(async () => button("Review differences")!.click());
+  expect(document.body.querySelector("[data-project-sync-dialog='app']")).not.toBeNull();
+});
+
+it("labels an unlinked registered copy as Project found · not linked", async () => {
+  state.projects = [source, copyThere("existing")];
+  await render();
+  expect(text()).toContain("Project found · not linked");
+  expect(button("Link it")).not.toBeNull();
+});
+
+it("keeps the adoption retry view visible even after the adopted project appears in shell state", async () => {
+  state.environments.mini = machine("Mini", discoveryCaps);
+  state.handlers.projectCopiesDiscover = () =>
+    discoveryResult({
+      candidates: [
+        candidate({
+          canonicalPath: "/Users/me/work/app-existing",
+          inspectionHandle: "handle-retry-keep",
+        }),
+      ],
+    });
+  state.handlers.projectCopiesAdopt = () => {
+    state.projects = [
+      source,
+      {
+        ...copyThere("adopted-in-shell"),
+        workspaceRoot: "/Users/me/work/app-existing",
+      },
+    ];
+    return {
+      projectId: "adopted-in-shell",
+      canonicalPath: "/Users/me/work/app-existing",
+      created: true,
+      idempotentRetry: false,
+      revision: "rev-1",
+    };
+  };
+  state.link = async () => ({ status: "refused", reason: "Temporary link timeout" });
+
+  await render();
+  await settle();
+  await act(async () => button("Use existing folder on Mini")!.click());
+  await settle();
+
+  expect(text()).toContain("Temporary link timeout");
+  expect(button("Retry link")).not.toBeNull();
+  expect(button("Link it")).toBeNull();
+});
+
+it("shows older-machine unchecked notice without projectCopiesDiscovery and distinct wording after declining a copy", async () => {
+  // 1. Older machine without projectCopiesDiscovery shows explicit unchecked notice.
+  state.environments.mini = machine("Mini", {
+    projectCloneTracking: true,
+    cloneDestinationChecks: true,
+    projectCopyLink: true,
+  });
+  await render();
+  await settle();
+  expect(text()).toContain(
+    "Could not check Mini for existing copies. Update Persi on Mini to check before cloning.",
+  );
+
+  // 2. Declining a discovered copy says "Choose a different folder to clone into", not "No copy found".
+  await act(async () => root?.unmount());
+  root = null;
+  state.environments.mini = machine("Mini", discoveryCaps);
+  state.handlers.projectCopiesDiscover = () =>
+    discoveryResult({
+      candidates: [candidate({ canonicalPath: "/Users/me/work/app-found" })],
+    });
+  await render();
+  await settle();
+  await act(async () => button("Choose another folder")!.click());
+  await settle();
+  expect(text()).toContain("Choose a different folder to clone into");
+  expect(text()).not.toContain("No copy found in checked folders");
+});
+
+it("compares all files on an already-linked copy with progress, cancel, secrets choice, and no re-link", async () => {
+  const linkedSource = {
+    ...source,
+    workspaceSettings: {
+      logicalProject: { id: "logical-shared", title: "App", coordinatorId: "c1", members: [] },
+    },
+  } as unknown as EnvironmentProject;
+  const linkedDest = {
+    ...copyThere("existing"),
+    workspaceSettings: {
+      logicalProject: { id: "logical-shared", title: "App", coordinatorId: "c1", members: [] },
+    },
+  };
+  state.projects = [linkedSource, linkedDest];
+  state.link = async () => ({
+    status: "refused",
+    reason: "Already shared (must not be called for already-linked copy)",
+  });
+  let resolveFirstOffer!: (value: unknown) => void;
+  let offerCount = 0;
+  const defaultOffer = state.handlers.copyOffer!;
+  state.handlers.copyOffer = (value) => {
+    offerCount += 1;
+    if (offerCount === 1) {
+      return new Promise((resolve) => {
+        resolveFirstOffer = resolve;
+      });
+    }
+    return defaultOffer(value);
+  };
+  const copyStatus = (copyState: string) => ({
+    operationId: "00000000-0000-4000-8000-000000000002",
+    state: copyState,
+    targetFolder: "/Users/me/Projects/app",
+    rows: [],
+    totals: { decisionsNeeded: 0 },
+    disk: null,
+    error: null,
+    checks: [],
+    projectId: copyState === "applied" ? "existing" : null,
+    committed: copyState === "applied",
+  });
+  let applied = false;
+  state.handlers.copyStart = () => copyStatus("previewed");
+  state.handlers.copyStatus = () => copyStatus(applied ? "applied" : "previewed");
+  state.handlers.copyApprove = () => {
+    applied = true;
+    return copyStatus("applying");
+  };
+
+  await render(linkedSource);
+  await act(async () => button("Review differences")!.click());
+  await act(async () => button("Compare all files")!.click());
+
+  // Progress view blocks duplicate compares and allows Cancel, cancelling the open offer.
+  expect(text()).toContain("Comparing files on Mini");
+  expect(button("Review differences")).toBeNull();
+  await act(async () => button("Cancel")!.click());
+  await settle();
+  expect(calls("copySourceCancel")).toHaveLength(1);
+  expect(text()).toContain("Already on Mini");
+  await act(async () => {
+    resolveFirstOffer(defaultOffer({}));
+    await Promise.resolve();
+  });
+
+  // Second compare reaches review with secrets checkbox (AC-07) and Apply (no relink).
+  await act(async () => button("Review differences")!.click());
+  await act(async () => button("Compare all files")!.click());
+  await settle();
+
+  expect(text()).toContain("Compare and apply on Mini");
+  expect(button("Apply")).not.toBeNull();
+  expect(button("Apply and link")).toBeNull();
+  expect(includeSecrets()).not.toBeNull();
+  // Untick secrets to verify explicit opt-out sends none.
+  await act(async () => includeSecrets()!.click());
+  await act(async () => button("Apply")!.click());
+  await settle();
+
+  expect(calls("copySecrets")).toEqual([
+    expect.objectContaining({
+      input: expect.objectContaining({ paths: [] }),
+    }),
+  ]);
+  expect(calls("linkCopyAsWorkers")).toEqual([]);
+  expect(text()).toContain("Applied changes to /Users/me/Projects/app on Mini.");
+  expect(text()).not.toContain("Not linked yet");
+});
+
+it("offers Copy the whole folder, shows unsupported-remote wording, and renders picker reasons and found state", async () => {
+  const onCopyWholeFolder = vi.fn();
+  state.environments.mini = machine("Mini", discoveryCaps);
+  state.handlers.projectCopiesDiscover = () =>
+    discoveryResult({
+      candidates: [],
+      complete: false,
+      identitySupported: false,
+      suggestedPath: { path: "/Users/me/Projects/app", status: "occupied-unrelated" },
+    });
+
+  await render(source, false, onCopyWholeFolder);
+  expect(text()).toContain("Automatic copy matching is not available for this remote");
+  expect(text()).not.toContain("This folder holds another project");
+  expect(text()).not.toContain("Search stopped before checking every folder");
+  expect(button("Copy the whole folder")).not.toBeNull();
+  await act(async () => button("Copy the whole folder")!.click());
+  expect(onCopyWholeFolder).toHaveBeenCalledWith("mini");
+
+  await act(async () => root?.unmount());
+  root = createRoot(container);
+  const onPick = vi.fn();
+  const onPickerCopy = vi.fn();
+  await act(async () =>
+    root!.render(
+      <AddMachinePickerDialog
+        open
+        title="App"
+        machines={[
+          {
+            id: "mini" as EnvironmentId,
+            label: "Mini",
+            unavailableReason: null,
+            foundLabel: "Folder found",
+          },
+          {
+            id: "offline" as EnvironmentId,
+            label: "Old Mac",
+            unavailableReason: "Connect first",
+            foundLabel: null,
+          },
+        ]}
+        onSelect={onPick}
+        onCopyWholeFolder={onPickerCopy}
+        onClose={vi.fn()}
+      />,
+    ),
+  );
+  expect(text()).toContain("Folder found");
+  expect(text()).toContain("Connect first");
+  const pickerButtons = [
+    ...document.body.querySelectorAll('[data-slot="add-machine-picker-item"]'),
+  ] as HTMLButtonElement[];
+  expect(pickerButtons[0]!.disabled).toBe(false);
+  expect(pickerButtons[1]!.disabled).toBe(true);
+  await act(async () => button("Copy the whole folder")!.click());
+  expect(onPickerCopy).toHaveBeenCalledTimes(1);
+});
+
+it("handles two linked copies without re-linking, isolates cancel-then-restart compare races, and preserves occupied hint behind symlink", async () => {
+  const linkedSource = {
+    ...source,
+    workspaceSettings: {
+      logicalProject: { id: "logical-multi", title: "App", coordinatorId: "c1", members: [] },
+    },
+  } as unknown as EnvironmentProject;
+  const linkedA = {
+    ...copyThere("linked-a"),
+    workspaceRoot: "/Users/me/Projects/app-a",
+    workspaceSettings: {
+      logicalProject: { id: "logical-multi", title: "App", coordinatorId: "c1", members: [] },
+    },
+  };
+  const linkedB = {
+    ...copyThere("linked-b"),
+    workspaceRoot: "/Users/me/Projects/app-b",
+    workspaceSettings: {
+      logicalProject: { id: "logical-multi", title: "App", coordinatorId: "c1", members: [] },
+    },
+  };
+  state.projects = [linkedSource, linkedA, linkedB];
+
+  let rejectFirstOffer!: (reason?: unknown) => void;
+  let resolveSecondOffer!: (value: unknown) => void;
+  let offerCount = 0;
+  const defaultOffer = state.handlers.copyOffer!;
+  state.handlers.copyOffer = (value) => {
+    offerCount += 1;
+    if (offerCount === 1) {
+      return new Promise((_resolve, reject) => {
+        rejectFirstOffer = reject;
+      });
+    }
+    if (offerCount === 2) {
+      return new Promise((resolve) => {
+        resolveSecondOffer = resolve;
+      });
+    }
+    return defaultOffer(value);
+  };
+  const copyStatus = (copyState: string) => ({
+    operationId: "00000000-0000-4000-8000-000000000002",
+    state: copyState,
+    targetFolder: "/Users/me/Projects/app-a",
+    rows: [],
+    totals: { decisionsNeeded: 0 },
+    disk: null,
+    error: null,
+    checks: [],
+    projectId: copyState === "applied" ? "linked-a" : null,
+    committed: copyState === "applied",
+  });
+  state.handlers.copyStart = () => copyStatus("previewed");
+  state.handlers.copyStatus = () => copyStatus("previewed");
+
+  await render(linkedSource);
+  // Pick first of the two linked copies and start Compare #1.
+  const pickFirstRadio = () => document.body.querySelector('[role="radio"]') as HTMLElement | null;
+  await act(async () => pickFirstRadio()!.click());
+  await act(async () => button("Review differences")!.click());
+  await act(async () => button("Compare all files")!.click());
+  expect(text()).toContain("Comparing files on Mini");
+
+  // Cancel #1 before source responds, then start Compare #2 immediately.
+  await act(async () => button("Cancel")!.click());
+  await settle();
+  if (!button("Review differences")) {
+    await act(async () => pickFirstRadio()!.click());
+  }
+  await act(async () => button("Review differences")!.click());
+  await act(async () => button("Compare all files")!.click());
+  expect(text()).toContain("Comparing files on Mini");
+
+  // Late rejection from cancelled Compare #1 must NOT reset Compare #2 or clear its state.
+  await act(async () => {
+    rejectFirstOffer(new Error("late failure from cancelled compare"));
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(text()).toContain("Comparing files on Mini");
+  // Cancelled #1 also sent a follow-up cancel when it settled.
+  expect(calls("copySourceCancel").length).toBeGreaterThanOrEqual(2);
+
+  // Now resolve Compare #2 -> enters consolidate for an already-linked copy (Apply, not Apply and link).
+  await act(async () => {
+    resolveSecondOffer(defaultOffer({}));
+    await Promise.resolve();
+  });
+  await settle();
+  expect(text()).toContain("Compare and apply on Mini");
+  expect(button("Apply")).not.toBeNull();
+  expect(button("Apply and link")).toBeNull();
+
+  // Symlinked ~/Projects: server returns canonical suggestedPath differing from initialSuggestedFolder.
+  await act(async () => root?.unmount());
+  root = createRoot(container);
+  state.projects = [source];
+  state.environments.mini = machine("Mini", discoveryCaps);
+  state.handlers.projectCopiesDiscover = () =>
+    discoveryResult({
+      candidates: [],
+      complete: true,
+      suggestedPath: { path: "/Volumes/Data/Projects/app", status: "occupied-unrelated" },
+    });
+  await render(source);
+  expect(text()).toContain("This folder holds another project");
 });

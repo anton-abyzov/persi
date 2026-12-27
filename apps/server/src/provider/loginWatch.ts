@@ -5,9 +5,10 @@
  * away instead of showing the previous account's meter until the next probe.
  *
  * Watches the directory that holds the login file, because CLIs replace the
- * file rather than edit it in place. Each change re-reads the file and only a
- * different account identity triggers `onChange`; the CLIs also rewrite these
- * files for token refreshes and session bookkeeping.
+ * file rather than edit it in place. Callers either compare a stat-only mark
+ * (`loginFileStatMark`) without opening the file, or compare an account
+ * identity read from a non-secret config file, triggering `onChange` when the
+ * mark changes.
  *
  * @module provider/loginWatch
  */
@@ -15,6 +16,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -61,33 +63,6 @@ export function claudeLoginIdentity(contents: string): string | undefined {
     text(field(account, "accountUuid")),
     text(field(account, "organizationUuid")),
     text(field(account, "emailAddress"))?.toLowerCase() ?? null,
-  ]);
-}
-
-function jwtEmail(token: unknown): string | null {
-  const payload = typeof token === "string" ? token.split(".")[1] : undefined;
-  if (!payload) return null;
-  try {
-    const claims = parseObject(Buffer.from(payload, "base64url").toString("utf8"));
-    return text(claims?.email)?.toLowerCase() ?? null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The signed-in Codex account recorded in `auth.json`. Tokens rotate on every
- * refresh, so only the mode, workspace, email and whether a key is set count.
- */
-export function codexLoginIdentity(contents: string): string | undefined {
-  const parsed = parseObject(contents);
-  if (!parsed) return undefined;
-  const tokens = parsed.tokens;
-  return JSON.stringify([
-    text(parsed.auth_mode),
-    text(parsed.OPENAI_API_KEY) !== null,
-    text(field(tokens, "account_id")),
-    jwtEmail(field(tokens, "id_token")),
   ]);
 }
 
@@ -141,6 +116,28 @@ function textHash(value: string): string {
   low = Math.imul(low ^ (low >>> 16), 2246822507) ^ Math.imul(high ^ (high >>> 13), 3266489909);
   return (4294967296 * (2097151 & low) + (high >>> 0)).toString(16);
 }
+
+/**
+ * A stat-only mark of a login file (`size`, `mtime`, `ino`, `dev`). Never opens
+ * or reads the file, so no token or account claim can be read back from it.
+ * Changes on create, rewrite, atomic replace (new inode even with the same size
+ * and timestamp) and removal. Never fails: a missing or non-regular file marks
+ * as `"none"`.
+ */
+export const loginFileStatMark = (
+  filePath: string,
+): Effect.Effect<string, never, FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const info = yield* fs.stat(filePath);
+    if (info.type !== "File") return "none";
+    const modified = Option.match(info.mtime, {
+      onNone: () => "",
+      onSome: (time) => String(time.getTime()),
+    });
+    const node = Option.getOrElse(info.ino, () => 0);
+    return `${Number(info.size)}:${modified}:${node}:${info.dev}`;
+  }).pipe(Effect.orElseSucceed(() => "none"));
 
 /**
  * A mark of the whole login file. Unlike an identity it also changes when the
@@ -511,6 +508,18 @@ export const watchMarkChanges = (input: {
   readonly openWatch?: OpenDirectoryWatch;
   readonly rearmDelay?: Duration.Input;
   readonly onSettled?: (directory: string) => void;
+  /**
+   * Guards against a probe that rewrites its own watched file (such as Codex's
+   * `account/read` refreshing `auth.json` after a 401). Re-reads `readMark`
+   * after `onChange`: up to `maxRetries` consecutive mid-check changes (default
+   * `1`) still trigger a follow-up check so a real concurrent login is not
+   * lost; once exceeded within `resetAfter` (default `"5 seconds"`), the
+   * post-check mark is adopted as the baseline to stop the loop.
+   */
+  readonly absorbSelfWrites?: {
+    readonly maxRetries?: number;
+    readonly resetAfter?: Duration.Input;
+  };
 }): Effect.Effect<void, never, FileSystem.FileSystem | Path.Path | Scope.Scope> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -524,12 +533,37 @@ export const watchMarkChanges = (input: {
       rearmDelay: input.rearmDelay ?? WATCH_REARM_DELAY,
       onSettled: input.onSettled,
     };
+    const absorb = input.absorbSelfWrites;
+    const maxSelfWriteRetries = Math.max(0, absorb?.maxRetries ?? 1);
+    const resetAfterMs = Duration.toMillis(
+      Duration.fromInputUnsafe(absorb?.resetAfter ?? "5 seconds"),
+    );
     let last = yield* input.readMark;
+    let selfWriteStreak = 0;
+    let lastCompletedAtMs: number | undefined;
     const check = Effect.gen(function* () {
       const next = yield* input.readMark;
       if (next === last) return;
+      if (absorb !== undefined) {
+        const startedAtMs = yield* Clock.currentTimeMillis;
+        if (lastCompletedAtMs !== undefined && startedAtMs - lastCompletedAtMs >= resetAfterMs) {
+          selfWriteStreak = 0;
+        }
+      }
       last = next;
       yield* input.onChange;
+      if (absorb !== undefined) {
+        const after = yield* input.readMark;
+        lastCompletedAtMs = yield* Clock.currentTimeMillis;
+        if (after === next) {
+          selfWriteStreak = 0;
+        } else {
+          selfWriteStreak += 1;
+          if (selfWriteStreak > maxSelfWriteRetries) {
+            last = after;
+          }
+        }
+      }
     });
     const readyLatches = input.watches.map(() => Deferred.makeUnsafe<void>());
     const changes = Stream.mergeAll(

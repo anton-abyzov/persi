@@ -20,6 +20,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -632,3 +633,380 @@ it.layer(layerTest)("CodexDriver", (it) => {
     { skip: windowsHost },
   );
 });
+
+it.live.skipIf(windowsHost)(
+  "notices Codex account switches, logout, re-login, and token rotation via auth.json stat mark without opening auth.json",
+  () =>
+    Effect.gen(function* () {
+      const realFs = yield* FileSystem.FileSystem;
+      const tempDir = yield* realFs
+        .makeTempDirectoryScoped({ prefix: "studio-codex-login-watch-" })
+        .pipe(Effect.flatMap((directory) => realFs.realPath(directory)));
+      const codexHome = NodePath.join(tempDir, "codex-home");
+      const authPath = NodePath.join(codexHome, "auth.json");
+      const statePath = NodePath.join(tempDir, "fake-state.json");
+      const probesPath = NodePath.join(tempDir, "probes.log");
+      const fakeCodex = NodePath.join(tempDir, "codex");
+
+      yield* realFs.makeDirectory(codexHome, { recursive: true });
+      yield* realFs.writeFileString(
+        fakeCodex,
+        [
+          "#!/usr/bin/env node",
+          'const fs = require("node:fs");',
+          'const readline = require("node:readline");',
+          "const statePath = process.env.FAKE_CODEX_STATE;",
+          "const probesPath = process.env.FAKE_CODEX_PROBES;",
+          "const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });",
+          'rl.on("line", (line) => {',
+          "  if (!line.trim()) return;",
+          "  let msg;",
+          "  try { msg = JSON.parse(line); } catch { return; }",
+          "  if (msg.id === undefined) return;",
+          '  const send = (result) => process.stdout.write(JSON.stringify({ id: msg.id, result }) + "\\n");',
+          '  const state = JSON.parse(fs.readFileSync(statePath, "utf8"));',
+          '  if (msg.method === "initialize") {',
+          '    send({ codexHome: process.env.CODEX_HOME || "/tmp", platformFamily: "unix", platformOs: "macos", userAgent: "codex/0.160.1" });',
+          '  } else if (msg.method === "account/read") {',
+          '    fs.appendFileSync(probesPath, "1\\n");',
+          "    send({",
+          '      account: state.email ? { type: "chatgpt", email: state.email, planType: "pro" } : null,',
+          "      requiresOpenaiAuth: true,",
+          "    });",
+          '  } else if (msg.method === "model/list") {',
+          "    send({ data: [], nextCursor: null });",
+          '  } else if (msg.method === "skills/list") {',
+          "    send({ data: [] });",
+          '  } else if (msg.method === "config/read") {',
+          "    send({ config: {}, origins: {} });",
+          '  } else if (msg.method === "account/rateLimits/read") {',
+          "    send({",
+          "      rateLimits: {",
+          '        limitId: "codex",',
+          "        primary: { usedPercent: state.usedPercent, windowDurationMins: 300, resetsAt: 2000000000 },",
+          "      },",
+          "      rateLimitsByLimitId: null,",
+          "      rateLimitResetCredits: null,",
+          "      ordinaryUsageAllowed: true,",
+          "    });",
+          "  } else {",
+          "    send({});",
+          "  }",
+          "});",
+          "",
+        ].join("\n"),
+      );
+      yield* realFs.chmod(fakeCodex, 0o755);
+
+      const writeState = (email: string | null, usedPercent: number) =>
+        realFs.writeFileString(statePath, JSON.stringify({ email, usedPercent }));
+      let tempCounter = 0;
+      const replaceAuth = (payload: string) =>
+        Effect.gen(function* () {
+          tempCounter += 1;
+          const staged = NodePath.join(codexHome, `auth.${tempCounter}.tmp`);
+          yield* realFs.writeFileString(staged, payload);
+          yield* realFs.chmod(staged, 0o000);
+          yield* realFs.rename(staged, authPath);
+        });
+      const probeCount = () =>
+        realFs.readFileString(probesPath).pipe(
+          Effect.map((content) => content.split("\n").filter(Boolean).length),
+          Effect.orElseSucceed(() => 0),
+        );
+
+      yield* writeState("alice@example.test", 12);
+      yield* replaceAuth('{"token":"alice-1"}');
+
+      const noReadAuthFs: FileSystem.FileSystem = {
+        ...realFs,
+        readFile: (target) =>
+          NodePath.resolve(target) === authPath
+            ? Effect.die(`CodexDriver must not read ${target}`)
+            : realFs.readFile(target),
+        readFileString: (target, encoding) =>
+          NodePath.resolve(target) === authPath
+            ? Effect.die(`CodexDriver must not read ${target}`)
+            : realFs.readFileString(target, encoding),
+        open: (target, options) =>
+          NodePath.resolve(target) === authPath
+            ? Effect.die(`CodexDriver must not open ${target}`)
+            : realFs.open(target, options),
+      };
+
+      const instance = yield* CodexDriver.create({
+        instanceId: ProviderInstanceId.make("codex-stat-watch"),
+        displayName: "Codex stat watch",
+        enabled: true,
+        environment: [
+          { name: "FAKE_CODEX_STATE", value: statePath, sensitive: false },
+          { name: "FAKE_CODEX_PROBES", value: probesPath, sensitive: false },
+        ],
+        config: {
+          ...CodexDriver.defaultConfig(),
+          binaryPath: fakeCodex,
+          homePath: codexHome,
+        },
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, noReadAuthFs),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response(null, { status: 404 })),
+            ),
+          ),
+        ),
+      );
+
+      const initial = yield* instance.snapshot.refresh;
+      expect(initial.auth.status).toBe("authenticated");
+      expect(initial.auth.email).toBe("alice@example.test");
+      expect(initial.usageLimits?.windows?.[0]?.usedPercent).toBe(12);
+
+      const updates = yield* Queue.unbounded<typeof initial>();
+      yield* instance.snapshot.streamChanges.pipe(
+        Stream.runForEach((next) => Queue.offer(updates, next).pipe(Effect.asVoid)),
+        Effect.forkScoped,
+      );
+      const waitForSnapshot = (
+        predicate: (snapshot: typeof initial) => boolean,
+      ): Effect.Effect<typeof initial> =>
+        Effect.gen(function* () {
+          while (true) {
+            const next = yield* Queue.take(updates);
+            if (predicate(next)) return next;
+          }
+        }).pipe(Effect.timeout("15 seconds"), Effect.orDie);
+
+      // 1. Account switch via atomic rename of auth.json updates email and usage.
+      yield* writeState("bob@example.test", 47);
+      yield* replaceAuth('{"token":"bob-1"}');
+      const switched = yield* waitForSnapshot((snap) => snap.auth.email === "bob@example.test");
+      expect(switched.auth.status).toBe("authenticated");
+      expect(switched.usageLimits?.windows?.[0]?.usedPercent).toBe(47);
+
+      // 2. Same-account token rotation triggers one refresh and does not loop.
+      const probesBeforeRotation = yield* probeCount();
+      yield* replaceAuth('{"token":"bob-2"}');
+      const rotated = yield* waitForSnapshot(
+        (snap) => snap.auth.email === "bob@example.test" && snap.checkedAt !== switched.checkedAt,
+      );
+      expect(rotated.auth.status).toBe("authenticated");
+      expect(yield* probeCount()).toBe(probesBeforeRotation + 1);
+
+      // 3. Deletion (logout) transitions snapshot to unauthenticated.
+      yield* writeState(null, 0);
+      yield* realFs.remove(authPath);
+      const signedOut = yield* waitForSnapshot((snap) => snap.auth.status === "unauthenticated");
+      expect(signedOut.auth.email).toBeUndefined();
+      expect(yield* probeCount()).toBe(probesBeforeRotation + 2);
+
+      // 4. Recreation (re-login) transitions snapshot back to authenticated.
+      yield* writeState("carol@example.test", 5);
+      yield* replaceAuth('{"token":"carol-1"}');
+      const signedInAgain = yield* waitForSnapshot(
+        (snap) => snap.auth.status === "authenticated" && snap.auth.email === "carol@example.test",
+      );
+      expect(signedInAgain.usageLimits?.windows?.[0]?.usedPercent).toBe(5);
+      expect(yield* probeCount()).toBe(probesBeforeRotation + 3);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.live.skipIf(windowsHost)(
+  "stops looping when Codex rewrites auth.json during account/read without losing later logins",
+  () =>
+    Effect.gen(function* () {
+      const realFs = yield* FileSystem.FileSystem;
+      const tempDir = yield* realFs
+        .makeTempDirectoryScoped({ prefix: "studio-codex-self-write-watch-" })
+        .pipe(Effect.flatMap((directory) => realFs.realPath(directory)));
+      const codexHome = NodePath.join(tempDir, "codex-home");
+      const authPath = NodePath.join(codexHome, "auth.json");
+      const statePath = NodePath.join(tempDir, "fake-state.json");
+      const probesPath = NodePath.join(tempDir, "probes.log");
+      const rewritesPath = NodePath.join(tempDir, "rewrites.log");
+      const fakeCodex = NodePath.join(tempDir, "codex");
+
+      // Exact byte sizes written by the fake CLI during its 1st and 2nd self-rewrites.
+      const SECOND_REWRITE_BYTES = 164;
+
+      yield* realFs.makeDirectory(codexHome, { recursive: true });
+      yield* realFs.writeFileString(
+        fakeCodex,
+        [
+          "#!/usr/bin/env node",
+          'const fs = require("node:fs");',
+          'const path = require("node:path");',
+          'const readline = require("node:readline");',
+          "const statePath = process.env.FAKE_CODEX_STATE;",
+          "const probesPath = process.env.FAKE_CODEX_PROBES;",
+          "const rewritesPath = process.env.FAKE_CODEX_REWRITES;",
+          "const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });",
+          'rl.on("line", (line) => {',
+          "  if (!line.trim()) return;",
+          "  let msg;",
+          "  try { msg = JSON.parse(line); } catch { return; }",
+          "  if (msg.id === undefined) return;",
+          '  const send = (result) => process.stdout.write(JSON.stringify({ id: msg.id, result }) + "\\n");',
+          '  const state = JSON.parse(fs.readFileSync(statePath, "utf8"));',
+          '  if (msg.method === "initialize") {',
+          '    send({ codexHome: process.env.CODEX_HOME || "/tmp", platformFamily: "unix", platformOs: "macos", userAgent: "codex/0.179.0" });',
+          '  } else if (msg.method === "account/read") {',
+          '    fs.appendFileSync(probesPath, "1\\n");',
+          "    if (state.rewriteAuthOnRead) {",
+          '      fs.appendFileSync(rewritesPath, "1\\n");',
+          '      const count = fs.readFileSync(rewritesPath, "utf8").split("\\n").filter(Boolean).length;',
+          "      const targetBytes = 100 + count * 32;",
+          '      const prefix = JSON.stringify({ refreshed: count }) + "\\n";',
+          '      const payload = prefix + " ".repeat(Math.max(0, targetBytes - prefix.length));',
+          "      const staged = path.join(process.env.CODEX_HOME, `auth.self.${count}.tmp`);",
+          "      fs.writeFileSync(staged, payload);",
+          '      fs.renameSync(staged, path.join(process.env.CODEX_HOME, "auth.json"));',
+          "    }",
+          "    send({",
+          '      account: state.email ? { type: "chatgpt", email: state.email, planType: "pro" } : null,',
+          "      requiresOpenaiAuth: true,",
+          "    });",
+          '  } else if (msg.method === "model/list") {',
+          "    send({ data: [], nextCursor: null });",
+          '  } else if (msg.method === "skills/list") {',
+          "    send({ data: [] });",
+          '  } else if (msg.method === "config/read") {',
+          "    send({ config: {}, origins: {} });",
+          '  } else if (msg.method === "account/rateLimits/read") {',
+          "    send({",
+          "      rateLimits: {",
+          '        limitId: "codex",',
+          "        primary: { usedPercent: 10, windowDurationMins: 300, resetsAt: 2000000000 },",
+          "      },",
+          "      rateLimitsByLimitId: null,",
+          "      rateLimitResetCredits: null,",
+          "      ordinaryUsageAllowed: true,",
+          "    });",
+          "  } else {",
+          "    send({});",
+          "  }",
+          "});",
+          "",
+        ].join("\n"),
+      );
+      yield* realFs.chmod(fakeCodex, 0o755);
+
+      const writeState = (email: string, rewriteAuthOnRead: boolean) =>
+        realFs.writeFileString(statePath, JSON.stringify({ email, rewriteAuthOnRead }));
+      let tempCounter = 0;
+      const replaceAuth = (payload: string) =>
+        Effect.gen(function* () {
+          tempCounter += 1;
+          const staged = NodePath.join(codexHome, `auth.${tempCounter}.tmp`);
+          yield* realFs.writeFileString(staged, payload);
+          yield* realFs.chmod(staged, 0o000);
+          yield* realFs.rename(staged, authPath);
+        });
+      const probeCount = () =>
+        realFs.readFileString(probesPath).pipe(
+          Effect.map((content) => content.split("\n").filter(Boolean).length),
+          Effect.orElseSucceed(() => 0),
+        );
+
+      yield* writeState("alice@example.test", false);
+      yield* replaceAuth('{"token":"alice-initial"}');
+
+      let secondRewriteStats = 0;
+      const loopAbsorbed = Deferred.makeUnsafe<void>();
+      const noReadAuthFs: FileSystem.FileSystem = {
+        ...realFs,
+        stat: (target) =>
+          realFs.stat(target).pipe(
+            Effect.tap((info) =>
+              Effect.sync(() => {
+                if (
+                  NodePath.resolve(target) === authPath &&
+                  Number(info.size) === SECOND_REWRITE_BYTES
+                ) {
+                  secondRewriteStats += 1;
+                  // 1st stat is Check #2's post-onChange `after` read (absorbs self-write).
+                  // 2nd stat is Check #3's `next` read triggered by Check #2's rewrite.
+                  if (secondRewriteStats >= 2) {
+                    Deferred.doneUnsafe(loopAbsorbed, Effect.void);
+                  }
+                }
+              }),
+            ),
+          ),
+        readFile: (target) =>
+          NodePath.resolve(target) === authPath
+            ? Effect.die(`CodexDriver must not read ${target}`)
+            : realFs.readFile(target),
+        readFileString: (target, encoding) =>
+          NodePath.resolve(target) === authPath
+            ? Effect.die(`CodexDriver must not read ${target}`)
+            : realFs.readFileString(target, encoding),
+        open: (target, options) =>
+          NodePath.resolve(target) === authPath
+            ? Effect.die(`CodexDriver must not open ${target}`)
+            : realFs.open(target, options),
+      };
+
+      const instance = yield* CodexDriver.create({
+        instanceId: ProviderInstanceId.make("codex-self-write-watch"),
+        displayName: "Codex self-write watch",
+        enabled: true,
+        environment: [
+          { name: "FAKE_CODEX_STATE", value: statePath, sensitive: false },
+          { name: "FAKE_CODEX_PROBES", value: probesPath, sensitive: false },
+          { name: "FAKE_CODEX_REWRITES", value: rewritesPath, sensitive: false },
+        ],
+        config: {
+          ...CodexDriver.defaultConfig(),
+          binaryPath: fakeCodex,
+          homePath: codexHome,
+        },
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, noReadAuthFs),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response(null, { status: 404 })),
+            ),
+          ),
+        ),
+      );
+
+      const initial = yield* instance.snapshot.refresh;
+      expect(initial.auth.email).toBe("alice@example.test");
+
+      const updates = yield* Queue.unbounded<typeof initial>();
+      yield* instance.snapshot.streamChanges.pipe(
+        Stream.runForEach((next) => Queue.offer(updates, next).pipe(Effect.asVoid)),
+        Effect.forkScoped,
+      );
+      const waitForSnapshot = (
+        predicate: (snapshot: typeof initial) => boolean,
+      ): Effect.Effect<typeof initial> =>
+        Effect.gen(function* () {
+          while (true) {
+            const next = yield* Queue.take(updates);
+            if (predicate(next)) return next;
+          }
+        }).pipe(Effect.timeout("15 seconds"), Effect.orDie);
+
+      // Enable Codex rewriting auth.json during every `account/read` (401 recovery).
+      const probesBefore = yield* probeCount();
+      yield* writeState("alice@example.test", true);
+      yield* replaceAuth('{"token":"external-trigger"}');
+
+      // Check #1 and its single bounded retry (#2) run, then Check #3 observes the absorbed mark and stops.
+      yield* Deferred.await(loopAbsorbed).pipe(Effect.timeout("15 seconds"), Effect.orDie);
+      expect(yield* probeCount()).toBe(probesBefore + 2);
+
+      // A real subsequent login still refreshes immediately.
+      yield* writeState("dave@example.test", false);
+      yield* replaceAuth('{"token":"dave-login"}');
+      const nextLogin = yield* waitForSnapshot((snap) => snap.auth.email === "dave@example.test");
+      expect(nextLogin.auth.status).toBe("authenticated");
+      expect(yield* probeCount()).toBe(probesBefore + 3);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);

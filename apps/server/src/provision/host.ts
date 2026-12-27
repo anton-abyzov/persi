@@ -87,6 +87,8 @@ export interface ProvisionHost {
   writeText(path: string, text: string, mode?: number): Promise<void>;
   appendText(path: string, text: string, mode?: number): Promise<void>;
   exists(path: string): Promise<boolean>;
+  /** Size in bytes of a regular file, or null when missing or not a file. Never opens or reads it. */
+  fileSize(path: string): Promise<number | null>;
   isExecutable(path: string): Promise<boolean>;
   readLink(path: string): Promise<string | null>;
   realPath(path: string): Promise<string | null>;
@@ -233,6 +235,14 @@ export function makeNodeProvisionHost(
         return true;
       } catch {
         return false;
+      }
+    },
+    fileSize: async (path) => {
+      try {
+        const info = await NodeFSP.stat(path);
+        return info.isFile() ? info.size : null;
+      } catch {
+        return null;
       }
     },
     isExecutable: async (path) => {

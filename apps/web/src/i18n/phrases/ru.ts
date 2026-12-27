@@ -6188,4 +6188,84 @@ export const ru: PhraseCatalog = {
     "Не действует на {machine}, пока там выключено «Продолжать треды после перезапуска»: приостановленные ходы не продолжились бы, поэтому обновления ждут затишья. Включите его в Настройки > Машины > Обновления.",
   "Use claude, codex and specweave in Terminal too. Adds one marked block to your shell startup file; turn it off any time in Settings > Machines > Updates.":
     "Используйте claude, codex и specweave и в Терминале. Добавляет один помеченный блок в файл запуска оболочки; выключить можно в любой момент в Настройки > Машины > Обновления.",
+  "Add as a separate project": "Добавить как отдельный проект",
+  "Add or link": "Добавить или связать",
+  "Added on {machine}; linking needs retry": "Добавлено на {machine}; нужно повторить связывание",
+  "Already on {machine}": "Уже на {machine}",
+  "Browse on {machine}": "Выбрать на {machine}",
+  "Checked folders": "Проверенные папки",
+  "Checking {project} on {machine}": "Проверка {project} на {machine}",
+  "Choose a folder on {machine}": "Выберите папку на {machine}",
+  "Choose another folder": "Выбрать другую папку",
+  "Could not check {machine}": "Не удалось проверить {machine}",
+  "Existing folders on {machine} could not be checked right now. Nothing was copied or changed.":
+    "Сейчас не удалось проверить существующие папки на {machine}. Ничего не скопировано и не изменено.",
+  "Folder found on {machine}": "Папка найдена на {machine}",
+  "Folder found · use existing": "Папка найдена · использовать существующую",
+  "Link it": "Связать",
+  "Linked worktree": "Связанный worktree",
+  "Local files and secrets not checked": "Локальные файлы и секреты не проверены",
+  "Looking for an existing checkout of this repository on {machine}. Nothing is copied or changed.":
+    "Поиск существующей копии этого репозитория на {machine}. Ничего не копируется и не изменяется.",
+  "No copy found in checked folders": "В проверенных папках копия не найдена",
+  "Search stopped before checking every folder": "Поиск остановился до проверки всех папок",
+  "On this project": "В этом проекте",
+  "Persi will register this folder and share {title}'s goal, instructions and memory with {machine}, without copying repository files.":
+    "Persi зарегистрирует эту папку и поделится целью, инструкциями и памятью {title} с {machine}, не копируя файлы репозитория.",
+  "Project found · not linked": "Проект найден · не связан",
+  "Retry link": "Повторить связывание",
+  "Review differences": "Просмотреть различия",
+  "Select the existing folder to register and share {title}'s goal, instructions and memory without copying repository files.":
+    "Выберите существующую папку, чтобы зарегистрировать её и поделиться целью, инструкциями и памятью {title} без копирования файлов репозитория.",
+  "Stopped after checking the folder entry limit.":
+    "Остановлено после достижения лимита записей в папках.",
+  "Stopped after checking the time limit.": "Остановлено после достижения лимита времени.",
+  "Stopped after finding the maximum number of matching folders.":
+    "Остановлено после обнаружения максимального числа подходящих папок.",
+  "Stopped at the maximum folder depth.": "Остановлено на максимальной глубине папок.",
+  "Sync…": "Синхронизация…",
+  "This folder holds another project": "В этой папке находится другой проект",
+  "Use existing folder on {machine}": "Использовать существующую папку на {machine}",
+  "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}.":
+    "{destName} получит собственную копию как отдельный проект. Она не будет связана с {sourceName}.",
+  "Choose a different folder to clone into": "Выберите другую папку для клонирования",
+  "Could not check {machine} for existing copies. Update Persi on {machine} to check before cloning.":
+    "Не удалось проверить наличие копий на {machine}. Обновите Persi на {machine}, чтобы проверять перед клонированием.",
+  "Checked in {ms} ms": "Проверено за {ms} мс",
+  "Stopped after {ms} ms": "Остановлено через {ms} мс",
+  "{machine} is not connected. Connect it, then try again.":
+    "{machine} не в сети или отключено. Подключите его и попробуйте снова.",
+  "Update Persi on {machine} to check for existing folders.":
+    "Обновите Persi на {machine}, чтобы проверять существующие папки.",
+  "This window does not have permission to inspect folders on {machine}.":
+    "У этого окна нет прав на просмотр папок на {machine}.",
+  "Could not check {machine} for existing copies.":
+    "Не удалось проверить наличие копий на {machine}.",
+  "Choose which machine to add {title} to.": "Выберите устройство, на которое добавить {title}.",
+  "Compare and apply on {destName}": "Сравнить и применить на {destName}",
+  "{targetFolder} on {destName} is already linked. Review what comes over from {sourceName}; nothing there is overwritten without your choice.":
+    "{targetFolder} на {destName} уже связан. Проверьте, что переносится с {sourceName}; ничего там не будет перезаписано без вашего выбора.",
+  "Applied changes to {folder} on {target}.": "Изменения применены к {folder} на {target}.",
+  "Comparing files on {machine}": "Сравнение файлов на {machine}",
+  "Scanning {project} to compare local files with {machine}. Nothing is copied or changed.":
+    "Сканирование {project} для сравнения локальных файлов с {machine}. Ничего не копируется и не изменяется.",
+  "Copy the whole folder": "Скопировать всю папку",
+  "Folder found": "Папка найдена",
+  "Folders found": "Найдено несколько папок",
+  "Automatic copy matching is not available for this remote":
+    "Автоматический поиск копий недоступен для этого удалённого репозитория",
+  "This folder changed since it was checked.": "Эта папка изменилась с момента проверки.",
+  "That folder now belongs to a different repository.":
+    "Эта папка теперь принадлежит другому репозиторию.",
+  "The folder check expired. Check again before linking.":
+    "Срок проверки папки истёк. Проверьте ещё раз перед связыванием.",
+  "That folder is no longer on {machine}.": "Этой папки больше нет на {machine}.",
+  "That folder is already registered on {machine}.": "Эта папка уже зарегистрирована на {machine}.",
+  "That folder cannot be used from here.": "Эту папку нельзя использовать отсюда.",
+  "Could not register that folder on {machine}.":
+    "Не удалось зарегистрировать эту папку на {machine}.",
+  "Connect first": "Сначала подключите",
+  "Permission required": "Требуется разрешение",
+  "Existing copies on {machine} have not been checked yet.":
+    "Существующие копии на {machine} ещё не проверены.",
 };

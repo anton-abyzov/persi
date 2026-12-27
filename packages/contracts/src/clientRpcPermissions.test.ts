@@ -4,6 +4,7 @@ import {
   AuthFilesystemReadScope,
   AuthSettingsWriteScope,
   AuthFilesystemWriteScope,
+  AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthTerminalOperateScope,
@@ -20,6 +21,7 @@ import {
 } from "./projectSync.ts";
 import { requiredScopesForServerSettingsPatch } from "./settings.ts";
 import { SHARE_BUNDLES_RPC_METHODS, shareBundlesRpcs } from "./shareBundlesRpc.ts";
+import { PROJECT_COPIES_RPC_METHODS, projectCopiesRpcs } from "./projectCopies.ts";
 import { SLACK_RPC_METHODS, slackRpcs } from "./slack.ts";
 
 const facts = (change: Partial<ProjectSyncRepositoryFacts> = {}): ProjectSyncRepositoryFacts => ({
@@ -260,5 +262,19 @@ describe("share bundle scopes (1930 AC-18)", () => {
     for (const [method, scope] of Object.entries(expected)) {
       expect(clientRpcRequiredScopes(method, undefined), method).toEqual([scope]);
     }
+  });
+});
+
+describe("project copies scopes (1543)", () => {
+  it("requires read scopes for discovery and operate+read+settings scopes for adoption", () => {
+    expect(projectCopiesRpcs.map((rpc) => rpc._tag).toSorted()).toEqual(
+      Object.values(PROJECT_COPIES_RPC_METHODS).toSorted(),
+    );
+    expect(
+      clientRpcRequiredScopes(PROJECT_COPIES_RPC_METHODS.projectCopiesDiscover, undefined),
+    ).toEqual([AuthFilesystemReadScope, AuthOrchestrationReadScope]);
+    expect(
+      clientRpcRequiredScopes(PROJECT_COPIES_RPC_METHODS.projectCopiesAdopt, undefined),
+    ).toEqual([AuthOrchestrationOperateScope, AuthFilesystemReadScope, AuthSettingsWriteScope]);
   });
 });

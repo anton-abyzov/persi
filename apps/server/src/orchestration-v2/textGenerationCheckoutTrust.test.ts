@@ -154,3 +154,24 @@ it.effect("keeps an operation the provider lacks missing", () =>
     assert.isUndefined(service.generateSkill);
   }).pipe(Effect.scoped),
 );
+
+it.effect("keeps the instruction draft, which runs in an empty folder", () =>
+  Effect.gen(function* () {
+    const seen: Array<unknown> = [];
+    const inner = Layer.succeed(TextGeneration.TextGeneration)({
+      generateCommitMessage: () => Effect.succeed({ subject: "s", body: "" }),
+      generatePrContent: () => Effect.succeed({ title: "t", body: "" }),
+      generateBranchName: () => Effect.succeed({ branch: "b" }),
+      generateThreadTitle: () => Effect.succeed({ title: "t" }),
+      generateInstructionRules: (input) =>
+        Effect.sync(() => {
+          seen.push(input);
+          return { rules: [] };
+        }),
+    });
+    const service = yield* build(inner);
+    const input = { cwd: "/tmp/empty", projectRoot: "/repos/clone", prompt: "p", modelSelection };
+    yield* service.generateInstructionRules!(input);
+    assert.deepStrictEqual(seen, [input]);
+  }).pipe(Effect.scoped),
+);

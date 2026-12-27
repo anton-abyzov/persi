@@ -6126,4 +6126,81 @@ export const ko: PhraseCatalog = {
     "{machine}에서 “다시 시작한 후 스레드 계속”이 꺼져 있으면 효과가 없습니다. 일시 중지된 턴이 이어지지 않으므로 업데이트는 작업이 끝날 때까지 기다립니다. 설정 > 컴퓨터 > 업데이트에서 켜세요.",
   "Use claude, codex and specweave in Terminal too. Adds one marked block to your shell startup file; turn it off any time in Settings > Machines > Updates.":
     "터미널에서도 claude, codex, specweave를 사용하세요. 셸 시작 파일에 표시된 블록 하나를 추가하며, 설정 > 컴퓨터 > 업데이트에서 언제든 끌 수 있습니다.",
+  "Add as a separate project": "별도 프로젝트로 추가",
+  "Add or link": "추가 또는 연결",
+  "Added on {machine}; linking needs retry": "{machine}에 추가되었지만 연결을 다시 시도해야 합니다",
+  "Already on {machine}": "{machine}에 이미 있음",
+  "Browse on {machine}": "{machine}에서 찾아보기",
+  "Checked folders": "확인한 폴더",
+  "Checking {project} on {machine}": "{machine}에서 {project} 확인 중",
+  "Choose a folder on {machine}": "{machine}의 폴더 선택",
+  "Choose another folder": "다른 폴더 선택",
+  "Could not check {machine}": "{machine}을(를) 확인할 수 없습니다",
+  "Existing folders on {machine} could not be checked right now. Nothing was copied or changed.":
+    "지금 {machine}의 기존 폴더를 확인할 수 없습니다. 복사되거나 변경된 내용은 없습니다.",
+  "Folder found on {machine}": "{machine}에서 폴더를 찾았습니다",
+  "Folder found · use existing": "폴더 찾음 · 기존 폴더 사용",
+  "Link it": "연결하기",
+  "Linked worktree": "연결된 워크트리",
+  "Local files and secrets not checked": "로컬 파일 및 시크릿 미확인",
+  "Looking for an existing checkout of this repository on {machine}. Nothing is copied or changed.":
+    "{machine}에서 이 저장소의 기존 체크아웃을 찾고 있습니다. 복사하거나 변경하지 않습니다.",
+  "No copy found in checked folders": "확인한 폴더에서 복사본을 찾지 못했습니다",
+  "Search stopped before checking every folder": "모든 폴더를 확인하기 전에 검색이 중지되었습니다",
+  "On this project": "이 프로젝트에 연결됨",
+  "Persi will register this folder and share {title}'s goal, instructions and memory with {machine}, without copying repository files.":
+    "Persi는 저장소 파일을 복사하지 않고 이 폴더를 등록하여 {title}의 목표, 지침 및 메모리를 {machine}과(와) 공유합니다.",
+  "Project found · not linked": "프로젝트 찾음 · 연결 안 됨",
+  "Retry link": "연결 다시 시도",
+  "Review differences": "차이점 검토",
+  "Select the existing folder to register and share {title}'s goal, instructions and memory without copying repository files.":
+    "저장소 파일을 복사하지 않고 등록하여 {title}의 목표, 지침 및 메모리를 공유할 기존 폴더를 선택하세요.",
+  "Stopped after checking the folder entry limit.": "폴더 항목 수 한도에 도달하여 중지했습니다.",
+  "Stopped after checking the time limit.": "시간 제한에 도달하여 중지했습니다.",
+  "Stopped after finding the maximum number of matching folders.":
+    "일치하는 폴더의 최대 개수에 도달하여 중지했습니다.",
+  "Stopped at the maximum folder depth.": "최대 폴더 깊이에서 중지했습니다.",
+  "Sync…": "동기화…",
+  "This folder holds another project": "이 폴더에는 다른 프로젝트가 있습니다",
+  "Use existing folder on {machine}": "{machine}의 기존 폴더 사용",
+  "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}.":
+    "{destName}은(는) 별도 프로젝트로 자체 체크아웃을 갖게 됩니다. {sourceName}과(와) 연결되지 않습니다.",
+  "Choose a different folder to clone into": "복제할 다른 폴더를 선택하세요",
+  "Could not check {machine} for existing copies. Update Persi on {machine} to check before cloning.":
+    "{machine}에서 기존 사본을 확인할 수 없습니다. 복제 전에 확인하려면 {machine}의 Persi를 업데이트하세요.",
+  "Checked in {ms} ms": "{ms} ms 만에 확인됨",
+  "Stopped after {ms} ms": "{ms} ms 후 중지됨",
+  "{machine} is not connected. Connect it, then try again.":
+    "{machine}이(가) 오프라인이거나 연결이 끊겼습니다. 연결한 후 다시 시도하세요.",
+  "Update Persi on {machine} to check for existing folders.":
+    "기존 폴더를 확인하려면 {machine}의 Persi를 업데이트하세요.",
+  "This window does not have permission to inspect folders on {machine}.":
+    "이 창에는 {machine}의 폴더를 검사할 권한이 없습니다.",
+  "Could not check {machine} for existing copies.": "{machine}에서 기존 사본을 확인할 수 없습니다.",
+  "Choose which machine to add {title} to.": "{title}을(를) 추가할 기기를 선택하세요.",
+  "Compare and apply on {destName}": "{destName}에서 비교 및 적용",
+  "{targetFolder} on {destName} is already linked. Review what comes over from {sourceName}; nothing there is overwritten without your choice.":
+    "{destName}의 {targetFolder}은(는) 이미 연결되어 있습니다. {sourceName}에서 가져올 항목을 검토하세요. 선택하지 않고 덮어쓰지 않습니다.",
+  "Applied changes to {folder} on {target}.": "{target}의 {folder}에 변경 사항을 적용했습니다.",
+  "Comparing files on {machine}": "{machine}의 파일 비교 중",
+  "Scanning {project} to compare local files with {machine}. Nothing is copied or changed.":
+    "{machine}과 로컬 파일을 비교하기 위해 {project}을(를) 스캔 중입니다. 아무것도 복사되거나 변경되지 않습니다.",
+  "Copy the whole folder": "전체 폴더 복사",
+  "Folder found": "폴더 발견",
+  "Folders found": "폴더 여러 개 발견",
+  "Automatic copy matching is not available for this remote":
+    "이 원격 저장소에는 자동 복사본 일치를 사용할 수 없습니다",
+  "This folder changed since it was checked.": "확인한 이후 해당 폴더가 변경되었습니다.",
+  "That folder now belongs to a different repository.": "해당 폴더는 이제 다른 저장소에 속합니다.",
+  "The folder check expired. Check again before linking.":
+    "폴더 확인이 만료되었습니다. 연결하기 전에 다시 확인하세요.",
+  "That folder is no longer on {machine}.": "해당 폴더가 더 이상 {machine}에 없습니다.",
+  "That folder is already registered on {machine}.":
+    "해당 폴더는 이미 {machine}에 등록되어 있습니다.",
+  "That folder cannot be used from here.": "여기서는 해당 폴더를 사용할 수 없습니다.",
+  "Could not register that folder on {machine}.": "{machine}에 해당 폴더를 등록할 수 없습니다.",
+  "Connect first": "먼저 연결하세요",
+  "Permission required": "권한이 필요합니다",
+  "Existing copies on {machine} have not been checked yet.":
+    "{machine}의 기존 복사본을 아직 확인하지 않았습니다.",
 };

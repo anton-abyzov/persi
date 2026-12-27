@@ -404,6 +404,20 @@ export function createProjectWorkspaceAtoms<R, E>(
       label: "project-workspace:memory-delete",
       tag: WS_METHODS.projectsMemoryDelete,
     }),
+    /** The repository's own instruction file, read on the project's machine. */
+    instructionFileRead: createEnvironmentRpcCommand(runtime, {
+      label: "project-workspace:instruction-file-read",
+      tag: WS_METHODS.projectsInstructionFileRead,
+    }),
+    instructionFileSave: createEnvironmentRpcCommand(runtime, {
+      label: "project-workspace:instruction-file-save",
+      tag: WS_METHODS.projectsInstructionFileSave,
+    }),
+    /** A model call; abort its signal to stop it. */
+    instructionFileDraft: createEnvironmentRpcCommand(runtime, {
+      label: "project-workspace:instruction-file-draft",
+      tag: WS_METHODS.projectsInstructionFileDraft,
+    }),
     start: createEnvironmentRpcCommand(runtime, {
       label: "project-workspace:start",
       tag: WS_METHODS.projectsCoordinatorStart,

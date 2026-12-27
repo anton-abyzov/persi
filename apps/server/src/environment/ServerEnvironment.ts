@@ -422,6 +422,7 @@ export const make = Effect.gen(function* () {
       updatePauseSetting: true,
       prereleaseUpdateSetting: true,
       spokenCoordinatorSend: true,
+      projectCopiesDiscovery: true,
       linkedPlans: true,
       projectKnowledge: true,
       designSystemEditing: true,
