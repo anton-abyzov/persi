@@ -318,12 +318,20 @@ jobs:
           GROUP: ${{ matrix.group }}
         run: |
           if [ "$GROUP" != 1 ] && command -v cc >/dev/null && command -v pkg-config >/dev/null; then exit 0; fi
+          if [ "$GROUP" = 1 ] && command -v cc >/dev/null && command -v pkg-config >/dev/null && pkg-config --exists libsecret-1; then exit 0; fi
+          pkgs="libsecret-1-dev"
+          command -v cc >/dev/null || pkgs="$pkgs build-essential"
+          command -v pkg-config >/dev/null || pkgs="$pkgs pkg-config"
+          apt_opts=()
+          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+            apt_opts=(-o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0")
+          fi
           # A package mirror answers 403 now and then; the list is not needed to be complete.
           for attempt in 1 2 3; do
-            sudo apt-get update && break
+            sudo apt-get "${apt_opts[@]}" update && break
             if [ "$attempt" -lt 3 ]; then sleep $((attempt * 10)); fi
           done
-          sudo apt-get install -y --no-install-recommends build-essential libsecret-1-dev pkg-config
+          sudo apt-get install -y --no-install-recommends $pkgs
 
       - name: Setup Vite+
         env:
