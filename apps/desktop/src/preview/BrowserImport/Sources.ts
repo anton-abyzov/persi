@@ -682,7 +682,7 @@ export const chromiumProcessIsAlive = (
     }
   });
 
-const processIsAlive: ProcessLivenessProbe = (pid) => chromiumProcessIsAlive(pid);
+const processIsAlive: ProcessLivenessProbe = chromiumProcessIsAlive;
 
 /** Whether a Chromium `<host>-<pid>` lock target may still name its owner. */
 export const chromiumSingletonLockIsHeld = Effect.fnUntraced(function* (
