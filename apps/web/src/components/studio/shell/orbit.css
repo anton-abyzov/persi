@@ -54,6 +54,49 @@
   box-shadow: var(--elevation-2);
 }
 
+/* Give the footer room below the machine halo. Keep the outer gaps on
+   phones so the trailing icons wrap before they crowd the model. */
+.sws-composer .sws-composer-foot {
+  padding-top: 8px;
+}
+.sws-composer-foot .sws-composer-controls {
+  column-gap: 6px;
+}
+/* Centre the icon-only field on its 28px select, also on a wrapped row. */
+.sws-composer-foot .sws-access-field {
+  min-height: 28px;
+}
+/* Full access needs the shell's stronger amber on the light accent fill.
+   The dial and label share it. A chosen theme supplies its own warning. */
+.sws-composer-foot
+  [data-runtime-mode="full-access"]:has(select:enabled:is(:hover, :focus-visible)) {
+  --warning-foreground: var(--shell-waiting);
+}
+
+/* With the smaller desktop buttons, closer groups leave room for the
+   access label. Match the machine name to the model and access type. */
+@media (width >= 40rem) {
+  .sws-composer .sws-composer-foot {
+    column-gap: 6px;
+  }
+  .sws-composer-foot .sws-host-name {
+    font-size: var(--text-compact);
+  }
+}
+
+/* Quiet at rest. The machine keeps its own ink and dot, and the picker
+   keeps its usual emphasis during a save or a fallback. */
+.sws-composer-foot
+  .machine-chip[data-machine-color]:where(:not(:hover, :focus-visible, [data-popup-open])) {
+  --machine-edge: color-mix(in srgb, var(--machine) 20%, transparent);
+  --machine-surface: color-mix(in srgb, var(--machine) 7%, transparent);
+}
+.sws-composer-foot:where(:not([data-model-fallback]))
+  :where(.sws-model-pick:not([data-saving], :hover, :focus-within))
+  [data-picker-model] {
+  color: var(--muted-foreground);
+}
+
 /* A status dot changes colour over the same beat it settles in (toneMotion.ts
    plays the settle; this is what reduced motion keeps). */
 .sws-dot {
