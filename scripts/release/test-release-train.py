@@ -91,11 +91,21 @@ class Decide(unittest.TestCase):
         self.assertNotIn('Insiders', notes)
 
     def test_promotion_keeps_grouped_notes(self):
-        body = '## Persi 1.3.36\n\n### Highlights\n\n- Share a project\n\n### Verify your download'
+        body = '## Persi 1.3.36\n\n### Highlights\n\n- Share a project ([#42](https://github.com/anton-abyzov/persi/pull/42))\n  - Keep the conversation.\n\n<details><summary>Maintenance</summary>\n\n- Checks\n\n</details>\n\n### Verify your download'
         build = dict(release('1.3.36', 30), body=body)
         notes = release_train.stable_notes('1.3.36', build, [build, stable('1.3.35')], ['1.3.36'], NOW, ['Linux'])
         self.assertIn('Linux is pending', notes)
         self.assertTrue(notes.endswith(body + '\n'))
+
+    def test_shortened_promotion_closes_nested_maintenance(self):
+        older = dict(release('1.3.35', 50), body='<details><summary>Maintenance</summary>\n\n'
+                     + '- Check server\n' * 10000 + '</details>')
+        build = dict(release('1.3.36', 30), body='### Highlights\n\n- Share a project')
+        notes = release_train.stable_notes('1.3.36', build, [build, older, stable('1.3.34')],
+                                           ['1.3.36', '1.3.35'], NOW)
+        self.assertEqual(notes.count('<details>'), 2)
+        self.assertEqual(notes.count('</details>'), 2)
+        self.assertLess(notes.rindex('</details>'), notes.index('Notes shortened'))
 
     def test_a_named_version_must_be_complete_and_unheld(self):
         releases = [release('1.1.3', 2, assets=['latest.yml', 'latest-linux.yml', 'latest-linux-arm64.yml']), release('1.1.2', 1), stable('1.1.0', 80, 60)]
