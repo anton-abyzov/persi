@@ -103,6 +103,12 @@ import { refusedBusyOf } from "./handoffCopySteps";
 import { sameStaleReason } from "../../studio/staleCopyText";
 import { readPendingCopy, type PendingCopy } from "./handoffFolderCopyPending";
 import { AddHeldByCopy } from "./AddHeldByCopy";
+import {
+  projectCopiesDiscoveryKey,
+  useProjectCopiesDiscoveries,
+} from "../../studio/projectCopiesState";
+import { ProjectAddMachineOverlay } from "./ProjectAddMachineOverlay";
+import { invalidateProjectCopyCaches } from "../../studio/projectCopiesState";
 
 function previewInput(projectId: ProjectId, bundle: MachineHandoffBundle) {
   return {
@@ -165,6 +171,7 @@ export function ProjectMachineHandoff({
   readonly showTrigger?: boolean;
 }) {
   const tx = useTx();
+  const discoveryOf = useProjectCopiesDiscoveries();
   const { environments, isReady: catalogReady } = useNamedEnvironments();
   const projects = useProjects();
   // Copies land in folders: a project with no folder is never a copy or a destination.
@@ -197,6 +204,8 @@ export function ProjectMachineHandoff({
   const release = useAtomCommand(machineHandoff.copyRelease, { reportFailure: false });
   const storageKey = machineHandoffStorageKey(project.environmentId, project.id);
   const [open, setOpen] = useState(false);
+  const [addDialogMachine, setAddDialogMachine] = useState<EnvironmentId | null>(null);
+  const [addMachinePickerOpen, setAddMachinePickerOpen] = useState(false);
   useEffect(() => () => onOpenChange?.(false), [onOpenChange]);
   // The page stays on this checkout while the dialog is open, even once the coordinator runs
   // on the other machine: a page switched away hides this dialog's page and freezes it.
@@ -559,6 +568,11 @@ export function ProjectMachineHandoff({
       if (acknowledged._tag === "Failure") throw squashAtomCommandFailure(acknowledged);
     }
     rememberMachine(target.environmentId);
+    invalidateProjectCopyCaches({
+      sourceEnvironmentId: project.environmentId,
+      sourceProjectId: project.id,
+      destinationEnvironmentId: target.environmentId,
+    });
     markUnpublished(null);
     setReceipt(completed);
     setPhase("complete");
@@ -1029,6 +1043,33 @@ export function ProjectMachineHandoff({
       ? readPendingCopy(folderCopyStorageKey(project.environmentId, project.id))
       : null;
     const held = unfinished && unfinished.doneSeen !== true ? unfinished : null;
+    const cloneableAdd =
+      adding &&
+      !kept &&
+      !held &&
+      requestedMethod !== "copy" &&
+      addToMachineRoute(project) === "clone";
+    const directAddMachine = cloneableAdd
+      ? (requestedMachineId ?? (addable.length === 1 ? addable[0]!.id : null))
+      : null;
+    if (
+      directAddMachine &&
+      configs.get(directAddMachine)?.environment.capabilities?.projectCopiesDiscovery === true
+    ) {
+      setAddDialogMachine(directAddMachine);
+      return;
+    }
+    if (
+      cloneableAdd &&
+      !requestedMachineId &&
+      addable.length >= 2 &&
+      addable.some(
+        (item) => configs.get(item.id)?.environment.capabilities?.projectCopiesDiscovery === true,
+      )
+    ) {
+      setAddMachinePickerOpen(true);
+      return;
+    }
     setHeldCopy(held);
     changeOpen(true, held !== null);
     setMoveAsked(false);
@@ -1082,9 +1123,12 @@ export function ProjectMachineHandoff({
         setPickerMachine(machine);
       }
     } else if (mode === "add" && !kept && !gitPending) {
-      // With no Git remote nothing can be downloaded: the whole folder is copied.
       if (adding && addToMachineRoute(project) === "copy") setMethod("copy");
       else if (requestedMethod) setMethod(requestedMethod);
+      if (requestedMethod === "copy" && machine) {
+        setSelected("");
+        setPickerMachine(machine);
+      }
     }
   };
   const latestOpenDialog = useRef(openDialog);
@@ -1206,6 +1250,30 @@ export function ProjectMachineHandoff({
             <HandoffFolderCopy
               key={copyFlowRun}
               addOnly={addOnly}
+              uncheckedCopiesNotice={(() => {
+                if (!addOnly || wholeFolderOnly) return null;
+                const activeId = copyMachine ?? requestedMachine ?? gitMachine ?? suggestedMachine;
+                const entry = activeId ? machines.find((item) => item.id === activeId) : null;
+                if (!entry || entry.unavailable) return null;
+                if (
+                  configs.get(entry.id)?.environment.capabilities?.projectCopiesDiscovery !== true
+                ) {
+                  return tx(
+                    "Could not check {machine} for existing copies. Update Persi on {machine} to check before cloning.",
+                    { machine: entry.label },
+                  );
+                }
+                if (
+                  !discoveryOf(
+                    projectCopiesDiscoveryKey(project.environmentId, project.id, entry.id),
+                  )
+                ) {
+                  return tx("Existing copies on {machine} have not been checked yet.", {
+                    machine: entry.label,
+                  });
+                }
+                return null;
+              })()}
               project={project}
               coordinatorId={coordinatorId}
               workspaceContext={workspaceContext}
@@ -1249,7 +1317,14 @@ export function ProjectMachineHandoff({
                 setCopyDone(done);
                 setCopyDoneAt(doneAt ?? null);
                 setCopyDoneProject(done ? (projectId ?? null) : null);
-                if (done && machine) rememberMachine(machine);
+                if (done && machine) {
+                  rememberMachine(machine);
+                  invalidateProjectCopyCaches({
+                    sourceEnvironmentId: project.environmentId,
+                    sourceProjectId: project.id,
+                    destinationEnvironmentId: machine,
+                  });
+                }
               }}
               savedProject={(environmentId, folder) =>
                 folderProjects.find(
@@ -1379,6 +1454,25 @@ export function ProjectMachineHandoff({
               }
             : undefined
         }
+      />
+      <ProjectAddMachineOverlay
+        project={project}
+        folderProjects={folderProjects}
+        addable={addable}
+        pickerOpen={addMachinePickerOpen}
+        dialogMachine={addDialogMachine}
+        onPickerOpenChange={setAddMachinePickerOpen}
+        onDialogMachineChange={setAddDialogMachine}
+        onCopyWholeFolder={(machine) => openDialog("add", machine, undefined, "copy", true)}
+        onCompareFiles={({ environmentId, projectId }) =>
+          openDialog("sync", environmentId, `${environmentId}:${projectId}`, "copy", true)
+        }
+        onRememberMachine={rememberMachine}
+        onNavigate={({ projectKey, search }) => {
+          void navigate({ to: "/projects/$projectKey", params: { projectKey }, search }).catch(
+            showError,
+          );
+        }}
       />
     </>
   );

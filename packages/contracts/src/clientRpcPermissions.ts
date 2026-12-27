@@ -19,6 +19,7 @@ import { MACHINE_TOOLS_RPC_METHODS } from "./machineTools.ts";
 import { CLOUD_ENVIRONMENT_RPC_METHODS } from "./cloudEnvironment.ts";
 import { PROJECT_CREDENTIALS_RPC_METHODS } from "./projectCredentials.ts";
 import { PROJECT_SYNC_RPC_METHODS } from "./projectSync.ts";
+import { PROJECT_COPIES_RPC_METHODS } from "./projectCopies.ts";
 import { SLACK_RPC_METHODS } from "./slack.ts";
 import { DOCUMENT_SESSION_RPC_METHODS } from "./documentSession.ts";
 import { VOICE_CONVERSE_RPC_METHODS, VOICE_RPC_SCOPES } from "./voiceMethods.ts";
@@ -119,6 +120,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [PROJECT_SYNC_RPC_METHODS.projectSyncRun]: AuthSourceControlWriteScope,
   // Writes hidden refs here and sends bundles to the other machine, like a checkpoint.
   [PROJECT_SYNC_RPC_METHODS.projectSyncSendExtras]: AuthSourceControlWriteScope,
+  // Existing-copy discovery and guarded adoption (1543); widened to multi-scope below.
+  [PROJECT_COPIES_RPC_METHODS.projectCopiesDiscover]: AuthFilesystemReadScope,
+  [PROJECT_COPIES_RPC_METHODS.projectCopiesAdopt]: AuthOrchestrationOperateScope,
   // Live document sessions (1480): a change to the document is a file write; where a
   // window is in it is not. Opening is a subscription, widened for "edit" below.
   [DOCUMENT_SESSION_RPC_METHODS.documentSessionUpdate]: AuthFilesystemWriteScope,
@@ -561,6 +565,10 @@ export function clientRpcRequiredScopes(
     return [AuthOrchestrationOperateScope, AuthSourceControlWriteScope];
   if (method === WS_METHODS.projectLinkPreview)
     return [AuthOrchestrationReadScope, AuthFilesystemReadScope];
+  if (method === PROJECT_COPIES_RPC_METHODS.projectCopiesDiscover)
+    return [AuthFilesystemReadScope, AuthOrchestrationReadScope];
+  if (method === PROJECT_COPIES_RPC_METHODS.projectCopiesAdopt)
+    return [AuthOrchestrationOperateScope, AuthFilesystemReadScope, AuthSettingsWriteScope];
   const copyScopes = folderCopyScopes(method, input);
   if (copyScopes) return copyScopes;
   // Knowledge describes the project and quotes its Library files.

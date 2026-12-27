@@ -6216,4 +6216,85 @@ export const es: PhraseCatalog = {
     "No tiene efecto en {machine} mientras «Continuar hilos tras reiniciar» esté desactivado allí: los turnos pausados no continuarían, así que las actualizaciones esperan a que no haya actividad. Actívalo en Ajustes > Equipos > Actualizaciones.",
   "Use claude, codex and specweave in Terminal too. Adds one marked block to your shell startup file; turn it off any time in Settings > Machines > Updates.":
     "Usa claude, codex y specweave también en Terminal. Añade un bloque marcado a tu archivo de inicio del shell; desactívalo cuando quieras en Ajustes > Equipos > Actualizaciones.",
+  "Add as a separate project": "Añadir como proyecto independiente",
+  "Add or link": "Añadir o vincular",
+  "Added on {machine}; linking needs retry":
+    "Añadido en {machine}; hay que reintentar la vinculación",
+  "Already on {machine}": "Ya está en {machine}",
+  "Browse on {machine}": "Explorar en {machine}",
+  "Checked folders": "Carpetas comprobadas",
+  "Checking {project} on {machine}": "Comprobando {project} en {machine}",
+  "Choose a folder on {machine}": "Elige una carpeta en {machine}",
+  "Choose another folder": "Elegir otra carpeta",
+  "Could not check {machine}": "No se pudo comprobar {machine}",
+  "Existing folders on {machine} could not be checked right now. Nothing was copied or changed.":
+    "No se pudieron comprobar ahora las carpetas existentes en {machine}. No se copió ni cambió nada.",
+  "Folder found on {machine}": "Carpeta encontrada en {machine}",
+  "Folder found · use existing": "Carpeta encontrada · usar existente",
+  "Link it": "Vincular",
+  "Linked worktree": "Worktree vinculado",
+  "Local files and secrets not checked": "Archivos locales y secretos sin comprobar",
+  "Looking for an existing checkout of this repository on {machine}. Nothing is copied or changed.":
+    "Buscando una copia local existente de este repositorio en {machine}. No se copia ni cambia nada.",
+  "No copy found in checked folders": "No se encontró ninguna copia en las carpetas comprobadas",
+  "Search stopped before checking every folder":
+    "La búsqueda se detuvo antes de revisar todas las carpetas",
+  "On this project": "En este proyecto",
+  "Persi will register this folder and share {title}'s goal, instructions and memory with {machine}, without copying repository files.":
+    "Persi registrará esta carpeta y compartirá el objetivo, las instrucciones y la memoria de {title} con {machine}, sin copiar archivos del repositorio.",
+  "Project found · not linked": "Proyecto encontrado · sin vincular",
+  "Retry link": "Reintentar vinculación",
+  "Review differences": "Revisar diferencias",
+  "Select the existing folder to register and share {title}'s goal, instructions and memory without copying repository files.":
+    "Selecciona la carpeta existente para registrarla y compartir el objetivo, las instrucciones y la memoria de {title} sin copiar archivos del repositorio.",
+  "Stopped after checking the folder entry limit.":
+    "Se detuvo tras alcanzar el límite de entradas de carpetas.",
+  "Stopped after checking the time limit.": "Se detuvo tras alcanzar el límite de tiempo.",
+  "Stopped after finding the maximum number of matching folders.":
+    "Se detuvo tras encontrar el número máximo de carpetas coincidentes.",
+  "Stopped at the maximum folder depth.": "Se detuvo en la profundidad máxima de carpetas.",
+  "Sync…": "Sincronizar…",
+  "This folder holds another project": "Esta carpeta contiene otro proyecto",
+  "Use existing folder on {machine}": "Usar carpeta existente en {machine}",
+  "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}.":
+    "{destName} obtiene su propia copia como proyecto independiente. No está vinculado con {sourceName}.",
+  "Choose a different folder to clone into": "Elige otra carpeta para clonar",
+  "Could not check {machine} for existing copies. Update Persi on {machine} to check before cloning.":
+    "No se pudo comprobar {machine} en busca de copias existentes. Actualiza Persi en {machine} para comprobarlo antes de clonar.",
+  "Checked in {ms} ms": "Comprobado en {ms} ms",
+  "Stopped after {ms} ms": "Detenido tras {ms} ms",
+  "{machine} is not connected. Connect it, then try again.":
+    "{machine} está sin conexión o desconectado. Conéctalo e inténtalo de nuevo.",
+  "Update Persi on {machine} to check for existing folders.":
+    "Actualiza Persi en {machine} para buscar carpetas existentes.",
+  "This window does not have permission to inspect folders on {machine}.":
+    "Esta ventana no tiene permiso para inspeccionar carpetas en {machine}.",
+  "Could not check {machine} for existing copies.":
+    "No se pudo comprobar {machine} en busca de copias existentes.",
+  "Choose which machine to add {title} to.": "Elige a qué equipo añadir {title}.",
+  "Compare and apply on {destName}": "Comparar y aplicar en {destName}",
+  "{targetFolder} on {destName} is already linked. Review what comes over from {sourceName}; nothing there is overwritten without your choice.":
+    "{targetFolder} en {destName} ya está vinculado. Revisa lo que viene desde {sourceName}; nada se sobrescribirá allí sin tu elección.",
+  "Applied changes to {folder} on {target}.": "Cambios aplicados en {folder} en {target}.",
+  "Comparing files on {machine}": "Comparando archivos en {machine}",
+  "Scanning {project} to compare local files with {machine}. Nothing is copied or changed.":
+    "Escaneando {project} para comparar archivos locales con {machine}. No se copia ni cambia nada.",
+  "Copy the whole folder": "Copiar toda la carpeta",
+  "Folder found": "Carpeta encontrada",
+  "Folders found": "Carpetas encontradas",
+  "Automatic copy matching is not available for this remote":
+    "La coincidencia automática de copias no está disponible para este remoto",
+  "This folder changed since it was checked.": "Esa carpeta cambió desde que se comprobó.",
+  "That folder now belongs to a different repository.":
+    "Esa carpeta ahora pertenece a un repositorio diferente.",
+  "The folder check expired. Check again before linking.":
+    "La comprobación de la carpeta caducó. Comprueba de nuevo antes de vincular.",
+  "That folder is no longer on {machine}.": "Esa carpeta ya no está en {machine}.",
+  "That folder is already registered on {machine}.": "Esa carpeta ya está registrada en {machine}.",
+  "That folder cannot be used from here.": "Esa carpeta no se puede usar desde aquí.",
+  "Could not register that folder on {machine}.": "No se pudo registrar esa carpeta en {machine}.",
+  "Connect first": "Conectar primero",
+  "Permission required": "Permiso requerido",
+  "Existing copies on {machine} have not been checked yet.":
+    "Aún no se han comprobado las copias existentes en {machine}.",
 };

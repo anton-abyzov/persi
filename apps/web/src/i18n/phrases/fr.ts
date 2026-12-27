@@ -6244,4 +6244,87 @@ export const fr: PhraseCatalog = {
     "Sans effet sur {machine} tant que « Reprendre les fils après un redémarrage » y est désactivé : les tours mis en pause ne reprendraient pas, donc les mises à jour attendent le calme. Activez-le dans Réglages > Machines > Mises à jour.",
   "Use claude, codex and specweave in Terminal too. Adds one marked block to your shell startup file; turn it off any time in Settings > Machines > Updates.":
     "Utilisez aussi claude, codex et specweave dans Terminal. Ajoute un bloc balisé à votre fichier de démarrage du shell ; désactivez-le quand vous voulez dans Réglages > Machines > Mises à jour.",
+  "Add as a separate project": "Ajouter en tant que projet distinct",
+  "Add or link": "Ajouter ou lier",
+  "Added on {machine}; linking needs retry":
+    "Ajouté sur {machine} ; la liaison doit être réessayée",
+  "Already on {machine}": "Déjà sur {machine}",
+  "Browse on {machine}": "Parcourir sur {machine}",
+  "Checked folders": "Dossiers vérifiés",
+  "Checking {project} on {machine}": "Vérification de {project} sur {machine}",
+  "Choose a folder on {machine}": "Choisir un dossier sur {machine}",
+  "Choose another folder": "Choisir un autre dossier",
+  "Could not check {machine}": "Impossible de vérifier {machine}",
+  "Existing folders on {machine} could not be checked right now. Nothing was copied or changed.":
+    "Les dossiers existants sur {machine} n'ont pas pu être vérifiés pour le moment. Rien n'a été copié ni modifié.",
+  "Folder found on {machine}": "Dossier trouvé sur {machine}",
+  "Folder found · use existing": "Dossier trouvé · utiliser l'existant",
+  "Link it": "Lier",
+  "Linked worktree": "Worktree lié",
+  "Local files and secrets not checked": "Fichiers locaux et secrets non vérifiés",
+  "Looking for an existing checkout of this repository on {machine}. Nothing is copied or changed.":
+    "Recherche d'une copie locale existante de ce dépôt sur {machine}. Rien n'est copié ni modifié.",
+  "No copy found in checked folders": "Aucune copie trouvée dans les dossiers vérifiés",
+  "Search stopped before checking every folder":
+    "La recherche s'est arrêtée avant d'avoir vérifié tous les dossiers",
+  "On this project": "Sur ce projet",
+  "Persi will register this folder and share {title}'s goal, instructions and memory with {machine}, without copying repository files.":
+    "Persi enregistrera ce dossier et partagera l'objectif, les instructions et la mémoire de {title} avec {machine}, sans copier les fichiers du dépôt.",
+  "Project found · not linked": "Projet trouvé · non lié",
+  "Retry link": "Réessayer la liaison",
+  "Review differences": "Examiner les différences",
+  "Select the existing folder to register and share {title}'s goal, instructions and memory without copying repository files.":
+    "Sélectionnez le dossier existant à enregistrer pour partager l'objectif, les instructions et la mémoire de {title} sans copier les fichiers du dépôt.",
+  "Stopped after checking the folder entry limit.":
+    "Arrêté après avoir atteint la limite d'entrées de dossiers.",
+  "Stopped after checking the time limit.": "Arrêté après avoir atteint la limite de temps.",
+  "Stopped after finding the maximum number of matching folders.":
+    "Arrêté après avoir trouvé le nombre maximal de dossiers correspondants.",
+  "Stopped at the maximum folder depth.": "Arrêté à la profondeur maximale des dossiers.",
+  "Sync…": "Synchroniser…",
+  "This folder holds another project": "Ce dossier contient un autre projet",
+  "Use existing folder on {machine}": "Utiliser le dossier existant sur {machine}",
+  "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}.":
+    "{destName} obtient sa propre copie en tant que projet distinct. Il n'est pas lié à {sourceName}.",
+  "Choose a different folder to clone into": "Choisissez un autre dossier où cloner",
+  "Could not check {machine} for existing copies. Update Persi on {machine} to check before cloning.":
+    "Impossible de vérifier les copies existantes sur {machine}. Mettez à jour Persi sur {machine} pour vérifier avant de cloner.",
+  "Checked in {ms} ms": "Vérifié en {ms} ms",
+  "Stopped after {ms} ms": "Arrêté après {ms} ms",
+  "{machine} is not connected. Connect it, then try again.":
+    "{machine} est hors ligne ou déconnecté. Connectez-le puis réessayez.",
+  "Update Persi on {machine} to check for existing folders.":
+    "Mettez à jour Persi sur {machine} pour rechercher des dossiers existants.",
+  "This window does not have permission to inspect folders on {machine}.":
+    "Cette fenêtre n'a pas l'autorisation d'inspecter les dossiers sur {machine}.",
+  "Could not check {machine} for existing copies.":
+    "Impossible de vérifier les copies existantes sur {machine}.",
+  "Choose which machine to add {title} to.": "Choisissez la machine sur laquelle ajouter {title}.",
+  "Compare and apply on {destName}": "Comparer et appliquer sur {destName}",
+  "{targetFolder} on {destName} is already linked. Review what comes over from {sourceName}; nothing there is overwritten without your choice.":
+    "{targetFolder} sur {destName} est déjà lié. Vérifiez ce qui vient de {sourceName} ; rien n'y est écrasé sans votre choix.",
+  "Applied changes to {folder} on {target}.": "Modifications appliquées à {folder} sur {target}.",
+  "Comparing files on {machine}": "Comparaison des fichiers sur {machine}",
+  "Scanning {project} to compare local files with {machine}. Nothing is copied or changed.":
+    "Analyse de {project} pour comparer les fichiers locaux avec {machine}. Rien n'est copié ni modifié.",
+  "Copy the whole folder": "Copier tout le dossier",
+  "Folder found": "Dossier trouvé",
+  "Folders found": "Dossiers trouvés",
+  "Automatic copy matching is not available for this remote":
+    "La détection automatique de copie n'est pas disponible pour ce dépôt distant",
+  "This folder changed since it was checked.": "Ce dossier a changé depuis sa vérification.",
+  "That folder now belongs to a different repository.":
+    "Ce dossier appartient désormais à un autre dépôt.",
+  "The folder check expired. Check again before linking.":
+    "La vérification du dossier a expiré. Vérifiez à nouveau avant de lier.",
+  "That folder is no longer on {machine}.": "Ce dossier n'est plus sur {machine}.",
+  "That folder is already registered on {machine}.":
+    "Ce dossier est déjà enregistré sur {machine}.",
+  "That folder cannot be used from here.": "Ce dossier ne peut pas être utilisé depuis ici.",
+  "Could not register that folder on {machine}.":
+    "Impossible d'enregistrer ce dossier sur {machine}.",
+  "Connect first": "Se connecter d'abord",
+  "Permission required": "Autorisation requise",
+  "Existing copies on {machine} have not been checked yet.":
+    "Les copies existantes sur {machine} n'ont pas encore été vérifiées.",
 };

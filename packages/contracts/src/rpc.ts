@@ -17,6 +17,7 @@ import { HANDOFF_BATCH_RPC_METHODS, handoffBatchRpcs } from "./handoffBatchRpc.t
 import { ARTIFACT_SNAPSHOTS_RPC_METHODS, artifactSnapshotsRpcs } from "./artifactSnapshotsRpc.ts";
 import { SHARE_BUNDLES_RPC_METHODS, shareBundlesRpcs } from "./shareBundlesRpc.ts";
 import { projectSyncRpcs } from "./projectSync.ts";
+import { projectCopiesRpcs } from "./projectCopies.ts";
 import { documentSessionRpcs } from "./documentSession.ts";
 import { PROJECT_PLAN_LINK_RPC_METHODS, projectPlanLinkRpcs } from "./projectPlanLinkRpc.ts";
 import { LIMIT_HANDOFF_RPC_METHODS, limitHandoffRpcs } from "./limitHandoff.ts";
@@ -2748,6 +2749,11 @@ export const WsProjectSyncRpcGroup = RpcGroup.make(...projectSyncRpcs).middlewar
   RpcScopeAuthorization,
 );
 
+/** Bounded project-copy discovery and guarded adoption (`projectCopies.ts`); its own group for depth. */
+export const WsProjectCopiesRpcGroup = RpcGroup.make(...projectCopiesRpcs).middleware(
+  RpcScopeAuthorization,
+);
+
 /** Live document sessions (`documentSession.ts`); its own group for the same depth reason. */
 export const WsDocumentSessionRpcGroup = RpcGroup.make(...documentSessionRpcs).middleware(
   RpcScopeAuthorization,
@@ -2866,6 +2872,7 @@ export const WsRpcGroup = WsCoreRpcGroup.merge(WsComposerDraftsRpcGroup)
   .merge(WsArtifactSnapshotsRpcGroup)
   .merge(WsShareBundlesRpcGroup)
   .merge(WsProjectSyncRpcGroup)
+  .merge(WsProjectCopiesRpcGroup)
   .merge(WsCloneDestinationRpcGroup)
   .merge(WsOpenModelsRpcGroup)
   .merge(WsProvisionRpcGroup)

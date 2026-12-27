@@ -6189,4 +6189,85 @@ export const pt: PhraseCatalog = {
     "Não tem efeito em {machine} enquanto “Continuar threads após reiniciar” estiver desligado lá: turnos pausados não continuariam, então as atualizações esperam o trabalho acabar. Ligue isso em Configurações > Máquinas > Atualizações.",
   "Use claude, codex and specweave in Terminal too. Adds one marked block to your shell startup file; turn it off any time in Settings > Machines > Updates.":
     "Use claude, codex e specweave no Terminal também. Adiciona um bloco marcado ao arquivo de inicialização do seu shell; desative quando quiser em Configurações > Máquinas > Atualizações.",
+  "Add as a separate project": "Adicionar como projeto separado",
+  "Add or link": "Adicionar ou vincular",
+  "Added on {machine}; linking needs retry":
+    "Adicionado em {machine}; é preciso tentar vincular novamente",
+  "Already on {machine}": "Já está em {machine}",
+  "Browse on {machine}": "Procurar em {machine}",
+  "Checked folders": "Pastas verificadas",
+  "Checking {project} on {machine}": "Verificando {project} em {machine}",
+  "Choose a folder on {machine}": "Escolha uma pasta em {machine}",
+  "Choose another folder": "Escolher outra pasta",
+  "Could not check {machine}": "Não foi possível verificar {machine}",
+  "Existing folders on {machine} could not be checked right now. Nothing was copied or changed.":
+    "Não foi possível verificar agora as pastas existentes em {machine}. Nada foi copiado ou alterado.",
+  "Folder found on {machine}": "Pasta encontrada em {machine}",
+  "Folder found · use existing": "Pasta encontrada · usar existente",
+  "Link it": "Vincular",
+  "Linked worktree": "Worktree vinculado",
+  "Local files and secrets not checked": "Arquivos locais e segredos não verificados",
+  "Looking for an existing checkout of this repository on {machine}. Nothing is copied or changed.":
+    "Procurando um checkout existente deste repositório em {machine}. Nada é copiado ou alterado.",
+  "No copy found in checked folders": "Nenhuma cópia encontrada nas pastas verificadas",
+  "Search stopped before checking every folder": "A busca parou antes de verificar todas as pastas",
+  "On this project": "Neste projeto",
+  "Persi will register this folder and share {title}'s goal, instructions and memory with {machine}, without copying repository files.":
+    "O Persi registrará esta pasta e compartilhará o objetivo, as instruções e a memória de {title} com {machine}, sem copiar arquivos do repositório.",
+  "Project found · not linked": "Projeto encontrado · não vinculado",
+  "Retry link": "Tentar vincular novamente",
+  "Review differences": "Revisar diferenças",
+  "Select the existing folder to register and share {title}'s goal, instructions and memory without copying repository files.":
+    "Selecione a pasta existente para registrar e compartilhar o objetivo, as instruções e a memória de {title} sem copiar arquivos do repositório.",
+  "Stopped after checking the folder entry limit.":
+    "Interrompido após atingir o limite de entradas de pastas.",
+  "Stopped after checking the time limit.": "Interrompido após atingir o limite de tempo.",
+  "Stopped after finding the maximum number of matching folders.":
+    "Interrompido após encontrar o número máximo de pastas correspondentes.",
+  "Stopped at the maximum folder depth.": "Interrompido na profundidade máxima de pastas.",
+  "Sync…": "Sincronizar…",
+  "This folder holds another project": "Esta pasta contém outro projeto",
+  "Use existing folder on {machine}": "Usar pasta existente em {machine}",
+  "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}.":
+    "{destName} recebe seu próprio checkout como um projeto separado. Não está vinculado a {sourceName}.",
+  "Choose a different folder to clone into": "Escolha outra pasta para clonar",
+  "Could not check {machine} for existing copies. Update Persi on {machine} to check before cloning.":
+    "Não foi possível verificar cópias existentes em {machine}. Atualize o Persi em {machine} para verificar antes de clonar.",
+  "Checked in {ms} ms": "Verificado em {ms} ms",
+  "Stopped after {ms} ms": "Interrompido após {ms} ms",
+  "{machine} is not connected. Connect it, then try again.":
+    "{machine} está offline ou desconectado. Conecte-o e tente novamente.",
+  "Update Persi on {machine} to check for existing folders.":
+    "Atualize o Persi em {machine} para verificar pastas existentes.",
+  "This window does not have permission to inspect folders on {machine}.":
+    "Esta janela não tem permissão para inspecionar pastas em {machine}.",
+  "Could not check {machine} for existing copies.":
+    "Não foi possível verificar cópias existentes em {machine}.",
+  "Choose which machine to add {title} to.": "Escolha a qual máquina adicionar {title}.",
+  "Compare and apply on {destName}": "Comparar e aplicar em {destName}",
+  "{targetFolder} on {destName} is already linked. Review what comes over from {sourceName}; nothing there is overwritten without your choice.":
+    "{targetFolder} em {destName} já está vinculado. Revise o que vem de {sourceName}; nada lá é sobrescrito sem sua escolha.",
+  "Applied changes to {folder} on {target}.": "Alterações aplicadas a {folder} em {target}.",
+  "Comparing files on {machine}": "Comparando arquivos em {machine}",
+  "Scanning {project} to compare local files with {machine}. Nothing is copied or changed.":
+    "Verificando {project} para comparar arquivos locais com {machine}. Nada é copiado ou alterado.",
+  "Copy the whole folder": "Copiar a pasta inteira",
+  "Folder found": "Pasta encontrada",
+  "Folders found": "Pastas encontradas",
+  "Automatic copy matching is not available for this remote":
+    "A correspondência automática de cópias não está disponível para este remoto",
+  "This folder changed since it was checked.": "Essa pasta mudou desde que foi verificada.",
+  "That folder now belongs to a different repository.":
+    "Essa pasta agora pertence a um repositório diferente.",
+  "The folder check expired. Check again before linking.":
+    "A verificação da pasta expirou. Verifique novamente antes de vincular.",
+  "That folder is no longer on {machine}.": "Essa pasta não está mais em {machine}.",
+  "That folder is already registered on {machine}.": "Essa pasta já está registrada em {machine}.",
+  "That folder cannot be used from here.": "Essa pasta não pode ser usada a partir daqui.",
+  "Could not register that folder on {machine}.":
+    "Não foi possível registrar essa pasta em {machine}.",
+  "Connect first": "Conectar primeiro",
+  "Permission required": "Permissão necessária",
+  "Existing copies on {machine} have not been checked yet.":
+    "As cópias existentes em {machine} ainda não foram verificadas.",
 };

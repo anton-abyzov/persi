@@ -454,6 +454,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       and the machine adds the short-reply instruction (1886). Absent on older
       servers, which drop the key, so phones keep the written note for them. */
   spokenCoordinatorSend: Schema.optionalKey(Schema.Boolean),
+  /** Destination supports bounded read-only copy discovery and guarded link-only adoption (`projectCopies.*`, 1543). */
+  projectCopiesDiscovery: Schema.optionalKey(Schema.Boolean),
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 

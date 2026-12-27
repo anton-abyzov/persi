@@ -809,3 +809,21 @@ it("opens linking on the coordinator's own project, never on one that follows an
   // A project on its own keeps itself.
   expect(linkKeeper(single!, [single!], [])).toBe(single);
 });
+
+it("groups machines under On this project and Add/Link actions under Add or link with passive found-folder hint", async () => {
+  const calls = handlers();
+  await renderSwitcher({
+    ...calls,
+    onAdd: vi.fn(),
+    onLink: vi.fn(),
+    foundFolderHint: true,
+    links: [{ key: "rackF:old", machine: "Rack F" }],
+  });
+  expect(menuText()).toContain("On this project");
+  expect(document.querySelector('[data-orchestrator-group="add-or-link"]')?.textContent).toBe(
+    "Add or link",
+  );
+  expect(document.querySelector("[data-orchestrator-found-folder]")?.textContent).toBe(
+    "Folder found · use existing",
+  );
+});

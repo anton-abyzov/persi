@@ -30,6 +30,11 @@ import { projectWorkspaceSearch } from "../../studio/projectPaneThreads";
 import { useRetiredMachineRecords } from "../settings/useReplacedMachineRecords";
 import { sameRepositoryPlaceKey, sameRepositoryLinkOffers } from "../../studio/projectLink";
 import {
+  invalidateProjectCopyCaches,
+  projectCopiesDiscoveryKey,
+  useProjectCopiesDiscoveries,
+} from "../../studio/projectCopiesState";
+import {
   checkoutKeyEnvironmentId,
   linkedCoordinatorProjects,
   type OrchestratorCopy,
@@ -167,6 +172,7 @@ export function OrchestratorSwitcher({
   onSync = null,
   syncBlocked = null,
   onAdd = null,
+  foundFolderHint = false,
   syncOf = () => NO_SYNC,
   onOpenChange,
   destinations = [],
@@ -215,6 +221,8 @@ export function OrchestratorSwitcher({
   syncBlocked?: MachineRowText | null;
   /** "Add to another machine…": only when a paired machine does not have the project. */
   onAdd?: (() => void) | null;
+  /** True when an earlier explicit check cached an unregistered folder on another machine. */
+  foundFolderHint?: boolean;
   /** The sync fact of a row for another machine; no fact when left out. */
   syncOf?: (key: string) => MachineRowSync;
   /** The menu opened or closed. Opening is when each machine's status is read. */
@@ -305,7 +313,8 @@ export function OrchestratorSwitcher({
     allSeparate &&
     others.length > 0 &&
     others.every((copy) => linkActions.some((link) => link.key === copy.key));
-  const projectActions = onSync !== null || onAdd !== null || linkActions.length > 0;
+  const addOrLinkActions = onAdd !== null || linkActions.length > 0;
+  const projectActions = onSync !== null || addOrLinkActions;
   const groupLabel = tx("{project} on your machines", { project: projectTitle });
   const rows = [
     ...listed.map((copy) => {
@@ -389,7 +398,7 @@ export function OrchestratorSwitcher({
         <AfterUnmount pending={pendingView} />
         {viewable && onView ? (
           <MenuInfoGroup
-            label={groupLabel}
+            label={tx("On this project")}
             infoLabel={`${tx("About")}: ${groupLabel}`}
             info={
               <>
@@ -536,28 +545,33 @@ export function OrchestratorSwitcher({
             ))}
           </MenuGroup>
         ) : null}
-        {projectActions ? (
+        {onSync ? (
           <MenuGroup>
-            {onSync ? (
-              <MenuItem
-                data-machine-action="sync"
-                disabled={syncBlocked !== null}
-                onClick={() => {
-                  if (syncBlocked === null) pendingView.current = onSync;
-                }}
-              >
-                <RefreshCwIcon aria-hidden />
-                {tx("Sync…")}
-                {syncBlocked ? (
-                  <span
-                    className="ms-auto ps-4 text-end text-muted-foreground text-xs"
-                    data-sync-blocked=""
-                  >
-                    {tx(syncBlocked.text, syncBlocked.values)}
-                  </span>
-                ) : null}
-              </MenuItem>
-            ) : null}
+            <MenuItem
+              data-machine-action="sync"
+              disabled={syncBlocked !== null}
+              onClick={() => {
+                if (syncBlocked === null) pendingView.current = onSync;
+              }}
+            >
+              <RefreshCwIcon aria-hidden />
+              {tx("Sync…")}
+              {syncBlocked ? (
+                <span
+                  className="ms-auto ps-4 text-end text-muted-foreground text-xs"
+                  data-sync-blocked=""
+                >
+                  {tx(syncBlocked.text, syncBlocked.values)}
+                </span>
+              ) : null}
+            </MenuItem>
+          </MenuGroup>
+        ) : null}
+        {addOrLinkActions ? (
+          <MenuGroup>
+            <MenuGroupLabel data-orchestrator-group="add-or-link">
+              {tx("Add or link")}
+            </MenuGroupLabel>
             {onAdd ? (
               <MenuItem
                 data-machine-action="add"
@@ -566,7 +580,17 @@ export function OrchestratorSwitcher({
                 }}
               >
                 <CopyPlusIcon aria-hidden />
-                {tx("Add to another machine…")}
+                <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span>{tx("Add to another machine…")}</span>
+                  {foundFolderHint ? (
+                    <span
+                      className="rounded-full border border-border px-1.5 text-xs text-muted-foreground"
+                      data-orchestrator-found-folder=""
+                    >
+                      {tx("Folder found · use existing")}
+                    </span>
+                  ) : null}
+                </span>
               </MenuItem>
             ) : null}
             {linkActions.map((link) => (
@@ -810,6 +834,18 @@ export function ProjectOrchestratorSwitcher({
   const linkProject = linkKeeper(project, projects, copies);
   const linkOffers = linkProject === null ? [] : offers;
   const versions = useServerConfigs();
+  // Passive read of any prior explicit Add/Browse discovery; opening the menu never scans disks.
+  const discoveryOf = useProjectCopiesDiscoveries();
+  const foundFolderHint = environments.some((env) => {
+    if (env.environmentId === project.environmentId) return false;
+    const entry = discoveryOf(
+      projectCopiesDiscoveryKey(project.environmentId, project.id, env.environmentId),
+    );
+    return (
+      entry?.result.candidates.some((candidate) => candidate.registration === "unregistered") ===
+      true
+    );
+  });
   const files = useProjectSyncMenu({
     project,
     label: name,
@@ -846,6 +882,7 @@ export function ProjectOrchestratorSwitcher({
         onSync={files.onSync}
         syncBlocked={files.syncBlocked}
         onAdd={files.onAdd}
+        foundFolderHint={foundFolderHint}
         syncOf={files.syncOf}
         onOpenChange={files.onMenuOpenChange}
         destinations={related.map((other) => ({
@@ -898,6 +935,14 @@ export function ProjectOrchestratorSwitcher({
           }}
           project={linkProject}
           initialCandidate={linkTarget}
+          onLinked={() => {
+            invalidateProjectCopyCaches({
+              sourceEnvironmentId: linkProject.environmentId,
+              sourceProjectId: linkProject.id,
+              destinationEnvironmentId: linkTarget.environmentId,
+              destinationProjectId: linkTarget.projectId,
+            });
+          }}
           // "Link X to this project…": X joins, the coordinator stays where it is, and the
           // dialog opens on what X gives up.
           joining
