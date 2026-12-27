@@ -222,6 +222,7 @@ import {
   MOD_SUMMARY_RPC_METHODS,
   modSummaryRpcs,
 } from "./mods.ts";
+import { ModsChangeCount, ModsReadInput, ModsReadResult } from "./modProposals.ts";
 import {
   ComposerDraftError,
   ComposerDraftGetResult,
@@ -683,6 +684,8 @@ export const WS_METHODS = {
   modsSpecweave: "mods.specweave",
   modsApprove: "mods.approve",
   modsDisable: "mods.disable",
+  modsRead: "mods.read",
+  modsSubscribeChanges: "mods.subscribeChanges",
 
   // Unsent composer drafts
   composerDraftsGet: "composerDrafts.get",
@@ -1093,6 +1096,19 @@ const WsModsDisableRpc = Rpc.make(WS_METHODS.modsDisable, {
   payload: ModsDisableInput,
   success: ModsListResult,
   error: Schema.Union([ModsError, EnvironmentAuthorizationError]),
+});
+
+const WsModsReadRpc = Rpc.make(WS_METHODS.modsRead, {
+  payload: ModsReadInput,
+  success: ModsReadResult,
+  error: Schema.Union([ModsError, EnvironmentAuthorizationError]),
+});
+
+const WsModsSubscribeChangesRpc = Rpc.make(WS_METHODS.modsSubscribeChanges, {
+  payload: Schema.Struct({}),
+  success: ModsChangeCount,
+  error: EnvironmentAuthorizationError,
+  stream: true,
 });
 
 const WsComposerDraftsGetRpc = Rpc.make(WS_METHODS.composerDraftsGet, {
@@ -2802,8 +2818,14 @@ export const WsSkillEvalsRpcGroup = RpcGroup.make(...skillEvalsRpcs).middleware(
 export const WsAssistantReachRpcGroup = RpcGroup.make(ProjectAssistantReachProposeRpc).middleware(
   RpcScopeAuthorization,
 );
+/** Reviewing a proposed mod and hearing that mods changed (1626); its own group for the same depth reason. */
+export const WsModsLiveRpcGroup = RpcGroup.make(
+  WsModsReadRpc,
+  WsModsSubscribeChangesRpc,
+).middleware(RpcScopeAuthorization);
 
 export const WsRpcGroup = WsCoreRpcGroup.merge(WsComposerDraftsRpcGroup)
+  .merge(WsModsLiveRpcGroup)
   .merge(WsNativeConnectionsRpcGroup)
   .merge(WsStatusPageRpcGroup)
   .merge(WsVoiceRpcGroup)

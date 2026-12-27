@@ -181,8 +181,15 @@ export const SLACK_SEND_DECLINE = "Don't send";
  * resolves with "Decline. Nothing changed.", so the label is a prefix.
  */
 export const PROJECT_ACTION_DECLINE = "Decline";
+/** Mod approval card ids (`mods/ModApprovalRequests.ts` on the server). */
+export const MOD_APPROVE_REQUEST_PREFIX = "mod-approve:";
+/**
+ * The mod approval card's decline. The card resolves with "Decline. The mod
+ * stays pending.", so the label is a prefix.
+ */
+export const MOD_APPROVE_DECLINE = "Decline";
 
-const baseCardRequestId = (id: string): string => {
+export const baseCardRequestId = (id: string): string => {
   let base = id;
   while (base.startsWith(REOPEN_PREFIX)) base = base.slice(REOPEN_PREFIX.length);
   return base;
@@ -208,6 +215,10 @@ export const isCloudDeleteCard = (requestId: string): boolean =>
 export const isProjectRouteCard = (requestId: string): boolean =>
   baseCardRequestId(requestId).startsWith(PROJECT_ROUTE_PREFIX);
 
+/** A mod approval card (`mod_propose`), also as an update reopened it. */
+export const isModApprovalCard = (requestId: string): boolean =>
+  baseCardRequestId(requestId).startsWith(MOD_APPROVE_REQUEST_PREFIX);
+
 /**
  * A question card only a person may accept (1550 AC-03): any answer other
  * than its decline needs the person. The server's gate and the web card use
@@ -219,7 +230,8 @@ export const isPersonOnlyQuestionCard = (requestId: string): boolean =>
   isSlackSendCard(requestId) ||
   isPaymentCard(requestId) ||
   isCloudDeleteCard(requestId) ||
-  isProjectRouteCard(requestId);
+  isProjectRouteCard(requestId) ||
+  isModApprovalCard(requestId);
 
 /** Secret-request cards stand in as `user_input` pending requests on thread shells. */
 export const isSecretRequestCard = (requestId: string): boolean =>
@@ -283,7 +295,9 @@ export const isPersonOnlyQuestionDecline = (requestId: string, value: unknown): 
           ? value === CLOUD_DELETE_DECLINE
           : isProjectRouteCard(requestId)
             ? value === PROJECT_ROUTE_DECLINE
-            : typeof value === "string" && value.startsWith(PROJECT_ACTION_DECLINE);
+            : isModApprovalCard(requestId)
+              ? typeof value === "string" && value.startsWith(MOD_APPROVE_DECLINE)
+              : typeof value === "string" && value.startsWith(PROJECT_ACTION_DECLINE);
 
 /** The project-action card's deciding question (`QUESTION_ID` in `ProjectActionRequests.ts`). */
 export const PROJECT_ACTION_QUESTION_ID = "approval";

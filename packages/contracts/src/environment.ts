@@ -383,6 +383,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Server answers `mods.usage` and `mods.git`, the summaries behind the
       `usage:read` and `git:read` mod permissions. Absent on older servers. */
   studioModsSummaries: Schema.optionalKey(Schema.Boolean),
+  /** Server pushes `mods.subscribeChanges` and answers `mods.read`, so clients
+      re-list mods as they change and can review one proposed from chat.
+      Absent on older servers. */
+  studioModsLive: Schema.optionalKey(Schema.Boolean),
   /** Server runs the Telegram channel (`telegramChannel.*`). Absent on older
       servers, where clients say the service predates it. */
   telegramChannel: Schema.optionalKey(Schema.Boolean),

@@ -313,6 +313,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.shareBundlesReceiveLink]: "shareBundles",
   [WS_METHODS.shareBundlesAddToProject]: "shareBundles",
   [WS_METHODS.shareBundlesDelete]: "shareBundles",
+  [WS_METHODS.modsRead]: "mods",
+  [WS_METHODS.modsSubscribeChanges]: "mods",
   [WS_METHODS.composerDraftsGet]: "composerDrafts",
   [WS_METHODS.composerDraftsPut]: "composerDrafts",
   [WS_METHODS.composerDraftsDelete]: "composerDrafts",
