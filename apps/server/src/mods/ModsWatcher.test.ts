@@ -103,4 +103,30 @@ describe("ModsWatcher", () => {
       assert.isTrue(count._tag === "Some" && count.value > 1);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.live("follows a project's mods folder without making it, and reports it appearing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const base = yield* fs.makeTempDirectoryScoped({ prefix: "mods-watcher-" });
+      const projectMods = path.join(base, "project", ".specweave", "mods");
+      const watcher = yield* ModsWatcher.make([], { lookAgainAfter: "20 millis" });
+      yield* watcher.watch(projectMods, { create: false });
+      assert.isFalse(
+        yield* fs.exists(path.join(base, "project")),
+        "nothing is created in a project",
+      );
+      assert.equal(Option.getOrNull(yield* watcher.changes.pipe(Stream.runHead)), 0);
+      // A pull brings the folder: it is found on the next look, with no write after that.
+      const appeared = yield* watcher.changes.pipe(
+        Stream.drop(1),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      yield* fs.makeDirectory(path.join(projectMods, "team-pane"), { recursive: true });
+      const count = yield* Fiber.join(appeared).pipe(Effect.timeoutOption("5 seconds"));
+      assert.isTrue(count._tag === "Some" && count.value._tag === "Some" && count.value.value > 0);
+      assert.isTrue(yield* fs.exists(path.join(projectMods, "team-pane")));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

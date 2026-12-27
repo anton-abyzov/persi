@@ -19,6 +19,7 @@ import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { answerModApproval, modApprovalQuestion } from "./ModApprovalRequests.ts";
 import * as ModsWatcher from "./ModsWatcher.ts";
+import * as ProjectMods from "./ProjectMods.ts";
 import * as StudioMods from "./StudioMods.ts";
 
 const MANIFEST = `${JSON.stringify({
@@ -103,6 +104,7 @@ const withProposal = <A, E>(
       Effect.provide(
         StudioMods.layer.pipe(
           Layer.provide(ModsWatcher.layerSilent),
+          Layer.provide(ProjectMods.layerOf([])),
           Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
         ),
       ),
@@ -231,5 +233,117 @@ it.layer(NodeServices.layer)("mod approval card", (it) => {
     );
     // One the app does not know is still shown, by its own name.
     assert.equal(modPermissionWords("files:write"), "files:write");
+  });
+
+  it.effect("a project mod's card approves that project's mod, and no other card does", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "mod-approval-project-" });
+      const project = {
+        id: "project:atlas",
+        title: "Atlas",
+        workspaceRoot: path.join(root, "atlas"),
+      };
+      yield* fs.makeDirectory(project.workspaceRoot, { recursive: true });
+      return yield* Effect.gen(function* () {
+        const mods = yield* StudioMods.StudioMods;
+        const proposal = yield* mods.propose({
+          name: "usage-pane",
+          manifestText: MANIFEST,
+          source: MODULE,
+          projectId: project.id,
+        });
+        if (!proposal.written) return yield* Effect.die("the proposal was not written");
+        const { sha256 } = proposal.mod;
+        const resolved: Respond[] = [];
+        const answer = (requestId: string) =>
+          answerModApproval(
+            {
+              threads: {
+                dispatch: (command: OrchestrationV2ServerCommand) =>
+                  Effect.sync(() => {
+                    if (command.type === "runtime-request.respond") resolved.push(command);
+                    return { sequence: resolved.length, storedEvents: [] } as never;
+                  }),
+                getThreadRecords: () =>
+                  Effect.succeed({
+                    runtimeRequests: [{ id: requestId, kind: "user_input", status: "pending" }],
+                  } as never),
+              },
+              mods,
+              refusalText: Effect.succeed("Only you can answer this card."),
+            },
+            {
+              type: "runtime-request.respond",
+              commandId: CommandId.make(`command:${resolved.length}`),
+              threadId: THREAD,
+              requestId: RuntimeRequestId.make(requestId),
+              answers: { approval: "Approve" },
+              answeredBy: person,
+            },
+          );
+        const status = mods.list.pipe(
+          Effect.map((list) => list.mods.find((mod) => mod.name === "usage-pane")?.status),
+        );
+        // A card of the machine's mod, or of another project's, for the same name and hash.
+        yield* answer(modApproveRequestId("usage-pane", sha256, "n1"));
+        yield* answer(modApproveRequestId("usage-pane", sha256, "n2", "project:borealis"));
+        assert.equal(yield* status, "pending");
+        assert.lengthOf(resolved, 2);
+        for (const refusal of resolved) {
+          assert.match(String(refusal.answers?.approval), /^Approve, but nothing was approved: /u);
+        }
+        // An agent cannot answer the project's card either.
+        const own = modApproveRequestId("usage-pane", sha256, "n3", project.id);
+        const refused = yield* answerModApproval(
+          {
+            threads: {
+              dispatch: () => Effect.die("an agent's answer is never dispatched"),
+              getThreadRecords: () =>
+                Effect.succeed({
+                  runtimeRequests: [{ id: own, kind: "user_input", status: "pending" }],
+                } as never),
+            },
+            mods,
+            refusalText: Effect.succeed("Only you can answer this card."),
+          },
+          {
+            type: "runtime-request.respond",
+            commandId: CommandId.make("command:agent"),
+            threadId: THREAD,
+            requestId: RuntimeRequestId.make(own),
+            answers: { approval: "Approve" },
+            answeredBy: agent,
+          },
+        ).pipe(Effect.flip);
+        assert.instanceOf(refused, Orchestrator.OrchestratorDispatchError);
+        assert.equal(yield* status, "pending");
+
+        yield* answer(own);
+        assert.equal(yield* status, "approved");
+        assert.match(String(resolved.at(-1)?.answers?.approval), /^Approve\. The usage-pane mod/u);
+      }).pipe(
+        Effect.provide(
+          StudioMods.layer.pipe(
+            Layer.provide(ModsWatcher.layerSilent),
+            Layer.provide(ProjectMods.layerOf([project])),
+            Layer.provideMerge(ServerConfig.layerTest(process.cwd(), path.join(root, "home"))),
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it("names the project on a project mod's card and not on a machine mod's", () => {
+    const mod = { name: "usage-pane", sha256: "a".repeat(64), permissions: [] };
+    const machine = modApprovalQuestion(mod);
+    assert.equal(machine.header, "Mod: usage-pane");
+    assert.include(machine.question, "It is saved on this machine only.");
+    assert.notInclude(machine.question, "project");
+    const shared = modApprovalQuestion({ ...mod, project: { id: "p", title: "Atlas" } });
+    assert.equal(shared.header, "Project mod: usage-pane");
+    assert.include(shared.question, 'It comes from the project "Atlas"');
+    assert.include(shared.question, ".specweave/mods/usage-pane");
   });
 });

@@ -10,7 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Argument, Command } from "effect/cli";
+import { Argument, Command, Flag } from "effect/cli";
 
 import * as ServerConfig from "../config.ts";
 import {
@@ -19,6 +19,7 @@ import {
   readModsDirectory,
   toModEntry,
 } from "../mods/StudioMods.ts";
+import { resolveProjectModsFolder } from "../mods/ProjectMods.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
 import { baseDirFlag } from "./config.ts";
 
@@ -43,14 +44,60 @@ const resolveModsPaths = Effect.fn(function* (explicitBaseDir: Option.Option<str
   return { modsDir: derivedPaths.modsDir, modApprovalsPath: derivedPaths.modApprovalsPath };
 });
 
-const modsListCommand = Command.make("list", { baseDir: baseDirFlag }).pipe(
+const projectFlag = Flag.String("project").pipe(
+  Flag.withDescription(
+    "A project folder: list the mods it shares in .specweave/mods the way Persi reads them, next to this machine's own.",
+  ),
+  Flag.optional,
+);
+
+/**
+ * What a project folder shares, as every machine that has the project reads
+ * it. Whether one runs is each machine's own decision, kept under the
+ * project's id in the app, so the CLI reports only "needs approval".
+ */
+const listProjectMods = Effect.fn(function* (modsDir: string, projectFolder: string) {
+  const path = yield* Path.Path;
+  const workspaceRoot = path.resolve(yield* expandHomePath(projectFolder));
+  const folder = resolveProjectModsFolder(workspaceRoot);
+  if (folder.kind === "missing") {
+    yield* Console.log(`This project shares no mods (no ${folder.path}).\n`);
+    return;
+  }
+  if (folder.kind === "refused") {
+    yield* Console.log(`This project's mods are not read: ${folder.reason}\n`);
+    return;
+  }
+  const shared = (yield* readModsDirectory(modsDir, [
+    { id: "cli", title: path.basename(workspaceRoot), workspaceRoot },
+  ])).filter((mod) => mod.project !== undefined);
+  if (shared.length === 0) {
+    yield* Console.log(`This project shares no mods (${folder.path} holds no mod folders).\n`);
+    return;
+  }
+  for (const mod of shared) {
+    const version = mod.manifest?.version === undefined ? "" : ` ${mod.manifest.version}`;
+    const permissions = [...new Set(mod.manifest?.permissions ?? [])];
+    yield* Console.log(
+      `${mod.name}${version} (project mod): ${mod.problems.length > 0 ? "invalid" : "needs approval on each machine, in Settings > Mods"} (permissions: ${permissions.length === 0 ? "none" : permissions.join(", ")})`,
+    );
+    if (mod.problems.length === 0) yield* Console.log(`  Content hash: ${mod.sha256}`);
+    for (const problem of mod.problems) yield* Console.log(`  - ${problem}`);
+  }
+  yield* Console.log("");
+});
+
+const modsListCommand = Command.make("list", { baseDir: baseDirFlag, project: projectFlag }).pipe(
   Command.withDescription(
-    "List local mods and bundled starters on this machine and whether each runs.",
+    "List local mods and bundled starters on this machine and whether each runs. With --project, list the mods a project folder shares.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const paths = yield* resolveModsPaths(flags.baseDir);
+      if (Option.isSome(flags.project)) {
+        return yield* listProjectMods(paths.modsDir, flags.project.value);
+      }
       const approvalsText = yield* fs.readFileString(paths.modApprovalsPath).pipe(Effect.option);
       const approvals = Option.match(approvalsText, {
         onNone: () => ({}),

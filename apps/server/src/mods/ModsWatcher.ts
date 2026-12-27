@@ -3,7 +3,7 @@
  * them again without a reload.
  *
  * It watches only the folders it is given (the machine's mods folder to start
- * with), never a project tree. Two kinds of change reach it: files in a
+ * with, then each project's `.specweave/mods`), never a project tree. Two kinds of change reach it: files in a
  * watched folder, grouped because one save is several events, and `notify`
  * for changes no watched folder holds, such as an approval.
  *
@@ -43,15 +43,23 @@ export class ModsWatcher extends Context.Service<
     readonly notify: Effect.Effect<void>;
     /**
      * Also watches this folder, and everything inside it. The folder is
-     * created when missing. Watching a folder twice changes nothing.
+     * created when missing, unless `create` is false: a folder in a project's
+     * repository is the project's to make. Such a folder is looked for again
+     * every few seconds, and appearing or vanishing counts as a change.
+     * Watching a folder twice changes nothing.
      */
-    readonly watch: (folder: string) => Effect.Effect<void>;
+    readonly watch: (
+      folder: string,
+      options?: { readonly create?: boolean },
+    ) => Effect.Effect<void>;
   }
 >()("specweave-studio/mods/ModsWatcher") {}
 
 export const make = Effect.fn("ModsWatcher.make")(function* (
   initialFolders: ReadonlyArray<string>,
+  options?: { readonly lookAgainAfter?: Duration.Input },
 ) {
+  const lookAgainAfter = options?.lookAgainAfter ?? REATTACH_AFTER;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const count = yield* SubscriptionRef.make(0);
@@ -73,11 +81,37 @@ export const make = Effect.fn("ModsWatcher.make")(function* (
       );
     }).pipe(
       Effect.ignoreCause({ log: true }),
-      Effect.andThen(Effect.sleep(REATTACH_AFTER)),
+      Effect.andThen(Effect.sleep(lookAgainAfter)),
       Effect.forever,
     );
 
-  const watch = (folder: string) =>
+  /**
+   * Follows a folder this service must not create. While it is missing
+   * nothing is watched; when it appears, and when a watch on it ends (a
+   * checkout removed it), clients list again.
+   */
+  const followExisting = (folder: string) =>
+    Effect.gen(function* () {
+      const seen = yield* Ref.make(false);
+      return yield* Effect.gen(function* () {
+        const present = yield* fs.exists(folder).pipe(Effect.orElseSucceed(() => false));
+        // Reported once per appearance or disappearance, never on every look.
+        if ((yield* Ref.getAndSet(seen, present)) !== present) yield* notify;
+        if (!present) return;
+        yield* Stream.runForEach(
+          fs
+            .watch(folder, { recursive: true })
+            .pipe(Stream.groupedWithin(MODS_WATCH_WINDOW_EVENTS, MODS_WATCH_WINDOW)),
+          () => notify,
+        );
+      }).pipe(
+        Effect.ignoreCause({ log: true }),
+        Effect.andThen(Effect.sleep(lookAgainAfter)),
+        Effect.forever,
+      );
+    });
+
+  const watch = (folder: string, options?: { readonly create?: boolean }) =>
     Effect.gen(function* () {
       const resolved = path.resolve(folder);
       const isNew = yield* Ref.modify(watched, (current) =>
@@ -86,12 +120,16 @@ export const make = Effect.fn("ModsWatcher.make")(function* (
           : ([true, new Set([...current, resolved])] as const),
       );
       if (!isNew) return;
+      if (options?.create === false) {
+        yield* followExisting(resolved).pipe(Effect.forkIn(watcherScope));
+        return;
+      }
       // Made here, not in the watch loop, so the caller can write into it at once.
       yield* fs.makeDirectory(resolved, { recursive: true, mode: 0o700 }).pipe(Effect.ignore);
       yield* follow(resolved).pipe(Effect.forkIn(watcherScope));
     });
 
-  yield* Effect.forEach(initialFolders, watch, { discard: true });
+  yield* Effect.forEach(initialFolders, (folder) => watch(folder), { discard: true });
 
   return ModsWatcher.of({ changes: SubscriptionRef.changes(count), notify, watch });
 });

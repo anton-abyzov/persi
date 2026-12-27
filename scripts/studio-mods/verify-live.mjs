@@ -26,7 +26,13 @@
 //   5. the module is edited again: the card says "Changed, paused" and the
 //      mod's frame is gone: `editToPausedMs`, target 5,000;
 //   6. the agent proposes the edited contents, the person approves them on the
-//      new card, and the mod runs again with its pane tab open again.
+//      new card, and the mod runs again with its pane tab open again;
+//   7-12. a mod shared through the thread's project (verify-live-project.mjs):
+//      committed in the project it is pending, a session that is not a
+//      person's cannot approve it, the person's approval runs it, a checkout
+//      pauses it, the agent's `scope: "project"` proposal lands in the project
+//      with a card that names the project, and a second private home with
+//      the same project still lists it as pending.
 //
 // The timings land in receipt.json.
 import * as NodeAssert from "node:assert/strict";
@@ -39,6 +45,8 @@ import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
+import { projectModPath, SHARED_MOD, sharedManifest, teamModule } from "./verify-live-project.mjs";
+
 const SCRIPT = NodeURL.fileURLToPath(import.meta.url);
 const root = NodePath.resolve(NodePath.dirname(SCRIPT), "../..");
 
@@ -47,7 +55,8 @@ const PAUSED_TARGET_MS = 5000;
 const MOD = "usage-pane";
 /** What the person types; the stand-in agent proposes one mod per mark it finds. */
 const ASK = "Make me a usage pane.";
-const PROPOSE = /\bPROPOSE:(\w+)/g;
+/** `SHARE:<mark>` proposes a second mod through the thread's project instead. */
+const PROPOSE = /\b(PROPOSE|SHARE):(\w+)/g;
 
 const manifest = {
   name: MOD,
@@ -182,15 +191,21 @@ function fakeAgent() {
     if (method === "session/prompt") {
       const text = (params.prompt ?? []).map((part) => part.text ?? "").join(" ");
       const replies = [];
-      for (const [, mark] of text.matchAll(PROPOSE)) {
+      for (const [, kind, mark] of text.matchAll(PROPOSE)) {
         let outcome;
         try {
-          outcome = await callAppTool(servers.get(params.sessionId), "mod_propose", {
-            name: MOD,
-            manifest,
-            source: moduleSource(mark),
-            scope: "machine",
-          });
+          outcome = await callAppTool(
+            servers.get(params.sessionId),
+            "mod_propose",
+            kind === "SHARE"
+              ? {
+                  name: SHARED_MOD,
+                  manifest: sharedManifest,
+                  source: teamModule(SHARED_MOD, mark),
+                  scope: "project",
+                }
+              : { name: MOD, manifest, source: moduleSource(mark), scope: "machine" },
+          );
         } catch (error) {
           outcome = { status: "failed", error: String(error?.message ?? error) };
         }
@@ -626,7 +641,7 @@ async function run(out) {
       !NodeFS.existsSync(approvalsPath) ||
         JSON.parse(NodeFS.readFileSync(approvalsPath, "utf8"))[MOD] === undefined,
     );
-    await codeWindow.context().close();
+    // The project steps use this window once more, then close it.
     check(
       "the mod is still pending",
       (await waitingCard.count()) === 1 && (await modFrames(page)) === 0,
@@ -698,6 +713,36 @@ async function run(out) {
       (await modFrames(page)) === 1,
     );
     await page.screenshot({ path: NodePath.join(out, "live-reapproved.png") });
+
+    // 7-12. A mod shared through the thread's project.
+    receipt.timings = {
+      ...receipt.timings,
+      ...(await projectModPath({
+        out,
+        origin,
+        environmentId,
+        threadId,
+        projectId,
+        projectRoot: made.workspaceRoot,
+        projectTitle: "Mods live",
+        state,
+        home,
+        bin,
+        serverEnv,
+        session,
+        rpc,
+        until,
+        check,
+        page,
+        browser,
+        signedIn,
+        pairedCode,
+        codeWindow,
+        send,
+        toolLog,
+        freePort,
+      })),
+    };
 
     check(
       "the window was never reloaded",

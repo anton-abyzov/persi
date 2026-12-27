@@ -744,6 +744,7 @@ import {
 import { queuedRunActionsUnavailableReason } from "./chat/queuedRunSummary";
 import { useLinkedThreadPullRequest } from "./ThreadStatusIndicators";
 import type { ComposerBannerStackItem } from "./chat/ComposerBannerStack";
+import { useProjectModsNotice } from "../mods/ProjectModsNotice";
 import { threadOpenDecision } from "./chat/openDecision";
 import { useStarOnGitHubNotice } from "./github/StarOnGitHubNotice";
 import { lifecycleDeliveryBannerItem } from "./chat/LifecycleDeliveryBanner";
@@ -10861,6 +10862,11 @@ export default function ChatView(props: ChatViewProps) {
     computerUsePermissionBannerItem,
     retryAfterComputerUsePermission,
   } = useChatViewActions(props, chatViewState);
+  // A project that shares mods says so once, quietly; review is in Settings > Mods.
+  const projectModsBannerItem = useProjectModsNotice(
+    environmentId,
+    activeThread?.projectId ?? null,
+  );
   const composerAccessRecommendation = useComposerAccessRecommendation({
     environmentId,
     projectId: activeThread?.projectId ?? null,
@@ -11766,6 +11772,7 @@ export default function ChatView(props: ChatViewProps) {
     const resumeCompactionItems =
       resumeCompactionBannerItem === null ? [] : [resumeCompactionBannerItem];
     const wokeThreadItems = wokeThreadBannerItem === null ? [] : [wokeThreadBannerItem];
+    const projectModsItems = projectModsBannerItem === null ? [] : [projectModsBannerItem];
     const computerUseItems =
       computerUsePermissionBannerItem === null ? [] : [computerUsePermissionBannerItem];
     const parkedThreadItems = [
@@ -11788,6 +11795,7 @@ export default function ChatView(props: ChatViewProps) {
         ...backgroundWorkItems,
         ...resumeCompactionItems,
         ...wokeThreadItems,
+        ...projectModsItems,
         ...parkedThreadItems,
       ];
     }
@@ -11802,6 +11810,7 @@ export default function ChatView(props: ChatViewProps) {
       ...backgroundWorkItems,
       ...resumeCompactionItems,
       ...wokeThreadItems,
+      ...projectModsItems,
       {
         id: `branch-mismatch:${activeBranchMismatchKey}`,
         variant: "info",
@@ -11877,6 +11886,7 @@ export default function ChatView(props: ChatViewProps) {
     systemComposerBannerItems,
     usageLimitsBanner,
     wokeThreadBannerItem,
+    projectModsBannerItem,
     setBranchMismatchDismissTick,
   ]);
   const composerNotices = useStarOnGitHubNotice(composerBannerItems, {

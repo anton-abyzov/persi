@@ -17,6 +17,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../../config.ts";
 import * as ModsWatcher from "../../../mods/ModsWatcher.ts";
+import * as ProjectMods from "../../../mods/ProjectMods.ts";
 import * as StudioMods from "../../../mods/StudioMods.ts";
 import * as Threads from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Context from "../../McpInvocationContext.ts";
@@ -70,16 +71,23 @@ interface Recorded {
 const withToolkit = <A, E>(
   body: (fixture: {
     readonly modsDir: string;
+    /** The folder of the calling thread's project, and of a project it is not in. */
+    readonly projectDir: string;
+    readonly otherProjectDir: string;
     readonly dispatched: Recorded[];
     readonly propose: (params: unknown) => Effect.Effect<Record<string, unknown>>;
   }) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | StudioMods.StudioMods>,
-  options: { readonly liveRun?: boolean } = {},
+  options: { readonly liveRun?: boolean; readonly projectShares?: boolean } = {},
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mod-propose-" });
     const dispatched: Recorded[] = [];
+    const projectDir = path.join(baseDir, "atlas");
+    const otherProjectDir = path.join(baseDir, "borealis");
+    yield* fs.makeDirectory(projectDir, { recursive: true });
+    yield* fs.makeDirectory(otherProjectDir, { recursive: true });
     const deps = Layer.mergeAll(
       Layer.mock(Threads.ThreadManagementService)({
         getThreadShell: () => Effect.succeed(caller),
@@ -128,6 +136,14 @@ const withToolkit = <A, E>(
       Layer.succeed(Context.McpInvocationContext, scope),
       StudioMods.layer.pipe(
         Layer.provide(ModsWatcher.layerSilent),
+        Layer.provide(
+          ProjectMods.layerOf([
+            { id: "project:other", title: "Borealis", workspaceRoot: otherProjectDir },
+            ...(options.projectShares === false
+              ? []
+              : [{ id: caller.projectId, title: "Atlas", workspaceRoot: projectDir }]),
+          ]),
+        ),
         Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
       ),
     );
@@ -145,6 +161,8 @@ const withToolkit = <A, E>(
       >();
       return yield* body({
         modsDir: path.join(baseDir, "userdata", "mods"),
+        projectDir,
+        otherProjectDir,
         dispatched,
         propose: (params) => propose(params).pipe(Effect.provide(provided)),
       });
@@ -360,18 +378,89 @@ it.layer(NodeServices.layer)("mod_propose", (it) => {
     ),
   );
 
-  it.effect("says project mods are not available yet", () =>
-    withToolkit(({ dispatched, propose }) =>
-      Effect.gen(function* () {
-        const result = yield* propose({
-          name: "usage-pane",
-          manifest: manifest(),
-          source: MODULE,
-          scope: "project",
-        });
-        expect(String(result.message)).toMatch(/not available yet/u);
-        expect(dispatched).toEqual([]);
-      }),
+  it.effect(
+    "shares a project proposal through the calling thread's own project, and nowhere else",
+    () =>
+      withToolkit(({ modsDir, projectDir, otherProjectDir, dispatched, propose }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const mods = yield* StudioMods.StudioMods;
+          const result = yield* propose({
+            name: "usage-pane",
+            manifest: manifest(),
+            source: MODULE,
+            scope: "project",
+          });
+          const folder = path.join(projectDir, ".specweave", "mods", "usage-pane");
+          expect(result).toMatchObject({
+            status: "asked",
+            scope: "project",
+            project: "Atlas",
+            folder,
+          });
+          expect(yield* fs.readFileString(path.join(folder, "register.js"))).toBe(MODULE);
+          expect(yield* fs.readDirectory(modsDir)).toEqual([]);
+          expect(yield* fs.exists(path.join(otherProjectDir, ".specweave"))).toBe(false);
+
+          const entry = (yield* mods.list).mods.find((mod) => mod.name === "usage-pane");
+          expect(entry).toMatchObject({
+            status: "pending",
+            project: { id: caller.projectId, title: "Atlas" },
+          });
+          expect(entry?.source).toBeUndefined();
+
+          // The same card as a machine mod's, with the project in its id and its words.
+          expect(dispatched).toHaveLength(1);
+          const card = dispatched[0];
+          expect(card?.type).toBe("user_input_request.record");
+          expect(parseModApproveRequestId(card?.requestId ?? "")).toEqual({
+            name: "usage-pane",
+            sha256: entry?.sha256,
+            projectId: caller.projectId,
+          });
+          const question = card?.questions?.[0];
+          expect(question?.question).toContain('It comes from the project "Atlas"');
+          expect(question?.question).toContain("never travels with the repository");
+          expect(question?.allowCustomAnswer).toBe(false);
+
+          // A machine proposal of that name would take the name from the project's mod.
+          const taken = yield* propose({
+            name: "usage-pane",
+            manifest: manifest(),
+            source: MODULE,
+            scope: "machine",
+          });
+          expect(taken).toMatchObject({ status: "invalid" });
+          expect(yield* fs.readDirectory(modsDir)).toEqual([]);
+          expect(dispatched).toHaveLength(1);
+        }),
+      ),
+  );
+
+  it.effect("writes nothing for a project the machine reads no mods from", () =>
+    withToolkit(
+      ({ modsDir, projectDir, otherProjectDir, dispatched, propose }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const result = yield* propose({
+            name: "usage-pane",
+            manifest: manifest(),
+            source: MODULE,
+            scope: "project",
+          });
+          expect(result).toMatchObject({ status: "invalid" });
+          expect(String((result.problems as ReadonlyArray<string>)[0])).toMatch(
+            /does not share mods/u,
+          );
+          expect(dispatched).toEqual([]);
+          expect(yield* fs.readDirectory(modsDir)).toEqual([]);
+          for (const folder of [projectDir, otherProjectDir]) {
+            expect(yield* fs.exists(path.join(folder, ".specweave"))).toBe(false);
+          }
+        }),
+      { projectShares: false },
     ),
   );
 });

@@ -1,4 +1,5 @@
 import {
+  isSameMod,
   MOD_APPROVE_DECLINE,
   MOD_APPROVE_LABEL,
   MOD_APPROVE_QUESTION_ID,
@@ -6,6 +7,14 @@ import {
   type OrchestrationV2TurnItem,
   parseModApproveRequestId,
 } from "@specweave-studio/contracts";
+
+/** The mod a card is for: its name and, for a mod a project shares, that project. */
+interface ModCardTarget {
+  readonly name: string;
+  readonly projectId?: string | undefined;
+}
+
+type ListedMod = Pick<ModEntry, "name" | "sha256" | "project">;
 
 export type QuestionItem = Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>;
 
@@ -72,11 +81,12 @@ export function modApprovalFailure(item: Pick<QuestionItem, "questionAnswer">): 
 export type ModLiveState = "running" | "changed" | "off" | "gone" | "unknown";
 
 export function modLiveState(
-  mods: ReadonlyArray<Pick<ModEntry, "name" | "status" | "sha256">> | null,
-  card: { readonly name: string; readonly sha256: string },
+  mods: ReadonlyArray<Pick<ModEntry, "name" | "status" | "sha256" | "project">> | null,
+  card: ModCardTarget & { readonly sha256: string },
 ): ModLiveState {
   if (mods === null) return "unknown";
-  const mod = mods.find((entry) => entry.name === card.name);
+  // The mod of the card's own origin: another origin's mod of that name is another mod.
+  const mod = mods.find((entry) => isSameMod(entry, card));
   if (mod === undefined) return "gone";
   if (mod.status === "disabled") return "off";
   if (mod.status === "approved" && mod.sha256 === card.sha256) return "running";
@@ -122,16 +132,16 @@ export function modFirstAction(
 export type ModApprovalReview = "loading" | "matches" | "changed";
 
 export function modApprovalReview(input: {
-  readonly card: { readonly name: string; readonly sha256: string };
+  readonly card: ModCardTarget & { readonly sha256: string };
   /** The hash of the files as last read for this card; undefined before the read. */
   readonly readSha256: string | null | undefined;
   /** The machine's mods as last listed, which follows every change; null when unknown. */
-  readonly listed: ReadonlyArray<Pick<ModEntry, "name" | "sha256">> | null;
+  readonly listed: ReadonlyArray<ListedMod> | null;
 }): ModApprovalReview {
   const { card, readSha256, listed } = input;
   if (readSha256 === undefined) return "loading";
   if (listed === null) return readSha256 === card.sha256 ? "matches" : "changed";
-  const listedSha256 = listedModSha256(listed, card.name);
+  const listedSha256 = listedModSha256(listed, card);
   if (listedSha256 === readSha256) return readSha256 === card.sha256 ? "matches" : "changed";
   // The list and the read disagree. While one of them names the card's hash the
   // other is older and the card reads again. When neither does, no later read
@@ -149,21 +159,21 @@ export function modApprovalReview(input: {
 export function modReadAgainKey(input: {
   readonly waiting: boolean;
   readonly readSha256: string | null | undefined;
-  readonly listed: ReadonlyArray<Pick<ModEntry, "name" | "sha256">> | null;
-  readonly name: string | null;
+  readonly listed: ReadonlyArray<ListedMod> | null;
+  readonly card: ModCardTarget | null;
 }): string | null {
-  const { waiting, readSha256, listed, name } = input;
-  if (!waiting || name === null || readSha256 === undefined || listed === null) return null;
-  const listedSha256 = listedModSha256(listed, name);
+  const { waiting, readSha256, listed, card } = input;
+  if (!waiting || card === null || readSha256 === undefined || listed === null) return null;
+  const listedSha256 = listedModSha256(listed, card);
   return listedSha256 === readSha256 ? null : `${readSha256 ?? "none"}|${listedSha256 ?? "none"}`;
 }
 
 /** The hash the machine lists for a mod now; null when it is gone or unreadable. */
 export function listedModSha256(
-  listed: ReadonlyArray<Pick<ModEntry, "name" | "sha256">> | null,
-  name: string,
+  listed: ReadonlyArray<ListedMod> | null,
+  card: ModCardTarget,
 ): string | null {
-  return listed?.find((entry) => entry.name === name)?.sha256 ?? null;
+  return listed?.find((entry) => isSameMod(entry, card))?.sha256 ?? null;
 }
 
 /**

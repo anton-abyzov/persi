@@ -165,6 +165,7 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as CardAnswerGate from "./orchestration-v2/CardAnswerGate.ts";
 import * as ModApprovalRequests from "./mods/ModApprovalRequests.ts";
 import * as ModsRpc from "./mods/ModsRpc.ts";
+import * as ProjectMods from "./mods/ProjectMods.ts";
 import * as ModApprovalGate from "./mods/ModApprovalGate.ts";
 import * as StudioMods from "./mods/StudioMods.ts";
 import * as ComposerDrafts from "./composerDrafts/ComposerDrafts.ts";
@@ -1779,6 +1780,9 @@ const layerWsRpc = (
       const keybindings = yield* Keybindings.Keybindings;
       const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
       const studioMods = yield* StudioMods.StudioMods;
+      // The mods service sits below the project store; from here on it reads
+      // each project's `.specweave/mods`.
+      yield* (yield* ProjectMods.ModProjects).connect(projectStore.list());
       const modApprovalRefusalText = yield* CardAnswerGate.makeCardAnswerRefusalText;
       const telegramChannel = yield* TelegramChannel.TelegramChannel;
       const googleAccount = yield* GoogleAccountService.GoogleAccountService;

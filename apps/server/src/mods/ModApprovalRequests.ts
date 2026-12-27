@@ -54,19 +54,25 @@ export interface ModApprovalAnswerDeps {
 
 /** What the card says. It is recorded once, so it always describes the hash in the card's id. */
 export function modApprovalQuestion(
-  mod: Pick<ModEntry, "name" | "version" | "description" | "permissions"> & {
+  mod: Pick<ModEntry, "name" | "version" | "description" | "permissions" | "project"> & {
     readonly sha256: string;
   },
 ): OrchestrationV2UserInputQuestion {
+  // The origin is part of what is approved, so the card always names it.
+  const origin =
+    mod.project === undefined
+      ? "It is saved on this machine only."
+      : `It comes from the project "${mod.project.title}", shared in that project's repository (.specweave/mods/${mod.name}). Your approval is for this machine only: it never travels with the repository, and nobody else's approval counts here.`;
   const permissions =
     mod.permissions.length === 0
       ? "It asks for no permissions: it can only add its own commands, status, toasts and panes."
       : `It asks to:\n${mod.permissions.map((permission) => `- ${modPermissionWords(permission)}`).join("\n")}`;
   return {
     id: MOD_APPROVE_QUESTION_ID,
-    header: `Mod: ${mod.name}`,
+    header: mod.project === undefined ? `Mod: ${mod.name}` : `Project mod: ${mod.name}`,
     question: [
-      `Approve the mod \`${mod.name}\`${mod.version === undefined ? "" : ` (${mod.version})`} on this machine?`,
+      `Approve the ${mod.project === undefined ? "mod" : "project mod"} \`${mod.name}\`${mod.version === undefined ? "" : ` (${mod.version})`} on this machine?`,
+      origin,
       ...(mod.description === undefined ? [] : [mod.description]),
       permissions,
       `SHA-256: \`${mod.sha256}\``,
@@ -99,7 +105,7 @@ export const recordModApprovalCard = (input: {
   readonly mod: Parameters<typeof modApprovalQuestion>[0];
 }) => {
   const requestId = RuntimeRequestId.make(
-    modApproveRequestId(input.mod.name, input.mod.sha256, input.nonce),
+    modApproveRequestId(input.mod.name, input.mod.sha256, input.nonce, input.mod.project?.id),
   );
   return input.threads
     .dispatch({
@@ -185,7 +191,12 @@ export const answerModApproval: (
     // and this one refuses again whatever is not a person's own session.
     const outcome = yield* approveModAsPerson(
       deps.mods,
-      { name: card.name, sha256: card.sha256 },
+      // The card's own origin: a project's card approves that project's mod only.
+      {
+        name: card.name,
+        sha256: card.sha256,
+        ...(card.projectId === undefined ? {} : { projectId: card.projectId }),
+      },
       answeredBy,
     ).pipe(Effect.result);
     if (Result.isFailure(outcome)) {
@@ -193,7 +204,11 @@ export const answerModApproval: (
         `${MOD_APPROVE_LABEL}, but nothing was approved: ${outcome.failure.detail}`,
       );
     }
-    yield* Effect.logInfo("mods.proposal.approved", { name: card.name, sha256: card.sha256 });
+    yield* Effect.logInfo("mods.proposal.approved", {
+      name: card.name,
+      sha256: card.sha256,
+      origin: card.projectId === undefined ? "machine" : "project",
+    });
     return yield* resolve(
       `${MOD_APPROVE_LABEL}. The ${card.name} mod is approved at these contents and runs in every window of this machine.`,
     );
@@ -207,13 +222,20 @@ export const cancelSupersededModCards = (input: {
   readonly threads: Pick<ThreadManagement.ThreadManagementService["Service"], "dispatch">;
   readonly threadId: ThreadId;
   readonly name: string;
+  /** The project that shares the mod; a card of another origin is another mod's. */
+  readonly projectId?: string | undefined;
   readonly sha256: string;
   readonly pendingRequestIds: ReadonlyArray<string>;
 }) =>
   Effect.forEach(
     input.pendingRequestIds.filter((id) => {
       const card = parseModApproveRequestId(id);
-      return card !== null && card.name === input.name && card.sha256 !== input.sha256;
+      return (
+        card !== null &&
+        card.name === input.name &&
+        card.projectId === input.projectId &&
+        card.sha256 !== input.sha256
+      );
     }),
     (id) =>
       input.threads

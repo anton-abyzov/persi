@@ -31,11 +31,6 @@ export const proposeMod = Effect.fn("mcp.mods.propose")(function* (input: {
   readonly source: string;
   readonly scope: "machine" | "project";
 }) {
-  if (input.scope === "project") {
-    return yield* failure(
-      'Project mods are not available yet. Propose it with scope "machine" to save it for this machine.',
-    );
-  }
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const thread = scope.thread;
   if (thread === undefined) {
@@ -64,6 +59,9 @@ export const proposeMod = Effect.fn("mcp.mods.propose")(function* (input: {
   const proposal = yield* mods
     .propose({
       name: input.name,
+      // The calling thread's own project, as the machine knows it: never a
+      // project the caller names, and never the folder it happens to work in.
+      ...(input.scope === "project" ? { projectId: records.thread.projectId } : {}),
       // One serialization: the same text is written, hashed and approved. Indented
       // because a person may read mod.json on disk.
       // @effect-diagnostics-next-line preferSchemaOverJson:off
@@ -79,7 +77,21 @@ export const proposeMod = Effect.fn("mcp.mods.propose")(function* (input: {
     };
   }
   const { mod } = proposal;
-  const described = { name: mod.name, sha256: mod.sha256, permissions: mod.permissions };
+  const described = {
+    name: mod.name,
+    sha256: mod.sha256,
+    permissions: mod.permissions,
+    scope: mod.project === undefined ? ("machine" as const) : ("project" as const),
+    ...(mod.project === undefined
+      ? {}
+      : {
+          project: mod.project.title,
+          // The agent wrote these files; the path lets it commit them.
+          folder: proposal.folder,
+          share:
+            "Commit this folder so teammates get the mod. Each of them approves it on their own machine; your approval never travels with the repository. If you work in a worktree, copy the folder into it at the same path and commit there.",
+        }),
+  };
   if (mod.status === "approved") {
     return {
       ...described,
@@ -90,7 +102,12 @@ export const proposeMod = Effect.fn("mcp.mods.propose")(function* (input: {
   // The same contents proposed again while their card still waits: that card stands.
   const waiting = records.runtimeRequests.find((request) => {
     const card = parseModApproveRequestId(request.id);
-    return request.status === "pending" && card?.name === mod.name && card.sha256 === mod.sha256;
+    return (
+      request.status === "pending" &&
+      card?.name === mod.name &&
+      card.projectId === mod.project?.id &&
+      card.sha256 === mod.sha256
+    );
   });
   if (waiting !== undefined) {
     return {
@@ -105,6 +122,7 @@ export const proposeMod = Effect.fn("mcp.mods.propose")(function* (input: {
     threads,
     threadId: thread.threadId,
     name: mod.name,
+    projectId: mod.project?.id,
     sha256: mod.sha256,
     pendingRequestIds: records.runtimeRequests
       .filter((request) => request.status === "pending")
