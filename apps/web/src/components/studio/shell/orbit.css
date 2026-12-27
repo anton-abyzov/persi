@@ -92,9 +92,14 @@
   --machine-surface: color-mix(in srgb, var(--machine) 7%, transparent);
 }
 .sws-composer-foot:where(:not([data-model-fallback]))
-  :where(.sws-model-pick:not([data-saving], :hover, :focus-within))
+  :where(.sws-model-pick:not([data-saving], :hover, :focus-within, :has([data-popup-open])))
   [data-picker-model] {
   color: var(--muted-foreground);
+}
+/* The chip already dims when disabled. Fading its wrapper as well drops
+   the saving label below 4.5:1 on the light canvas. */
+.sws-composer-foot .sws-model-pick[data-saving="true"]:has([data-model-chip]) {
+  opacity: 1;
 }
 
 /* A status dot changes colour over the same beat it settles in (toneMotion.ts
