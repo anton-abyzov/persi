@@ -1025,7 +1025,7 @@ stage_drafts() {
   release_flags
   if [ ! -s "$STAGE/notes.md" ]; then
     base="$(q prev-source --may-fail -- python3 -B "$TOOLS" json-get "$STAGE/prev/studio-update.json" sourceCommit)"
-    x notes -- python3 -B "$TOOLS" notes --repo "$BUILD" --to "$SHA" --version "$VERSION" --out "$STAGE/notes.md" \
+    x notes -- python3 -B "$TOOLS" notes --public-context --repo "$BUILD" --to "$SHA" --version "$VERSION" --out "$STAGE/notes.md" \
       ${base:+--base "$base"}
     say "drafts: release notes drafted in $STAGE/notes.md; edit them while the suites run"
   fi

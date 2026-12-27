@@ -91,7 +91,7 @@ class Decide(unittest.TestCase):
         self.assertNotIn('Insiders', notes)
 
     def test_promotion_keeps_grouped_notes(self):
-        body = '## Persi 1.3.36\n\n### Highlights\n\n- Share a project\n\n### Verify your download'
+        body = '## Persi 1.3.36\n\n### Highlights\n\n- Share a project ([#42](https://github.com/anton-abyzov/persi/pull/42))\n  - Keep the conversation.\n\n<details><summary>Maintenance</summary>\n\n- Checks\n\n</details>\n\n### Verify your download'
         build = dict(release('1.3.36', 30), body=body)
         notes = release_train.stable_notes('1.3.36', build, [build, stable('1.3.35')], ['1.3.36'], NOW, ['Linux'])
         self.assertIn('Linux is pending', notes)

@@ -13,7 +13,7 @@
     previous --version V                   newest published X.Y.Z below V from `gh release list
                                            --json tagName,isDraft` on stdin
     newer A B                              exit 0 when version A is above B
-    notes --repo R --to SHA --version V --out F [--base SHA] [--refs]
+    notes --repo R --to SHA --version V --out F [--base SHA] [--refs] [--public-context]
                                            draft release notes from commit subjects
     public-notes --in F --out F [--rules F]
                                            notes with the private repository renamed and the
@@ -32,6 +32,8 @@ import re
 import subprocess
 import sys
 import tempfile
+
+import release_context
 
 SEMVER = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)')
 BUMP_SUBJECT = re.compile(r'Prepare (?:Persi|SpecWithCode) %s release' % SEMVER.pattern)
@@ -297,10 +299,14 @@ EDITORIAL_COPY = {
 }
 
 
-def release_sections(records, refs=False):
+def release_sections(records, refs=False, metadata=None):
+    rich = metadata is not None
+    verified, links = metadata or ({}, {})
     candidates = []
     rolled_back = set()
-    for subject, copy, priority in records:
+    for subject, copy, priority, *identity in records:
+        sha = identity[0] if identity else ''
+        number, pull = verified.get(sha, (None, {}))
         subject, copy, priority = subject.strip(), copy.strip(), priority.strip()
         # A squash-merged revert can have two PRs. Only the outer one
         # belongs to the rollback, the inner one is part of the original title.
@@ -316,17 +322,32 @@ def release_sections(records, refs=False):
         kind = fields.get('kind')
         override = priority.lower() == 'highlight' or (fields.get('breaking') and not fields.get('reverted'))
         # Newest first: a rollback must also suppress the original in this range.
-        if title.casefold() in rolled_back:
+        if title.casefold() in rolled_back or (rich and re.match(r'^(?:fixup|squash)!', title, re.I)):
             continue
         if fields.get('reverted'):
             rolled_back.add(title.casefold())
         if BUMP_SUBJECT.fullmatch(title) or copy.lower() == 'skip' or PUBLIC_UPSTREAM_NAME.search(subject):
             continue
+        increment = fields.get('id')
+        detail = ''
+        category = ''
+        if rich and number and not fields.get('reverted'):
+            inferred, category, headline, detail = release_context.context(sha, pull)
+            increment = increment or inferred
+            if PUBLIC_UPSTREAM_NAME.search(detail) or any(pattern.search(detail) for pattern in PUBLIC_DENY):
+                detail = ''
+            detail = re.sub(r'(?i)spec\s*with\s*code', 'Persi', detail)
+            if not copy and headline:
+                title = headline
+            if not priority and category == 'highlight':
+                override = True
         if copy:
             title, _ = unpack_title(re.sub(r'\s*\(#\d+\)$', '', copy))
         elif not override and (kind in ('chore', 'build', 'ci', 'docs', 'test', 'refactor', 'style', 'maintenance', 'release')
               or fields.get('scope') in ('ci', 'test', 'tests', 'eval', 'evals', 'build') or INTERNAL.search(title)):
-            continue
+            if not rich or not number:
+                continue
+            category = 'maintenance'
         if not title or PUBLIC_UPSTREAM_NAME.search(title):
             continue
         # Brand prose only. Preserve paths, package names and inline code.
@@ -334,7 +355,9 @@ def release_sections(records, refs=False):
                        lambda m: m[0] if m[0].startswith('`') else 'Persi', title, flags=re.I)
         if fields.get('reverted') and not copy:
             title = f'Rolled back “{title}”'
-        if override:
+        if category == 'maintenance' and not override:
+            rank = 5
+        elif override:
             rank = 0
         elif fields.get('reverted'):
             rank = 3
@@ -348,35 +371,66 @@ def release_sections(records, refs=False):
             title = EDITORIAL_COPY.get(title, title)
             title = re.sub(r'^detect and link (.+) by default$', r'Persi now detects and links \1 by default', title)
             title = re.sub(r'^skip rebuilding unchanged (.+)$', r'Reuse unchanged \1', title)
-        candidates.append((rank, fields.get('id'), title, pr.group(1) if pr else None))
+        if not rich:
+            number = pr.group(1) if pr else None
+        candidates.append((rank, increment, title, number, detail))
 
     # Git supplies newest first. Stable ties keep the most recent description.
-    seen_ids, seen_titles, seen_prs = set(), set(), set()
-    sections = {'Highlights': [], 'Improvements and fixes': []}
-    for rank, increment, title, pr in sorted(candidates, key=lambda item: item[0]):
+    groups, by_key = [], {}
+    for rank, increment, title, pr, detail in sorted(candidates, key=lambda item: item[0]):
         key = ' '.join(title.casefold().rstrip('.').split())
-        duplicate = increment in seen_ids or key in seen_titles or pr in seen_prs
+        keys = [('title', key)]
         if increment:
-            seen_ids.add(increment)
+            keys.append(('increment', increment, rank == 5))
         if pr:
-            seen_prs.add(pr)
-        seen_titles.add(key)
-        if duplicate:
+            keys.append(('pr', pr))
+        group = next((by_key[k] for k in keys if k in by_key), None)
+        if group is None:
+            if title.split()[0].islower():
+                title = title[0].upper() + title[1:]
+            group = (rank, title, [], [])
+            groups.append(group)
+        elif not rich:
             continue
-        if title.split()[0].islower():
-            title = title[0].upper() + title[1:]
+        for k in keys:
+            by_key[k] = group
+        details, references = group[2:]
+        if detail and detail not in details and detail.casefold() != key and len(details) < 4:
+            details.append(detail)
         if refs and pr and PRIVATE_REPO.lower() == PUBLIC_REPO.lower():
-            title += f' ([#{pr}](https://github.com/{PUBLIC_REPO}/pull/{pr}))'
-        section = 'Highlights' if rank <= 2 else 'Improvements and fixes'
-        sections[section].append('- ' + title)
-    return [line for heading, bullets in sections.items() if bullets for line in ['### ' + heading, '', *bullets, '']]
+            repo = release_context.APP if rich else PUBLIC_REPO
+            link = f'[#{pr}](https://github.com/{repo}/pull/{pr})'
+            if link not in references:
+                references.append(link)
+        if links.get(increment):
+            link = f'[Increment {increment}]({links[increment]})'
+            if link not in references:
+                references.append(link)
+
+    sections = {'Highlights': [], 'Improvements and fixes': []}
+    maintenance = []
+    for rank, title, details, references in groups:
+        line = '- ' + (f'**{title}**' if details else title)
+        if references:
+            references.sort(key=lambda ref: ref.startswith('[Increment'))
+            line += ' (' + ', '.join(references) + ')'
+        for detail in details:
+            line += '\n  - ' + detail
+        if rank == 5:
+            maintenance.append(line)
+        else:
+            sections['Highlights' if rank <= 2 else 'Improvements and fixes'].append(line)
+    lines = [line for heading, bullets in sections.items() if bullets for line in ['### ' + heading, '', *bullets, '']]
+    if maintenance:
+        lines.extend(['<details><summary>Maintenance</summary>', '', *maintenance, '', '</details>', ''])
+    return lines
 
 
-def notes(repo, to, release, base=None, refs=False):
+def notes(repo, to, release, base=None, refs=False, public_context=False):
     lines = ['## Persi %s' % release, '']
     if base:
         fmt = '%s%x00%(trailers:key=Release-note,valueonly,unfold,separator=%x20)%x00' \
-              '%(trailers:key=Release-priority,valueonly,unfold,separator=%x20)'
+              '%(trailers:key=Release-priority,valueonly,unfold,separator=%x20)%x00%H'
         log = subprocess.run(['git', '-C', str(repo), 'log', '--no-merges', '-z', '--format=' + fmt, '%s..%s' % (base, to)],
                              capture_output=True, text=True, env=dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull))
         if log.returncode != 0:
@@ -385,8 +439,21 @@ def notes(repo, to, release, base=None, refs=False):
             # Git terminates each three-field record with NUL. Folded trailers
             # may still contain CR/LF, so line boundaries are not record boundaries.
             fields = [re.sub(r'[\r\n]\s*', ' ', value) for value in log.stdout.split('\0')]
-            records = zip(*[iter(fields)] * 3)
-            lines.extend(release_sections(records, refs))
+            records = list(zip(*[iter(fields)] * 4))
+            metadata = None
+            if public_context and PRIVATE_REPO == PUBLIC_REPO and PUBLIC_REPO in PRODUCT_REPOS:
+                try:
+                    metadata = release_context.public_data([(sha, subject) for subject, _, _, sha in records])
+                    sections = release_sections(records, True, metadata)
+                except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+                    print('Release metadata unavailable. Using local commit notes.', file=sys.stderr)
+                    metadata = None
+            if metadata is None:
+                sections = release_sections(records, refs)
+            elif sum(map(len, sections)) > 100000:
+                # Leave space for promotion and the installer checksums.
+                sections = release_sections(records, refs)
+            lines.extend(sections)
     return '\n'.join(lines + VERIFY_NOTES) + '\n'
 
 
@@ -689,6 +756,7 @@ def main(argv=None):
     command.add_argument('first')
     command.add_argument('second')
     command = commands.add_parser('notes')
+    command.add_argument('--public-context', action='store_true')
     command.add_argument('--refs', action='store_true')
     command.add_argument('--repo', required=True)
     command.add_argument('--to', required=True)
@@ -775,7 +843,7 @@ def main(argv=None):
                 raise ToolError('Invalid version')
             return 0 if first > second else 1
         elif args.command == 'notes':
-            write_atomic(args.out, notes(args.repo, args.to, args.version, args.base, args.refs).encode(), 0o644)
+            write_atomic(args.out, notes(args.repo, args.to, args.version, args.base, args.refs, args.public_context).encode(), 0o644)
         elif args.command == 'public-notes':
             write_atomic(args.out, public_notes(pathlib.Path(args.source).read_text(), args.rules).encode(), 0o644)
         elif args.command == 'timing':

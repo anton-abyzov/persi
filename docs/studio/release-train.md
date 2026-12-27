@@ -286,3 +286,29 @@ higher version. Request one.
 
 - Percentage rollout through electron-updater's `stagingPercentage` (start near 10%, 0% halts), and
   the same for the service agent.
+
+## Writing release notes
+
+For a change people will notice, put a short outcome in the PR title. Add the
+increment and a plain paragraph to the PR description, for example:
+
+```md
+Increment: 2074
+
+## Release note
+
+If the remote screen is locked, a distinct icon now tells you why the picture is missing.
+```
+
+Use one paragraph of up to 400 characters. Leave out links, mentions and code.
+The draft reads only this section for public prose. Without it, the draft can
+identify affected guides or app areas from changed files. A commit trailer
+`Release-note: <headline>` sets the headline, `Release-priority: highlight`
+promotes it and `Release-note: skip` omits the entry.
+
+Public drafts use `notes --public-context`. The first 60 distinct PR numbers
+from squash subjects are checked against their merge commits. A leading
+increment in the subject takes precedence over the PR description and branch.
+Links open the public increment folder at the umbrella main revision used for
+the draft, including its spec and status at that time. Missing or ambiguous
+folders get no link. If GitHub is unavailable, local commit notes still work.
