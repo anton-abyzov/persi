@@ -188,7 +188,7 @@ projects it found and warns when projects or conversations may be missing.
 Imported projects include Codex and Claude conversations active within the last
 30 days. You can continue those conversations in Persi.
 
-![After the import: both projects are in the sidebar, and shop-web lists its earlier conversations with the model each one used](../images/welcome/imported.webp)
+![After the import: both projects are in the sidebar, and shop-web lists its earlier conversations with their titles and model labels](../images/welcome/imported.webp)
 
 Conversation import is best effort. Persi keeps the first user prompt and the
 newest remaining visible user and assistant messages, with 200 messages total.
