@@ -188,6 +188,15 @@ jobs:
           cache: ${{ runner.os != 'Windows' }}
           run-install: true
 
+      - name: Electron package version
+        if: matrix.suite == 'desktop'
+        id: electron_version
+        shell: bash
+        run: |
+          version="$(node -p "require('./apps/desktop/node_modules/electron/package.json').version" | tr -d '\r\n')"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Cache Electron runtime
         if: matrix.suite == 'desktop'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -195,13 +204,22 @@ jobs:
           path: |
             ~/.cache/electron
             ~/AppData/Local/electron/Cache
-          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron_version.outputs.version }}
 
       - name: Ensure Electron runtime is installed
         if: matrix.suite == 'desktop'
         run: vp run --filter @specweave-studio/desktop ensure:electron
 
       # Server browser tests drive Chromium's headless shell.
+      - name: Playwright package version
+        if: matrix.suite == 'server' || matrix.suite == 'packages'
+        id: pw_version
+        shell: bash
+        run: |
+          version="$(node -p "require('./apps/server/node_modules/playwright-core/package.json').version" | tr -d '\r\n')"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Cache Playwright Chromium headless shell
         if: matrix.suite == 'server' || matrix.suite == 'packages'
         id: pw_cache
@@ -210,26 +228,14 @@ jobs:
           path: |
             ~/.cache/ms-playwright
             ~/AppData/Local/ms-playwright
-          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/server/package.json') }}
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.pw_version.outputs.version }}
 
       - name: Install Playwright Chromium headless shell
         if: matrix.suite == 'server' || matrix.suite == 'packages'
         shell: bash
         env:
           PW_CACHE_HIT: ${{ steps.pw_cache.outputs.cache-hit }}
-          RUNNER_OS_NAME: ${{ runner.os }}
-        run: |
-          if [ "$PW_CACHE_HIT" = true ]; then
-            if [ "$RUNNER_OS_NAME" = Linux ]; then
-              sudo node apps/server/node_modules/playwright-core/cli.js install-deps chromium
-            fi
-          else
-            if [ "$RUNNER_OS_NAME" = Linux ]; then
-              node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
-            else
-              node apps/server/node_modules/playwright-core/cli.js install --only-shell chromium
-            fi
-          fi
+        run: bash scripts/studio-verify/ensure-playwright-shell.sh --cache-hit "$PW_CACHE_HIT"
 
       - name: Run ${{ matrix.suite }}
         shell: bash

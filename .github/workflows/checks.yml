@@ -89,9 +89,9 @@ jobs:
           # the gates. Otherwise each gate runs when the merge result changes its inputs.
           set -euo pipefail
           out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; echo "$1=$2"; }
-          full_web='[{"shard":1,"total":6},{"shard":2,"total":6},{"shard":3,"total":6},{"shard":4,"total":6},{"shard":5,"total":6},{"shard":6,"total":6}]'
+          full_web='[{"shard":1,"total":8},{"shard":2,"total":8},{"shard":3,"total":8},{"shard":4,"total":8},{"shard":5,"total":8},{"shard":6,"total":8},{"shard":7,"total":8},{"shard":8,"total":8}]'
           single_web='[{"shard":1,"total":1}]'
-          full_server='[{"job":1,"run":"1,2"},{"job":2,"run":"3,4"},{"job":3,"run":"5,6"},{"job":4,"run":"7,8"},{"job":5,"run":"9,10"},{"job":6,"run":"11,12"},{"job":7,"run":"13,14"},{"job":8,"run":"15,16"},{"job":9,"run":"17,18"}]'
+          full_server='[{"job":1,"run":"1,24"},{"job":2,"run":"2,23"},{"job":3,"run":"3,22"},{"job":4,"run":"4,21"},{"job":5,"run":"5,20"},{"job":6,"run":"6,19"},{"job":7,"run":"7,18"},{"job":8,"run":"8,17"},{"job":9,"run":"9,16"},{"job":10,"run":"10,15"},{"job":11,"run":"11,14"},{"job":12,"run":"12,13"}]'
           if [ "$EVENT" = workflow_dispatch ]; then
             for k in pr code library library_names web server first_run google slack fleet native release deps workflows; do out "$k" true; done
             out web_changed_only false
@@ -132,9 +132,10 @@ jobs:
           is_code=$([ -n "$gate_files" ] && grep -qvE '(\.md$|^docs/|^\.github/ISSUE_TEMPLATE/)' <<< "$gate_files" && echo true || echo false)
           is_web=$(any "^(apps/web/)|$shared_re")
           # Changes to the runner or shard assignment have no Vitest import edges.
-          server_full=$(any '^(scripts/release/test-sharded\.mjs|apps/server/src/testUtils/(weightedShardSequencer\.ts|shardWeights\.json)|\.github/workflows/checks\.yml)$')
+          server_full=$(any '^(scripts/release/test-sharded\.mjs|scripts/studio-verify/ensure-playwright-shell\.sh|apps/server/src/testUtils/(weightedShardSequencer\.ts|shardWeights\.json)|\.github/workflows/checks\.yml)$')
           out server_full "$server_full"
-          is_server=$(any "^(apps/server/|scripts/studio-verify/core-(outcomes|trials(\.test)?)\.mjs$)|$shared_re")
+          pw_helper="scripts/studio-verify/ensure-playwright-shell\.sh$"
+          is_server=$(any "^(apps/server/|scripts/studio-verify/core-(outcomes|trials(\.test)?)\.mjs$)|$pw_helper|$shared_re")
           if [ "$server_full" = true ]; then is_server=true; fi
           # Use vitest --changed for apps/web ONLY on ordinary source/test edits under apps/web/src/
           # (no shared packages, manifests, lockfiles, configs, setup/test fixtures, or deletions/renames).
@@ -163,7 +164,7 @@ jobs:
           fi
           out server "$is_server"
           if [ "$is_server" = true ]; then
-            # Always 9 runners, 2 shards each. Ordinary server edits (vitest --changed) reach
+            # Always 12 runners, 2 shards each (24 total). Ordinary server edits (vitest --changed) reach
             # most of the suite through the import graph, so the split is the same for them.
             # 3 runners with 6 shards took 10 to 12 minutes a job (December 25, 2026), and
             # runner time is free on this public repository.
@@ -171,9 +172,9 @@ jobs:
           else
             out server_matrix '[]'
           fi
-          out first_run "$(any "^(apps/web/src/components/onboarding/|apps/web/src/onboarding/|apps/web/src/components/computerUse/|apps/web/src/components/settings/BrowserExtension|apps/web/src/components/chat/Access(Recommendation|Glyph)\.tsx$|apps/web/src/components/ui/|apps/web/src/i18n/|apps/web/src/index\.css$|apps/web/src/styles/|apps/web/index\.html$|apps/web/vite\.config\.|apps/web/tests/first-run-walk/|apps/web/tests/access-recommendation/|scripts/studio-verify/first-run-walk\.mjs$)|$shared_re")"
-          out google "$(any "^(scripts/studio-google/|apps/server/src/integrations/google/|apps/server/src/mcp/toolkits/google/|apps/server/src/google/|apps/server/src/auth/|apps/server/src/scheduledTasks/|apps/server/src/ws/|apps/server/src/ws\.ts$|apps/server/src/server\.ts$|apps/server/src/http\.ts$|apps/server/src/rpc/|apps/server/src/mcp/|apps/server/src/bin\.ts$|apps/server/src/serverSettings\.ts$|apps/web/src/components/settings/|apps/web/src/components/google/|apps/web/src/components/studio/AssistantServices\.tsx$|apps/web/src/routes/settings|packages/contracts/|packages/shared/|package\.json$|pnpm-lock\.yaml$|$wf$)")"
-          out slack "$(any "^(scripts/studio-slack/|scripts/studio-chaos/lib/|apps/server/src/integrations/|apps/server/src/mcp/|apps/server/src/personalData/|apps/server/src/auth/|apps/server/src/orchestration-v2/CardAnswer|apps/server/src/ws/|apps/server/src/ws\.ts$|apps/server/src/server\.ts$|apps/server/src/http\.ts$|apps/server/src/rpc/|apps/server/src/bin\.ts$|apps/server/src/serverSettings\.ts$|apps/web/src/components/settings/|apps/web/src/components/chat/ComposerPendingUserInputPanel\.tsx$|apps/web/src/routes/settings|packages/contracts/|packages/shared/|packages/client-runtime/|package\.json$|pnpm-lock\.yaml$|$wf$)")"
+          out first_run "$(any "^(apps/web/src/components/onboarding/|apps/web/src/onboarding/|apps/web/src/components/computerUse/|apps/web/src/components/settings/BrowserExtension|apps/web/src/components/chat/Access(Recommendation|Glyph)\.tsx$|apps/web/src/components/ui/|apps/web/src/i18n/|apps/web/src/index\.css$|apps/web/src/styles/|apps/web/index\.html$|apps/web/vite\.config\.|apps/web/tests/first-run-walk/|apps/web/tests/access-recommendation/|scripts/studio-verify/first-run-walk\.mjs$)|$pw_helper|$shared_re")"
+          out google "$(any "^(scripts/studio-google/|apps/server/src/integrations/google/|apps/server/src/mcp/toolkits/google/|apps/server/src/google/|apps/server/src/auth/|apps/server/src/scheduledTasks/|apps/server/src/ws/|apps/server/src/ws\.ts$|apps/server/src/server\.ts$|apps/server/src/http\.ts$|apps/server/src/rpc/|apps/server/src/mcp/|apps/server/src/bin\.ts$|apps/server/src/serverSettings\.ts$|apps/web/src/components/settings/|apps/web/src/components/google/|apps/web/src/components/studio/AssistantServices\.tsx$|apps/web/src/routes/settings|packages/contracts/|packages/shared/|package\.json$|pnpm-lock\.yaml$|$pw_helper|$wf$)")"
+          out slack "$(any "^(scripts/studio-slack/|scripts/studio-chaos/lib/|apps/server/src/integrations/|apps/server/src/mcp/|apps/server/src/personalData/|apps/server/src/auth/|apps/server/src/orchestration-v2/CardAnswer|apps/server/src/ws/|apps/server/src/ws\.ts$|apps/server/src/server\.ts$|apps/server/src/http\.ts$|apps/server/src/rpc/|apps/server/src/bin\.ts$|apps/server/src/serverSettings\.ts$|apps/web/src/components/settings/|apps/web/src/components/chat/ComposerPendingUserInputPanel\.tsx$|apps/web/src/routes/settings|packages/contracts/|packages/shared/|packages/client-runtime/|package\.json$|pnpm-lock\.yaml$|$pw_helper|$wf$)")"
           out fleet "$(any "^(scripts/studio-fleet/|native/resource-monitor/|apps/server/src/persistence/Migrations/|apps/server/src/project/|apps/server/src/serviceUpdate/|packages/contracts/src/settings\.ts$|apps/server/src/serverSettings\.ts$|packages/shared/src/serverSettings\.ts$|$wf$)")"
           out native "$(any "^(patches/|pnpm-workspace\.yaml$|pnpm-lock\.yaml$|apps/mobile/scripts/|$wf$)")"
           out deps "$(any '^pnpm-lock\.yaml$')"
@@ -309,10 +310,14 @@ jobs:
           echo "cpus $(nproc)"
           free -h
 
-      # ACP process-tree tests compile a pthread fixture with `cc`; the desktop
-      # tests build the browser secret helper against libsecret.
+      # ACP process-tree tests compile a pthread fixture with `cc`; apps/desktop (the heaviest
+      # package in pr-gate.sh, always placed in group 1) builds the browser secret helper against
+      # libsecret. Groups 2 and 3 skip apt when cc and pkg-config are already installed.
       - name: Install native build libraries
+        env:
+          GROUP: ${{ matrix.group }}
         run: |
+          if [ "$GROUP" != 1 ] && command -v cc >/dev/null && command -v pkg-config >/dev/null; then exit 0; fi
           # A package mirror answers 403 now and then; the list is not needed to be complete.
           for attempt in 1 2 3; do
             sudo apt-get update && break
@@ -357,6 +362,7 @@ jobs:
         run: node scripts/studio-guardrails/check.mjs --base "$BASE"
 
       - name: Ensure Electron runtime is installed
+        if: matrix.group == 1
         run: vp run --filter @specweave-studio/desktop ensure:electron
 
       - name: Run the PR gate
@@ -422,6 +428,13 @@ jobs:
           cache: true
           run-install: true
 
+      - name: Playwright package version
+        id: pw_version
+        run: |
+          version="$(node -p "require('./apps/server/node_modules/playwright-core/package.json').version" | tr -d '\r\n')"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Cache Playwright Chromium headless shell
         id: pw_cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -429,17 +442,12 @@ jobs:
           path: |
             ~/.cache/ms-playwright
             ~/AppData/Local/ms-playwright
-          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/server/package.json') }}
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.pw_version.outputs.version }}
 
       - name: Install Playwright Chromium headless shell
         env:
           PW_CACHE_HIT: ${{ steps.pw_cache.outputs.cache-hit }}
-        run: |
-          if [ "$PW_CACHE_HIT" = true ]; then
-            sudo node apps/server/node_modules/playwright-core/cli.js install-deps chromium
-          else
-            node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
-          fi
+        run: bash scripts/studio-verify/ensure-playwright-shell.sh --cache-hit "$PW_CACHE_HIT"
 
       # The real first-run steps over stand-in answers, walked headless by the shared
       # walker (scripts/studio-verify/first-run-walk.mjs) in English and German, and the
@@ -462,7 +470,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # The server suite as 18 weighted shards on 9 runners: the files changed since the
+  # The server suite as 24 weighted shards on 12 runners: the files changed since the
   # merge base with main for ordinary server edits, the whole suite when shared packages or
   # configs change and on manual dispatch.
   server:
@@ -479,14 +487,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # vitest --changed needs the merge base with main.
-          fetch-depth: 0
+          # Only vitest --changed needs full history and the merge base with main.
+          fetch-depth: ${{ needs.changes.outputs.server_full == 'true' && '1' || '0' }}
           sparse-checkout: |
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
 
       - name: Fetch main
+        if: needs.changes.outputs.server_full != 'true'
         run: git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
 
       # ACP process-tree tests compile a pthread fixture with `cc`. The runner image ships both
@@ -507,6 +516,13 @@ jobs:
           cache: true
           run-install: true
 
+      - name: Playwright package version
+        id: pw_version
+        run: |
+          version="$(node -p "require('./apps/server/node_modules/playwright-core/package.json').version" | tr -d '\r\n')"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Cache Playwright Chromium headless shell
         id: pw_cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -514,30 +530,17 @@ jobs:
           path: |
             ~/.cache/ms-playwright
             ~/AppData/Local/ms-playwright
-          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/server/package.json') }}
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.pw_version.outputs.version }}
 
       - name: Install Playwright Chromium headless shell
         env:
           PW_CACHE_HIT: ${{ steps.pw_cache.outputs.cache-hit }}
-        run: |
-          if [ "$PW_CACHE_HIT" = true ]; then
-            sudo node apps/server/node_modules/playwright-core/cli.js install-deps chromium
-          else
-            node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
-          fi
-          # The real-browser render tests (HtmlRender, design previews) skip without this. Ubuntu
-          # 24.04's AppArmor blocks the user namespaces Chromium's sandbox needs on this runner.
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          shell="$(find ~/.cache/ms-playwright -path '*chromium_headless_shell-*' -type f -name chrome-headless-shell | sort | tail -n 1)"
-          if [ -z "$shell" ]; then
-            echo "No Chromium headless shell under ~/.cache/ms-playwright."
-            exit 1
-          fi
-          echo "STUDIO_TEST_HEADLESS_SHELL=$shell" >> "$GITHUB_ENV"
+        run: bash scripts/studio-verify/ensure-playwright-shell.sh --cache-hit "$PW_CACHE_HIT" --export-server-env
 
-      # Keep the outcome floor independent of changed-file dependency discovery.
+      # Keep the outcome floor independent of changed-file dependency discovery. Run on job 12
+      # (shards 12,13) rather than job 1, which runs the single longest server test file.
       - name: Grade core thread outcomes
-        if: matrix.job == 1
+        if: matrix.job == 12
         env:
           PERSI_EVAL_SEED: ${{ github.run_id }}
           PERSI_EVAL_OUTPUT: ${{ runner.temp }}/core-outcomes.json
@@ -546,7 +549,7 @@ jobs:
           node scripts/studio-verify/core-outcomes.mjs
 
       - name: Upload core outcome scores
-        if: always() && matrix.job == 1
+        if: always() && matrix.job == 12
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: core-outcomes
@@ -554,7 +557,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Run server shards ${{ matrix.run }} of 18
+      - name: Run server shards ${{ matrix.run }} of 24
         env:
           CI: "1"
           GIT_CONFIG_NOSYSTEM: "1"
@@ -566,10 +569,10 @@ jobs:
         # Under the job's 60 minutes, so a hung shard still leaves shards.json and its table.
         run: |
           if [ "$SERVER_FULL" = true ]; then
-            node scripts/release/test-sharded.mjs --shards 18 --run "$RUN" --out "$RUNNER_TEMP/server" --timeout-minutes 45
+            node scripts/release/test-sharded.mjs --shards 24 --run "$RUN" --out "$RUNNER_TEMP/server" --timeout-minutes 45
           else
             base="$(git merge-base origin/main HEAD)"
-            node scripts/release/test-sharded.mjs --shards 18 --run "$RUN" --out "$RUNNER_TEMP/server" --changed "$base" --timeout-minutes 45
+            node scripts/release/test-sharded.mjs --shards 24 --run "$RUN" --out "$RUNNER_TEMP/server" --changed "$base" --timeout-minutes 45
           fi
 
       - name: Upload shard results
@@ -583,7 +586,7 @@ jobs:
 
   # The required check joins every mandatory job; fingerprint is intentionally advisory.
   # Every job's actual result must match the change planner's expectation so an unintended skip
-  # can never pass silently. Server artifacts prove all 18 shards ran when server tests were selected.
+  # can never pass silently. Server artifacts prove all 24 shards ran when server tests were selected.
   verdict:
     name: PR Gate
     needs:
@@ -711,7 +714,7 @@ jobs:
 
   # apps/web's suite runs only when web or shared inputs changed. Ordinary apps/web/src/ edits
   # run vitest --changed on 1 runner (falling back to full suite if base resolution fails);
-  # shared package, config, manifest, fixture, or delete/rename changes run the full suite in 6 shards.
+  # shared package, config, manifest, fixture, or delete/rename changes run the full suite in 8 shards.
   web:
     name: PR Gate (web ${{ matrix.shard }}/${{ matrix.total }})
     needs: changes
@@ -1256,6 +1259,13 @@ jobs:
       - name: Build the server
         run: node apps/server/scripts/cli.ts build
 
+      - name: Playwright package version
+        id: pw_version
+        run: |
+          version="$(node -p "require('./apps/server/node_modules/playwright-core/package.json').version" | tr -d '\r\n')"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Cache Playwright Chromium headless shell
         id: pw_cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1263,17 +1273,12 @@ jobs:
           path: |
             ~/.cache/ms-playwright
             ~/AppData/Local/ms-playwright
-          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/server/package.json') }}
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.pw_version.outputs.version }}
 
       - name: Install Playwright Chromium headless shell
         env:
           PW_CACHE_HIT: ${{ steps.pw_cache.outputs.cache-hit }}
-        run: |
-          if [ "$PW_CACHE_HIT" = true ]; then
-            sudo node apps/server/node_modules/playwright-core/cli.js install-deps chromium
-          else
-            node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
-          fi
+        run: bash scripts/studio-verify/ensure-playwright-shell.sh --cache-hit "$PW_CACHE_HIT"
 
       - name: Run the Google check
         env:
@@ -1344,6 +1349,13 @@ jobs:
       - name: Build the server
         run: node apps/server/scripts/cli.ts build
 
+      - name: Playwright package version
+        id: pw_version
+        run: |
+          version="$(node -p "require('./apps/server/node_modules/playwright-core/package.json').version" | tr -d '\r\n')"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Cache Playwright Chromium headless shell
         id: pw_cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1351,17 +1363,12 @@ jobs:
           path: |
             ~/.cache/ms-playwright
             ~/AppData/Local/ms-playwright
-          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/server/package.json') }}
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.pw_version.outputs.version }}
 
       - name: Install Playwright Chromium headless shell
         env:
           PW_CACHE_HIT: ${{ steps.pw_cache.outputs.cache-hit }}
-        run: |
-          if [ "$PW_CACHE_HIT" = true ]; then
-            sudo node apps/server/node_modules/playwright-core/cli.js install-deps chromium
-          else
-            node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
-          fi
+        run: bash scripts/studio-verify/ensure-playwright-shell.sh --cache-hit "$PW_CACHE_HIT"
 
       - name: Run the Slack check
         env:
