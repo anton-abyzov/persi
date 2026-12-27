@@ -597,4 +597,137 @@ describe("an account process's error output", () => {
       }
     }
   });
+  it("hides a block value when a logger labels every line of it", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-labelled.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { flushMs: 60_000 },
+    });
+    // The value at the name's own column, deeper, and after a blank labelled line.
+    output.write("ERR password: |\nERR labelled_secret87\nERR   deeper_secret86\nERR\n");
+    output.write("ERR again_secret85\nERR user: someone\nERR shown after one\n");
+    // A time that differs on every line is the same label.
+    output.write(
+      "2026-01-02T03:04:05Z [api] secret: >-\n2026-01-02T03:04:06Z [api] timed_secret84\n",
+    );
+    output.write("2026-01-02T03:04:07Z [api] level: info\n");
+    // An empty labelled block, and a line without the label, end the block at once.
+    output.write("ERR token: |\nERR next: visible\n");
+    output.write("ERR api_key: |\nERR unlabelled_secret83\nplain line\nERR shown after two\n");
+    const tail = output.tail();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    for (const written of [text, tail]) {
+      for (const secret of [
+        "labelled_secret87",
+        "deeper_secret86",
+        "again_secret85",
+        "timed_secret84",
+        "unlabelled_secret83",
+      ]) {
+        expect(written).not.toContain(secret);
+      }
+      for (const shown of [
+        "ERR user: someone\nERR shown after one\n",
+        "2026-01-02T03:04:07Z [api] level: info\n",
+        "ERR next: visible\n",
+        "plain line\nERR shown after two",
+      ]) {
+        expect(written).toContain(shown);
+      }
+    }
+  });
+
+  it("hides a block value when a flush split the line that names it", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const marker = "  api_key: !vault | # kept";
+    // Every place a flush of the open stream can fall, inside the name and the marker too.
+    for (let at = 0; at <= marker.length; at += 1) {
+      const filePath = NodePath.join(dir, `account-split-${at}.stderr.log`);
+      const output = makeAccountProcessOutput({
+        filePath,
+        homeDir: null,
+        limits: { flushMs: 60_000 },
+      });
+      output.write(marker.slice(0, at));
+      output.flush();
+      output.write(
+        `${marker.slice(at)}\n    split_secret82\n    split_more_secret81\n  user: someone\n`,
+      );
+      const tail = output.tail();
+      const text = NodeFS.readFileSync(filePath, "utf8");
+      for (const written of [text, tail]) {
+        expect(written).not.toContain("split_secret82");
+        expect(written).not.toContain("split_more_secret81");
+        expect(written).toContain("  user: someone");
+      }
+    }
+  });
+
+  it("hides the value after a name on a line that was cut or dropped", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const cases: ReadonlyArray<readonly [ReadonlyArray<string>, ReadonlyArray<string>]> = [
+      // A line that outgrew the limit is cut, and its end names a block.
+      [
+        [
+          "a".repeat(30),
+          "bbbb password: |",
+          "\n  cut_secret80\n",
+          "  cut_more_secret79\n",
+          "shown\n",
+        ],
+        ["cut_secret80", "cut_more_secret79"],
+      ],
+      // The cut line arrives in pieces that end in a blank.
+      [
+        ["a".repeat(30), "bbbb password: ", "|\n", "  cut_piece_secret73\n", "shown\n"],
+        ["cut_piece_secret73"],
+      ],
+      // The same, with a value continued after a backslash.
+      [
+        ["a".repeat(30), "bbbb token = \\", "\n  cut_continued_secret78\n", "shown\n"],
+        ["cut_continued_secret78"],
+      ],
+      // A chunk too large to keep is dropped whole, and its last line names a block.
+      [
+        [
+          `${"x".repeat(50)} password: |\n`,
+          "  dropped_secret77\n",
+          "  dropped_more_secret76\n",
+          "shown\n",
+        ],
+        ["dropped_secret77", "dropped_more_secret76"],
+      ],
+      // The dropped chunk ends inside the line that names the block.
+      [
+        [
+          `${"x".repeat(50)}\n  secret:`,
+          " >-\n",
+          "    dropped_open_secret75\n",
+          "    dropped_open_more74\n",
+          "shown\n",
+        ],
+        ["dropped_open_secret75", "dropped_open_more74"],
+      ],
+    ];
+    cases.forEach(([chunks, secrets], index) => {
+      const filePath = NodePath.join(dir, `account-cut-${index}.stderr.log`);
+      const output = makeAccountProcessOutput({
+        filePath,
+        homeDir: null,
+        limits: { flushMs: 60_000, pendingBytes: 40 },
+      });
+      for (const chunk of chunks) output.write(chunk);
+      const tail = output.tail();
+      const text = NodeFS.readFileSync(filePath, "utf8");
+      for (const written of [text, tail]) {
+        for (const secret of secrets) expect(written).not.toContain(secret);
+        expect(written).toContain("shown");
+      }
+    });
+  });
 });
