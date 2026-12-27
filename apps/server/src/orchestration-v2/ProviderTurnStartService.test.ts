@@ -231,6 +231,8 @@ function deletedBranchHarness(
     readonly freshFailure?: GitCommandError;
     /** Whether the caller will retry a failed start; true by default. */
     readonly willRetry?: boolean;
+    /** When given, recovery succeeds and providerSessions.open fails with this cause. */
+    readonly openFailure?: ProviderWorkspaceMissingError;
   } = {},
 ) {
   const threadId = ThreadId.make("thread_provider_turn_start_branch_missing");
@@ -282,6 +284,8 @@ function deletedBranchHarness(
     ],
     messages: [{ id: messageId, role: "user", text: "complete the job!", attachments: [] }],
     checkpointScopes: [{ id: checkpointScopeId }],
+    providerSessions: [],
+    subagents: [],
     contextHandoffs: [],
     contextTransfers: [],
     turnItems: [],
@@ -290,15 +294,27 @@ function deletedBranchHarness(
     Effect.succeed({ committed: true, storedEvents: [] } as never),
   );
   const startRootRun = vi.fn(() => Effect.void);
-  const open = vi.fn(() => Effect.die("a provider session must not open"));
+  const open = vi.fn(() =>
+    options.openFailure !== undefined
+      ? Effect.fail(
+          new ProviderSessionManager.ProviderSessionOpenError({
+            instanceId: ProviderInstanceId.make("codex-personal"),
+            providerSessionId,
+            cause: options.openFailure,
+          }),
+        )
+      : Effect.die("a provider session must not open"),
+  );
   // Read only once the start is past the folder step.
   const recoveryRead = vi.fn(() =>
-    Effect.fail(
-      new ProjectionStore.ProjectionStoreReadError({
-        threadId,
-        cause: "the start continued past the worktree check",
-      }),
-    ),
+    options.openFailure !== undefined
+      ? Effect.succeed({ ...projection, hasConversation: true })
+      : Effect.fail(
+          new ProjectionStore.ProjectionStoreReadError({
+            threadId,
+            cause: "the start continued past the worktree check",
+          }),
+        ),
   );
   const createWorktree = vi.fn(
     (input: {
@@ -372,7 +388,18 @@ function deletedBranchHarness(
           tryHandlePromptCommand: () => Effect.succeed(false),
         }),
         Layer.mock(RunExecutionService.RunExecutionServiceV2)({ startRootRun }),
-        Layer.mock(RuntimePolicy.RuntimePolicyV2)({}),
+        Layer.mock(RuntimePolicy.RuntimePolicyV2)(
+          options.openFailure !== undefined
+            ? {
+                resolve: () =>
+                  Effect.succeed({
+                    runtimeMode: "approval-required",
+                    interactionMode: "default",
+                    cwd: null,
+                  } as never),
+              }
+            : {},
+        ),
       ),
     ),
   );
@@ -685,11 +712,16 @@ it("keeps the refusal when the fresh folder can't be made", async () => {
 });
 
 it("keeps the retries when making the fresh folder fails while retries remain", async () => {
+  const missingFolder = new ProviderWorkspaceMissingError({
+    threadId: "thread_provider_turn_start_branch_missing",
+    cwd: freshWorktreePath,
+  });
   const { start, createWorktree, open, writeIfRunCurrent, recoveryRead } = deletedBranchHarness(
     freshWorktreePath,
     {
       branch: freshBranch,
       willRetry: true,
+      openFailure: missingFolder,
       freshFailure: new GitCommandError({
         operation: "GitVcsDriver.createWorktree",
         command: "git",
@@ -700,14 +732,18 @@ it("keeps the retries when making the fresh folder fails while retries remain", 
   );
   const error = await Effect.runPromise(Effect.flip(start));
 
-  // A lock may clear: no settle while retries remain, so the caller retries the start.
+  // A lock may clear: neither restore nor the missing-folder guard settles while retries remain.
   expect(error._tag).toBe("ProviderTurnStartError");
+  expect(error.cause).toMatchObject({
+    _tag: "ProviderSessionOpenError",
+    cause: missingFolder,
+  });
   expect(createWorktree).toHaveBeenLastCalledWith(
     expect.objectContaining({ newRefName: freshBranch }),
   );
   expect(writeIfRunCurrent).not.toHaveBeenCalled();
-  expect(recoveryRead).toHaveBeenCalled();
-  expect(open).not.toHaveBeenCalled();
+  expect(recoveryRead).toHaveBeenCalledOnce();
+  expect(open).toHaveBeenCalledOnce();
 });
 
 it("restores the folder from the project's former folder before starting fresh", async () => {
