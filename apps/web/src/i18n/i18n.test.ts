@@ -23,7 +23,7 @@ import { onboardingAgentUses } from "../onboarding/providerReadiness.logic";
 import { CHAT_OPTION_LABELS, DATE_BUCKETS, THREAD_TONE_LABELS } from "../studio/shellModel";
 import { MACHINE_LABEL_PHRASES } from "../studio/machineLabels";
 import { MACHINE_ROW_REASONS } from "../studio/machineRowState";
-import { ALLOW_WORKERS_REFUSALS } from "../studio/fleet";
+import { ALLOW_WORKERS_REFUSALS, ASK_REFUSALS } from "../studio/fleet";
 import {
   loadLocaleCatalogs,
   LOCALE_STORAGE_KEY,
@@ -472,12 +472,12 @@ describe.each(Object.entries(PHRASE_CATALOGS))("%s machine label phrases", (_loc
 });
 
 // The server words these, so an edit there would silently show English on a machine's card.
-it("translates what a server answers when it refuses Allow, in its current words", () => {
-  const server = NodeFS.readFileSync(
-    NodePath.resolve(SRC_DIR, "../../server/src/fleet/FleetWorkerGrants.ts"),
-    "utf8",
-  );
-  for (const english of ALLOW_WORKERS_REFUSALS) {
+it.each([
+  ["Allow", "fleet/FleetWorkerGrants.ts", ALLOW_WORKERS_REFUSALS],
+  ["an ask", "studioFleetHttp.ts", ASK_REFUSALS],
+])("translates what a server answers when it refuses %s, in its current words", (_, file, said) => {
+  const server = NodeFS.readFileSync(NodePath.resolve(SRC_DIR, "../../server/src", file), "utf8");
+  for (const english of said) {
     expect(server).toContain(JSON.stringify(english));
     expect(Object.hasOwn(PHRASE_CATALOGS.ru, english), english).toBe(true);
   }

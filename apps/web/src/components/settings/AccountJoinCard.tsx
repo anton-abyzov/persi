@@ -719,7 +719,7 @@ function JoinCardAction({
         <dt className="text-muted-foreground">{tx("Management key")}</dt>
         <dd>
           {tx(
-            "It also gets a key to this machine for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Project limits stay in force.",
+            "It also gets a key to this machine for a year: terminals, files, settings and sign-ins, plus access, updates and skills. It may use every project and sign-in here; limits set before are cleared.",
           )}
         </dd>
         <dt className="text-muted-foreground">{tx("Secrets")}</dt>

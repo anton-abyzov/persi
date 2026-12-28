@@ -26,6 +26,9 @@ import {
   StudioFleetRemoteWorkersResult,
   StudioFleetWorkersAccountJoinInput,
   StudioFleetWorkersAllowInput,
+  StudioFleetWorkersAskDeclineInput,
+  StudioFleetWorkersAskInput,
+  StudioFleetWorkersAskResult,
   StudioFleetWorkersIncomingInput,
   StudioFleetWorkersResult,
   StudioFleetWorkersSelfAllowInput,
@@ -1328,6 +1331,34 @@ class EnvironmentStudioFleetHttpApi extends HttpApiGroup.make("studioFleet")
         EnvironmentHttpForbiddenError,
         EnvironmentHttpInternalServerError,
         StudioFleetInviteError,
+      ],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    /** Leaves an ask to start work on another machine, which that machine reads. */
+    HttpApiEndpoint.post("askFleetWorkers", "/api/studio/fleet/workers/ask", {
+      headers: OptionalBearerHeaders,
+      payload: StudioFleetWorkersAskInput,
+      success: StudioFleetWorkersAskResult,
+      error: [
+        ...EnvironmentScopedOperationErrors,
+        EnvironmentHttpBadRequestError,
+        EnvironmentHttpForbiddenError,
+        EnvironmentHttpInternalServerError,
+      ],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    /** Not now, to another machine's ask to start work here. */
+    HttpApiEndpoint.post("declineFleetWorkersAsk", "/api/studio/fleet/workers/ask/decline", {
+      headers: OptionalBearerHeaders,
+      payload: StudioFleetWorkersAskDeclineInput,
+      success: StudioFleetWorkersAskResult,
+      error: [
+        ...EnvironmentScopedOperationErrors,
+        EnvironmentHttpBadRequestError,
+        EnvironmentHttpForbiddenError,
+        EnvironmentHttpInternalServerError,
       ],
     }).middleware(EnvironmentAuthenticatedAuth),
   )

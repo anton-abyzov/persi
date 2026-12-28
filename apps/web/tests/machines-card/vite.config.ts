@@ -47,8 +47,11 @@ const standIns: Readonly<Record<string, StandIn>> = {
   "state/session": data("readEnvironmentScope", "useEnvironmentScope", "useEnvironmentsWithScope"),
   "state/use-atom-command": data("useAtomCommand"),
   "studio/fleet": data(
+    "allowIncomingStudioFleetWorkers",
     "allowStudioFleetWorkers",
+    "askMachineToAllow",
     "changeMachineWorkGrant",
+    "declineMachineAsk",
     "readStudioFleetSnapshot",
     "removeStudioFleetMachine",
     "stopStudioFleetWorkers",

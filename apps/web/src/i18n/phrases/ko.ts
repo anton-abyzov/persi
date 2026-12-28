@@ -6,6 +6,7 @@ import { settingsAreasKo } from "./settingsAreas/ko";
 import { syncKo } from "./sync/ko";
 import { handoffKo } from "./handoff/ko";
 import { iphoneKo } from "./iphone/ko";
+import { machineAccessKo } from "./machineAccess/ko";
 import { machineLabelsKo } from "./machineLabels/ko";
 import { machineAccountsKo } from "./machineAccounts/ko";
 import { actionMachineKo } from "./actionMachine/ko";
@@ -66,6 +67,7 @@ export const ko: PhraseCatalog = {
   ...usageAccountsKo,
   ...handoffKo,
   ...iphoneKo,
+  ...machineAccessKo,
   ...machineLabelsKo,
   ...machineAccountsKo,
   ...actionMachineKo,
@@ -5353,8 +5355,6 @@ export const ko: PhraseCatalog = {
   "Deny turns it away for a day.": "거부하면 하루 동안 연결할 수 없습니다.",
   "Devices that can use this machine": "이 컴퓨터를 사용할 수 있는 기기",
   "First seen {date}": "처음 확인: {date}",
-  "It also gets a key to this machine for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Project limits stay in force.":
-    "또한 이 컴퓨터의 키를 1년 동안 받습니다. 터미널, 파일, 설정, 로그인과 함께 권한, 업데이트, 스킬이 포함됩니다. 프로젝트 제한은 계속 적용됩니다.",
   "It stops using {machine} right away. To use it again, it asks with a new code.":
     "즉시 {machine}을(를) 사용할 수 없게 됩니다. 다시 사용하려면 새 코드로 요청해야 합니다.",
   "Its app was approved here with a code, so it can open this machine. Agents here can now run work on {label}; its agents can't run work here unless you allow that in Settings > Machines. To open {label} from this app, type the code shown here into {label} once.":
@@ -5393,8 +5393,6 @@ export const ko: PhraseCatalog = {
   "6 characters": "6자",
   "another device": "다른 기기",
   "the update": "업데이트",
-  "{coordinatorLabel} receives a key to {hereLabel} for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Its work is capped at {cap}. Project limits stay in force. Each secret transfer asks first, on {coordinatorLabel}.":
-    "{coordinatorLabel}은(는) {hereLabel}의 키를 1년 동안 받습니다. 터미널, 파일, 설정, 로그인과 함께 권한, 업데이트, 스킬이 포함됩니다. 작업 한도는 {cap}입니다. 프로젝트 제한은 계속 적용됩니다. 비밀 전송은 매번 먼저 {coordinatorLabel}에서 확인합니다.",
   "{count} devices waiting": "기기 {count}대 대기 중",
   "{device} can now use {machine}": "이제 {device}에서 {machine}을(를) 사용할 수 있습니다",
   "{device} is asking. It signed in to Persi as {account}.":
@@ -5992,8 +5990,6 @@ export const ko: PhraseCatalog = {
     "{date}에 끝납니다. {here}에서 자동으로 갱신할 수 없습니다.",
   Extend: "연장",
   "Extend {here}'s access to {there}": "{there}에 대한 {here}의 권한 연장",
-  "Connection code made on {there}": "{there}에서 만든 연결 코드",
-  "Code made on {there} for this machine": "{there}에서 이 컴퓨터용으로 만든 코드",
   "Only on {machine}": "{machine}에만 있음",
   "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
     "{there}은(는) {here}에서 작업을 시작할 수 있습니다: {there}의 에이전트가 {here}의 프로젝트에서 스레드를 시작할 수 있습니다. 중지하면 새 작업은 즉시 거부되고, 이미 실행 중인 스레드는 2분 후 중지됩니다. {here}은(는) {there}에서 작업을 시작할 수 있습니다: {here}의 에이전트가 해당 줄에서 선택한 권한 범위 안에서 그곳에서 스레드를 시작할 수 있습니다. 권한은 두 컴퓨터 어디에서나 선택할 수 있습니다.",
@@ -6311,10 +6307,6 @@ export const ko: PhraseCatalog = {
     "그 머신의 Persi가 너무 오래되어 다른 머신의 워커를 실행할 수 없습니다.",
   "That machine answers on a different address than configured here.":
     "그 머신이 여기에 설정된 것과 다른 주소에서 응답합니다.",
-  "This machine's key there cannot make a code. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
-    "이 머신의 키로는 그 머신에서 코드를 만들 수 없습니다. 그 머신에서 설정 > 머신 > 내 다른 컴퓨터가 여기서 작업을 실행하도록 허용을 열고 이 머신을 선택하세요.",
-  "That machine did not accept the code. A code from Create link does not work here. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
-    "그 머신이 코드를 받아들이지 않았습니다. 링크 만들기의 코드는 여기서 사용할 수 없습니다. 그 머신에서 설정 > 머신 > 내 다른 컴퓨터가 여기서 작업을 실행하도록 허용을 열고 이 머신을 선택하세요.",
   "That machine could not be reached.": "그 머신에 연결할 수 없습니다.",
   "A different Persi answers at that machine's address.":
     "그 머신의 주소에서 다른 Persi가 응답합니다.",

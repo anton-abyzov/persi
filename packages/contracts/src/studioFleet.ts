@@ -162,6 +162,30 @@ export const StudioFleetAccountJoin = Schema.Struct({
   joinedAt: IsoDateTime,
 });
 export type StudioFleetAccountJoin = typeof StudioFleetAccountJoin.Type;
+/** This machine asked another one to let it start work there (2089). */
+export const StudioFleetWorkerAskSent = Schema.Struct({
+  environmentId: EnvironmentId,
+  askedAt: IsoDateTime,
+  /** waiting: that machine has not read it yet. received: it has. declined: Not now there. */
+  state: Schema.Literals(["waiting", "received", "declined"]),
+  /** After Not now: when this machine may ask again. Null when it may now. */
+  askAgainAt: Schema.NullOr(IsoDateTime),
+});
+export type StudioFleetWorkerAskSent = typeof StudioFleetWorkerAskSent.Type;
+/** Another machine asks to start work here. It grants nothing: the owner chooses Allow. */
+export const StudioFleetWorkerAskReceived = Schema.Struct({
+  environmentId: EnvironmentId,
+  id: Schema.String,
+  receivedAt: IsoDateTime,
+});
+export type StudioFleetWorkerAskReceived = typeof StudioFleetWorkerAskReceived.Type;
+export const StudioFleetWorkerAsks = Schema.Struct({
+  /** The machines that hold a key here, so they can read an ask from this one. */
+  canAsk: Schema.Array(EnvironmentId),
+  sent: Schema.Array(StudioFleetWorkerAskSent),
+  received: Schema.Array(StudioFleetWorkerAskReceived),
+});
+export type StudioFleetWorkerAsks = typeof StudioFleetWorkerAsks.Type;
 export const StudioFleetSnapshot = Schema.Struct({
   configured: Schema.Boolean,
   connectPermission: Schema.Literals(["access:write", "orchestration:operate"]),
@@ -172,6 +196,8 @@ export const StudioFleetSnapshot = Schema.Struct({
   invalidEntries: Schema.optionalKey(Schema.Array(StudioFleetInvalidEntry)),
   /** Joins of the last week, newest last. Absent with none, and from older servers. */
   accountJoins: Schema.optionalKey(Schema.Array(StudioFleetAccountJoin)),
+  /** Asks to start work, from and to this machine. Absent from older servers. */
+  workerAsks: Schema.optionalKey(StudioFleetWorkerAsks),
   /** This machine's hardware profile. Absent from older servers. */
   localHardware: Schema.optionalKey(OrchestratorMcpMachineHardware),
   /** This machine's evaluated live load. Absent from older servers or if sampling fails. */
@@ -241,6 +267,18 @@ export const StudioFleetWorkersIncomingInput = exactStruct({
   access: StudioFleetWorkerAccess,
 });
 export type StudioFleetWorkersIncomingInput = typeof StudioFleetWorkersIncomingInput.Type;
+
+/** Asks a machine that holds a key here to let this one start work there. */
+export const StudioFleetWorkersAskInput = exactStruct({ environmentId: EnvironmentId });
+export type StudioFleetWorkersAskInput = typeof StudioFleetWorkersAskInput.Type;
+/** Not now, to the ask on screen. Allow answers it by itself. */
+export const StudioFleetWorkersAskDeclineInput = exactStruct({
+  environmentId: EnvironmentId,
+  id: Schema.String.check(Schema.isMinLength(8), Schema.isMaxLength(64)),
+});
+export type StudioFleetWorkersAskDeclineInput = typeof StudioFleetWorkersAskDeclineInput.Type;
+export const StudioFleetWorkersAskResult = Schema.Struct({ asks: StudioFleetWorkerAsks });
+export type StudioFleetWorkersAskResult = typeof StudioFleetWorkersAskResult.Type;
 
 export const StudioFleetWorkersStopInput = exactStruct({ id: StudioFleetMachineId });
 export type StudioFleetWorkersStopInput = typeof StudioFleetWorkersStopInput.Type;
@@ -572,8 +610,9 @@ export const StudioWorkGrant = Schema.Struct({
     Schema.withDecodingDefaultKey(Effect.succeed("team" as const)),
   ),
   /**
-   * Whether its coordinator manages this machine, so it renews the grant on
-   * its own before it lapses. Absent from older servers: the date shows.
+   * Whether its coordinator renews the grant on its own before it lapses: it
+   * manages this machine and has not let the renewal window pass unused.
+   * Absent from older servers: the date shows.
    */
   renews: Schema.optionalKey(Schema.Boolean),
 });

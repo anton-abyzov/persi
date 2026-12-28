@@ -224,7 +224,10 @@ export function DirectionRow({
         {button}
       </div>
       {line.note ? (
-        <p className="pl-3.5 text-xs text-muted-foreground" data-direction-note="">
+        <p
+          className={`pl-3.5 text-xs ${line.warn ? "text-warning-foreground" : "text-muted-foreground"}`}
+          data-direction-note=""
+        >
           {line.note}
         </p>
       ) : null}
@@ -368,6 +371,79 @@ export function OutgoingButton({
   );
 }
 
+/** Asks the other machine to allow this one. The press only leaves a request there. */
+export function AskButton({
+  here,
+  there,
+  busy,
+  onAsk,
+}: {
+  here: string;
+  there: string;
+  busy: boolean;
+  onAsk: () => void;
+}) {
+  const tx = useTx();
+  return (
+    <Button
+      size="xs"
+      variant="outline"
+      className="shrink-0"
+      disabled={busy}
+      aria-label={tx("Ask {there} to let {here} start work there", { here, there })}
+      data-direction-action="ask"
+      onClick={onAsk}
+    >
+      {busy ? tx("Asking…") : tx(DIRECTION_ACTION_LABELS.ask, { there })}
+    </Button>
+  );
+}
+
+/**
+ * The code from that machine's terminal, for a machine no app window can reach. Folded:
+ * the usual way needs no code, and no screen there makes one.
+ */
+export function TerminalCodeField({
+  there,
+  value,
+  disabled,
+  onChange,
+}: {
+  there: string;
+  value: string;
+  disabled: boolean;
+  onChange: (code: string) => void;
+}) {
+  const tx = useTx();
+  return (
+    <details className="w-full min-w-0 text-xs" data-terminal-code="">
+      <summary className="w-fit cursor-pointer rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+        {tx("Use a code from the terminal")}
+      </summary>
+      <div className="mt-1.5 space-y-1.5">
+        <p className="text-muted-foreground">
+          {tx(
+            "Only for a machine without an app window. A command in {there}'s terminal makes the code; no screen there shows one. It works once, for a few minutes, for this machine only.",
+            { there },
+          )}
+        </p>
+        <Input
+          size="compact"
+          font="mono"
+          className="w-80 max-w-full"
+          aria-label={tx("Code from {there}'s terminal", { there })}
+          placeholder={tx("Code from {there}'s terminal", { there })}
+          autoComplete="off"
+          spellCheck={false}
+          value={value}
+          disabled={disabled}
+          onChange={(event) => onChange(event.currentTarget.value)}
+        />
+      </div>
+    </details>
+  );
+}
+
 /** The access levels to pick from, by the names the composer's permission picker uses. */
 export function WorkerAccessSelect({
   level,
@@ -457,18 +533,25 @@ export interface OutgoingAccessLine {
 
 const CONFIRM_ACTIONS = { change: "change-access", extend: "extend" } as const;
 
-/** The level on an allowed outgoing line, the code it may need, and Change access or Extend. */
+/** The level on an allowed outgoing line, and Change access or Extend. */
 export function OutgoingAccessControls({
   access,
   here,
   there,
+  asks = false,
 }: {
   access: OutgoingAccessLine;
   here: string;
   there: string;
+  /** The line offers Ask or shows an ask, so Extend, which cannot work, stays away. */
+  asks?: boolean;
 }) {
   const tx = useTx();
-  const { view, busy } = access;
+  const { busy } = access;
+  const view =
+    asks && access.view.confirm === "extend" && !access.pairingCode.trim()
+      ? { ...access.view, confirm: null }
+      : access.view;
   const controls = useRef<HTMLDivElement>(null);
   const pressed = useRef<OutgoingAccess["confirm"]>(null);
   // The pressed button is disabled while the change is sent, and Change access then goes, so
@@ -494,26 +577,12 @@ export function OutgoingAccessControls({
           onPick={access.onPick}
         />
         <WorkerAccessHelp machineLabel={there} />
-        {view.needsCode ? (
-          <Input
-            size="compact"
-            font="mono"
-            className="w-80 max-w-full"
-            aria-label={tx("Connection code made on {there}", { there })}
-            placeholder={tx("Code made on {there} for this machine", { there })}
-            autoComplete="off"
-            spellCheck={false}
-            value={access.pairingCode}
-            disabled={busy}
-            onChange={(event) => access.onPairingCode(event.currentTarget.value)}
-          />
-        ) : null}
         {view.confirm === null ? null : (
           <Button
             size="xs"
             variant={view.confirm === "change" ? "default" : "outline"}
             className="shrink-0"
-            disabled={busy || !view.ready}
+            disabled={busy}
             aria-label={
               view.confirm === "extend"
                 ? tx("Extend {here}'s access to {there}", { here, there })
@@ -534,7 +603,13 @@ export function OutgoingAccessControls({
 }
 
 /** Under an allowed outgoing line: why the last change did not take, or why none can be made. */
-export function OutgoingAccessNotes({ access }: { access: OutgoingAccessLine }) {
+export function OutgoingAccessNotes({
+  access,
+  there,
+}: {
+  access: OutgoingAccessLine;
+  there: string;
+}) {
   const tx = useTx();
   return (
     <>
@@ -551,6 +626,15 @@ export function OutgoingAccessNotes({ access }: { access: OutgoingAccessLine }) 
         <p className="pl-3.5 text-xs text-muted-foreground">
           {tx("Changing this needs Manage access on this machine.")}
         </p>
+      ) : access.view.needsCode ? (
+        <div className="pl-3.5">
+          <TerminalCodeField
+            there={there}
+            value={access.pairingCode}
+            disabled={access.busy}
+            onChange={access.onPairingCode}
+          />
+        </div>
       ) : null}
     </>
   );

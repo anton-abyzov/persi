@@ -17,7 +17,7 @@ import { DetailLine } from "./DetailLine";
 import type { FleetMachineRouteView } from "./fleetMachineParts";
 import { IncomingWorkerAction } from "./IncomingWorkerSetup";
 import { AccountsSummaryLine } from "./MachineAccountsLine";
-import type { MachineRowModel } from "./machinesSettings.logic";
+import { type MachineRowModel, serverReaches } from "./machinesSettings.logic";
 import { SettingHelp } from "./SettingHelp";
 import type { FleetMachineCardExtras } from "./StudioFleetConnections";
 
@@ -215,6 +215,7 @@ export function AllowBack({
         coordinatorLabel={coordinatorLabel}
         connected={row.seen.state === "connected"}
         coordinatorFleetId={row.fleetMachine?.id}
+        serverReaches={serverReaches(row.fleetMachine)}
         accountJoin={
           environments.find((environment) => environment.environmentId === row.environmentId)
             ?.serverConfig?.environment.capabilities.fleetAccountJoinWorkers === true

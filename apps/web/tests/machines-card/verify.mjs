@@ -80,6 +80,13 @@ const drawn = (page) =>
     () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
   );
 
+/** Access both ways that ran out and does not renew (2089). */
+const ENDED = {
+  open: "card",
+  readiness: "missing",
+  directions: { incoming: "no", outgoing: "no" },
+};
+
 /** What each scene shows. `readiness` is the screen line's tone; null when the card is closed. */
 const SCENES = {
   "a-folded": {
@@ -129,6 +136,11 @@ const SCENES = {
         "n-screen-blocked": { query: "screen-blocked", open: "card", readiness: "missing" },
         "o-turned-down": { query: "turned-down", open: "card", readiness: "missing" },
         "p-offline-folded": { query: "offline", readiness: null, online: false },
+        "q-ran-out": { ...ENDED, query: "ran-out", themes: ["light", "dark"] },
+        "r-ask-waiting": { ...ENDED, query: "ask-waiting" },
+        "s-ask-received": { ...ENDED, query: "ask-received" },
+        "t-ask-declined": { ...ENDED, query: "ask-declined" },
+        "u-cannot-ask": { ...ENDED, query: "cannot-ask" },
       }),
 };
 
@@ -312,7 +324,11 @@ async function everyCard({ page, name }) {
       "Ask Garden Mac",
     ])
       // A machine still to be allowed names its first level this way in its setup step.
-      if (gone !== "Most access for agents" || !name.startsWith("k-"))
+      // Since 2089 "Ask" is also the button on a work line that ran out.
+      if (
+        !(gone === "Most access for agents" && name.startsWith("k-")) &&
+        !(gone === "Ask Garden Mac" && name.startsWith("q-"))
+      )
         check(`${on}: no "${gone}"`, !card.text.includes(gone));
     check(`${on}: no Change… button`, !card.buttons.includes("Change…"), card.buttons.join(", "));
     equal(`${on}: AC-11 one menu, in the header`, [card.menus, card.menusInHeader], [1, 1]);
@@ -385,6 +401,16 @@ async function foldParts({ card, name, scene }) {
   );
   check(`${name}: fold lines line up`, new Set(edges).size === 1, edges.join(", "));
 }
+
+const terminalCode = (card) => outgoing(card).locator("[data-terminal-code] > summary");
+/** An ask that waits, was answered or cannot be made: words, and nothing to press again. */
+const asked =
+  (...words) =>
+  async ({ card, name }) => {
+    const line = await outgoing(card).innerText();
+    for (const said of words) check(`${name}: 2089 says ${said}`, line.includes(said), line);
+    equal(`${name}: 2089 no second ask`, await action(card, "ask").count(), 0);
+  };
 
 /** Facts of the card at rest, by scene, each with the same argument as in BEFORE. */
 const AFTER = {
@@ -472,22 +498,30 @@ const AFTER = {
   "h-other-account": foldParts,
   "i-refusing": datedLine,
   "j-code": async ({ card, name }) => {
-    check(`${name}: AC-07 waits for the code`, await action(card, "extend").isDisabled());
-    equal(`${name}: AC-07 code field`, await outgoing(card).getByRole("textbox").count(), 1);
+    check(`${name}: 2089 needs no code to try`, await action(card, "extend").isEnabled());
+    const field = outgoing(card).getByRole("textbox");
+    equal(`${name}: 2089 the code field is folded`, await field.isVisible(), false);
+    await terminalCode(card).click();
     check(
       `${name}: the code field shows its whole hint`,
-      await outgoing(card)
-        .getByRole("textbox")
-        .evaluate((input) => {
-          const pen = document.createElement("canvas").getContext("2d");
-          const style = getComputedStyle(input);
-          pen.font = `${style.fontSize} ${style.fontFamily}`;
-          const room =
-            input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-          return pen.measureText(input.placeholder).width <= room;
-        }),
+      await field.evaluate((input) => {
+        const pen = document.createElement("canvas").getContext("2d");
+        const style = getComputedStyle(input);
+        pen.font = `${style.fontSize} ${style.fontFamily}`;
+        const room =
+          input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        return pen.measureText(input.placeholder).width <= room;
+      }),
     );
   },
+  "q-ran-out": async ({ card, name }) => {
+    equal(`${name}: 2089 one ask`, await action(card, "ask").count(), 1);
+    equal(`${name}: 2089 no code field`, await outgoing(card).getByRole("textbox").count(), 0);
+  },
+  "r-ask-waiting": asked("has not read this yet", "open Settings > Machines"),
+  "s-ask-received": asked("has the request. Choose Allow…"),
+  "t-ask-declined": asked("chose Not now. You can ask again at"),
+  "u-cannot-ask": asked("open Settings > Machines and choose Allow…"),
   "n-screen-blocked": async (given) => {
     await screenLineLast(given);
     await quietButton(
@@ -681,7 +715,7 @@ const PRESSES = {
   "j-code": async ({ page, card, name }) => {
     await pickLevel(page, card, "Auto");
     const confirm = action(card, "change-access");
-    check(`${name}: AC-07 confirm waits for the code`, await confirm.isDisabled());
+    check(`${name}: 2089 confirm needs no code`, await confirm.isEnabled());
     await fits(page, `${name}, code needed`);
     await outgoing(card).getByRole("textbox").fill("GARDEN-7");
     await confirm.click();
@@ -697,6 +731,13 @@ const PRESSES = {
       await outgoing(card).getByRole("textbox").inputValue(),
       "",
     );
+  },
+  "q-ran-out": async ({ page, card, name }) => {
+    await action(card, "ask").click();
+    await drawn(page);
+    equal(`${name}: 2089 asks, and allows nothing`, await written(page), [
+      { call: "askMachine", input: { target: "env-garden-mac" } },
+    ]);
   },
   "k-not-allowed": async ({ page, card, name, file }) => {
     await action(card, "set-up").click();
@@ -1145,6 +1186,36 @@ if (stage === "after")
         `scene=dated&theme=${theme}&sheets=0`,
         viewport,
         toastClearOfSheet,
+      );
+/** The app's notice about access, on the machine that was asked and on the one that ran out. */
+async function accessNotice(page, name, words, press, sent) {
+  const notice = page.locator("[data-machine-access-notice]");
+  await notice.waitFor();
+  const kind = await notice.getAttribute("data-machine-access-notice");
+  const said = await notice.innerText();
+  check(`${name}: 2089 says ${words}`, said.includes(words), said);
+  await shoot(page, name.replaceAll(" ", "-"));
+  await notice.locator(press).click();
+  // Answered: the next news, if any, takes its place.
+  await page.locator(`[data-machine-access-notice="${kind}"]`).waitFor({ state: "detached" });
+  equal(
+    `${name}: 2089 sends`,
+    (await written(page)).map(({ call }) => call),
+    sent,
+  );
+}
+if (stage === "after")
+  for (const [scene, words, press, sent] of [
+    ["asked-here", "Garden Mac asks to start work here", "[data-access-later]", ["declineAsk"]],
+    ["ran-out", "any more", "[data-access-ask]", ["askMachine"]],
+    ["ending", "only until", "[data-access-later]", []],
+  ])
+    for (const theme of ["light", "dark"])
+      await onPage(
+        `notice ${scene} ${theme}`,
+        `scene=${scene}&theme=${theme}&sheets=0&notice=1`,
+        LAPTOP,
+        ({ page, name }) => accessNotice(page, name, words, press, sent),
       );
 if (stage === "after") {
   const nav = "scene=dated&theme=dark&nav=/settings/general";

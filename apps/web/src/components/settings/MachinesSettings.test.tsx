@@ -659,7 +659,7 @@ describe("the access level on the outgoing line", () => {
       renewable: false,
       problem: null,
     },
-    view: { level: "auto", confirm: "extend", needsCode: false, ready: true },
+    view: { level: "auto", confirm: "extend", needsCode: false },
     pairingCode: "",
     busy: false,
     canManage: true,
@@ -716,21 +716,23 @@ describe("the access level on the outgoing line", () => {
     await done();
   });
 
-  it("asks for the code beside the confirm button and says why a change did not take", async () => {
+  it("keeps the terminal code folded beside the confirm button and says why a change did not take", async () => {
     const { outgoing, done } = await mount(
       access({
-        view: { level: "full-access", confirm: "change", needsCode: true, ready: false },
+        view: { level: "full-access", confirm: "change", needsCode: true },
         error: "Wait a minute.",
       }),
     );
     expect(level(outgoing)!.textContent).toBe("Full access");
-    const code = outgoing.querySelector('[aria-label="Connection code made on Work laptop"]')!;
-    expect(code.getAttribute("placeholder")).toBe("Code made on Work laptop for this machine");
+    const code = outgoing.querySelector('[aria-label="Code from Work laptop\'s terminal"]')!;
+    // Only a machine without an app window needs one, so it stays folded.
+    expect(code.closest("details")!.open).toBe(false);
     const change = outgoing.querySelector<HTMLButtonElement>(
       '[data-direction-action="change-access"]',
     )!;
     expect(change.textContent).toBe("Change access");
-    expect(change.disabled).toBe(true);
+    // The other machine answers for itself; the code is only a way around it.
+    expect(change.disabled).toBe(false);
     expect(outgoing.querySelector('[role="alert"]')!.textContent).toBe("Wait a minute.");
     await done();
   });
@@ -739,7 +741,7 @@ describe("the access level on the outgoing line", () => {
     const { outgoing, done } = await mount(
       access({
         canManage: false,
-        view: { level: "auto", confirm: null, needsCode: false, ready: false },
+        view: { level: "auto", confirm: null, needsCode: false },
       }),
     );
     expect(level(outgoing)!.hasAttribute("data-disabled")).toBe(true);

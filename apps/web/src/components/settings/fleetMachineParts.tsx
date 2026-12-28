@@ -13,6 +13,7 @@ import { readableConnectionReason } from "../../lib/machineStatus";
 import type { TeamRulesLock } from "../../teamRules/teamRulesView";
 import {
   type OutgoingAccessLine,
+  TerminalCodeField,
   WorkerAccessHelp,
   WorkerAccessSelect,
 } from "./MachineCardDirections";
@@ -128,7 +129,7 @@ export function FleetWorkersRow({
         </p>
       )}
       {view.accessHint ? <p className="text-xs text-muted-foreground">{view.accessHint}</p> : null}
-      {view.problem ? <p className="text-xs text-warning-foreground">{view.problem}</p> : null}
+      {view.problem ? <p className="text-xs text-warning-foreground">{tx(view.problem)}</p> : null}
       {canManage ? (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <WorkerAccessSelect
@@ -138,38 +139,30 @@ export function FleetWorkersRow({
             onPick={(access) => onDraftChange({ ...draft, access })}
           />
           <WorkerAccessHelp machineLabel={machine.label} />
-          {codeNeeded ? (
-            <input
-              aria-label={`Connection code made on ${machine.label}`}
-              className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-xs dark:bg-input/32"
-              placeholder={`Code made on ${machine.label} for this machine`}
-              autoComplete="off"
-              spellCheck={false}
-              value={draft.pairingCode}
-              disabled={busy}
-              onChange={(e) => onDraftChange({ ...draft, pairingCode: e.target.value })}
-            />
-          ) : null}
           {allowed ? (
             changed ? (
-              <Button
-                size="xs"
-                disabled={busy || (codeNeeded && !draft.pairingCode.trim())}
-                onClick={() => onAction("allow")}
-              >
+              <Button size="xs" disabled={busy} onClick={() => onAction("allow")}>
                 {tx("Change access")}
               </Button>
             ) : null
           ) : (
             <Button
               size="xs"
-              disabled={busy || (codeNeeded && !draft.pairingCode.trim())}
+              disabled={busy}
               title={`Let coordinators on this machine start threads on ${machine.label}`}
               onClick={() => onAction("allow")}
             >
               {bare ? tx("Allow") : tx("Allow workers")}
             </Button>
           )}
+          {codeNeeded ? (
+            <TerminalCodeField
+              there={machine.label}
+              value={draft.pairingCode}
+              disabled={busy}
+              onChange={(pairingCode) => onDraftChange({ ...draft, pairingCode })}
+            />
+          ) : null}
         </div>
       ) : null}
     </div>

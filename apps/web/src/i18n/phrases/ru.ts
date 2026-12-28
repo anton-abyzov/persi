@@ -6,6 +6,7 @@ import { settingsAreasRu } from "./settingsAreas/ru";
 import { syncRu } from "./sync/ru";
 import { handoffRu } from "./handoff/ru";
 import { iphoneRu } from "./iphone/ru";
+import { machineAccessRu } from "./machineAccess/ru";
 import { machineLabelsRu } from "./machineLabels/ru";
 import { machineAccountsRu } from "./machineAccounts/ru";
 import { actionMachineRu } from "./actionMachine/ru";
@@ -66,6 +67,7 @@ export const ru: PhraseCatalog = {
   ...usageAccountsRu,
   ...handoffRu,
   ...iphoneRu,
+  ...machineAccessRu,
   ...machineLabelsRu,
   ...machineAccountsRu,
   ...actionMachineRu,
@@ -5411,8 +5413,6 @@ export const ru: PhraseCatalog = {
   "Deny turns it away for a day.": "«Отклонить» не пускает его сутки.",
   "Devices that can use this machine": "Устройства, которые могут использовать эту машину",
   "First seen {date}": "Впервые замечено {date}",
-  "It also gets a key to this machine for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Project limits stay in force.":
-    "Оно также получает ключ к этой машине на год: терминалы, файлы, настройки и входы, а также доступ, обновления и навыки. Ограничения проектов продолжают действовать.",
   "It stops using {machine} right away. To use it again, it asks with a new code.":
     "Оно сразу перестаёт использовать {machine}. Чтобы снова получить доступ, оно запросит его с новым кодом.",
   "Its app was approved here with a code, so it can open this machine. Agents here can now run work on {label}; its agents can't run work here unless you allow that in Settings > Machines. To open {label} from this app, type the code shown here into {label} once.":
@@ -5452,8 +5452,6 @@ export const ru: PhraseCatalog = {
   "6 characters": "6 символов",
   "another device": "другое устройство",
   "the update": "обновление",
-  "{coordinatorLabel} receives a key to {hereLabel} for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Its work is capped at {cap}. Project limits stay in force. Each secret transfer asks first, on {coordinatorLabel}.":
-    "{coordinatorLabel} получает ключ к {hereLabel} на год: терминалы, файлы, настройки и входы, а также доступ, обновления и навыки. Его работа ограничена: {cap}. Ограничения проектов продолжают действовать. Каждая передача секретов сначала спрашивает разрешения на {coordinatorLabel}.",
   "{count} devices waiting": "Устройств в ожидании: {count}",
   "{device} can now use {machine}": "{device} теперь может использовать {machine}",
   "{device} is asking. It signed in to Persi as {account}.":
@@ -6053,8 +6051,6 @@ export const ru: PhraseCatalog = {
     "Закончится {date}. {here} не может продлить это автоматически.",
   Extend: "Продлить",
   "Extend {here}'s access to {there}": "Продлить доступ {here} к {there}",
-  "Connection code made on {there}": "Код подключения, созданный на {there}",
-  "Code made on {there} for this machine": "Код, созданный на {there} для этой машины",
   "Only on {machine}": "Только на {machine}",
   "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
     "{there} может начинать работу на {here}: агенты на {there} могут запускать треды в проектах {here}. «Остановить» сразу отклоняет новую работу; уже запущенные треды останавливаются через 2 минуты. {here} может начинать работу на {there}: агенты на {here} могут запускать там треды в пределах доступа, выбранного в этой строке. Его можно выбрать на любой из двух машин.",
@@ -6374,10 +6370,6 @@ export const ru: PhraseCatalog = {
     "На той машине слишком старая версия Persi: она не может запускать воркеров для другой машины.",
   "That machine answers on a different address than configured here.":
     "Та машина отвечает по другому адресу, чем указан здесь.",
-  "This machine's key there cannot make a code. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
-    "Ключ этой машины не может создать там код. На той машине откройте «Настройки > Машины > Разрешить другой вашей машине запускать здесь работу» и выберите эту машину.",
-  "That machine did not accept the code. A code from Create link does not work here. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
-    "Та машина не приняла код. Код из «Создать ссылку» здесь не подходит. На той машине откройте «Настройки > Машины > Разрешить другой вашей машине запускать здесь работу» и выберите эту машину.",
   "That machine could not be reached.": "Не удалось связаться с той машиной.",
   "A different Persi answers at that machine's address.":
     "По адресу той машины отвечает другой Persi.",

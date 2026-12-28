@@ -15,6 +15,7 @@ import { isPersonalAssistantProject } from "@specweave-studio/shared/personalAss
 import { isAutomatedProject } from "@specweave-studio/shared/projectOrigin";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -110,6 +111,13 @@ export const readGrantProjects = <E, R>(
   );
 
 /**
+ * A coordinator renews a week before the end. With less than this left it has
+ * not, for a day: its key may be another one than the session kept here, so the
+ * grant must not be shown as renewing, and once ended it needs a new Allow.
+ */
+const RENEWAL_OVERDUE_MS = Duration.toMillis(Duration.days(6));
+
+/**
  * "Who can run work here": every coordinator machine with a grant
  * here, what it may use, and the projects and sign-ins the user can choose
  * from. Read on the machine doing the work, which owns the grants.
@@ -189,7 +197,11 @@ export const workGrantsSnapshot = (input: {
         messageThreads: WorkGrants.messageThreadsAllowed(policy),
         kind: grantKindOf(policy.legacy ? { ...policy, owner: "self" } : policy, managers),
         renews:
-          policy.revokedAt === null && !ended && managers.has(policy.coordinatorEnvironmentId),
+          policy.revokedAt === null &&
+          !ended &&
+          managers.has(policy.coordinatorEnvironmentId) &&
+          expiresAt !== null &&
+          expiresAt - now > RENEWAL_OVERDUE_MS,
       };
     });
     const projects = yield* ProjectService.ProjectService;

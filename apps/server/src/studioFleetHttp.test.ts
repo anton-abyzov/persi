@@ -1,6 +1,6 @@
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as DateTime from "effect/DateTime";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Native fixture writes independently exercise the fleet HTTP reader.
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "./nodePath.ts";
@@ -81,6 +81,8 @@ const issuedSessions: Array<{ scopes?: unknown; label?: string; ttl?: Duration.D
 const phoneAuth = {
   deviceType: "desktop" as "desktop" | "mobile",
   otherSessions: [] as Array<{ sessionId: string; subject: string }>,
+  /** Machines that hold a management key here. */
+  managers: [] as string[],
   pairingLinks: [] as Array<{
     ttl?: Duration.Duration;
     label?: string;
@@ -328,6 +330,11 @@ async function api(
         listSessions: () =>
           Effect.succeed([
             clientSession("synthetic-session", "fixture", phoneAuth.deviceType),
+            ...phoneAuth.managers.map((environmentId) => ({
+              ...clientSession(`key-${environmentId}`, "fleet-invitation", "bot"),
+              scopes: [AuthAccessWriteScope],
+              principal: { kind: "coordinator", environmentId },
+            })),
             ...phoneAuth.otherSessions.map((entry) =>
               clientSession(entry.sessionId, entry.subject, "mobile"),
             ),
@@ -376,7 +383,7 @@ async function api(
   );
   const { handler, dispose } = HttpRouter.toWebHandler(routes, { disableLogger: true });
   const workers = (
-    path: "allow" | "stop" | "self-allow" | "incoming" | "account-join",
+    path: "allow" | "stop" | "self-allow" | "incoming" | "account-join" | "ask" | "ask/decline",
     body: object,
     headers?: Record<string, string>,
     /** Aborting it is the caller hanging up mid-request. */
@@ -2135,6 +2142,70 @@ describe("a fleet primary asking this machine to install a skill", () => {
       expect(await response.json()).toMatchObject({ reason: "unsupported" });
     } finally {
       await service.dispose();
+    }
+  });
+});
+
+describe("asking another machine to allow this one (2089)", () => {
+  const asksOf = async (server: Awaited<ReturnType<typeof api>>) =>
+    ((await (await server.request()).json()) as { workerAsks: unknown }).workerAsks;
+  beforeEach(() => {
+    phoneAuth.managers = ["env-m1"];
+    vi.stubGlobal("fetch", (async () => {
+      throw new TypeError("offline");
+    }) as typeof fetch);
+  });
+  afterEach(() => {
+    phoneAuth.managers = [];
+    vi.unstubAllGlobals();
+  });
+  it("leaves one ask for a machine that can read it, and mints nothing", async () => {
+    const server = await api();
+    try {
+      const issued = [issuedSessions.length, phoneAuth.pairingLinks.length];
+      expect(await asksOf(server)).toEqual({ canAsk: ["env-m1"], sent: [], received: [] });
+      for (let press = 0; press < 2; press++)
+        expect((await server.workers("ask", { environmentId: "env-m1" })).status).toBe(200);
+      expect(await asksOf(server)).toMatchObject({
+        sent: [{ environmentId: "env-m1", state: "waiting", askAgainAt: null }],
+      });
+      expect([issuedSessions.length, phoneAuth.pairingLinks.length]).toEqual(issued);
+      const refused = await server.workers("ask", { environmentId: "env-stranger" });
+      expect(refused.status).toBe(400);
+      expect(await refused.text()).toContain("cannot read an ask");
+    } finally {
+      await server.dispose();
+    }
+  });
+  it("takes an ask or an answer only from this machine's own access manager", async () => {
+    const bodies = [
+      ["ask", { environmentId: "env-m1" }],
+      ["ask/decline", { environmentId: "env-m1", id: "some-ask-id" }],
+    ] as const;
+    for (const server of [
+      await api([AuthOrchestrationReadScope]),
+      await api(undefined, false, undefined, EnvironmentId.make("env-m1")),
+    ])
+      try {
+        for (const [path, body] of bodies)
+          expect((await server.workers(path, body)).status).toBe(403);
+      } finally {
+        await server.dispose();
+      }
+    const server = await api();
+    try {
+      for (const [path, body] of bodies)
+        expect(
+          (
+            await server.workers(path, body, {
+              authorization: "Bearer synthetic-session",
+              origin: "https://elsewhere.test",
+            })
+          ).status,
+        ).toBe(403);
+      expect((await server.workers("ask/decline", bodies[1][1])).status).toBe(200);
+    } finally {
+      await server.dispose();
     }
   });
 });

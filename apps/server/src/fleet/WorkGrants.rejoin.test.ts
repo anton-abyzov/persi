@@ -16,6 +16,7 @@ import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
@@ -185,6 +186,56 @@ describe("WorkGrants.prepareForRejoin", () => {
         // Pre-Stop tokens remain permanently tombstoned even after rejoin.
         expect((yield* checkToken(oldManagement.token))._tag).toBe("Failure");
         expect((yield* checkToken(oldWorker.token))._tag).toBe("Failure");
+      }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect(
+    "stops saying a grant renews once its renewal is overdue or it ran out, though the other machine still holds a key here",
+    () =>
+      Effect.gen(function* () {
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const grants = yield* WorkGrants.WorkGrants;
+        const principal = { kind: "coordinator" as const, environmentId: COORDINATOR };
+        yield* auth.issueSession({
+          subject: EnvironmentAuth.FLEET_INVITATION_SUBJECT,
+          principal,
+          scopes: [...FLEET_INVITE_SCOPES],
+          label: FLEET_INVITE_SESSION_LABEL,
+        });
+        yield* grants.forCoordinator(COORDINATOR);
+        const row = workGrantsSnapshot({
+          labels: new Map([[COORDINATOR, "m4"]]),
+          ownEnvironmentId: WORKER,
+        })
+          .pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                Layer.mock(ThreadManagement.ThreadManagementService)({
+                  getShellSnapshot: () => Effect.succeed({ threads: [] } as never),
+                }),
+                Layer.mock(ProjectService.ProjectService)({
+                  snapshot: Effect.succeed({ projects: [] } as never),
+                }),
+                Layer.mock(ProviderRegistry.ProviderRegistry)({
+                  getProviders: Effect.succeed([] as never),
+                }),
+              ),
+            ),
+          )
+          .pipe(Effect.map(({ grants }) => grants[0]));
+        expect(yield* row).toMatchObject({ status: "expired", renews: false });
+        const work = (ttl: Duration.Duration) =>
+          auth.issueSession({
+            subject: EnvironmentAuth.MCP_CLIENT_SUBJECT,
+            principal,
+            scopes: [AuthOrchestrationReadScope],
+            label: `fleet-worker:${COORDINATOR}`,
+            ttl,
+          });
+        yield* work(Duration.days(5));
+        expect(yield* row).toMatchObject({ status: "active", renews: false });
+        yield* work(Duration.days(30));
+        expect(yield* row).toMatchObject({ status: "active", renews: true });
       }).pipe(Effect.provide(makeLayer())),
   );
 

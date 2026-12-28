@@ -60,6 +60,7 @@ import { NextNeedsYouShortcut } from "./NextNeedsYouShortcut";
 import StudioSidebar from "./studio/shell/StudioSidebar";
 import { UnreachableHostsProvider } from "../studio/unreachableHosts";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
+import { MachineAccessNotice } from "./MachineAccessNotice";
 import { MainAppLocationTracker } from "./sidebar/mainAppLocation";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
 import { useProjects } from "../state/entities";
@@ -400,6 +401,9 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
   const openScreenShareSettings = useCallback(() => {
     void navigate({ to: "/settings/machines", hash: "screen-sharing" });
   }, [navigate]);
+  const openMachinesSettings = useCallback(() => {
+    void navigate({ to: "/settings/machines" });
+  }, [navigate]);
   const thisMac = usePrimaryEnvironment()?.environmentId ?? null;
   const openFeedback = useOpenFeedback();
   useEffect(() => {
@@ -511,6 +515,7 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
               covered={handsOpen || /^\/(settings|usage)(\/|$)/.test(pathname)}
               onOpenSettings={openScreenShareSettings}
             />
+            <MachineAccessNotice onOpenMachines={openMachinesSettings} />
             <LowDiskSpaceBanner />
           </div>
           <FolderCopyWatchers />
