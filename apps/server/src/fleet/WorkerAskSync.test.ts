@@ -13,7 +13,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as HttpRouter from "effect/http/HttpRouter";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as Auth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
@@ -78,6 +78,7 @@ beforeEach(async () => {
   dispose = web.dispose;
 });
 afterEach(async () => {
+  vi.useRealTimers();
   await dispose();
   await Promise.all(
     [waitingDir, askedDir].map((dir) => NodeFSP.rm(dir, { recursive: true, force: true })),
@@ -143,16 +144,12 @@ describe("an ask to start work on another machine", () => {
   });
 
   it("stays answered when it was allowed while its read was still under way", async () => {
+    const start = Date.now();
+    const allowedAt = start + 1_000;
+    vi.useFakeTimers({ toFake: ["Date"], now: start });
     await ask();
-    let allowedAt = 0;
-    const nextMillisecond = () => {
-      const from = Date.now();
-      while (Date.now() === from);
-    };
     await round("asked", true, async () => {
-      nextMillisecond();
-      allowedAt = Date.now();
-      nextMillisecond();
+      vi.setSystemTime(allowedAt + 1_000);
     });
     const file = await readWorkerAsks(askedDir);
     expect(file.received).toHaveLength(1);
