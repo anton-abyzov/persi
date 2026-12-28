@@ -82,7 +82,12 @@ const drawn = (page) =>
 
 /** What each scene shows. `readiness` is the screen line's tone; null when the card is closed. */
 const SCENES = {
-  "a-folded": { query: "dated", themes: ["light", "dark"], readiness: null },
+  "a-folded": {
+    query: "dated",
+    themes: ["light", "dark"],
+    sizes: [LAPTOP, DESKTOP],
+    readiness: null,
+  },
   "b-open": {
     query: "dated",
     themes: ["light", "dark"],
@@ -121,6 +126,9 @@ const SCENES = {
         },
         "l-screen-ready": { query: "screen-ready", open: "card", readiness: "ready" },
         "m-screen-refused": { query: "screen-refused", open: "card", readiness: "unknown" },
+        "n-screen-blocked": { query: "screen-blocked", open: "card", readiness: "missing" },
+        "o-turned-down": { query: "turned-down", open: "card", readiness: "missing" },
+        "p-offline-folded": { query: "offline", readiness: null, online: false },
       }),
 };
 
@@ -177,6 +185,82 @@ const screenButton = async (card) => [
   await viewScreen(card).innerText(),
   await viewScreen(card).isEnabled(),
 ];
+
+/** The quiet screen button beside an action: no border or fill of its own, and why on hover. */
+async function quietButton({ page, card, name }, label, why) {
+  equal(`${name}: AC-13 says it`, await screenButton(card), [label, true]);
+  const looks = await viewScreen(card).evaluate((button) => {
+    const clear = (color) => /^rgba\(.*, 0\)$|\/ 0\)$|^transparent$/.test(color);
+    const look = (element) => {
+      const style = getComputedStyle(element);
+      return [clear(style.borderTopColor), clear(style.backgroundColor), style.color];
+    };
+    const open = [...button.closest("li").querySelectorAll("button")].find((other) =>
+      other.innerText.includes("Open projects"),
+    );
+    return { quiet: look(button), action: look(open) };
+  });
+  equal(`${name}: no border or fill at rest`, looks.quiet.slice(0, 2), [true, true]);
+  equal(`${name}: an action beside it has a border`, looks.action[0], false);
+  check(`${name}: its words are muted`, looks.quiet[2] !== looks.action[2], looks.quiet[2]);
+  await viewScreen(card).hover();
+  const tip = page.locator('[data-slot="tooltip-popup"]');
+  await tip.waitFor();
+  equal(`${name}: says why on hover`, await tip.innerText(), why);
+  await page.mouse.move(0, 0);
+  await tip.waitFor({ state: "detached" });
+}
+const SHARING_OFF =
+  "Screen sharing is off there. It is turned on at Garden Mac, with Touch ID or the password.";
+
+/** The screen line comes after the two work lines, its button in the column of theirs. */
+async function screenLineLast({ card, name }) {
+  const { order, ends } = await card.evaluate((element) => {
+    const parts = [
+      '[data-direction="incoming"]',
+      '[data-direction="outgoing"]',
+      "[data-machine-screen-line]",
+      "[data-connection-details]",
+    ].map((selector) => element.querySelector(selector));
+    const end = (selector) =>
+      Math.round(element.querySelector(selector).getBoundingClientRect().right);
+    return {
+      order: parts.map((part) => Math.round(part.getBoundingClientRect().top)),
+      ends: [
+        end('[data-direction-action="stop"]'),
+        end('[data-direction-action="extend"]'),
+        end("[data-screen-share-ask-setup]"),
+      ],
+    };
+  });
+  check(
+    `${name}: work in, work out, screen, fold`,
+    order.every((top, index) => index === 0 || top > order[index - 1]),
+    order.join(", "),
+  );
+  check(`${name}: the three buttons end together`, new Set(ends).size === 1, ends.join(", "));
+}
+
+/** The folded card's one summary, whole: no words cut off. */
+async function wholeSummary({ card, name }) {
+  const summary = card.locator("[data-machine-summary]");
+  check(
+    `${name}: summary names both directions`,
+    (await summary.innerText()).endsWith(
+      "Garden Mac can start work on Studio Mac · Studio Mac can start work on Garden Mac",
+    ),
+    await summary.innerText(),
+  );
+  equal(
+    `${name}: summary is not cut`,
+    await summary.evaluate((line) => [
+      line.scrollWidth <= line.clientWidth,
+      line.scrollHeight <= line.clientHeight,
+      getComputedStyle(line).textOverflow,
+    ]),
+    [true, true, "clip"],
+  );
+}
 
 /** True of every other-machine card on the page, in every scene. */
 async function everyCard({ page, name }) {
@@ -297,11 +381,14 @@ async function foldParts({ card, name, scene }) {
 
 /** Facts of the card at rest, by scene, each with the same argument as in BEFORE. */
 const AFTER = {
-  "a-folded": async ({ card, name }) =>
-    equal(`${name}: AC-13 folded card`, await screenButton(card), ["Screen is off", true]),
+  "a-folded": async (given) => {
+    await quietButton(given, "Screen is off", SHARING_OFF);
+    await wholeSummary(given);
+  },
   "b-open": async (given) => {
     const { card, name } = given;
     await datedLine(given);
+    await screenLineLast(given);
     equal(
       `${name}: AC-10 fold is closed`,
       [
@@ -345,6 +432,16 @@ const AFTER = {
     const text = await card.innerText();
     check(`${name}: AC-10 last seen`, text.includes("last seen 2h ago"), text);
     check(`${name}: AC-10 reason and retry`, text.includes("No answer.") && text.includes("Retry"));
+    equal(
+      `${name}: one retry, and no screen line that says it again`,
+      [
+        await card.getByRole("button", { name: "Retry now" }).count(),
+        await count(card, "[data-screen-share-readiness]"),
+        await card.locator("[data-machine-screen-line]").isVisible(),
+        text.includes("Cannot reach"),
+      ],
+      [1, 0, false, false],
+    );
   },
   "f-additional": async ({ card, name }) => {
     equal(`${name}: AC-13 ready`, await screenButton(card), ["View screen", true]);
@@ -384,6 +481,18 @@ const AFTER = {
         }),
     );
   },
+  "n-screen-blocked": async (given) => {
+    await screenLineLast(given);
+    await quietButton(
+      given,
+      "Can't view yet",
+      "Persi needs Screen Recording there. At Garden Mac, allow it in System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen Persi.",
+    );
+  },
+  "o-turned-down": datedLine,
+  "p-offline-folded": async (given) => {
+    equal(`${given.name}: AC-13 disabled`, await screenButton(given.card), ["View screen", false]);
+  },
   "l-screen-ready": async ({ card, name }) =>
     equal(`${name}: AC-13 ready`, await screenButton(card), ["View screen", true]),
   "m-screen-refused": async ({ card, name }) =>
@@ -400,6 +509,28 @@ async function pickAuto({ page, card, name }) {
   );
   equal(`${name}: AC-07 Extend gives way`, await action(card, "extend").count(), 0);
   equal(`${name}: AC-07 nothing written yet`, await written(page), []);
+}
+
+/** Presses Change access and reads why it did not take, with the level in force back. */
+async function changeFails(given, said) {
+  const { page, card, name, file } = given;
+  await pickAuto(given);
+  await action(card, "change-access").click();
+  const alert = outgoing(card).getByRole("alert");
+  await alert.waitFor();
+  check(
+    `${name}: AC-07 error on the line`,
+    (await alert.innerText()).startsWith(said),
+    await alert.innerText(),
+  );
+  await action(card, "extend").waitFor();
+  equal(
+    `${name}: AC-07 stored level again`,
+    [await level(card).innerText(), await action(card, "change-access").count()],
+    ["Full access", 0],
+  );
+  await fits(page, `${name}, refused`);
+  await shoot(page, `${file}-refused`);
 }
 
 /** AC-13: a machine that is ready, or has not said, opens a viewer. */
@@ -513,25 +644,22 @@ const PRESSES = {
     await dialog.waitFor({ state: "detached" });
     equal(`${name}: nothing written`, await written(page), []);
   },
-  "i-refusing": async (given) => {
-    const { page, card, name, file } = given;
-    await pickAuto(given);
-    await action(card, "change-access").click();
-    const alert = outgoing(card).getByRole("alert");
-    await alert.waitFor();
-    check(
-      `${name}: AC-07 error on the line`,
-      (await alert.innerText()).includes("Garden Mac did not allow"),
-      await alert.innerText(),
-    );
-    await action(card, "extend").waitFor();
+  "i-refusing": (given) =>
+    changeFails(given, "Could not change access on Garden Mac. That machine could not be reached."),
+  "o-turned-down": (given) =>
+    changeFails(given, "Garden Mac did not allow workers from this machine. This machine's key"),
+  "p-offline-folded": async ({ page, card, name }) => {
+    await viewScreen(card).click({ force: true });
+    await drawn(page);
     equal(
-      `${name}: AC-07 stored level again`,
-      [await level(card).innerText(), await action(card, "change-access").count()],
-      ["Full access", 0],
+      `${name}: AC-13 a press does nothing`,
+      [
+        await card.locator("[data-machine-fold]").getAttribute("aria-expanded"),
+        await viewers(page),
+        await written(page),
+      ],
+      ["false", [], []],
     );
-    await fits(page, `${name}, refused`);
-    await shoot(page, `${file}-refused`);
   },
   "j-code": async ({ page, card, name }) => {
     await pickLevel(page, card, "Auto");

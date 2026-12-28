@@ -45,13 +45,17 @@ const SCENES = {
   additional: { additional: true },
   "no-manage": { manage: false },
   "other-account": { account: false },
+  /** Garden Mac cannot be reached for a change of access. */
+  refusing: { fails: "unreachable" },
   /** Garden Mac turns down every change of access. */
-  refusing: { refuses: true },
+  "turned-down": { fails: "pairing_unavailable" },
   /** This machine has no key there, so a change needs a code made on Garden Mac. */
   code: { needsCode: true },
   /** Garden Mac is listed here but has not allowed this machine yet. */
   "not-allowed": { allowed: false },
   "screen-ready": { screen: "ready" },
+  /** Sharing is on there, but macOS does not let Persi record the screen. */
+  "screen-blocked": { screen: "blocked" },
   /** Garden Mac has not approved this device, so it does not say what its screen needs. */
   "screen-refused": { screen: "refused" },
 } satisfies Record<string, Scene>;
@@ -63,12 +67,13 @@ interface Scene {
   readonly manage?: boolean;
   /** Garden Mac is on this window's Persi account. */
   readonly account?: boolean;
-  readonly refuses?: boolean;
+  /** Why a change of access does not take. */
+  readonly fails?: NonNullable<StudioFleetWorkers["problem"]>;
   readonly needsCode?: boolean;
   /** Garden Mac lets this machine start work there. */
   readonly allowed?: boolean;
   /** What Garden Mac answers about its screen; sharing is off there when absent. */
-  readonly screen?: "ready" | "refused";
+  readonly screen?: "ready" | "blocked" | "refused";
 }
 const requested = new URLSearchParams(location.search).get("scene") ?? "dated";
 if (!(requested in SCENES)) throw new Error(`No scene called ${requested}.`);
@@ -425,11 +430,11 @@ export async function allowStudioFleetWorkers(
 ): Promise<StudioFleetWorkersResult> {
   record("allowWorkers", input);
   await answered();
-  // As a server answers a refusal: the grant in force, with why nothing changed beside it.
-  if (scene.refuses)
+  // As a server answers it: the grant in force, with why nothing changed beside it.
+  if (scene.fails)
     return {
       id: input.id,
-      workers: setWorkers(input.id, { ...ALLOWED, problem: "unreachable" }),
+      workers: setWorkers(input.id, { ...ALLOWED, problem: scene.fails }),
     };
   return {
     id: input.id,
@@ -525,6 +530,11 @@ const OFF: MachineReadinessAnswer = {
     controlWasAllowed: false,
   },
 };
+const BLOCKED: MachineReadinessAnswer = {
+  ...OFF,
+  enabled: true,
+  readiness: { ...OFF.readiness!, screenRecording: false },
+};
 const READY: MachineReadinessAnswer = {
   app: "attached",
   supported: true,
@@ -542,6 +552,7 @@ export const readMachineReadiness = async (id: EnvironmentId): Promise<MachineRe
   record("readReadiness", { id });
   if (id !== GARDEN || scene.screen === "ready") return READY;
   if (scene.screen === "refused") return "refused";
+  if (scene.screen === "blocked") return BLOCKED;
   return scene.offline ? "unreachable" : OFF;
 };
 export const askMachineToSetUp = async (id: EnvironmentId): Promise<AskSetupAnswer | null> => {
