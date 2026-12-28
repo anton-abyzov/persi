@@ -226,11 +226,24 @@ export interface ModProposal {
    * without the person having asked this machine for them, such as a link's.
    */
   readonly forgetApproval?: boolean;
+  /**
+   * What the caller saw under this name in the machine's mods folder, and
+   * showed the person: `null` for nothing there, or the hash of the folder
+   * there (empty text for a folder that is not a loadable mod). Looked at
+   * again while writes are held; when the folder is anything else by then,
+   * nothing is written and the result says `existingChanged`.
+   */
+  readonly expectedExisting?: string | null;
 }
 
 /** What a proposal came to: the folder as written, or why nothing was written. */
 export type ModProposalResult =
-  | { readonly written: false; readonly problems: ReadonlyArray<string> }
+  | {
+      readonly written: false;
+      readonly problems: ReadonlyArray<string>;
+      /** The folder was not the one `expectedExisting` named. */
+      readonly existingChanged?: true;
+    }
   | {
       readonly written: true;
       readonly mod: ModEntry & { readonly sha256: string };
@@ -255,6 +268,15 @@ export class StudioMods extends Context.Service<
      * one whose contents differ becomes changed and stops.
      */
     readonly propose: (input: ModProposal) => Effect.Effect<ModProposalResult, ModsError>;
+    /**
+     * Removes a machine mod folder nobody decided about: only a plain folder
+     * that holds exactly the two files of these contents and that has no
+     * approval record at this hash. Says whether it removed anything.
+     */
+    readonly discardPending: (input: {
+      readonly name: string;
+      readonly sha256: string;
+    }) => Effect.Effect<boolean, ModsError>;
     /**
      * The machine's projects changed (one was added, archived, deleted or
      * moved): follows the folders of the projects there are now, lets go of
@@ -608,6 +630,27 @@ const make = Effect.gen(function* () {
           return refused(`${input.name} in ${place} is not a folder.`);
         }
         const mainFile = checked.manifest.main.replace(/^\.\//u, "");
+        // What the name holds at this moment: null for nothing, else the
+        // folder's hash (empty for one that is not a loadable mod).
+        const existingNow = Effect.gen(function* () {
+          if (isSymbolicLink(target)) return "a link";
+          const info = yield* fs.stat(target).pipe(Effect.option);
+          if (Option.isNone(info)) return null;
+          if (info.value.type !== "Directory") return "not a folder";
+          return inspectModFolder(target, input.name).sha256 ?? "";
+        });
+        const expected = shared === null ? input.expectedExisting : undefined;
+        const changedProblems = [
+          `${input.name} in ${place} changed while this was being saved, so nothing was written there.`,
+        ];
+        const changedUnder = (): ModProposalResult => ({
+          written: false,
+          existingChanged: true,
+          problems: changedProblems,
+        });
+        // Before the approval record is touched, and once more at the write.
+        if (expected !== undefined && (yield* existingNow) !== expected) return changedUnder();
+        let existingChanged = false;
         // A project's folder is the repository's, with work in it that Persi
         // did not write. Only the two files of a proposal are ever replaced
         // there, and nothing is deleted.
@@ -720,8 +763,27 @@ const make = Effect.gen(function* () {
             yield* fs.rename(path.join(staging, mainFile), path.join(target, mainFile));
             yield* fs.rename(path.join(staging, "mod.json"), path.join(target, "mod.json"));
           } else if (shared === null) {
-            yield* fs.remove(target, { recursive: true, force: true });
-            yield* fs.rename(staging, target);
+            const stale = {
+              ...checked,
+              sha256: null,
+              problems: changedProblems,
+            } satisfies InspectedMod;
+            if (expected !== undefined && (yield* existingNow) !== expected) {
+              existingChanged = true;
+              return stale;
+            }
+            if (expected === null) {
+              // Nothing is removed for a name that held nothing: a folder made
+              // in this instant stops the move when it holds anything.
+              const moved = yield* fs.rename(staging, target).pipe(Effect.option);
+              if (Option.isNone(moved)) {
+                existingChanged = true;
+                return stale;
+              }
+            } else {
+              yield* fs.remove(target, { recursive: true, force: true });
+              yield* fs.rename(staging, target);
+            }
           } else {
             // The folder was not there when this proposal was checked. One
             // that a pull or a person made since is theirs: it is never
@@ -750,6 +812,7 @@ const make = Effect.gen(function* () {
           Effect.mapError(proposalFailure),
         );
         const written = yield* write;
+        if (existingChanged) return changedUnder();
         if (written.problems.length > 0 || written.sha256 === null) {
           return refused(...written.problems);
         }
@@ -774,8 +837,46 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const discardPending = (input: { readonly name: string; readonly sha256: string }) =>
+    writes.withPermits(1)(
+      Effect.gen(function* () {
+        if (!MOD_NAME_PATTERN.test(input.name)) return false;
+        const target = path.join(modsDir, input.name);
+        if (isSymbolicLink(target)) return false;
+        const info = yield* fs.stat(target).pipe(Effect.option);
+        if (Option.isNone(info) || info.value.type !== "Directory") return false;
+        const folder = inspectModFolder(target, input.name);
+        if (folder.manifest === null || folder.sha256 !== input.sha256) return false;
+        // Anything a person added beside the two files is theirs.
+        const mainFile = folder.manifest.main.replace(/^\.\//u, "");
+        const entries = yield* fs.readDirectory(target).pipe(Effect.option);
+        if (
+          Option.isNone(entries) ||
+          entries.value.length !== 2 ||
+          !entries.value.includes("mod.json") ||
+          !entries.value.includes(mainFile)
+        ) {
+          return false;
+        }
+        // Approved or turned off at these contents: a person decided about them.
+        const approvals = yield* readApprovals;
+        const key = modApprovalKey({ name: input.name });
+        if (Object.hasOwn(approvals, key) && approvals[key]?.sha256 === input.sha256) return false;
+        yield* fs
+          .remove(target, { recursive: true })
+          .pipe(
+            Effect.mapError(
+              (cause) => new ModsError({ detail: "Could not remove the mod's files.", cause }),
+            ),
+          );
+        yield* watcher.notify;
+        return true;
+      }),
+    );
+
   return StudioMods.of({
     list,
+    discardPending,
     read,
     approve,
     disable,

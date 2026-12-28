@@ -279,6 +279,7 @@ const make = Effect.fnUntraced(function* (early: DesktopEarlyOpenFiles) {
       logInfo("queued an open request", {
         files: requests.filter((request) => request.kind === "file").length,
         links: requests.filter((request) => request.kind === "link").length,
+        mods: requests.filter((request) => request.kind === "install-mod").length,
       }).pipe(Effect.andThen(announce)),
     );
   };

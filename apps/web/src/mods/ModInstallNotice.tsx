@@ -6,8 +6,9 @@
  * mod from the catalog, checks it against the link's hash and saves it as
  * pending. What appears here is the same approval card a thread shows for a
  * proposed mod, answered through `mods.approve`: only a person's own session
- * approves, and only the hash on the card. Closing the notice approves
- * nothing; the mod stays pending in Settings > Mods.
+ * approves, and only the hash on the card. Closing or declining the notice
+ * approves nothing, and the machine then takes away the folder this link
+ * wrote (never one that was there before, or one the person agreed to replace).
  */
 import {
   isAtomCommandInterrupted,
@@ -89,10 +90,20 @@ export function ModInstallNotice(props: {
     }
   };
 
+  // Not approved: the machine removes the folder when this link wrote it.
+  const discard = () => void install({ environmentId, input: { slug, sha256, discard: true } });
+  const discarded = useRef(false);
+  const discardUnapproved = (shown: ModInstallView | null) => {
+    if (shown?.kind !== "card" || !shown.saved || discarded.current) return;
+    discarded.current = true;
+    discard();
+  };
+
   // A message needs no decision: it is said once, and a starter is shown where it is approved.
   const show = (next: ModInstallView | null) => {
-    // An answer that arrives after the person closed the notice changes nothing on screen.
-    if (!open.current) return;
+    // An answer that arrives after the person closed the notice changes
+    // nothing on screen, and what it saved meanwhile is not left behind.
+    if (!open.current) return discardUnapproved(next);
     if (next === null) return onClose();
     if (next.kind !== "message") return setView(next);
     toastManager.add({ type: next.tone, title: next.title, description: next.text });
@@ -121,6 +132,7 @@ export function ModInstallNotice(props: {
     if (view?.kind !== "card") return null;
     if (label !== MOD_APPROVE_LABEL) {
       setAnswer("declined");
+      discardUnapproved(view);
       return null;
     }
     const result = await approveMod({
@@ -129,17 +141,24 @@ export function ModInstallNotice(props: {
     });
     if (result._tag === "Success") {
       setAnswer("approved");
+      // Approved: the folder stays, however the notice is closed.
+      discarded.current = true;
       return null;
     }
     if (isAtomCommandInterrupted(result)) return null;
     return failureText(squashAtomCommandFailure(result), "The mod could not be approved.");
   };
 
+  const close = () => {
+    discardUnapproved(view);
+    onClose();
+  };
+
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open) close();
       }}
     >
       <DialogPopup>
@@ -156,7 +175,9 @@ export function ModInstallNotice(props: {
               <>
                 <p className="text-muted-foreground text-xs">
                   {tx(
-                    "Downloaded from verified-skill.com. Its files match the hash in the link. Nothing runs until you approve.",
+                    view.saved
+                      ? "Downloaded from verified-skill.com. Its files match the hash in the link. Nothing runs until you approve."
+                      : "These exact files were already in your mods folder, and they match the hash in the link. Nothing runs until you approve.",
                   )}
                 </p>
                 <ModApprovalCard
@@ -193,7 +214,7 @@ export function ModInstallNotice(props: {
         <DialogFooter>
           {view?.kind === "replace" ? (
             <>
-              <Button variant="outline" disabled={busy} onClick={onClose}>
+              <Button variant="outline" disabled={busy} onClick={close}>
                 {tx("Keep mine")}
               </Button>
               <Button
@@ -204,7 +225,7 @@ export function ModInstallNotice(props: {
               </Button>
             </>
           ) : (
-            <Button variant="outline" onClick={onClose}>
+            <Button variant="outline" onClick={close}>
               {tx("Close")}
             </Button>
           )}

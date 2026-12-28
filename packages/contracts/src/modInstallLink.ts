@@ -27,6 +27,12 @@ export const ModInstallLinkInput = Schema.Struct({
    * folder holds anything else by then.
    */
   replace: Schema.optionalKey(LinkText),
+  /**
+   * The notice of this link was closed or declined without approval: the
+   * folder goes again when this link wrote it where there was none, it is
+   * still exactly those files and nobody approved them. Nothing is downloaded.
+   */
+  discard: Schema.optionalKey(Schema.Boolean),
 });
 export type ModInstallLinkInput = typeof ModInstallLinkInput.Type;
 
@@ -40,13 +46,21 @@ export type ModInstallLinkInput = typeof ModInstallLinkInput.Type;
  *   written. `hidden` says a folder of the same name hides the built-in one.
  * - `replace`: the mods folder holds another mod of this name; nothing was
  *   written. Asking again with `replace` set to `existingSha256` replaces it.
+ * - `discarded`: the answer to `discard`, whether or not a folder went.
  * - `refused`: nothing was written; `message` says why in plain words.
+ *
+ * `saved` says this call wrote the files; without it they were there already.
  */
 export const ModInstallLinkResult = Schema.Union([
   Schema.Struct({
     status: Schema.Literals(["review", "approved"]),
     name: Schema.String,
     sha256: Schema.String,
+    saved: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({
+    status: Schema.Literal("discarded"),
+    name: Schema.String,
   }),
   Schema.Struct({
     status: Schema.Literal("starter"),

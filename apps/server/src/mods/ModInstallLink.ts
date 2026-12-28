@@ -11,7 +11,13 @@
  * files land in this machine's mods folder and nowhere else.
  *
  * A link approves nothing. The mod stays pending until a person approves its
- * hash on the card (`mods.approve`, `ModApprovalGate`).
+ * hash on the card (`mods.approve`, `ModApprovalGate`). The card reads the
+ * files it shows from the mods folder, so they are saved before it appears;
+ * a notice closed or declined without approval takes the folder it wrote
+ * away again (`discard`).
+ *
+ * One link is acted on at a time, and only a few a minute: a page can fire
+ * links faster than a person can read a card.
  *
  * @module ModInstallLink
  */
@@ -25,6 +31,7 @@ import {
   WS_METHODS,
   WsModInstallLinkRpcGroup,
 } from "@specweave-studio/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -52,6 +59,57 @@ export const MAX_DOWNLOAD_BYTES = 6 * (StudioMods.MAX_MANIFEST_BYTES + StudioMod
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/u;
 
+/** Downloads a machine starts for links within `LINK_WINDOW_MS`, at most. */
+export const MAX_LINKS_PER_WINDOW = 6;
+const LINK_WINDOW_MS = 60_000;
+/** Folders written and not yet decided about that are remembered for `discard`. */
+const MAX_REMEMBERED_WRITES = 64;
+
+/**
+ * What a machine remembers about install links between calls, across all of
+ * its connections: whether one is being acted on, when the last few began,
+ * and which folders a link wrote where nothing was before.
+ */
+export interface ModInstallLinkState {
+  /** Takes the one place for a download, or says no: one is running, or too many began lately. */
+  readonly enter: (nowMs: number) => boolean;
+  readonly leave: () => void;
+  /** A link wrote this folder where there was none. */
+  readonly noteWritten: (slug: string, sha256: string) => void;
+  /** Whether a link wrote it; forgotten once asked. */
+  readonly takeWritten: (slug: string, sha256: string) => boolean;
+}
+
+export const makeModInstallLinkState = (): ModInstallLinkState => {
+  let busy = false;
+  let began: ReadonlyArray<number> = [];
+  const written = new Set<string>();
+  const key = (slug: string, sha256: string) => `${slug}\0${sha256}`;
+  return {
+    enter: (nowMs) => {
+      began = began.filter((at) => nowMs - at < LINK_WINDOW_MS);
+      if (busy || began.length >= MAX_LINKS_PER_WINDOW) return false;
+      busy = true;
+      began = [...began, nowMs];
+      return true;
+    },
+    leave: () => {
+      busy = false;
+    },
+    noteWritten: (slug, sha256) => {
+      written.add(key(slug, sha256));
+      for (const oldest of written) {
+        if (written.size <= MAX_REMEMBERED_WRITES) break;
+        written.delete(oldest);
+      }
+    },
+    takeWritten: (slug, sha256) => written.delete(key(slug, sha256)),
+  };
+};
+
+/** This machine's, for every connection of the running server. */
+const machineLinkState = makeModInstallLinkState();
+
 const SAVED_NOTHING = "Nothing was saved.";
 
 export const MOD_LINK_MESSAGES = {
@@ -62,6 +120,7 @@ export const MOD_LINK_MESSAGES = {
   tooLarge: `The download is larger than a mod may be (16 KB for mod.json, 256 KB for its module). ${SAVED_NOTHING}`,
   malformed: `verified-skill.com did not answer with a mod Persi can read. ${SAVED_NOTHING}`,
   person: "Only a person using Persi on this machine can install a mod from a link.",
+  tooMany: "Too many install links at once. Nothing was downloaded. Try again in a minute.",
 } as const;
 
 const unknownMod = (slug: string) =>
@@ -138,14 +197,20 @@ async function readCapped(
   if (body === null) return { kind: "text", text: "" };
   const reader = body.getReader();
   const giveUp = () => void reader.cancel().catch(() => undefined);
+  // Every way out but a body read to its end lets go of it: an abort that
+  // came before the listener was added never calls the listener.
+  const cut = (): CappedRead => {
+    giveUp();
+    return { kind: "cut" };
+  };
   signal.addEventListener("abort", giveUp, { once: true });
   const chunks: Uint8Array[] = [];
   let bytes = 0;
   try {
     for (;;) {
-      if (signal.aborted) return { kind: "cut" };
+      if (signal.aborted) return cut();
       const { done, value } = await reader.read();
-      if (signal.aborted) return { kind: "cut" };
+      if (signal.aborted) return cut();
       if (done) break;
       bytes += value.byteLength;
       if (bytes > maxBytes) {
@@ -155,7 +220,7 @@ async function readCapped(
       chunks.push(value);
     }
   } catch {
-    return { kind: "cut" };
+    return cut();
   } finally {
     signal.removeEventListener("abort", giveUp);
   }
@@ -211,6 +276,11 @@ export async function downloadCatalogMod(
   }
   if (response.status === 404) return drop(unknownMod(slug));
   if (response.status !== 200) return drop(failedStatus(response.status));
+  // Only JSON is read at all: a sign-in page or an error page is not held in memory first.
+  const mediaType = (response.headers.get("content-type") ?? "").split(";")[0] ?? "";
+  if (mediaType.trim().toLowerCase() !== "application/json") {
+    return drop(MOD_LINK_MESSAGES.malformed);
+  }
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > MAX_DOWNLOAD_BYTES) {
     return drop(MOD_LINK_MESSAGES.tooLarge);
@@ -250,11 +320,105 @@ const starterCatalogHashes: ReadonlyMap<string, string> = new Map(
 
 const refused = (message: string): ModInstallLinkResult => ({ status: "refused", message });
 
-type Mods = Pick<StudioMods.StudioMods["Service"], "list" | "read" | "propose">;
+type Mods = Pick<StudioMods.StudioMods["Service"], "list" | "read" | "propose" | "discardPending">;
 
 /** This machine's own mod of a name: a folder in its mods folder, never a starter or a project's. */
 const isMachineMod = (mod: { readonly starter?: boolean; readonly project?: unknown }) =>
   mod.starter !== true && mod.project === undefined;
+
+/**
+ * Saves a checked download as pending, or says what stands in the way. The
+ * folder of this name is looked at here and again inside `propose`, under
+ * the lock all mod writes take: one that changed in between is not replaced.
+ */
+const saveDownload = (
+  input: ModInstallLinkInput,
+  files: { readonly manifest: string; readonly source: string },
+  deps: ModInstallLinkDeps,
+  /** A folder that changed under the write is looked at once more, as if never agreed to. */
+  again: boolean,
+): Effect.Effect<ModInstallLinkResult, ModsError> =>
+  Effect.gen(function* () {
+    const { mods, fs, path } = deps;
+    const { slug, sha256 } = input;
+    const listed = (yield* mods.list).mods;
+    const own = listed.find((mod) => mod.name === slug && isMachineMod(mod));
+    const holder = listed.find((mod) => mod.name === slug);
+    if (own === undefined && holder?.project !== undefined) {
+      return refused(
+        `The project "${holder.project.title}" already shares a mod named "${slug}", and a name is one mod on this machine. ${SAVED_NOTHING}`,
+      );
+    }
+
+    // What the mods folder holds under this name now, listed or not.
+    const target = path.join(deps.modsDir, slug);
+    const present =
+      Option.isSome(yield* fs.readLink(target).pipe(Effect.option)) ||
+      (yield* fs.exists(target).pipe(Effect.orElseSucceed(() => false)));
+    let expectedExisting: string | null = null;
+    if (present) {
+      const current = yield* mods.read({ name: slug });
+      if (current.sha256 === sha256 && current.problems.length === 0) {
+        // Exactly these files are there already: nothing is written.
+        if (own === undefined) {
+          return refused(
+            `This machine's mods folder holds more than ${StudioMods.MAX_MODS} mods, the most Persi loads, and "${slug}" is one of those left out. Remove a mod folder you do not use, then use the link again.`,
+          );
+        }
+        return {
+          status: own.status === "approved" ? "approved" : "review",
+          name: slug,
+          sha256,
+          saved: false,
+        } satisfies ModInstallLinkResult;
+      }
+      // Other contents under this name are the person's: replaced only once
+      // they agreed, having seen both hashes, and only if it is still that folder.
+      const existingSha256 = current.sha256 ?? "";
+      if (input.replace === undefined || input.replace !== existingSha256) {
+        return {
+          status: "replace",
+          name: slug,
+          sha256,
+          existingSha256,
+        } satisfies ModInstallLinkResult;
+      }
+      expectedExisting = existingSha256;
+    }
+
+    const proposal = yield* mods.propose({
+      name: slug,
+      manifestText: files.manifest,
+      source: files.source,
+      // Files a link brought wait for the card, whatever was approved under this name before.
+      forgetApproval: true,
+      expectedExisting,
+    });
+    if (!proposal.written) {
+      if (proposal.existingChanged === true && again) {
+        const { replace: _agreed, ...asNew } = input;
+        return yield* saveDownload(asNew, files, deps, false);
+      }
+      return refused(`${SAVED_NOTHING} ${proposal.problems.join(" ")}`.trim());
+    }
+    if (proposal.mod.sha256 !== sha256) {
+      // Cannot happen for files that hashed to the link's hash a moment ago;
+      // a card is never shown for a hash the link did not name.
+      return refused(otherContents(slug));
+    }
+    // Only a folder made where there was none is taken away again unapproved;
+    // one the person agreed to replace stays as they left it.
+    if (expectedExisting === null) deps.state.noteWritten(slug, sha256);
+    yield* Effect.logInfo("mods.installLink.saved", { name: slug, sha256 });
+    if (proposal.mod.status === "approved") {
+      // Cannot happen once the earlier record is dropped; never report files a
+      // link just wrote as approved.
+      return refused(
+        `The files of "${slug}" were saved, but Persi could not leave the mod waiting for your approval. Turn it off in Settings > Mods if you did not expect it.`,
+      );
+    }
+    return { status: "review", name: slug, sha256, saved: true } satisfies ModInstallLinkResult;
+  });
 
 /**
  * Acts on a link's name and hash. Everything that ends in `refused`,
@@ -264,11 +428,21 @@ const installModFromLink = Effect.fn("ModInstallLink.install")(function* (
   input: ModInstallLinkInput,
   deps: ModInstallLinkDeps,
 ) {
-  const { mods, fs, path } = deps;
+  const { mods, fs, path, state } = deps;
   const { slug, sha256 } = input;
   // Checked before any address is built from the name or any path is joined to it.
   if (!MOD_NAME_PATTERN.test(slug) || !SHA256_PATTERN.test(sha256)) {
     return refused(MOD_LINK_MESSAGES.form);
+  }
+
+  if (input.discard === true) {
+    // The notice was closed or declined: the folder goes only when a link
+    // wrote it, it is still exactly those two files, and nobody approved it.
+    const removed = state.takeWritten(slug, sha256)
+      ? yield* mods.discardPending({ name: slug, sha256 })
+      : false;
+    if (removed) yield* Effect.logInfo("mods.installLink.discarded", { name: slug, sha256 });
+    return { status: "discarded", name: slug } satisfies ModInstallLinkResult;
   }
 
   const builtIn = starterCatalogHashes.get(slug);
@@ -287,83 +461,35 @@ const installModFromLink = Effect.fn("ModInstallLink.install")(function* (
     } satisfies ModInstallLinkResult;
   }
 
-  const download = yield* Effect.promise(() => downloadCatalogMod(slug, deps.fetcher));
-  if (!download.ok) return refused(download.message);
-  if (download.sha256 !== sha256) return refused(otherContents(slug));
-  // The rules every mod folder meets, with the name the link gave as the folder's.
-  const checked = StudioMods.inspectModContents(slug, download.manifest, () => download.source);
-  if (checked.problems.length > 0 || checked.manifest === null || checked.sha256 !== sha256) {
-    return refused(
-      `The copy of "${slug}" on verified-skill.com is not a mod Persi can load. ${SAVED_NOTHING} ${checked.problems.join("; ")}`.trim(),
-    );
-  }
-
-  const listed = (yield* mods.list).mods;
-  const own = listed.find((mod) => mod.name === slug && isMachineMod(mod));
-  const holder = listed.find((mod) => mod.name === slug);
-  if (own === undefined && holder?.project !== undefined) {
-    return refused(
-      `The project "${holder.project.title}" already shares a mod named "${slug}", and a name is one mod on this machine. ${SAVED_NOTHING}`,
-    );
-  }
-
-  // What the mods folder holds under this name now, listed or not.
+  // Nothing is ever saved over a link or a file of this name, so nothing is
+  // downloaded for one and no replacement is offered.
   const target = path.join(deps.modsDir, slug);
-  const present =
-    Option.isSome(yield* fs.readLink(target).pipe(Effect.option)) ||
-    (yield* fs.exists(target).pipe(Effect.orElseSucceed(() => false)));
-  if (present) {
-    const current = yield* mods.read({ name: slug });
-    if (current.sha256 === sha256 && current.problems.length === 0) {
-      // Exactly these files are there already: nothing is written.
-      if (own === undefined) {
-        return refused(
-          `This machine's mods folder holds more than ${StudioMods.MAX_MODS} mods, the most Persi loads, and "${slug}" is one of those left out. Remove a mod folder you do not use, then use the link again.`,
-        );
-      }
-      return {
-        status: own.status === "approved" ? "approved" : "review",
-        name: slug,
-        sha256,
-      } satisfies ModInstallLinkResult;
-    }
-    // Other contents under this name are the person's: replaced only once
-    // they agreed, having seen both hashes, and only if it is still that folder.
-    const existingSha256 = current.sha256 ?? "";
-    if (input.replace === undefined || input.replace !== existingSha256) {
-      return {
-        status: "replace",
-        name: slug,
-        sha256,
-        existingSha256,
-      } satisfies ModInstallLinkResult;
-    }
-  }
-
-  const proposal = yield* mods.propose({
-    name: slug,
-    manifestText: download.manifest,
-    source: download.source,
-    // Files a link brought wait for the card, whatever was approved under this name before.
-    forgetApproval: true,
-  });
-  if (!proposal.written) {
-    return refused(`${SAVED_NOTHING} ${proposal.problems.join(" ")}`.trim());
-  }
-  if (proposal.mod.sha256 !== sha256) {
-    // Cannot happen for files that hashed to the link's hash a moment ago;
-    // a card is never shown for a hash the link did not name.
-    return refused(otherContents(slug));
-  }
-  yield* Effect.logInfo("mods.installLink.saved", { name: slug, sha256 });
-  if (proposal.mod.status === "approved") {
-    // Cannot happen once the earlier record is dropped; never report files a
-    // link just wrote as approved.
+  const inTheWay = Option.isSome(yield* fs.readLink(target).pipe(Effect.option))
+    ? "a link"
+    : Option.match(yield* fs.stat(target).pipe(Effect.option), {
+        onNone: () => null,
+        onSome: (info) => (info.type === "Directory" ? null : "not a folder"),
+      });
+  if (inTheWay !== null) {
     return refused(
-      `The files of "${slug}" were saved, but Persi could not leave the mod waiting for your approval. Turn it off in Settings > Mods if you did not expect it.`,
+      `"${slug}" in this machine's mods folder is ${inTheWay}, so a mod cannot be saved there. Nothing was downloaded. Move or remove it, then use the link again.`,
     );
   }
-  return { status: "review", name: slug, sha256 } satisfies ModInstallLinkResult;
+
+  if (!state.enter(yield* Clock.currentTimeMillis)) return refused(MOD_LINK_MESSAGES.tooMany);
+  return yield* Effect.gen(function* () {
+    const download = yield* Effect.promise(() => downloadCatalogMod(slug, deps.fetcher));
+    if (!download.ok) return refused(download.message);
+    if (download.sha256 !== sha256) return refused(otherContents(slug));
+    // The rules every mod folder meets, with the name the link gave as the folder's.
+    const checked = StudioMods.inspectModContents(slug, download.manifest, () => download.source);
+    if (checked.problems.length > 0 || checked.manifest === null || checked.sha256 !== sha256) {
+      return refused(
+        `The copy of "${slug}" on verified-skill.com is not a mod Persi can load. ${SAVED_NOTHING} ${checked.problems.join("; ")}`.trim(),
+      );
+    }
+    return yield* saveDownload(input, download, deps, true);
+  }).pipe(Effect.ensuring(Effect.sync(state.leave)));
 });
 
 export interface ModInstallLinkDeps {
@@ -372,6 +498,7 @@ export interface ModInstallLinkDeps {
   readonly fs: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly fetcher: typeof globalThis.fetch;
+  readonly state: ModInstallLinkState;
 }
 
 /**
@@ -408,6 +535,7 @@ export const layerRpcHandlers = (
           fs,
           path,
           fetcher,
+          state: machineLinkState,
         }),
       };
     }),

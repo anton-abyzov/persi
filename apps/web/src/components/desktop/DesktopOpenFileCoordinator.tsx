@@ -43,6 +43,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { coordinatorMachineKey } from "../../studio/projectCoordinatorMachine";
 import { projectWorkspace } from "../../studio/projectWorkspace";
 import { safeWhiteboardPath } from "../../studio/projectPaneThreads";
+import { queueModLink } from "../../mods/modInstallLink";
 import { fileSaveErrorMessage } from "../files/filePreviewMode";
 import { useProjectFileQuery } from "../files/projectFilesQueryState";
 import { FeatureSlot, lazyFeature } from "../LazyFeature";
@@ -186,7 +187,7 @@ export function DesktopOpenFileCoordinator() {
       await openFile(environmentId, request.path, request.grantId ?? null);
     else if (request.kind === "install-mod") {
       const item = { ...request, machine: environmentId, id: ++nextId.current };
-      setModLinks((queue) => (queue.length < 8 ? [...queue, item] : queue));
+      setModLinks((queue) => queueModLink(queue, item, 8));
     } else openLink(environmentId, request.url);
   });
 

@@ -2,7 +2,7 @@ import { parseModApproveRequestId } from "@specweave-studio/contracts";
 import { assert, describe, it } from "vite-plus/test";
 
 import { modApprovalOutcome } from "./modApproval";
-import { modInstallCardItem, modInstallView } from "./modInstallLink";
+import { modInstallCardItem, modInstallView, queueModLink } from "./modInstallLink";
 
 const SHA = "a".repeat(64);
 const OTHER = "b".repeat(64);
@@ -13,8 +13,15 @@ describe("the notice of a mod install link", () => {
       kind: "card",
       name: "pr-board",
       sha256: SHA,
+      saved: false,
     });
+    // Only a call that says it wrote the files has the notice take them away again.
+    assert.deepInclude(
+      modInstallView({ status: "review", name: "pr-board", sha256: SHA, saved: true }),
+      { kind: "card", saved: true },
+    );
     for (const view of [
+      modInstallView({ status: "discarded", name: "pr-board" }),
       modInstallView({ status: "approved", name: "pr-board", sha256: SHA }),
       modInstallView({ status: "refused", message: "Nothing was saved." }),
       modInstallView({ status: "starter", name: "quota-gauge", hidden: false }),
@@ -41,6 +48,23 @@ describe("the notice of a mod install link", () => {
         showInSettings: "quota-gauge",
       });
     }
+  });
+
+  it("queues the same mod at the same hash once, and no more than the limit", () => {
+    const link = { machine: "m1", slug: "pr-board", sha256: SHA, id: 1 };
+    const queue = queueModLink([], link, 3);
+    assert.deepEqual(queue, [link]);
+    assert.strictEqual(queueModLink(queue, { ...link, id: 2 }, 3), queue);
+    // Another hash, another mod and another machine are other links.
+    const more = [
+      { ...link, sha256: OTHER, id: 3 },
+      { ...link, slug: "headroom", id: 4 },
+      { ...link, machine: "m2", id: 5 },
+    ].reduce((held, next) => queueModLink(held, next, 3), queue);
+    assert.deepEqual(
+      more.map((item) => item.id),
+      [1, 3, 4],
+    );
   });
 
   it("builds a card for exactly the mod and the hash, and for no project", () => {

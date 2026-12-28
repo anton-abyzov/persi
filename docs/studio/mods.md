@@ -38,14 +38,18 @@ studio://install-mod?slug=<name>&sha256=<hash>
 
 The link holds the mod's name and the SHA-256 the page showed, and nothing else. Every other parameter is ignored.
 
-1. The machine downloads the mod from `https://verified-skill.com/api/v1/mods/<name>` and from nowhere else. It follows no redirect, stops after 15 seconds and stops reading once the answer is larger than a mod can be.
+1. The machine downloads the mod from `https://verified-skill.com/api/v1/mods/<name>` and from nowhere else. It follows no redirect, reads only an answer sent as JSON, stops after 15 seconds and stops reading once the answer is larger than a mod can be.
 2. It saves nothing unless the files hash to exactly the link's hash, pass the same rules as `specweave-studio mods validate`, and are named as the link says.
 3. The mod is then saved as pending in `<studio home>/userdata/mods/<name>/`, and a notice shows its approval card: description, permissions in plain words, the SHA-256 and, folded, the source. No thread is needed.
-4. Press **Approve**. As with any mod, only a person's own session can approve, and only the hash on the card. Closing the notice approves nothing; the mod stays pending in **Settings > Mods**.
+4. Press **Approve**. As with any mod, only a person's own session can approve, and only the hash on the card. Closing the notice or pressing **Decline** approves nothing, and the machine then removes the folder this link wrote. It removes only a folder it made where there was none, that still holds exactly those two files and that nobody approved.
+
+The card reads the files it shows from the mods folder, so they are saved before the card appears. That is why an unapproved folder is taken away again instead of never being written.
+
+A machine acts on one link at a time and starts at most 6 downloads a minute. Past that it answers "Too many install links at once" and downloads nothing. A window asks about the same mod at the same hash once, however often the link is opened.
 
 Anything else ends with one plain sentence and writes nothing: a name the catalog does not list, an answer from another address, a download over the limits (16 KB for `mod.json`, 256 KB for the module), an answer that is not a mod, or files that are not the ones the link names.
 
-A link never replaces your own files unasked. If the mods folder already holds a mod of that name with other contents, the notice shows both hashes and waits for **Replace and review**. If it holds exactly the link's contents, nothing is written and the card is for the files that are there. Files a link writes always wait for the card, also when you approved the same contents under that name before and removed the folder since.
+A link never replaces your own files unasked. If the mods folder already holds a mod of that name with other contents, the notice shows both hashes and waits for **Replace and review**. The folder is looked at again at the moment of the write: when it is no longer the one you saw, nothing is written and the notice asks again with the new hash. A link or a plain file of that name is refused at once, and nothing is downloaded. If it holds exactly the link's contents, nothing is written and the card is for the files that are there. Files a link writes always wait for the card, also when you approved the same contents under that name before and removed the folder since.
 
 For a starter that is built into Persi, nothing is downloaded. When the link names the built-in contents, the app opens **Settings > Mods** at that starter so you approve it there. When it names other contents, the app says so; update Persi to get the newer starter.
 

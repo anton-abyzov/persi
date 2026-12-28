@@ -16,7 +16,13 @@ import type { ModCardItem } from "./ModApprovalCard";
 
 export type ModInstallView =
   /** The approval card of the mod at exactly the link's hash. */
-  | { readonly kind: "card"; readonly name: string; readonly sha256: string }
+  | {
+      readonly kind: "card";
+      readonly name: string;
+      readonly sha256: string;
+      /** This link's call wrote the files; otherwise they were in the folder already. */
+      readonly saved: boolean;
+    }
   /** Another mod of this name is in the mods folder; the person chooses. */
   | {
       readonly kind: "replace";
@@ -37,7 +43,12 @@ export type ModInstallView =
 export function modInstallView(result: ModInstallLinkResult): ModInstallView {
   switch (result.status) {
     case "review":
-      return { kind: "card", name: result.name, sha256: result.sha256 };
+      return {
+        kind: "card",
+        name: result.name,
+        sha256: result.sha256,
+        saved: result.saved === true,
+      };
     case "replace":
       return {
         kind: "replace",
@@ -64,6 +75,13 @@ export function modInstallView(result: ModInstallLinkResult): ModInstallView {
           : "Nothing was downloaded. Review and approve it here in Settings > Mods.",
         showInSettings: result.name,
       };
+    case "discarded":
+      return {
+        kind: "message",
+        tone: "info",
+        title: `${result.name} was not installed`,
+        text: "Nothing of it is left waiting in your mods folder.",
+      };
     case "refused":
       return {
         kind: "message",
@@ -72,6 +90,17 @@ export function modInstallView(result: ModInstallLinkResult): ModInstallView {
         text: result.message,
       };
   }
+}
+
+/** A link waiting for its notice: the same mod at the same hash is asked about once. */
+export function queueModLink<
+  Item extends { readonly machine: string; readonly slug: string; readonly sha256: string },
+>(queue: ReadonlyArray<Item>, item: Item, limit: number): ReadonlyArray<Item> {
+  const waiting = queue.some(
+    (other) =>
+      other.machine === item.machine && other.slug === item.slug && other.sha256 === item.sha256,
+  );
+  return waiting || queue.length >= limit ? queue : [...queue, item];
 }
 
 /** How the person answered the notice's card. */

@@ -1,19 +1,29 @@
 import starterFiles from "./starters.json" with { type: "json" };
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { CardAnswerProvenance, ModInstallLinkInput } from "@specweave-studio/contracts";
+import {
+  AuthSettingsWriteScope,
+  type CardAnswerProvenance,
+  type ModInstallLinkInput,
+  WS_METHODS,
+} from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
+import { refusesOwnerOnlyRpc, requiredScopeForRpcMethod } from "../auth/RpcAuthorization.ts";
 import * as ServerConfig from "../config.ts";
 import { sha256 as hashSha256 } from "../nodeCrypto.ts";
 import {
   catalogModUrl,
   downloadCatalogMod,
   installModFromLinkAs,
+  makeModInstallLinkState,
   MAX_DOWNLOAD_BYTES,
+  MAX_LINKS_PER_WINDOW,
+  type ModInstallLinkState,
   MOD_CATALOG_ORIGIN,
   MOD_LINK_MESSAGES,
 } from "./ModInstallLink.ts";
@@ -62,7 +72,13 @@ const catalogBody = (files: CatalogFiles, overrides: Record<string, unknown> = {
     ...overrides,
   });
 
-const json = (body: string, init: ResponseInit = {}) =>
+/** A loadable mod of any name, for folders that only have to be there. */
+const modNamed = (name: string) => {
+  const files = filesOf({ name, version: "1.0.0", main: "register.js" });
+  return { "mod.json": files.manifest, "register.js": files.source };
+};
+
+const json = (body: ConstructorParameters<typeof Response>[0], init: ResponseInit = {}) =>
   new Response(body, { status: 200, headers: { "content-type": "application/json" }, ...init });
 
 interface FetchCall {
@@ -94,10 +110,18 @@ interface Machine {
   readonly mods: StudioMods.StudioMods["Service"];
   /** Every file under the mods folder with its text: what "wrote nothing" compares. */
   readonly files: Effect.Effect<Readonly<Record<string, string>>>;
+  /** The names directly in the mods folder, folders and leftovers alike. */
+  readonly entries: Effect.Effect<ReadonlyArray<string>>;
+  /** What this machine remembers about links between calls. */
+  readonly state: ModInstallLinkState;
   readonly install: (
     input: ModInstallLinkInput,
     fetcher: typeof globalThis.fetch,
-    options?: { readonly session?: CardAnswerProvenance | undefined },
+    options?: {
+      readonly session?: CardAnswerProvenance | undefined;
+      /** Runs inside the save, after the folder was looked at and before it is written. */
+      readonly beforeWrite?: Effect.Effect<void>;
+    },
   ) => ReturnType<ReturnType<typeof installModFromLinkAs>>;
 }
 
@@ -135,19 +159,34 @@ const withMachine = <A, E>(
       }
       return found;
     }).pipe(Effect.orDie);
+    const entries = fs.readDirectory(modsDir).pipe(
+      Effect.map((names) => names.toSorted()),
+      Effect.orDie,
+    );
+    const state = makeModInstallLinkState();
     return yield* Effect.gen(function* () {
       const mods = yield* StudioMods.StudioMods;
       return yield* body({
         modsDir,
         mods,
         files,
+        entries,
+        state,
         install: (link, fetcher, options = {}) =>
           installModFromLinkAs(Effect.succeed("session" in options ? options.session : PERSON), {
-            mods,
+            mods:
+              options.beforeWrite === undefined
+                ? mods
+                : {
+                    ...mods,
+                    propose: (proposal) =>
+                      options.beforeWrite!.pipe(Effect.andThen(mods.propose(proposal))),
+                  },
             modsDir,
             fs,
             path,
             fetcher,
+            state,
           })(link),
       });
     }).pipe(
@@ -188,6 +227,8 @@ const refusesAndWritesNothing = (
       }
       assert.strictEqual(catalog.calls.length, expected.requests);
       assert.deepEqual(yield* machine.files, {});
+      // Not a folder, an empty one or a leftover of a half-made save either.
+      assert.deepEqual(yield* machine.entries, []);
       assert.isUndefined(yield* machineMod(machine, link.slug));
     }),
   );
@@ -198,7 +239,12 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
       Effect.gen(function* () {
         const catalog = serving(MOD);
         const result = yield* machine.install(LINK, catalog.fetcher);
-        assert.deepEqual(result, { status: "review", name: SLUG, sha256: MOD.sha256 });
+        assert.deepEqual(result, {
+          status: "review",
+          name: SLUG,
+          sha256: MOD.sha256,
+          saved: true,
+        });
 
         // One request, to the fixed address, that follows nothing and gives up in time.
         assert.strictEqual(catalog.calls.length, 1);
@@ -231,7 +277,12 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
 
         // The same link again changes nothing and downloads the same files.
         const again = yield* machine.install(LINK, serving(MOD).fetcher);
-        assert.deepEqual(again, { status: "approved", name: SLUG, sha256: MOD.sha256 });
+        assert.deepEqual(again, {
+          status: "approved",
+          name: SLUG,
+          sha256: MOD.sha256,
+          saved: false,
+        });
       }),
     ),
   );
@@ -247,7 +298,12 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
         yield* fs.remove(path.join(machine.modsDir, SLUG), { recursive: true });
 
         const result = yield* machine.install(LINK, serving(MOD).fetcher);
-        assert.deepEqual(result, { status: "review", name: SLUG, sha256: MOD.sha256 });
+        assert.deepEqual(result, {
+          status: "review",
+          name: SLUG,
+          sha256: MOD.sha256,
+          saved: true,
+        });
         const listed = yield* machineMod(machine);
         assert.strictEqual(listed?.status, "pending");
         assert.isUndefined(listed?.source);
@@ -340,7 +396,10 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
       LINK,
       stubFetch(() =>
         json(catalogBody(MOD), {
-          headers: { "content-length": String(MAX_DOWNLOAD_BYTES + 1) },
+          headers: {
+            "content-type": "application/json",
+            "content-length": String(MAX_DOWNLOAD_BYTES + 1),
+          },
         }),
       ),
       { message: MOD_LINK_MESSAGES.tooLarge, requests: 1 },
@@ -363,7 +422,7 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
       });
       yield* refusesAndWritesNothing(
         LINK,
-        stubFetch(() => new Response(endless, { status: 200 })),
+        stubFetch(() => json(endless)),
         { message: MOD_LINK_MESSAGES.tooLarge, requests: 1 },
       );
       assert.isTrue(cancelled);
@@ -404,7 +463,7 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
         // The catalog's own hash disagrees with its own files.
         serving(MOD, { sha256: "b".repeat(64) }),
         // Not UTF-8.
-        stubFetch(() => new Response(new Uint8Array([0x7b, 0xff, 0xfe, 0x7d]), { status: 200 })),
+        stubFetch(() => json(new Uint8Array([0x7b, 0xff, 0xfe, 0x7d]))),
       ]) {
         yield* refusesAndWritesNothing(LINK, catalog, {
           message: MOD_LINK_MESSAGES.malformed,
@@ -424,7 +483,7 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
       for (const catalog of [
         stubFetch(() => Promise.reject(new TypeError("fetch failed"))),
         stubFetch(() => Promise.reject(new DOMException("timed out", "TimeoutError"))),
-        stubFetch(() => new Response(broken, { status: 200 })),
+        stubFetch(() => json(broken)),
       ]) {
         yield* refusesAndWritesNothing(LINK, catalog, {
           message: MOD_LINK_MESSAGES.unreachable,
@@ -495,28 +554,43 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
     }),
   );
 
-  it.effect("sends a built-in starter to Settings and downloads nothing", () =>
+  it.effect("sends each built-in starter to Settings and downloads nothing", () =>
     Effect.gen(function* () {
+      const starters = starterFiles.map((starter) => ({
+        ...starter,
+        name: (JSON.parse(starter.manifest) as { name: string }).name,
+      }));
+      assert.strictEqual(starters.length, 7);
+      for (const each of starters) {
+        yield* withMachine({}, (machine) =>
+          Effect.gen(function* () {
+            const catalog = serving(MOD);
+            const result = yield* machine.install(
+              { slug: each.name, sha256: hashOf(each.manifest, each.source) },
+              catalog.fetcher,
+            );
+            assert.deepEqual(result, { status: "starter", name: each.name, hidden: false });
+            assert.strictEqual(catalog.calls.length, 0);
+            assert.deepEqual(yield* machine.entries, []);
+            // The starter is still the starter, and still not approved.
+            const { mods } = yield* machine.mods.list;
+            const listed = mods.find((mod) => mod.name === each.name);
+            assert.isTrue(listed?.starter);
+            assert.strictEqual(listed?.status, "pending");
+            // Other contents than the built-in ones: said plainly, nothing written.
+            const other = yield* machine.install(
+              { slug: each.name, sha256: "c".repeat(64) },
+              catalog.fetcher,
+            );
+            assert.strictEqual(other.status, "refused");
+            assert.strictEqual(catalog.calls.length, 0);
+            assert.deepEqual(yield* machine.entries, []);
+          }),
+        );
+      }
       const name = "quota-gauge";
-      const starter = starterFiles.find(({ manifest }) => manifest.includes(`"${name}"`)) ?? {
-        manifest: "",
-        source: "",
-      };
+      const starter = starters.find((each) => each.name === name) ?? { manifest: "", source: "" };
       const link = { slug: name, sha256: hashOf(starter.manifest, starter.source) };
-      yield* withMachine({}, (machine) =>
-        Effect.gen(function* () {
-          const catalog = serving(MOD);
-          const result = yield* machine.install(link, catalog.fetcher);
-          assert.deepEqual(result, { status: "starter", name, hidden: false });
-          assert.strictEqual(catalog.calls.length, 0);
-          assert.deepEqual(yield* machine.files, {});
-          // The starter is still the starter, and still not approved.
-          const { mods } = yield* machine.mods.list;
-          const listed = mods.find((mod) => mod.name === name);
-          assert.isTrue(listed?.starter);
-          assert.strictEqual(listed?.status, "pending");
-        }),
-      );
 
       // Another version than the built-in one: said plainly, nothing written.
       yield* withMachine({}, (machine) =>
@@ -568,7 +642,12 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
         Effect.gen(function* () {
           const before = yield* machine.files;
           const result = yield* machine.install(LINK, serving(MOD).fetcher);
-          assert.deepEqual(result, { status: "review", name: SLUG, sha256: MOD.sha256 });
+          assert.deepEqual(result, {
+            status: "review",
+            name: SLUG,
+            sha256: MOD.sha256,
+            saved: false,
+          });
           // A write replaces the folder; the extra file shows there was none.
           assert.deepEqual(yield* machine.files, before);
         }),
@@ -607,6 +686,7 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
             status: "review",
             name: SLUG,
             sha256: MOD.sha256,
+            saved: true,
           });
           assert.deepEqual(yield* machine.files, {
             [`${SLUG}/mod.json`]: MOD.manifest,
@@ -635,7 +715,7 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
     ),
   );
 
-  it.effect("never writes through a link in the mods folder", () =>
+  it.effect("refuses a link or a file of the name at once, and asks the catalog nothing", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -643,17 +723,302 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
       yield* withMachine({ machine: { keep: { "notes.txt": "mine" } } }, (machine) =>
         Effect.gen(function* () {
           yield* fs.symlink(outside, path.join(machine.modsDir, SLUG));
-          const asked = yield* machine.install(LINK, serving(MOD).fetcher);
-          assert.strictEqual(asked.status, "replace");
-          const result = yield* machine.install({ ...LINK, replace: "" }, serving(MOD).fetcher);
-          assert.strictEqual(result.status, "refused");
-          if (result.status === "refused")
-            assert.match(result.message, /is a link, not a mod folder/u);
+          const catalog = serving(MOD);
+          // Agreeing to a replacement nobody was offered changes nothing either.
+          for (const link of [LINK, { ...LINK, replace: "" }]) {
+            const result = yield* machine.install(link, catalog.fetcher);
+            assert.strictEqual(result.status, "refused");
+            if (result.status === "refused") {
+              assert.match(result.message, /is a link, so a mod cannot be saved there/u);
+            }
+          }
+          assert.strictEqual(catalog.calls.length, 0);
           assert.deepEqual(yield* fs.readDirectory(outside), []);
+          assert.deepEqual(yield* machine.entries, ["keep", SLUG]);
+        }),
+      );
+      yield* withMachine({}, (machine) =>
+        Effect.gen(function* () {
+          const file = path.join(machine.modsDir, SLUG);
+          yield* fs.writeFileString(file, "mine");
+          const catalog = serving(MOD);
+          for (const link of [LINK, { ...LINK, replace: "" }]) {
+            const result = yield* machine.install(link, catalog.fetcher);
+            assert.strictEqual(result.status, "refused");
+            if (result.status === "refused") {
+              assert.match(result.message, /is not a folder, so a mod cannot be saved there/u);
+            }
+          }
+          assert.strictEqual(catalog.calls.length, 0);
+          assert.strictEqual(yield* fs.readFileString(file), "mine");
+          assert.deepEqual(yield* machine.entries, [SLUG]);
         }),
       );
     }).pipe(Effect.scoped),
   );
+
+  it.effect("overwrites nothing that appeared or changed between the look and the write", () => {
+    const mine = filesOf(
+      { name: SLUG, version: "0.9.0", main: "register.js" },
+      `${MODULE}// my own edits\n`,
+    );
+    const newer = filesOf(
+      { name: SLUG, version: "0.9.1", main: "register.js" },
+      `${MODULE}// edited again\n`,
+    );
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const put = (modsDir: string, files: CatalogFiles) =>
+        Effect.gen(function* () {
+          yield* fs.makeDirectory(path.join(modsDir, SLUG), { recursive: true });
+          yield* fs.writeFileString(path.join(modsDir, SLUG, "mod.json"), files.manifest);
+          yield* fs.writeFileString(path.join(modsDir, SLUG, "register.js"), files.source);
+        }).pipe(Effect.orDie);
+
+      // Nothing was there when the link was checked; a folder is by the time of the write.
+      yield* withMachine({}, (machine) =>
+        Effect.gen(function* () {
+          const result = yield* machine.install(LINK, serving(MOD).fetcher, {
+            beforeWrite: put(machine.modsDir, mine),
+          });
+          assert.deepEqual(result, {
+            status: "replace",
+            name: SLUG,
+            sha256: MOD.sha256,
+            existingSha256: mine.sha256,
+          });
+          assert.deepEqual(yield* machine.files, {
+            [`${SLUG}/mod.json`]: mine.manifest,
+            [`${SLUG}/register.js`]: mine.source,
+          });
+          assert.deepEqual(yield* machine.entries, [SLUG]);
+        }),
+      );
+
+      // The person agreed to replace one folder; another is there by the time of the write.
+      yield* withMachine(
+        { machine: { [SLUG]: { "mod.json": mine.manifest, "register.js": mine.source } } },
+        (machine) =>
+          Effect.gen(function* () {
+            yield* machine.mods.approve({ name: SLUG, sha256: mine.sha256 });
+            const result = yield* machine.install(
+              { ...LINK, replace: mine.sha256 },
+              serving(MOD).fetcher,
+              { beforeWrite: put(machine.modsDir, newer) },
+            );
+            assert.deepEqual(result, {
+              status: "replace",
+              name: SLUG,
+              sha256: MOD.sha256,
+              existingSha256: newer.sha256,
+            });
+            assert.deepEqual(yield* machine.files, {
+              [`${SLUG}/mod.json`]: newer.manifest,
+              [`${SLUG}/register.js`]: newer.source,
+            });
+            assert.deepEqual(yield* machine.entries, [SLUG]);
+          }),
+      );
+
+      // The guard itself: a proposal that expects nothing, or another folder, writes nothing.
+      yield* withMachine(
+        { machine: { [SLUG]: { "mod.json": mine.manifest, "register.js": mine.source } } },
+        (machine) =>
+          Effect.gen(function* () {
+            const before = yield* machine.files;
+            for (const expectedExisting of [null, newer.sha256, ""]) {
+              const proposal = yield* machine.mods.propose({
+                name: SLUG,
+                manifestText: MOD.manifest,
+                source: MOD.source,
+                expectedExisting,
+              });
+              assert.isFalse(proposal.written);
+              if (!proposal.written) assert.isTrue(proposal.existingChanged);
+              assert.deepEqual(yield* machine.files, before);
+              assert.deepEqual(yield* machine.entries, [SLUG]);
+            }
+          }),
+      );
+    });
+  });
+
+  it.effect("acts on one link at a time and on few a minute", () =>
+    withMachine({}, (machine) =>
+      Effect.gen(function* () {
+        // One is being acted on: the next is refused, asks nothing and writes nothing.
+        assert.isTrue(machine.state.enter(0));
+        assert.isFalse(machine.state.enter(0));
+        const busy = serving(MOD);
+        assert.deepEqual(yield* machine.install(LINK, busy.fetcher), {
+          status: "refused",
+          message: MOD_LINK_MESSAGES.tooMany,
+        });
+        assert.strictEqual(busy.calls.length, 0);
+        assert.deepEqual(yield* machine.entries, []);
+        machine.state.leave();
+
+        // The one above counted; the rest of the minute's share is used up by refusals.
+        const gone = stubFetch(() =>
+          json(JSON.stringify({ error: "Mod not found" }), { status: 404 }),
+        );
+        for (let asked = 1; asked < MAX_LINKS_PER_WINDOW; asked += 1) {
+          const result = yield* machine.install(LINK, gone.fetcher);
+          assert.strictEqual(result.status, "refused");
+          if (result.status === "refused") assert.match(result.message, /lists no mod named/u);
+        }
+        assert.strictEqual(gone.calls.length, MAX_LINKS_PER_WINDOW - 1);
+        const catalog = serving(MOD);
+        assert.deepEqual(yield* machine.install(LINK, catalog.fetcher), {
+          status: "refused",
+          message: MOD_LINK_MESSAGES.tooMany,
+        });
+        assert.strictEqual(catalog.calls.length, 0);
+        assert.deepEqual(yield* machine.entries, []);
+
+        // A minute later links are acted on again, and a failed one left no place taken.
+        yield* TestClock.adjust("61 seconds");
+        const later = yield* machine.install(LINK, catalog.fetcher);
+        assert.strictEqual(later.status, "review");
+        assert.strictEqual(catalog.calls.length, 1);
+      }),
+    ),
+  );
+
+  it.effect("takes away the folder a link wrote when its notice ends without approval", () =>
+    withMachine({}, (machine) =>
+      Effect.gen(function* () {
+        const catalog = serving(MOD);
+        const discard = { ...LINK, discard: true };
+        const discarded = { status: "discarded", name: SLUG } as const;
+        yield* machine.install(LINK, catalog.fetcher);
+        assert.deepEqual(yield* machine.entries, [SLUG]);
+        assert.deepEqual(yield* machine.install(discard, catalog.fetcher), discarded);
+        // The folder is gone, the mod is not listed, and nothing was downloaded for it.
+        assert.deepEqual(yield* machine.entries, []);
+        assert.isUndefined(yield* machineMod(machine));
+        assert.strictEqual(catalog.calls.length, 1);
+
+        // Approved meanwhile: it stays.
+        yield* machine.install(LINK, catalog.fetcher);
+        yield* machine.mods.approve({ name: SLUG, sha256: MOD.sha256 });
+        assert.deepEqual(yield* machine.install(discard, catalog.fetcher), discarded);
+        assert.strictEqual((yield* machineMod(machine))?.status, "approved");
+      }),
+    ),
+  );
+
+  it.effect("takes away nothing a link did not write, or that changed since", () => {
+    const mine = filesOf(
+      { name: SLUG, version: "0.9.0", main: "register.js" },
+      `${MODULE}// my own edits\n`,
+    );
+    const discard = { ...LINK, discard: true };
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      // The exact files were there before any link.
+      yield* withMachine(
+        { machine: { [SLUG]: { "mod.json": MOD.manifest, "register.js": MOD.source } } },
+        (machine) =>
+          Effect.gen(function* () {
+            const before = yield* machine.files;
+            yield* machine.install(LINK, serving(MOD).fetcher);
+            yield* machine.install(discard, serving(MOD).fetcher);
+            assert.deepEqual(yield* machine.files, before);
+          }),
+      );
+      // A folder the person agreed to replace stays as the link left it.
+      yield* withMachine(
+        { machine: { [SLUG]: { "mod.json": mine.manifest, "register.js": mine.source } } },
+        (machine) =>
+          Effect.gen(function* () {
+            yield* machine.install({ ...LINK, replace: mine.sha256 }, serving(MOD).fetcher);
+            const before = yield* machine.files;
+            yield* machine.install(discard, serving(MOD).fetcher);
+            assert.deepEqual(yield* machine.files, before);
+          }),
+      );
+      // The person put a file beside the two, or changed one, after the link wrote them.
+      for (const change of [
+        { file: "notes.txt", text: "mine" },
+        { file: "register.js", text: `${MODULE}// edited\n` },
+      ]) {
+        yield* withMachine({}, (machine) =>
+          Effect.gen(function* () {
+            yield* machine.install(LINK, serving(MOD).fetcher);
+            yield* fs.writeFileString(path.join(machine.modsDir, SLUG, change.file), change.text);
+            const before = yield* machine.files;
+            yield* machine.install(discard, serving(MOD).fetcher);
+            assert.deepEqual(yield* machine.files, before);
+          }),
+        );
+      }
+      // A link nobody opened here, in a form that is not a link's, removes nothing.
+      yield* withMachine({ machine: { keep: { "notes.txt": "mine" } } }, (machine) =>
+        Effect.gen(function* () {
+          const before = yield* machine.files;
+          yield* machine.install(
+            { slug: "keep", sha256: MOD.sha256, discard: true },
+            serving(MOD).fetcher,
+          );
+          yield* machine.install(
+            { slug: "../keep", sha256: MOD.sha256, discard: true },
+            serving(MOD).fetcher,
+          );
+          assert.deepEqual(yield* machine.files, before);
+        }),
+      );
+    });
+  });
+
+  it.effect("saves no mod past the 32 this machine loads", () => {
+    const others = Object.fromEntries(
+      Array.from({ length: StudioMods.MAX_MODS }, (_, index) => {
+        const name = `a-${String(index + 1).padStart(2, "0")}`;
+        return [name, modNamed(name)] as const;
+      }),
+    );
+    return Effect.gen(function* () {
+      // A 33rd mod.
+      yield* withMachine({ machine: others }, (machine) =>
+        Effect.gen(function* () {
+          const before = yield* machine.entries;
+          const result = yield* machine.install(LINK, serving(MOD).fetcher);
+          assert.strictEqual(result.status, "refused");
+          if (result.status === "refused") {
+            assert.match(result.message, /already holds 32 mods, the most it loads/u);
+          }
+          assert.deepEqual(yield* machine.entries, before);
+        }),
+      );
+      // A folder of the name that is past the limit already, at the link's contents and at others.
+      for (const held of [MOD, filesOf({ name: SLUG, version: "0.9.0", main: "register.js" })]) {
+        yield* withMachine(
+          {
+            machine: {
+              ...others,
+              [SLUG]: { "mod.json": held.manifest, "register.js": held.source },
+            },
+          },
+          (machine) =>
+            Effect.gen(function* () {
+              const before = yield* machine.files;
+              const result = yield* machine.install(
+                { ...LINK, replace: held.sha256 },
+                serving(MOD).fetcher,
+              );
+              assert.strictEqual(result.status, "refused");
+              if (result.status === "refused") {
+                assert.match(result.message, /holds more than 32 mods/u);
+              }
+              assert.deepEqual(yield* machine.files, before);
+            }),
+        );
+      }
+    });
+  });
 
   it.effect("leaves a name a project's mod holds to that project", () =>
     withMachine(
@@ -669,6 +1034,44 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
         }),
     ),
   );
+});
+
+it("is for a person's own settings scope, and never for another machine's key", () => {
+  assert.strictEqual(
+    requiredScopeForRpcMethod(WS_METHODS.modsInstallFromLink),
+    AuthSettingsWriteScope,
+  );
+  const coordinator = { kind: "coordinator", environmentId: "other" } as never;
+  assert.isTrue(refusesOwnerOnlyRpc(WS_METHODS.modsInstallFromLink, coordinator));
+});
+
+it("reads nothing of an answer that is not JSON, or after its time is over", async () => {
+  for (const type of ["text/html; charset=utf-8", "text/plain", ""]) {
+    let pulled = 0;
+    let cancelled = false;
+    const page = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new TextEncoder().encode(catalogBody(MOD)));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const catalog = stubFetch(
+      () =>
+        new Response(page, { status: 200, headers: type === "" ? {} : { "content-type": type } }),
+    );
+    const result = await downloadCatalogMod(SLUG, catalog.fetcher);
+    assert.deepEqual(result, { ok: false, message: MOD_LINK_MESSAGES.malformed });
+    assert.isTrue(cancelled, type);
+    assert.isAtMost(pulled, 1);
+  }
+  // JSON with a parameter is JSON.
+  const typed = stubFetch(() =>
+    json(catalogBody(MOD), { headers: { "content-type": "Application/JSON; charset=utf-8" } }),
+  );
+  assert.isTrue((await downloadCatalogMod(SLUG, typed.fetcher)).ok);
 });
 
 it("builds only the catalog's own address", () => {
@@ -703,7 +1106,7 @@ it("gives up a download whose time is over while its body is read", async () => 
       cancelled = true;
     },
   });
-  const catalog = stubFetch(() => new Response(stalled, { status: 200 }));
+  const catalog = stubFetch(() => json(stalled));
   const result = await downloadCatalogMod(SLUG, catalog.fetcher, { timeoutMs: 0 });
   assert.deepEqual(result, { ok: false, message: MOD_LINK_MESSAGES.unreachable });
   assert.isTrue(cancelled);
