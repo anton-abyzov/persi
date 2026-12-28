@@ -517,7 +517,7 @@ async function runCodexSubscriptionTurn(input: {
             if (name.includes(".")) {
               fail(
                 new Error(
-                  `codex_mcp_server_name_contains_dot:${name}:rename this MCP server in ~/.codex/config.toml to remove dots before using Jarvis 2`,
+                  `codex_mcp_server_name_contains_dot:${name}:rename this MCP server in ~/.codex/config.toml to remove dots before using Persi Jarvis`,
                 ),
               );
               return;
@@ -639,7 +639,7 @@ async function runMeteredPlannerCall(input: {
   const { provider, deps } = input;
   if (deps.spend === undefined) {
     throw new Error(
-      `${JARVIS2_SPEND_REFUSAL_PREFIX}Persi Jarvis 2 did not call this per-token provider because its spend meter is unavailable.`,
+      `${JARVIS2_SPEND_REFUSAL_PREFIX}Persi Jarvis did not call this per-token provider because its spend meter is unavailable.`,
     );
   }
   const worstUsd = jarvis2WorstCallUsd({
@@ -687,7 +687,7 @@ async function runMeteredPlannerCall(input: {
             system: input.system,
             userText: input.userText,
             screenshotBase64: input.screenshotBase64,
-            ...(provider === "openrouter" ? { extraHeaders: { "X-Title": "Persi Jarvis 2" } } : {}),
+            ...(provider === "openrouter" ? { extraHeaders: { "X-Title": "Persi Jarvis" } } : {}),
             fetchImpl: input.fetchImpl,
           });
   } finally {

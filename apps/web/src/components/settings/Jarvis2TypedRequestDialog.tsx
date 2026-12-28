@@ -31,13 +31,13 @@ function turnReplyText(value: unknown): string | null {
 function turnErrorText(error: string): string {
   switch (error) {
     case "jarvis2_preview_disabled":
-      return "Jarvis 2 is off. Turn it on in Settings > Persi Jarvis first.";
+      return "Persi Jarvis is off. Turn it on in Settings > Persi Jarvis first.";
     case "old_jarvis_running":
       return "Persi Jarvis is running. Stop it first; only one voice controller runs at once.";
     case "jarvis2_starting_up":
-      return "Jarvis 2 is still starting. Try again in a moment.";
+      return "Persi Jarvis is still starting. Try again in a moment.";
     default:
-      return `Jarvis 2 could not run this request: ${error}`;
+      return `Persi Jarvis could not run this request: ${error}`;
   }
 }
 
@@ -61,7 +61,7 @@ export async function runJarvis2TypedRequest(
     if (res.ok) return { kind: "reply", text: turnReplyText(res.value) ?? "Done." };
     return { kind: "error", text: turnErrorText(res.error) };
   } catch {
-    return { kind: "error", text: "Jarvis 2 could not run this request." };
+    return { kind: "error", text: "Persi Jarvis could not run this request." };
   }
 }
 
@@ -126,7 +126,7 @@ export function Jarvis2TypedRequestDialog({
         <DialogHeader>
           <DialogTitle>Type a request to Persi Jarvis</DialogTitle>
           <DialogDescription>
-            Jarvis 2 runs it on the app in front, with the same safety checks as voice. Moving the
+            Persi Jarvis runs it on the app in front, with the same safety checks as voice. Moving the
             mouse or clicking Stop halts it.
           </DialogDescription>
         </DialogHeader>
@@ -149,7 +149,7 @@ export function Jarvis2TypedRequestDialog({
                   Physical click required: {approval.summary}
                 </div>
                 <div>
-                  {approval.reason} Approve it on the floating Jarvis 2 panel at the top of the
+                  {approval.reason} Approve it on the floating Persi Jarvis panel at the top of the
                   screen; it cannot be approved here or by voice.
                 </div>
                 <Button

@@ -100,7 +100,7 @@ describe("Jarvis 2 planner refusal on the spend cap", () => {
     const plan = decodeServerTurnResultToPlan({ ok: false, error: "spend_cap_reached" });
     expect(plan.actions).toEqual([]);
     expect(plan.planError).toBe("spend_cap_reached");
-    expect(plan.replyText).toContain("Persi Jarvis 2");
+    expect(plan.replyText).toContain("Persi Jarvis did not call");
     expect(plan.replyText).not.toContain("Studio");
   });
 });

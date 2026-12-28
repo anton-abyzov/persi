@@ -205,7 +205,7 @@ export function decodeServerTurnResultToPlan(res: DesktopJarvis2Result): Jarvis2
     if (res.error === "spend_cap_reached") {
       return {
         replyText:
-          "Persi Jarvis 2 did not call the per-token planner: this month's spend cap would be passed. Raise the cap or switch to the ChatGPT plan or a local model in Settings > Persi Jarvis.",
+          "Persi Jarvis did not call the per-token planner: this month's spend cap would be passed. Raise the cap or switch to the ChatGPT plan or a local model in Settings > Persi Jarvis.",
         actions: [],
         planError: "spend_cap_reached",
       };
@@ -213,7 +213,7 @@ export function decodeServerTurnResultToPlan(res: DesktopJarvis2Result): Jarvis2
     if (res.error === "consent_required") {
       return {
         replyText:
-          "Explicit recipient consent is required before sending screen or audio data. Approve recipients in Jarvis 2 Settings first.",
+          "Explicit recipient consent is required before sending screen or audio data. Approve recipients in Settings > Persi Jarvis first.",
         actions: [],
         planError: "consent_required",
       };
@@ -371,7 +371,7 @@ export function jarvis2ListenRequest(
   }
   return {
     ok: false,
-    message: `Speech input engine "${engineId}" is not wired on this Mac yet. Switch Speech Input to Apple Speech in Jarvis 2 Settings.`,
+    message: `Speech input engine "${engineId}" is not wired on this Mac yet. Switch Speech Input to Apple Speech in Settings > Persi Jarvis.`,
   };
 }
 
@@ -389,7 +389,7 @@ export function describeJarvis2MicClosed(reason: string | null): string {
             : why === "load_failed"
               ? "the Parakeet model could not load"
               : why;
-    return `Local Parakeet speech is not available: ${plain}. The microphone stays off; Jarvis 2 does not switch to Apple Speech by itself. Type a request, or choose Apple Speech in Jarvis 2 Settings.`;
+    return `Local Parakeet speech is not available: ${plain}. The microphone stays off; Persi Jarvis does not switch to Apple Speech by itself. Type a request, or choose Apple Speech in Settings > Persi Jarvis.`;
   }
   return `Microphone closed (${reason ?? "stopped"}).`;
 }
@@ -859,7 +859,7 @@ const make = Effect.gen(function* () {
 
       // Release ONLY this session's lease so a late stop can never free a newer session's gate.
       lease?.release();
-      emitEvent("status", reason ?? "Jarvis 2 preview stopped.");
+      emitEvent("status", reason ?? "Persi Jarvis stopped.");
     };
 
     stopInFlight = doStop().finally(() => {
@@ -1465,15 +1465,15 @@ const make = Effect.gen(function* () {
                 }
                 return null;
               };
-              let hudLabel = "Jarvis 2 Preview - Ready";
+              let hudLabel = "Persi Jarvis - Ready";
               let startListeningAfterMonitor = false;
               if (listenRequested) {
                 if (!isJarvis2WiredSpeechInput(config.speechInput)) {
                   emitEvent(
                     "status",
-                    `Speech input engine "${config.speechInput}" is not wired on this Mac yet. Switch Speech Input to Apple Speech in Jarvis 2 Settings; started in text-turn mode.`,
+                    `Speech input engine "${config.speechInput}" is not wired on this Mac yet. Switch Speech Input to Apple Speech in Settings > Persi Jarvis; started in text-turn mode.`,
                   );
-                  hudLabel = "Jarvis 2 Preview - Ready (mic unavailable)";
+                  hudLabel = "Persi Jarvis - Ready (mic unavailable)";
                 } else {
                   // Only user-initiated `Start with Mic` may trigger macOS voice authorization,
                   // and only when status is `not_determined` on a host declaring usage strings.
@@ -1510,9 +1510,9 @@ const make = Effect.gen(function* () {
               if (startListeningAfterMonitor) {
                 try {
                   await voiceCoordinator?.startSession();
-                  hudLabel = "Jarvis 2 Preview - Listening";
+                  hudLabel = "Persi Jarvis - Listening";
                 } catch {
-                  hudLabel = "Jarvis 2 Preview - Ready (mic unavailable)";
+                  hudLabel = "Persi Jarvis - Ready (mic unavailable)";
                 }
                 const abortedAfterListening = await abortIfStartupInterrupted();
                 if (abortedAfterListening) return abortedAfterListening;
@@ -1523,7 +1523,7 @@ const make = Effect.gen(function* () {
               if (startupInFlightToken === mySessionToken) {
                 startupInFlightToken = null;
               }
-              emitEvent("status", "Jarvis 2 preview active.");
+              emitEvent("status", "Persi Jarvis is active.");
               return { ok: true, value: getStatusSync() };
             } catch (err) {
               if (mySessionToken !== activeSessionToken) {
@@ -1532,7 +1532,7 @@ const make = Effect.gen(function* () {
                 }
                 return { ok: false, error: startupAbortError() };
               }
-              await stopSessionAsync("Failed to start Jarvis 2 preview.", { expectedSessionToken: mySessionToken });
+              await stopSessionAsync("Failed to start Persi Jarvis.", { expectedSessionToken: mySessionToken });
               return {
                 ok: false,
                 error: err instanceof Error ? err.message : "start_failed",
@@ -1611,7 +1611,7 @@ const make = Effect.gen(function* () {
                 }
                 sessionRunning = true;
                 await helperAdapter?.startTakeoverMonitor?.();
-                await helperAdapter?.showHud?.("Jarvis 2 Preview - Working");
+                await helperAdapter?.showHud?.("Persi Jarvis - Working");
               }
 
               const engine = turnEngine;

@@ -406,7 +406,7 @@ function createPlannedPlatformStub(
   platform: Exclude<Jarvis2Platform, "macos">,
 ): Jarvis2PlatformAdapter {
   const rollout = platformRolloutFor(platform === "windows" ? "win32" : "linux");
-  const notReady = `Jarvis 2 on ${platform} is ${rollout.status} (priority #${rollout.priorityRank}; Mac ships first).`;
+  const notReady = `Persi Jarvis on ${platform} is ${rollout.status} (priority #${rollout.priorityRank}; Mac ships first).`;
   return {
     rollout,
     openApp: async () => ({ ok: false, detail: notReady }),

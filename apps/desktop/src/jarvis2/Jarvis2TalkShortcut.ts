@@ -56,7 +56,7 @@ export interface Jarvis2TalkShortcut {
 }
 
 export const JARVIS2_SHORTCUT_HELD_BY_PERSI_JARVIS_MESSAGE =
-  "Persi Jarvis is on and uses this shortcut, so it starts Persi Jarvis. Choose another shortcut for Jarvis 2, or turn Persi Jarvis off.";
+  "Classic Persi Jarvis is on and uses this shortcut, so it starts Classic Persi Jarvis. Choose another shortcut for Persi Jarvis, or turn Classic Persi Jarvis off.";
 
 export function makeJarvis2TalkShortcut(options: {
   readonly registry: () => Jarvis2ShortcutRegistry;
@@ -236,7 +236,7 @@ export function makeJarvis2TalkToggle(deps: Jarvis2TalkToggleDeps) {
         if (!gate.consentValid) {
           deps.notify(
             "error",
-            "Approve the screen and audio recipients in Settings > Persi Jarvis > Jarvis 2 before talking to Jarvis 2.",
+            "Approve the screen and audio recipients in Settings > Persi Jarvis before talking to Persi Jarvis.",
           );
           deps.openSettings();
           return "consent_required";
@@ -248,8 +248,8 @@ export function makeJarvis2TalkToggle(deps: Jarvis2TalkToggleDeps) {
             deps.notify(
               "error",
               res.error === "old_jarvis_running"
-                ? "Persi Jarvis is running. Stop it before talking to Jarvis 2; only one voice controller runs at once."
-                : `Could not start Jarvis 2: ${res.error}`,
+                ? "Classic Persi Jarvis is running. Stop it before talking to Persi Jarvis; only one voice controller runs at once."
+                : `Could not start Persi Jarvis: ${res.error}`,
             );
           }
           return "refused";

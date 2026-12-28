@@ -133,7 +133,7 @@ describe("Jarvis2PreviewCard", () => {
     expect(container.textContent).toContain("Persi Jarvis (new)");
     expect(container.textContent).toContain("Off");
     expect(container.textContent).toContain("Classic Persi Jarvis is in use.");
-    expect(container.querySelector('select[aria-label="Jarvis 2 planner model provider"]')).toBeNull();
+    expect(container.querySelector('select[aria-label="Persi Jarvis planner model provider"]')).toBeNull();
     // While Jarvis 2 is off: zero native helper probes.
     expect(permissions).not.toHaveBeenCalled();
 
@@ -156,7 +156,7 @@ describe("Jarvis2PreviewCard", () => {
 
     expect(container.textContent).toContain("The new Persi Jarvis is the default on this Mac.");
     // Default-on never consents for the user.
-    expect(container.querySelector('[aria-label="Jarvis 2 recipient consent"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Persi Jarvis recipient consent"]')).not.toBeNull();
     expect(saveConfig).not.toHaveBeenCalled();
     const toggle = container.querySelector<HTMLButtonElement>(
       '[aria-label="Use classic Persi Jarvis"]',
@@ -196,7 +196,7 @@ describe("Jarvis2PreviewCard", () => {
     });
 
     expect(container.textContent).toContain("Physical Click Required");
-    expect(container.textContent).toContain("floating Jarvis 2 HUD panel");
+    expect(container.textContent).toContain("floating Persi Jarvis HUD panel");
     const approveBtn = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Approve (Physical Click)"),
     );
@@ -247,7 +247,7 @@ describe("Jarvis2PreviewCard", () => {
     });
 
     const input = container.querySelector<HTMLInputElement>(
-      'input[aria-label="Jarvis 2 command input"]',
+      'input[aria-label="Persi Jarvis command input"]',
     );
     expect(input).not.toBeNull();
     const nativeInputSetter = Object.getOwnPropertyDescriptor(
@@ -270,7 +270,7 @@ describe("Jarvis2PreviewCard", () => {
     });
 
     const stopBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Stop Jarvis 2"),
+      b.textContent?.includes("Stop Persi Jarvis"),
     );
     expect(stopBtn).toBeDefined();
     expect(stopBtn!.disabled).toBe(false);
@@ -365,7 +365,7 @@ describe("Jarvis2PreviewCard", () => {
     await act(async () => {
       startMicBtn!.click();
     });
-    expect(container.textContent).not.toContain("Could not start Jarvis 2");
+    expect(container.textContent).not.toContain("Could not start Persi Jarvis");
     expect(container.textContent).not.toContain("cancelled_during_startup");
     expect(permissions.mock.calls.length).toBeGreaterThan(permCallsBefore);
   });
@@ -385,7 +385,7 @@ describe("Jarvis2PreviewCard", () => {
     });
 
     const input = container.querySelector<HTMLInputElement>(
-      'input[aria-label="Jarvis 2 command input"]',
+      'input[aria-label="Persi Jarvis command input"]',
     );
     expect(input).not.toBeNull();
     const nativeInputSetter = Object.getOwnPropertyDescriptor(
@@ -418,6 +418,6 @@ describe("Jarvis2PreviewCard", () => {
     await act(async () => {
       resolveStart?.({ ok: false, error: "helper_exited_during_startup" });
     });
-    expect(container.textContent).toContain("Could not start Jarvis 2: helper_exited_during_startup");
+    expect(container.textContent).toContain("Could not start Persi Jarvis: helper_exited_during_startup");
   });
 });

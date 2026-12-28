@@ -162,7 +162,7 @@ export function globalShortcutOwnerLabel(owner: GlobalShortcutOwner): string {
   if (owner === "snap-shot") return "Capture";
   if (owner === "quick-ask") return "Quick ask";
   if (owner === "live-agent") return LIVE_AGENT_NAME;
-  if (owner === "jarvis2") return "Jarvis 2";
+  if (owner === "jarvis2") return "Persi Jarvis (new)";
   return "An installed page";
 }
 

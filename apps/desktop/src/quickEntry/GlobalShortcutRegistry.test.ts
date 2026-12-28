@@ -183,6 +183,9 @@ describe("the app menu and chords lost while recording", () => {
     const claim = registry.probe("quick-ask", "Command+,");
     expect(claim).toEqual({ ok: false, reason: "menu" });
     expect(globalShortcutClaimMessage(claim)).toBe("Persi's menu already uses this shortcut.");
+    expect(globalShortcutClaimMessage({ ok: false, reason: "owned", owner: "jarvis2" })).toBe(
+      "Persi Jarvis (new) already uses this shortcut.",
+    );
     expect(registry.register("snap-shot", "Cmd+,", () => undefined).ok).toBe(false);
     expect(registry.probe("quick-ask", "Alt+Shift+Space").ok).toBe(true);
   });

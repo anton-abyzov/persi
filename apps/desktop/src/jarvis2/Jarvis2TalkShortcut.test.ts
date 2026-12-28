@@ -3,7 +3,11 @@ import type { Jarvis2TalkShortcutPreference } from "@specweave-studio/shared/jar
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeGlobalShortcutRegistry } from "../quickEntry/GlobalShortcutRegistry.ts";
-import { makeJarvis2TalkShortcut, makeJarvis2TalkToggle } from "./Jarvis2TalkShortcut.ts";
+import {
+  JARVIS2_SHORTCUT_HELD_BY_PERSI_JARVIS_MESSAGE,
+  makeJarvis2TalkShortcut,
+  makeJarvis2TalkToggle,
+} from "./Jarvis2TalkShortcut.ts";
 
 /** A fake of Electron's globalShortcut: chords in `taken` belong to another app. */
 function fakeGlobalShortcut(taken: ReadonlyArray<string> = []) {
@@ -205,6 +209,26 @@ describe("Jarvis 2 talk toggle", () => {
     h.setStart(async () => ({ ok: false, error: "old_jarvis_running" }));
     expect(await h.toggle.toggle()).toBe("refused");
     expect(h.calls.some((c) => c.includes("Persi Jarvis is running"))).toBe(true);
+  });
+
+  it("names Persi Jarvis and a real Settings path in what the shortcut tells the user", async () => {
+    const noConsent = toggleHarness({ enabled: true, consentValid: false });
+    await noConsent.toggle.toggle();
+    expect(noConsent.calls).toContain(
+      "error:Approve the screen and audio recipients in Settings > Persi Jarvis before talking to Persi Jarvis.",
+    );
+    const busy = toggleHarness({ enabled: true, consentValid: true });
+    busy.setStart(async () => ({ ok: false, error: "old_jarvis_running" }));
+    await busy.toggle.toggle();
+    const failed = toggleHarness({ enabled: true, consentValid: true });
+    failed.setStart(async () => ({ ok: false, error: "helper_missing" }));
+    await failed.toggle.toggle();
+    expect(failed.calls).toContain("error:Could not start Persi Jarvis: helper_missing");
+    const shown = [...noConsent.calls, ...busy.calls, ...failed.calls, JARVIS2_SHORTCUT_HELD_BY_PERSI_JARVIS_MESSAGE];
+    expect(busy.calls).toContain(
+      "error:Classic Persi Jarvis is running. Stop it before talking to Persi Jarvis; only one voice controller runs at once.",
+    );
+    for (const text of shown) expect(text).not.toContain("Jarvis 2");
   });
 
   it("a second press while the gate is read stops and nothing starts", async () => {

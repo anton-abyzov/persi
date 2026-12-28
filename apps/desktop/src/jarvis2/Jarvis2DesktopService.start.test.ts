@@ -419,7 +419,7 @@ describe("Jarvis2DesktopService start-handler voice authorization lifecycle", ()
         const harness = yield* bootService("crash_listen");
         const res = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: true });
         expect(res).toEqual({ ok: false, error: "helper_exited_during_startup" });
-        expect(emittedEvents.some((e) => e.detail === "Jarvis 2 preview active.")).toBe(false);
+        expect(emittedEvents.some((e) => e.detail === "Persi Jarvis is active.")).toBe(false);
         expect(
           emittedEvents.some((e) => e.detail.includes("Native helper exited unexpectedly")),
         ).toBe(true);
@@ -437,7 +437,7 @@ describe("Jarvis2DesktopService start-handler voice authorization lifecycle", ()
         const harness = yield* bootService("takeover_listen");
         const res = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: true });
         expect(res).toEqual({ ok: false, error: "cancelled_during_startup" });
-        expect(emittedEvents.some((e) => e.detail === "Jarvis 2 preview active.")).toBe(false);
+        expect(emittedEvents.some((e) => e.detail === "Persi Jarvis is active.")).toBe(false);
         expect(emittedEvents.some((e) => e.kind === "takeover")).toBe(true);
         expect(harness.sentOps).not.toContain("show_hud");
 

@@ -169,7 +169,7 @@ const make = Effect.gen(function* () {
           return {
             ok: false as const,
             code: "storage_write_failed" as const,
-            message: "Could not write Jarvis 2 configuration file.",
+            message: "Could not write Persi Jarvis configuration file.",
           };
         }
         const env = yield* HostProcessEnvironment;
