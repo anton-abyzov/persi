@@ -371,21 +371,24 @@ describe("Jarvis2PreviewCard", () => {
   });
 
   it("says the spend cap covers planner calls only and cloud voice output is billed separately", async () => {
-    const { bridge } = makeMockBridge(true);
-    bridge.getConfig = vi.fn(async () => ({
-      ok: true as const,
-      value: {
-        config: {
-          ...JARVIS2_DEFAULT_CONFIG,
-          previewEnabled: true,
-          modelProvider: "openai-api" as const,
-          voiceOutput: "openai-tts" as const,
+    const { bridge: baseBridge } = makeMockBridge(true);
+    const bridge: DesktopJarvis2Bridge = {
+      ...baseBridge,
+      getConfig: vi.fn(async () => ({
+        ok: true as const,
+        value: {
+          config: {
+            ...JARVIS2_DEFAULT_CONFIG,
+            previewEnabled: true,
+            modelProvider: "openai-api" as const,
+            voiceOutput: "openai-tts" as const,
+          },
+          keys: {},
+          consentValid: true,
+          recipients: ["OpenAI API"],
         },
-        keys: {},
-        consentValid: true,
-        recipients: ["OpenAI API"],
-      },
-    })) as DesktopJarvis2Bridge["getConfig"];
+      })) as DesktopJarvis2Bridge["getConfig"],
+    };
     await act(async () => {
       root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
     });
