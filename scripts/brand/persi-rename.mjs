@@ -301,19 +301,33 @@ export function scanIosProductNames(root) {
   try {
     listed = execFileSync(
       "git",
-      ["grep", "-n", "-I", "-P", OLD_IOS_PRODUCT_NAME.source, "--", "apps/ios", ".github/workflows"],
+      [
+        "grep",
+        "-n",
+        "-I",
+        "-P",
+        OLD_IOS_PRODUCT_NAME.source,
+        "--",
+        "apps/ios",
+        ".github/workflows",
+      ],
       { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
     );
   } catch (error) {
     if (error.status !== 1) throw error; // 1 means no match
   }
-  return listed
-    .split("\n")
-    .filter(Boolean)
-    .map((row) => /^([^:]+):(\d+):(.*)$/.exec(row))
-    // Desktop workflows name the Mac bundle of releases from before the rename.
-    .filter((match) => match && (match[1].startsWith("apps/ios/") || /xcodebuild|simctl/.test(match[3])))
-    .map((match) => `${match[1]}:${match[2]}`);
+  return (
+    listed
+      .split("\n")
+      .filter(Boolean)
+      .map((row) => /^([^:]+):(\d+):(.*)$/.exec(row))
+      // Desktop workflows name the Mac bundle of releases from before the rename.
+      .filter(
+        (match) =>
+          match && (match[1].startsWith("apps/ios/") || /xcodebuild|simctl/.test(match[3])),
+      )
+      .map((match) => `${match[1]}:${match[2]}`)
+  );
 }
 
 function main(argv) {
