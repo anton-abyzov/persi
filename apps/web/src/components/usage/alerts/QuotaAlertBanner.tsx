@@ -319,6 +319,9 @@ function AlertLine({
       className="rounded-sm font-medium [overflow-wrap:anywhere] outline-none focus-visible:ring-2 focus-visible:ring-ring"
       // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus opens the account's tooltip
       tabIndex={0}
+      role="group"
+      aria-label={text}
+      aria-description={tip === text ? undefined : tip}
       data-quota-alert-account={identity.kind}
     >
       {at > 0 ? (

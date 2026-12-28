@@ -33,10 +33,20 @@ vi.mock("../ui/toast", () => ({ toastManager: { add: vi.fn(() => "t"), close: vi
 vi.mock("../ui/select", () => ({
   Select: ({
     value,
+    disabled,
     onValueChange,
     children,
-  }: React.PropsWithChildren<{ value: string; onValueChange: (value: string) => void }>) => (
-    <select data-testid="edit" value={value} onChange={(e) => onValueChange(e.target.value)}>
+  }: React.PropsWithChildren<{
+    value: string;
+    disabled?: boolean;
+    onValueChange: (value: string) => void;
+  }>) => (
+    <select
+      data-testid="edit"
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onValueChange(e.target.value)}
+    >
       {children}
     </select>
   ),
@@ -271,10 +281,41 @@ describe("ProjectOverrides", () => {
     expect(clear.disabled).toBe(true);
     const group = clear.closest<HTMLElement>('[role="group"]')!;
     expect(group.tabIndex).toBe(0);
+    expect(group.querySelector<HTMLSelectElement>("select")!.disabled).toBe(true);
     expect(group.hasAttribute("title")).toBe(false);
     expect(group.getAttribute("aria-label")).toBe(
       "Ministorm is offline. Connect to change this setting there.",
     );
+  });
+
+  it("keeps Edit outside the offline reset hint and opens the Models page", async () => {
+    const routine = [{ instanceId: "claudeAgent", model: "claude-opus-5-5" }];
+    state.environments = [
+      {
+        ...environment({ [project]: { modelLanes: { routine } as never } }),
+        connection: { phase: "disconnected" },
+      },
+    ];
+    const openModels = vi.fn();
+    await act(async () =>
+      root.render(
+        <ProjectOverrides
+          checkouts={[{ environmentId: m4, id: project }]}
+          onOpenModels={openModels}
+        />,
+      ),
+    );
+    const edit = button("Edit");
+    const clear = button("Use app setting");
+    expect(clear.disabled).toBe(true);
+    expect(clear.closest('[role="group"]')?.getAttribute("aria-label")).toBe(
+      "MacBook is offline. Connect to change this setting there.",
+    );
+    expect(edit.closest('[role="group"]')).toBeNull();
+    expect(edit.disabled).toBe(false);
+    await act(async () => edit.click());
+    expect(openModels).toHaveBeenCalledTimes(1);
+    expect(state.run).not.toHaveBeenCalled();
   });
 
   it("names a stored null merge method and offers it back", async () => {

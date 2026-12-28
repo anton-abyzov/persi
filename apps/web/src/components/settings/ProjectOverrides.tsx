@@ -48,8 +48,7 @@ function OverrideActions({
   reason: string | undefined;
   children: ReactNode;
 }) {
-  const layout = "flex flex-wrap items-center gap-2";
-  if (!reason) return <div className={layout}>{children}</div>;
+  if (!reason) return <>{children}</>;
   // Disabled controls cannot receive focus. Keep their explanation reachable on the group.
   return (
     <Tooltip>
@@ -393,39 +392,8 @@ export function ProjectOverrides({
                         </span>
                       </div>
                     </div>
-                    <OverrideActions reason={reason}>
-                      {options ? (
-                        <Select
-                          value={optionValue(line.rawValue)}
-                          disabled={!lineWritable}
-                          onValueChange={(value) => {
-                            if (value === null || value === optionValue(line.rawValue)) return;
-                            const next = decodeOption(line, value);
-                            const shown = shownValue(group, next);
-                            void apply(
-                              group,
-                              line.machines,
-                              { set: next },
-                              (machines) => `${group.label} changed to ${shown} on ${machines}`,
-                            );
-                          }}
-                        >
-                          <SelectTrigger size="sm" aria-label={`${group.label} on ${where}`}>
-                            <SelectValue>
-                              {(value: string | null) =>
-                                shownValue(group, decodeOption(line, value))
-                              }
-                            </SelectValue>
-                          </SelectTrigger>
-                          <SelectPopup align="end" alignItemWithTrigger={false}>
-                            {options.map((option) => (
-                              <SelectItem key={option} value={option}>
-                                {shownValue(group, decodeOption(line, option))}
-                              </SelectItem>
-                            ))}
-                          </SelectPopup>
-                        </Select>
-                      ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!options ? (
                         <Button
                           size="sm"
                           variant="outline"
@@ -436,25 +404,59 @@ export function ProjectOverrides({
                         >
                           {tx("Edit")}
                         </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={!lineWritable}
-                        aria-label={`Use the app setting for ${group.label} on ${where}`}
-                        onClick={() =>
-                          void apply(
-                            group,
-                            line.machines,
-                            { clear: true },
-                            (machines) =>
-                              `${group.label} follows the app setting (${line.appValue}) on ${machines}`,
-                          )
-                        }
-                      >
-                        {tx("Use app setting")}
-                      </Button>
-                    </OverrideActions>
+                      ) : null}
+                      <OverrideActions reason={reason}>
+                        {options ? (
+                          <Select
+                            value={optionValue(line.rawValue)}
+                            disabled={!lineWritable}
+                            onValueChange={(value) => {
+                              if (value === null || value === optionValue(line.rawValue)) return;
+                              const next = decodeOption(line, value);
+                              const shown = shownValue(group, next);
+                              void apply(
+                                group,
+                                line.machines,
+                                { set: next },
+                                (machines) => `${group.label} changed to ${shown} on ${machines}`,
+                              );
+                            }}
+                          >
+                            <SelectTrigger size="sm" aria-label={`${group.label} on ${where}`}>
+                              <SelectValue>
+                                {(value: string | null) =>
+                                  shownValue(group, decodeOption(line, value))
+                                }
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectPopup align="end" alignItemWithTrigger={false}>
+                              {options.map((option) => (
+                                <SelectItem key={option} value={option}>
+                                  {shownValue(group, decodeOption(line, option))}
+                                </SelectItem>
+                              ))}
+                            </SelectPopup>
+                          </Select>
+                        ) : null}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={!lineWritable}
+                          aria-label={`Use the app setting for ${group.label} on ${where}`}
+                          onClick={() =>
+                            void apply(
+                              group,
+                              line.machines,
+                              { clear: true },
+                              (machines) =>
+                                `${group.label} follows the app setting (${line.appValue}) on ${machines}`,
+                            )
+                          }
+                        >
+                          {tx("Use app setting")}
+                        </Button>
+                      </OverrideActions>
+                    </div>
                   </li>
                 );
               })}

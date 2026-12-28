@@ -212,7 +212,7 @@ export function AppearanceSettingsPanel() {
                 <SelectValue>{glowLabels[settings.ambientGlow]}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
-                <div className="ambient-glow-choices">
+                <div role="presentation" className="ambient-glow-choices">
                   {Object.entries(glowLabels).map(([value, label]) => (
                     <SelectItem key={value} value={value}>
                       {label}
