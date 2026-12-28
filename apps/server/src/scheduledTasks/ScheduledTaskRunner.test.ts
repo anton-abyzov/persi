@@ -928,12 +928,28 @@ it.effect("a move cut off before it turned the routine off leaves the row as a p
   }),
 );
 
-it.effect("Bring back checks the saved routine before release and uses that check once", () =>
+it.effect("Bring back checks the routine and only its live own thread before release", () =>
   Effect.gen(function* () {
     yield* start;
     const { machines } = yield* fleet(["alpha", "beta"]);
     const [alpha, beta] = machines as [Machine, Machine];
-    const task = yield* alpha.seed({ prompt: "Run FFmpeg" });
+    const task = yield* alpha.seed({
+      prompt: "Run FFmpeg",
+      ownThread: true,
+      threadId: "previous-run",
+    });
+    yield* alpha.sql`INSERT INTO orchestration_v2_projection_threads ${alpha.sql.insert({
+      thread_id: task.threadId,
+      project_id: task.projectId,
+      title: "Previous run",
+      default_provider: "codex",
+      runtime_mode: "full-access",
+      interaction_mode: "default",
+      created_at: NOON,
+      updated_at: NOON,
+      deleted_at: null,
+      payload_json: JSON.stringify({ machineNeeds: ["linux", "macos"] }),
+    })}`;
     yield* beta.seed({ prompt: task.prompt });
     yield* settle(alpha);
     assert.equal((yield* move(alpha, beta, task)).kind, "moved");
@@ -943,6 +959,14 @@ it.effect("Bring back checks the saved routine before release and uses that chec
       targetLabel: beta.name,
       wasEnabled: true,
     });
+    // No machine satisfies both OS requirements while this thread is still in use.
+    const bound = yield* bringBack;
+    assert.equal(bound.kind, "failed");
+    assert.include(bound.detail, "cannot run this work");
+    assert.equal((yield* beta.row)?.enabled, 1);
+    // Dispatch will replace the deleted thread, but still needs the routine's FFmpeg.
+    yield* alpha.sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${NOON}
+      WHERE thread_id = ${task.threadId}`;
     const denied = yield* bringBack.pipe(
       Effect.provideService(ProgramSupport, { check: async () => "disabled" }),
     );
@@ -951,6 +975,7 @@ it.effect("Bring back checks the saved routine before release and uses that chec
     assert.equal((yield* beta.row)?.enabled, 1);
     assert.equal((yield* alpha.row)?.enabled, 0);
     assert.equal((yield* alpha.record)?.runnerEnvironmentId, beta.environmentId);
+    // Compare against the stored binding so enable reuses the pre-release check.
     let probes = 0;
     const restored = yield* bringBack.pipe(
       Effect.provideService(ProgramSupport, {

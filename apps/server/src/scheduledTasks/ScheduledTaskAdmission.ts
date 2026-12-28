@@ -62,6 +62,7 @@ export const matchesReturnCheck = (check: RoutineReturnCheck, task: ScheduledTas
     before.createdAt === task.createdAt &&
     before.projectId === task.projectId &&
     before.threadId === task.threadId &&
+    before.ownThread === task.ownThread &&
     before.title === task.title &&
     before.prompt === task.prompt &&
     before.brief?.needs?.join(",") === task.brief?.needs?.join(",")

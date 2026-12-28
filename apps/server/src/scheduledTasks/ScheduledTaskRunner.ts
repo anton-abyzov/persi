@@ -139,6 +139,7 @@ export interface RoutineRunnerDeps {
   readonly findTask: (
     id: ScheduledTaskId,
   ) => Effect.Effect<ScheduledTask | null, ScheduledTaskError>;
+  readonly checkStoredDestination: (task: ScheduledTask) => Effect.Effect<void, ScheduledTaskError>;
   readonly listTasks: Effect.Effect<ReadonlyArray<ScheduledTask>, ScheduledTaskError>;
   /** The scheduler's own writes, which no runner rule guards. */
   readonly upsert: (
@@ -1510,6 +1511,7 @@ export const makeRoutineRunner = (deps: RoutineRunnerDeps) =>
       /** The scheduler's own writes, for the move and for replicas. */
       internal: {
         findTask: deps.findTask,
+        checkStoredDestination: deps.checkStoredDestination,
         upsert: deps.upsert,
         setEnabled: deps.setEnabled,
         remove: deps.remove,

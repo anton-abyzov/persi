@@ -52,7 +52,7 @@ import * as FleetTargets from "../fleet/FleetTargets.ts";
 import type { ReceiverCaller } from "../handoff/HandoffReceiver.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { ScheduledTaskService } from "./ScheduledTaskService.ts";
-import { checkRoutineDestination, type RoutineReturnCheck } from "./ScheduledTaskAdmission.ts";
+import type { RoutineReturnCheck } from "./ScheduledTaskAdmission.ts";
 import { isCoordinatorOwnedRoutine, routineCopyOf } from "./ScheduledTaskCopies.ts";
 import {
   runsHere,
@@ -875,7 +875,8 @@ export const makeTransfer = ({ sql, scheduled, post, projects, label }: Transfer
             return yield* Effect.fail({
               message: "Cannot verify the local routine. No release was requested.",
             });
-          yield* withSql(checkRoutineDestination(task));
+          yield* runner.internal.checkStoredDestination(task);
+          // Enable compares the raw stored binding, even if dispatch will replace it.
           return task;
         }),
       readState: (id) => withSql(readStateRow(id)).pipe(logged("read run state")(null)),

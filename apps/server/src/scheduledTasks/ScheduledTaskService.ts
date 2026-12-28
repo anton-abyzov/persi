@@ -99,6 +99,7 @@ import { accountInGrant } from "../fleet/workGrantPolicy.ts";
 import * as ProjectAdmission from "../project/ProjectAdmission.ts";
 import {
   assertTaskAdmission,
+  checkRoutineDestination,
   checkRoutineNeeds,
   isRoutineMachineUnavailable,
   matchesReturnCheck,
@@ -520,6 +521,19 @@ export const layer = Layer.effect(
       readRoutineProject(task.projectId).pipe(
         Effect.map((project) => asOwnThreadRoutine(task, project)),
         Effect.provideService(ProjectStore.ProjectStoreV2, projects),
+      );
+
+    // A former coordinator or a discarded own thread is replaced on the next run.
+    // Bring back must check the same destination that run will use.
+    const routineForDispatch = (stored: ScheduledTask) =>
+      ownThreadRoutine(stored).pipe(
+        Effect.flatMap(withLiveOwnThread),
+        Effect.provideService(SqlClient.SqlClient, sql),
+      );
+    const checkStoredDestination = (stored: ScheduledTask) =>
+      routineForDispatch(stored).pipe(
+        Effect.flatMap(checkRoutineDestination),
+        Effect.provideService(SqlClient.SqlClient, sql),
       );
 
     /**
@@ -1031,14 +1045,7 @@ export const layer = Layer.effect(
         // the poll loaded it — none of those may fire.
         const fresh = yield* findTaskAndSaver(task.id);
         const stored = fresh?.task ?? null;
-        // An own thread that is gone counts as none: this run starts a new one.
-        const active =
-          stored === null
-            ? null
-            : yield* ownThreadRoutine(stored).pipe(
-                Effect.flatMap(withLiveOwnThread),
-                Effect.provideService(SqlClient.SqlClient, sql),
-              );
+        const active = stored === null ? null : yield* routineForDispatch(stored);
         if (active === null) {
           if (webhook !== undefined) {
             return yield* new WebhookDeliverySkipped({
@@ -2163,9 +2170,7 @@ export const layer = Layer.effect(
             !returned ||
             !matchesReturnCheck(returned, existing, DateTime.toEpochMillis(yield* DateTime.now))
           )
-            yield* checkRoutineNeeds(existing).pipe(
-              Effect.mapError((error) => taskError(error.message, { taskId: existing.id })),
-            );
+            yield* checkStoredDestination(existing);
           const rules = yield* teamRulesForThread(projects, {
             projectId: ProjectId.make(existing.projectId),
           });
@@ -2227,14 +2232,7 @@ export const layer = Layer.effect(
       options,
     ) =>
       Effect.gen(function* () {
-        const task = yield* loadTask(input.id).pipe(
-          Effect.flatMap((loaded) =>
-            ownThreadRoutine(loaded).pipe(
-              Effect.flatMap(withLiveOwnThread),
-              Effect.provideService(SqlClient.SqlClient, sql),
-            ),
-          ),
-        );
+        const task = yield* loadTask(input.id).pipe(Effect.flatMap(routineForDispatch));
         if (task.schedule.type === "webhook") {
           // There is no request to render the prompt from.
           return yield* taskError("Webhook tasks run when their URL receives a request.", {
@@ -2394,6 +2392,7 @@ export const layer = Layer.effect(
         environment === undefined ? Effect.succeed(null) : environment.getEnvironmentId,
       threadHold,
       findTask,
+      checkStoredDestination,
       listTasks: listRows().pipe(
         Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
       ),
