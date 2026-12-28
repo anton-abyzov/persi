@@ -7,8 +7,8 @@ import { Jarvis2PreviewCard } from "./Jarvis2PreviewCard";
 /**
  * Settings > Persi Jarvis layout. On this Mac, Persi Jarvis (new) comes first and the classic
  * settings follow under a "Classic Persi Jarvis" heading (labels only; the classic component is
- * passed in untouched). Elsewhere, including a PC with the Windows build switch, the page keeps
- * its earlier order and props.
+ * passed in untouched). Elsewhere, including a PC with the Windows build switch, the page shows
+ * only the classic settings, exactly as before.
  */
 function desktopClientPlatform(): string | undefined {
   if (typeof window === "undefined") return undefined;
@@ -34,12 +34,9 @@ export function JarvisSettingsSections({
   const tx = useTx();
   const platform = clientPlatformOverride ?? desktopClientPlatform();
   if (!onThisMac || platform !== "darwin") {
-    return (
-      <>
-        {classic}
-        <Jarvis2PreviewCard onThisMac={onThisMac} {...(bridgeOverride ? { bridgeOverride } : {})} />
-      </>
-    );
+    // Off this Mac (Windows, Linux, the web client, a remote machine) the page renders exactly
+    // what it rendered before Persi Jarvis (new): only the classic settings.
+    return <>{classic}</>;
   }
   return (
     <>
