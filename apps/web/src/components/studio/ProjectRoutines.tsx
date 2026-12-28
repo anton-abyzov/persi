@@ -162,10 +162,12 @@ export function ProjectRoutines({
       document.removeEventListener("keydown", cancel, true);
     };
   }, [personal]);
-  // Groups are calendar days, and the list only arrives when a routine changes: read the
-  // clock again at the next local midnight and when the tab is shown again (a sleeping
-  // tab's timer can be late). Both lists group against this one reading.
+  // Groups are calendar days, and the list only arrives when a routine changes: render
+  // again at the next local midnight, and when the tab is shown or the window takes focus
+  // (a timer is late after the machine slept). Every render reads the clock itself, so a
+  // list that arrives after a late timer is never grouped against yesterday.
   const [clock, setClock] = useState(() => Date.now());
+  const now = new Date();
   useEffect(() => {
     if (!personal) return;
     const at = new Date(clock);
@@ -175,9 +177,11 @@ export function ProjectRoutines({
       if (document.visibilityState === "visible") setClock(Date.now());
     };
     document.addEventListener("visibilitychange", shown);
+    window.addEventListener("focus", shown);
     return () => {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", shown);
+      window.removeEventListener("focus", shown);
     };
   }, [personal, clock]);
   const listed = query.data?.tasks.filter((t) => t.projectId === projectId) ?? [];
@@ -317,19 +321,17 @@ export function ProjectRoutines({
   // The personal assistant's agenda: one labelled block per group, each list on its own machine.
   const grouped = (all: readonly ScheduledTask[], target: RoutineTarget, scope: string) =>
     personal
-      ? routineAgenda(all, { now: new Date(clock), unknownTaskId: unknownRun?.taskId }).map(
-          (group) => {
-            const labelId = `${headingId}-${scope}-${group.id}`;
-            return (
-              <div key={group.id} className="sws-routines-group" data-agenda-group={group.id}>
-                <p id={labelId} className="sws-routines-summary">
-                  {group.label}
-                </p>
-                {rows(group.tasks, target, labelId)}
-              </div>
-            );
-          },
-        )
+      ? routineAgenda(all, { now, unknownTaskId: unknownRun?.taskId }).map((group) => {
+          const labelId = `${headingId}-${scope}-${group.id}`;
+          return (
+            <div key={group.id} className="sws-routines-group" data-agenda-group={group.id}>
+              <p id={labelId} className="sws-routines-summary">
+                {group.label}
+              </p>
+              {rows(group.tasks, target, labelId)}
+            </div>
+          );
+        })
       : rows(all, target);
   return (
     <section

@@ -807,6 +807,15 @@ describe("the personal assistant's Agenda (1682)", () => {
     await act(async () => document.dispatchEvent(new Event("visibilitychange")));
     expect(groupOf("slot")).toBe("check");
   });
+  it("groups a list that arrives after a slept-through midnight against today (AC-01)", async () => {
+    state.tasks = [routine("slot", "Evening digest", { nextRunAt: at(10) })];
+    await render(true, false, true);
+    expect(groupOf("slot")).toBe("today");
+    // The machine slept: no timer fired and the window never hid. Only a list arrives.
+    vi.setSystemTime(NOW + 25 * 60 * 60_000);
+    await act(async () => publish(state.tasks.map((task) => ({ ...task }))));
+    expect(groupOf("slot")).toBe("check");
+  });
   it("keeps no midnight timer outside the personal assistant (AC-04)", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.setSystemTime(NOW);
