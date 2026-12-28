@@ -489,10 +489,13 @@ export async function networkProbe({ app, check, out, leak, person }) {
   const address = page.url();
   const frame = await modFrame(page, NET_PROBE);
   const shut = await frame.evaluate(frameVectors, `${leak.origin}/frame`);
-  await frame.evaluate(topVectors, { base: `${leak.origin}/frame`, by: "link" });
+  // A frame that could move the window is gone once it has: that is the answer then.
+  const gone = () => ({ top: "the frame is gone" });
+  await frame.evaluate(topVectors, { base: `${leak.origin}/frame`, by: "link" }).catch(gone);
+  await page.waitForTimeout(500);
   Object.assign(
     shut,
-    await frame.evaluate(topVectors, { base: `${leak.origin}/frame`, by: "address" }),
+    await frame.evaluate(topVectors, { base: `${leak.origin}/frame`, by: "address" }).catch(gone),
   );
   await page.waitForTimeout(1500);
   check(
