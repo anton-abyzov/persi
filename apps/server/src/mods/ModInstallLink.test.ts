@@ -8,6 +8,7 @@ import {
   WS_METHODS,
 } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -122,6 +123,8 @@ interface Machine {
       readonly session?: CardAnswerProvenance | undefined;
       /** Runs inside the save, after the folder was looked at and before it is written. */
       readonly beforeWrite?: Effect.Effect<void>;
+      /** Stands in for what the machine remembers about links. */
+      readonly state?: ModInstallLinkState;
     },
   ) => ReturnType<ReturnType<typeof installModFromLinkAs>>;
 }
@@ -187,7 +190,7 @@ const withMachine = <A, E>(
             fs,
             path,
             fetcher,
-            state,
+            state: options.state ?? state,
           })(link),
       });
     }).pipe(
@@ -983,6 +986,37 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
         assert.isFalse(machine.state.enter(0));
         yield* Fiber.interrupt(running);
         assert.isTrue(machine.state.enter(0));
+        assert.deepEqual(yield* machine.entries, []);
+      }),
+    ),
+  );
+
+  it.effect("gives its place back when the interrupt lands as the place is taken", () =>
+    withMachine({}, (machine) =>
+      Effect.gen(function* () {
+        const catalog = serving(MOD);
+        let running: Fiber.Fiber<unknown, unknown> | undefined;
+        let interruptedAtEnter = false;
+        // The call is told to stop at the very moment it has taken the place:
+        // before its next step, so before anything it does after taking it.
+        const state: ModInstallLinkState = {
+          ...machine.state,
+          enter: (nowMs) => {
+            const entered = machine.state.enter(nowMs);
+            if (entered && running !== undefined) {
+              running.interruptUnsafe();
+              interruptedAtEnter = true;
+            }
+            return entered;
+          },
+        };
+        running = yield* machine.install(LINK, catalog.fetcher, { state }).pipe(Effect.forkChild);
+        const exit = yield* Fiber.await(running);
+        assert.isTrue(interruptedAtEnter);
+        assert.isTrue(Exit.hasInterrupts(exit));
+        // It stopped before asking the catalog, and the place is free for the next link.
+        assert.strictEqual(catalog.calls.length, 0);
+        assert.isTrue(machine.state.enter(0), "the place was left taken");
         assert.deepEqual(yield* machine.entries, []);
       }),
     ),
