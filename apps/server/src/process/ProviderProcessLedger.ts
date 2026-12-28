@@ -193,6 +193,8 @@ type BlockedLedgerRecord =
       readonly entry: ProviderProcessEntry;
       readonly filePath: string | null;
       readonly fromClose: boolean;
+      /** True when recorded solely because the OS process table could not be read (not a confirmed live survivor). */
+      readonly unverifiedUnreadableTable: boolean;
       blocked: BlockedProviderProcess;
     }
   | {
@@ -209,6 +211,7 @@ type BlockedLedgerRecord =
       readonly kind: "unobserved-pid";
       readonly pid: number;
       readonly startTime?: string;
+      readonly unverifiedUnreadableTable: boolean;
       blocked: BlockedProviderProcess;
     };
 
@@ -236,6 +239,11 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
   let entrySeq = 0;
 
   const blockedByEntryId = new Map<string, BlockedLedgerRecord>();
+
+  const isWindowsUnreadableDeferral = (item: BlockedLedgerRecord): boolean =>
+    host.platform === "win32" &&
+    (item.kind === "entry" || item.kind === "unobserved-pid") &&
+    item.unverifiedUnreadableTable;
 
   const observeSingle = (pid: number): Effect.Effect<ObservedProcess | undefined> => {
     if (host.observePid !== undefined) return host.observePid(pid);
@@ -359,6 +367,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
     },
     record: BlockedProviderProcess,
     remembered?: ReadonlyMap<number, RecordedProcess>,
+    unverifiedUnreadableTable = false,
   ): Effect.Effect<void> =>
     Effect.gen(function* () {
       const updatedEntry = mergeEntryDescendants(
@@ -376,6 +385,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         entry: updatedEntry,
         filePath: persistedPath,
         fromClose: candidate.fromClose === true,
+        unverifiedUnreadableTable,
         blocked: record,
       });
     });
@@ -531,8 +541,14 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
             survivingPids,
             `Could not verify exit of prior provider process(es) ${survivingPids.join(", ")}: OS process table unavailable.`,
           );
-          blocked.push(record);
-          yield* persistBlockedCandidate(candidate, record, rememberedMap);
+          if (host.platform !== "win32") blocked.push(record);
+          yield* persistBlockedCandidate(candidate, record, rememberedMap, true);
+        }
+        if (host.platform === "win32" && candidates.length > 0) {
+          yield* Effect.logWarning(
+            "Windows post-stop verification could not read OS process table; deferring check instead of blocking session open",
+            { deferredCount: candidates.length },
+          );
         }
         return {
           clearedCount,
@@ -591,6 +607,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
 
   const isThreadBlocked = (threadId: string, providerInstanceId?: string): boolean => {
     for (const item of blockedByEntryId.values()) {
+      if (isWindowsUnreadableDeferral(item)) continue;
       if (blockedMatchesThread(item.blocked, threadId, providerInstanceId)) return true;
     }
     return false;
@@ -812,6 +829,13 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
 
           const table = yield* host.readProcesses;
           if (currentEntry === undefined) {
+            if (table === undefined && host.platform === "win32") {
+              yield* Effect.logWarning(
+                "Could not verify Windows provider exit after session close because OS process table was unreadable; not blocking future session opens",
+                { pid: trackInput.pid, threadId: trackInput.threadId },
+              );
+              return;
+            }
             const liveUnobserved = table?.find((row) => row.pid === trackInput.pid);
             const stillRunning =
               liveUnobserved !== undefined &&
@@ -843,6 +867,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
                 ...(liveUnobserved !== undefined && liveUnobserved.startTime.length > 0
                   ? { startTime: liveUnobserved.startTime }
                   : {}),
+                unverifiedUnreadableTable: table === undefined,
                 blocked: record,
               });
               yield* Effect.logWarning(
@@ -878,6 +903,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
               entry: currentEntry,
               filePath: persistedPath,
               fromClose: true,
+              unverifiedUnreadableTable: true,
               blocked: record,
             });
             yield* Effect.logWarning(
@@ -1070,18 +1096,24 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
             [item.entry.root.pid],
             `Cannot confirm exit of recorded provider process ${item.entry.root.pid}: OS process table unreadable.`,
           );
-          blocked.push(record);
+          if (host.platform !== "win32") blocked.push(record);
           blockedByEntryId.set(item.entry.id, {
             kind: "entry",
             entry: item.entry,
             filePath: item.filePath,
             fromClose: false,
+            unverifiedUnreadableTable: true,
             blocked: record,
           });
         }
         yield* Effect.logWarning(
-          "Provider process recovery could not read OS process table; blocking affected threads",
-          { blockedCount: blocked.length },
+          host.platform === "win32"
+            ? "Windows provider process recovery could not read OS process table; deferring check until session open"
+            : "Provider process recovery could not read OS process table; blocking affected threads",
+          {
+            blockedCount: blocked.length,
+            deferredCount: host.platform === "win32" ? decodedEntries.length : 0,
+          },
         );
         return buildRecoveryResult({
           inspectedEntries: decodedEntries.length + unreadableBlocked.length,
@@ -1199,13 +1231,32 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
 
       const table = yield* host.readProcesses;
       if (table === undefined) {
+        const blocking =
+          host.platform === "win32"
+            ? matching.filter(([entryId, item]) => {
+                if (!isWindowsUnreadableDeferral(item)) return true;
+                blockedByEntryId.delete(entryId);
+                return false;
+              })
+            : matching;
+        if (blocking.length === 0) {
+          yield* Effect.logWarning(
+            "Allowing Windows session open because OS process table is unreadable or timed out",
+            {
+              threadId: check.threadId,
+              providerInstanceId: check.providerInstanceId,
+              deferredCount: matching.length,
+            },
+          );
+          return { cleared: true } as const;
+        }
         const survivingPids = [
-          ...new Set(matching.flatMap(([, item]) => item.blocked.survivingPids)),
+          ...new Set(blocking.flatMap(([, item]) => item.blocked.survivingPids)),
         ];
         return {
           cleared: false,
           reason:
-            matching[0]?.[1].blocked.reason ??
+            blocking[0]?.[1].blocked.reason ??
             `Prior provider process(es) ${survivingPids.join(", ")} could not be confirmed exited.`,
           survivingPids,
         } as const;
