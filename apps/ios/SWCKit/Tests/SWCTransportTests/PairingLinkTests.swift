@@ -166,7 +166,7 @@ struct LinkCase: Sendable, CustomTestStringConvertible {
   }
 
   @Test func errorsHaveUserFacingText() {
-    #expect(PairingLinkError.missingCode(host: "x").localizedDescription == "Enter a pairing code.")
-    #expect(PairingLinkError.invalidLink(scheme: nil).localizedDescription == "That pairing link is not valid.")
+    #expect(PairingLinkError.missingCode(host: "x").localizedDescription == "Enter the code from the connection link.")
+    #expect(PairingLinkError.invalidLink(scheme: nil).localizedDescription == "That is not a Persi connection link.")
   }
 }

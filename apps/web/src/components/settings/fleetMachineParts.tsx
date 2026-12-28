@@ -140,7 +140,7 @@ export function FleetWorkersRow({
           <WorkerAccessHelp machineLabel={machine.label} />
           {codeNeeded ? (
             <input
-              aria-label={`Pairing code made on ${machine.label}`}
+              aria-label={`Connection code made on ${machine.label}`}
               className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-xs dark:bg-input/32"
               placeholder={`Code made on ${machine.label} for this machine`}
               autoComplete="off"

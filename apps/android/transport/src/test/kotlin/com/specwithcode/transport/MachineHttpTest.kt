@@ -180,7 +180,7 @@ class MachineHttpTest {
         val reapproval = assertFailsWith<TransportException.NeedsRepair> { http.websocketTicket(MachineAuth.Bearer("old"), base) }
         assertEquals("device_reapproval_required", reapproval.reason)
         assertTrue(reapproval.reapprovalRequired)
-        assertTrue(reapproval.message!!.startsWith("Approve this device again"))
+        assertTrue(reapproval.message!!.startsWith("This computer has to approve this phone again"))
         server.enqueue(json("""{"_tag":"EnvironmentAuthInvalidError","code":"auth_invalid","reason":"missing_credential"}""", 401))
         assertEquals("missing_credential", assertFailsWith<TransportException.NeedsRepair> { http.websocketTicket(MachineAuth.Bearer("old"), base) }.reason)
     }

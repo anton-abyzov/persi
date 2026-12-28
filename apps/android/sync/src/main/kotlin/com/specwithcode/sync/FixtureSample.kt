@@ -159,7 +159,7 @@ internal object FixtureSample {
             - *Offline mode for saved recipes* on Build box
 
             **Heads up**
-            - The pairing for Build box expires in 3 days.
+            - The connection to Build box expires in 3 days.
             - Travel laptop has been offline since yesterday.
             """.trimIndent(),
             streaming = false,

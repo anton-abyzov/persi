@@ -8,21 +8,45 @@ approve a command, or ask Persi out loud and hear the answer. The work stays on 
 You need an iPhone with iOS 26 or later, or a phone with Android 8 or later. Your computer must be
 on, awake and running Persi.
 
-1. On the computer, open **Settings > Machines > Your phone** and sign in to Persi.
-2. If the card asks, turn on **Persi remote access** for this computer.
+1. On the computer, open Persi, go to **Settings > Machines**, press **Add a device or machine** and
+   choose **A phone**.
+2. If it asks, sign in to Persi or turn on **Persi remote access** for this computer.
 3. Scan the code shown there with the phone's camera. It opens the App Store or Google Play. You can
-   also use the [store links](./install.md#phone-app).
+   also search for Persi in either store, or use the [store links](./install.md#phone-app).
 4. Open the app and sign in with the same account. The iPhone app offers Apple, Google and GitHub.
    Android offers Google and GitHub.
 5. If the phone shows **Allow this phone on** and a computer's name, type the code it shows on that
    computer. [Who can approve a device](./remote-access.md#who-can-approve-a-device) explains this
    step.
 
-To connect without an account, tap **Pair with a link or QR code** on iPhone or **Pair with a QR
-code or link** on Android. See
-[Pair over a LAN or private network](./remote-access.md#pair-over-a-lan-or-private-network).
+To connect without an account, scan a QR code instead. On Android, tap **Connect with a QR code or
+link**. For the steps on the computer, see
+[Connect without an account](./remote-access.md#connect-without-an-account).
 
 To look around first, tap **Explore with sample data**. It shows made-up computers and projects.
+
+## Connect an iPhone to your computers
+
+One iPhone works with several computers. The app guides you through the first one.
+
+1. **Get Persi on a computer.** On the iPhone, tap **Connect your computers**. If Persi is not on a
+   computer yet, tap **Persi isn't on my computer yet** and send yourself the link. On the computer,
+   open [persi.dev/download](https://persi.dev/download/), install Persi and open it.
+2. **Connect.** Pick one way:
+   - **Sign in** with the same Persi account as on the computer. This brings every computer signed
+     in to that account, and it works from anywhere. **Persi remote access** must be on for each
+     computer.
+   - **Scan QR code**, with no account. On the computer, go to **Settings > Machines**, press **Add a
+     device or machine**, choose **A phone**, then **Show QR code**. The QR code works once and lasts
+     5 minutes. The iPhone must be on the same network as the computer or reach it over Tailscale.
+3. **Type the approval code if you see one.** After you sign in, the iPhone may show six characters
+   next to a computer's name. Type them on that computer. Each computer asks once per phone.
+4. **Check your computers.** The list shows each computer and whether it is connected. After one QR
+   code, other computers linked to that one can appear too.
+
+To add the next computer, open **Settings > Machines** on the iPhone and tap **Add another
+computer**. With an account, install Persi on the new computer and sign in there: it appears on the
+iPhone by itself. Without one, scan that computer's own QR code.
 
 ## Read and send messages
 
@@ -155,7 +179,7 @@ Persi to act. Your usual approvals still need a tap.
 
 While it is locked, the voice connection reaches only Persi. Unlock the phone for your threads and
 approvals. A paired watch can still show what it loaded before, such as thread names. This works
-through a Persi account, not with a phone paired by link or QR code. The permission lasts 7 days.
+through a Persi account, not with a phone connected by QR code or connection link. The permission lasts 7 days.
 Opening Persi on the iPhone renews it during the last day. If Persi says it needs renewing, unlock
 the iPhone and open Persi once.
 

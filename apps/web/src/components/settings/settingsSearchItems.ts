@@ -1321,10 +1321,10 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "pair-phone",
-    title: "Pair a phone with a private QR code",
+    title: "Connect a phone with a QR code",
     to: "/settings/machines",
     searchTerms: [
-      "phone iphone ios mobile app pair pairing qr code scan link tailscale network direct",
+      "phone iphone ios android mobile app connect pair a phone pairing link private qr code connection link scan tailscale network direct",
     ],
   },
   {
@@ -1332,7 +1332,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "This machine",
     to: "/settings/machines",
     searchTerms: [
-      "connections server backend local remote access administrative permissions scope pairing links qr code authorized clients sessions revoke endpoint",
+      "connections server backend local remote access administrative permissions scope connection links pairing links qr code authorized clients sessions revoke endpoint",
     ],
   },
   {

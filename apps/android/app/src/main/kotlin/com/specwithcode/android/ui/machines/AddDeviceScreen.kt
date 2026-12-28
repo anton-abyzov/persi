@@ -36,26 +36,32 @@ import com.specwithcode.android.ui.components.RowDivider
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveSpacing
 
-/** A phone or a computer: what "Add a device or machine" adds. */
+/** A phone or a computer: what "Add a computer or phone" adds. */
 enum class AddDeviceKind(val label: String) { Computer("A computer"), Phone("A phone") }
 
-/** The texts of "Add a device or machine", the same steps and words as the desktop app's dialog. */
+/** The texts of "Add a computer or phone", the same steps and words as the desktop app's dialog. */
 object AddDeviceCopy {
     fun url(kind: AddDeviceKind): String = when (kind) {
         AddDeviceKind.Phone -> "https://specwithcode.com/get"
-        AddDeviceKind.Computer -> "https://specwithcode.com/download"
+        AddDeviceKind.Computer -> "https://persi.dev/download"
+    }
+
+    /** The link as a person reads it: the store names for a phone, the page's address for a computer. */
+    fun shownLink(kind: AddDeviceKind): String = when (kind) {
+        AddDeviceKind.Phone -> "App Store or Google Play"
+        AddDeviceKind.Computer -> "persi.dev/download"
     }
 
     fun label(kind: AddDeviceKind): String = if (kind == AddDeviceKind.Phone) "On the new phone" else "On the new computer"
 
     fun steps(kind: AddDeviceKind, account: String): List<String> = when (kind) {
         AddDeviceKind.Phone -> listOf(
-            "Open specwithcode.com/get. It opens the App Store on an iPhone and Google Play on Android.",
+            "Search for Persi in the App Store on an iPhone, or in Google Play on Android.",
             "Sign in as $account.",
-            "Your machines show up on the phone by themselves.",
+            "Your computers show up on the phone by themselves.",
         )
         AddDeviceKind.Computer -> listOf(
-            "Open specwithcode.com/download and install Persi.",
+            "Open persi.dev/download and install Persi.",
             "Sign in as $account.",
             "Pick your main machine and press Allow there. It shows up here by itself.",
         )
@@ -64,16 +70,16 @@ object AddDeviceCopy {
     fun footer(kind: AddDeviceKind): String = if (kind == AddDeviceKind.Phone) "iPhone or Android." else "Mac, Windows or Linux."
 
     fun fallbackFooter(signedIn: Boolean): String = if (signedIn) {
-        "Cannot use Connect? Pair over your own network with the code from Settings > Machines on the computer."
+        "No account on that computer? Use its QR code or connection link on the same network or over Tailscale."
     } else {
-        "Sign in to Persi in Settings to add devices with your account, or pair a machine with the code from Settings > Machines on the computer."
+        "Sign in to Persi in Settings to reach every computer on your account, or connect one with its QR code or connection link."
     }
 }
 
 /**
- * "Add a device or machine": one choice, a phone or a computer, and for each the link that gets
+ * "Add a computer or phone": one choice, a phone or a computer, and for each the link that gets
  * the app and the account to sign in with. Nothing to do on this phone; the new device shows up
- * by itself. Pairing with a link or QR code stays as the way in without Connect.
+ * by itself. A QR code or link stays as the way in without an account.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,7 +92,7 @@ fun AddDeviceScreen(signedIn: Boolean, account: String?, onBack: () -> Unit, onP
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Weave.colors.canvas),
                 navigationIcon = { com.specwithcode.android.ui.home.LeadingWithSidebar { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } } },
-                title = { Text("Add a device or machine") },
+                title = { Text("Add a computer or phone") },
             )
         },
     ) { padding ->
@@ -112,7 +118,7 @@ fun AddDeviceScreen(signedIn: Boolean, account: String?, onBack: () -> Unit, onP
                             DetailRow("${index + 1}. $step", tag = "addDevice.step.$index")
                         }
                         RowDivider()
-                        DetailRow("Send the link", subtitle = AddDeviceCopy.url(kind), icon = Icons.Filled.Share, tag = "addDevice.share") {
+                        DetailRow("Send the link", subtitle = AddDeviceCopy.shownLink(kind), icon = Icons.Filled.Share, tag = "addDevice.share") {
                             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, AddDeviceCopy.url(kind))
                             context.startActivity(Intent.createChooser(send, null))
                         }
@@ -122,7 +128,7 @@ fun AddDeviceScreen(signedIn: Boolean, account: String?, onBack: () -> Unit, onP
             }
             Column(verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s2)) {
                 GroupedCard {
-                    DetailRow("Pair with a link or QR code", showsChevron = true, tag = "addDevice.pair", onClick = onPair)
+                    DetailRow("Connect with a QR code or link", showsChevron = true, tag = "addDevice.pair", onClick = onPair)
                 }
                 Footer(AddDeviceCopy.fallbackFooter(signedIn))
             }

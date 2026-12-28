@@ -288,8 +288,8 @@ export const de: PhraseCatalog = {
   "Other thread alerts": "Weitere Thread-Hinweise",
   Overrides: "Überschreibungen",
   "Paid API models": "Kostenpflichtige API-Modelle",
-  "Pair a phone": "Telefon koppeln",
-  "Pair a phone with a private QR code": "Telefon mit privatem QR-Code koppeln",
+  "Connect a phone": "Telefon verbinden",
+  "Connect a phone with a QR code": "Telefon mit einem QR-Code verbinden",
   "Panel animations": "Panel-Animationen",
   "Pause running work after": "Laufende Arbeit pausieren nach",
   Permissions: "Berechtigungen",
@@ -1366,7 +1366,7 @@ export const de: PhraseCatalog = {
   "Connect a machine to see its MCP servers.":
     "Verbinde einen Rechner, um seine MCP-Server zu sehen.",
   "Granted scopes": "Erteilte Berechtigungen",
-  "Pairing link scopes": "Berechtigungen des Kopplungslinks",
+  "Connection link scopes": "Berechtigungen des Verbindungslinks",
   "Create a new link to share from this client.":
     "Erstelle einen neuen Link zum Teilen von diesem Client.",
   "No address another machine can open yet. Turn on Persi remote access, Tailscale HTTPS or Network access above for a shareable link, or copy the code and enter it with this machine's address.":
@@ -1375,16 +1375,16 @@ export const de: PhraseCatalog = {
   "Copy code": "Code kopieren",
   "Show link": "Link anzeigen",
   "Show code": "Code anzeigen",
-  "Hosted app pairing link": "Kopplungslink der gehosteten App",
-  "Pairing link": "Kopplungslink",
+  "Hosted app connection link": "Verbindungslink der gehosteten App",
+  "Connection code": "Verbindungscode",
+  "Connection link": "Verbindungslink",
   "Clipboard copy is unavailable here. Open or manually copy this hosted app link on the device you want to connect.":
     "Kopieren in die Zwischenablage ist hier nicht möglich. Öffne oder kopiere diesen Link der gehosteten App manuell auf dem Gerät, das du verbinden willst.",
-  "Clipboard copy is unavailable here. Open or manually copy this full pairing URL on the device you want to connect.":
-    "Kopieren in die Zwischenablage ist hier nicht möglich. Öffne oder kopiere diese vollständige Kopplungs-URL manuell auf dem Gerät, das du verbinden willst.",
+  "Clipboard copy is unavailable here. Open or manually copy this full connection link on the device you want to connect.":
+    "Kopieren in die Zwischenablage ist hier nicht möglich. Öffne oder kopiere diesen vollständigen Verbindungslink manuell auf dem Gerät, das du verbinden willst.",
   "Clipboard copy is unavailable here. Manually copy this code into another client.":
     "Kopieren in die Zwischenablage ist hier nicht möglich. Kopiere diesen Code manuell in einen anderen Client.",
-  "Pairing link — scan to open on another device":
-    "Kopplungslink – scannen, um ihn auf einem anderen Gerät zu öffnen",
+  "QR code to open on another device": "QR-Code zum Öffnen auf einem anderen Gerät",
   "Revoking…": "Wird widerrufen…",
   Revoke: "Widerrufen",
   "Endpoint the pairing QR code and URL use": "Adresse, die QR-Code und URL der Kopplung nutzen",
@@ -1398,14 +1398,14 @@ export const de: PhraseCatalog = {
   "Revoke {count} unused": "{count} ungenutzte widerrufen",
   "Computer sign-ins paired by link or code with no connection for 24 hours":
     "Per Link oder Code gekoppelte Computer-Anmeldungen ohne Verbindung seit 24 Stunden",
-  "Revoke {count} computer sign-ins that have had no connection for 24 hours? A computer that was only switched off for a day is among them and will need a new pairing link or code. This app, connected clients, phones, your other machines and their keys are kept.":
-    "{count} Computer-Anmeldungen widerrufen, die seit 24 Stunden keine Verbindung hatten? Ein Computer, der nur einen Tag ausgeschaltet war, gehört dazu und braucht einen neuen Kopplungslink oder Code. Diese App, verbundene Clients, Telefone, Ihre anderen Maschinen und deren Schlüssel bleiben erhalten.",
+  "Revoke {count} computer sign-ins that have had no connection for 24 hours? A computer that was only switched off for a day is among them and will need a new connection link or code. This app, connected clients, phones, your other machines and their keys are kept.":
+    "{count} Computer-Anmeldungen widerrufen, die seit 24 Stunden keine Verbindung hatten? Ein Computer, der nur einen Tag ausgeschaltet war, gehört dazu und braucht einen neuen Verbindungslink oder Code. Diese App, verbundene Clients, Telefone, Ihre anderen Maschinen und deren Schlüssel bleiben erhalten.",
   "Revoked {count} unused sign-ins": "{count} ungenutzte Anmeldungen widerrufen",
   "Could not revoke {count} sign-ins": "{count} Anmeldungen konnten nicht widerrufen werden",
   "Create link": "Link erstellen",
-  "Create pairing link": "Kopplungslink erstellen",
-  "Generate a one-time link that another device can use to pair with this backend as an authorized client.":
-    "Erzeuge einen einmaligen Link, mit dem sich ein anderes Gerät als autorisierter Client mit diesem Backend koppeln kann.",
+  "Create connection link": "Verbindungslink erstellen",
+  "Make a one-time link that connects another device to this computer.":
+    "Erstelle einen Einmal-Link, der ein weiteres Gerät mit diesem Computer verbindet.",
   "Client label (optional)": "Client-Bezeichnung (optional)",
   "e.g. Living room iPad": "z. B. iPad im Wohnzimmer",
   "Limit what the paired client can do.": "Begrenze, was der gekoppelte Client tun darf.",
@@ -1415,7 +1415,7 @@ export const de: PhraseCatalog = {
   "This client can create or revoke access for other devices.":
     "Dieser Client kann Zugriff für andere Geräte erteilen oder widerrufen.",
   "Creating…": "Wird erstellt…",
-  "No pairing links or client sessions.": "Keine Kopplungslinks oder Client-Sitzungen.",
+  "No connection links or client sessions.": "Keine Verbindungslinks oder Client-Sitzungen.",
   "Setup required": "Einrichtung erforderlich",
   "Set as default": "Als Standard festlegen",
   "Reachable at": "Erreichbar unter",
@@ -1435,8 +1435,8 @@ export const de: PhraseCatalog = {
   "Remove from this device…": "Von diesem Gerät entfernen…",
   "Sign in": "Anmelden",
   Host: "Host",
-  "Paste a full pairing URL here to fill both fields automatically.":
-    "Füge hier eine vollständige Kopplungs-URL ein, um beide Felder automatisch auszufüllen.",
+  "Paste a full connection link here to fill in both fields.":
+    "Füge hier einen vollständigen Verbindungslink ein, um beide Felder auszufüllen.",
   "This machine is on your Persi account. This app can open it through Connect too.":
     "Dieser Rechner ist in deinem Persi-Konto. Diese App kann ihn auch über Connect öffnen.",
   "Add Persi": "Persi hinzufügen",
@@ -1507,8 +1507,8 @@ export const de: PhraseCatalog = {
   "HTTPS endpoint": "HTTPS-Adresse",
   "Pending MagicDNS endpoint": "Ausstehende MagicDNS-Adresse",
   Enable: "Aktivieren",
-  "Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.":
-    "Kopple diesen Rechner erneut über eine andere Adresse, etwa seinen Tailscale-Namen. Er wird den vorhandenen Routen hinzugefügt, statt als zweiter Rechner zu erscheinen.",
+  "Connect this computer again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second computer.":
+    "Verbinde diesen Computer noch einmal über eine andere Adresse, zum Beispiel seinen Tailscale-Namen. Sie kommt zu den vorhandenen Routen hinzu, statt einen zweiten Computer anzulegen.",
   value: "Wert",
   "Choice value": "Wert der Auswahl",
   "Choice label": "Bezeichnung der Auswahl",
@@ -2080,21 +2080,22 @@ export const de: PhraseCatalog = {
   "Turning on…": "Wird eingeschaltet…",
   "This phone": "Dieses Handy",
   "Remove phone": "Handy entfernen",
-  "Pair with a private QR code": "Mit einem privaten QR-Code koppeln",
-  "Computer address · no pairing code": "Computeradresse · kein Kopplungscode",
+  "Show QR code": "QR-Code anzeigen",
+  "Or search for Persi in the App Store or Google Play.":
+    "Oder suche im App Store oder bei Google Play nach Persi.",
   "Copy computer address": "Computeradresse kopieren",
-  "This window cannot create pairing codes. Reopen Persi with access to this computer.":
-    "Dieses Fenster kann keine Kopplungscodes erstellen. Öffne Persi erneut mit Zugriff auf diesen Computer.",
-  "Ready to scan. The phone has not confirmed a connection yet.":
-    "Bereit zum Scannen. Das Handy hat noch keine Verbindung bestätigt.",
-  "This code expired. Generate a new code when your phone is ready.":
-    "Dieser Code ist abgelaufen. Erzeuge einen neuen Code, wenn dein Handy bereit ist.",
-  "The computer address changed. Generate a new code for this address.":
-    "Die Computeradresse hat sich geändert. Erzeuge einen neuen Code für diese Adresse.",
+  "This window cannot make a QR code. Reopen Persi with access to this computer.":
+    "Dieses Fenster kann keinen QR-Code erstellen. Öffne Persi erneut mit Zugriff auf diesen Computer.",
+  "Works once, until {time}": "Gilt einmal, bis {time}",
+  "This QR code expired. Show a new one when the phone is ready.":
+    "Dieser QR-Code ist abgelaufen. Zeige einen neuen an, wenn das Telefon bereit ist.",
+  "This computer's address changed. Show a new QR code for it.":
+    "Die Adresse dieses Computers hat sich geändert. Zeige dafür einen neuen QR-Code an.",
   "Set up Tailscale HTTPS": "Tailscale HTTPS einrichten",
-  "Copy pairing link": "Kopplungslink kopieren",
-  "Generate pairing code": "Kopplungscode erzeugen",
-  "Generate new code": "Neuen Code erzeugen",
+  "Copy connection link": "Verbindungslink kopieren",
+  "Get Persi on the phone: search for it in the App Store or Google Play.":
+    "Hol dir Persi auf das Telefon: Suche danach im App Store oder bei Google Play.",
+  "Show a new QR code": "Neuen QR-Code anzeigen",
   "This is the entire report. It contains versions, diagnostic counts, and failure categories. Conversation content, raw logs, files, credentials, paths, and identifiers are excluded.":
     "Das ist der gesamte Bericht. Er enthält Versionen, Diagnosezähler und Fehlerkategorien. Gesprächsinhalte, Rohlogs, Dateien, Zugangsdaten, Pfade und Kennungen sind ausgeschlossen.",
   "Diagnostics report preview": "Vorschau des Diagnoseberichts",
@@ -3793,8 +3794,8 @@ export const de: PhraseCatalog = {
     "Hinweise von verbundenen Rechnern auf diesem Gerät, solange ein Persi-Fenster offen oder minimiert ist. Keine mobile App nötig.",
   "Alerts on this device from connected machines while this browser page is open. Closing it stops delivery.":
     "Hinweise von verbundenen Rechnern auf diesem Gerät, solange diese Browserseite offen ist. Wenn du sie schließt, endet die Zustellung.",
-  "This window cannot create pairing codes. Quit and reopen Persi so it signs in with full access to this computer.":
-    "Dieses Fenster kann keine Kopplungscodes erstellen. Beende Persi und öffne es erneut, damit es sich mit vollem Zugriff auf diesen Computer anmeldet.",
+  "This window cannot make a QR code. Quit and reopen Persi so it signs in with full access to this computer.":
+    "Dieses Fenster kann keinen QR-Code erstellen. Beende Persi und öffne es erneut, damit es sich mit vollem Zugriff auf diesen Computer anmeldet.",
   "Selected environment: local tracing on; external diagnostic export configured.":
     "Ausgewählte Umgebung: lokales Tracing an; externer Diagnoseexport konfiguriert.",
   "Selected environment: local tracing on; external diagnostic export off.":
@@ -4120,8 +4121,8 @@ export const de: PhraseCatalog = {
   "Sign-in did not load": "Anmeldung wurde nicht geladen",
   "Connect sign-in did not load, so check this computer's network.":
     "Die Connect-Anmeldung wurde nicht geladen. Prüfe die Netzwerkverbindung dieses Computers.",
-  "You can add a computer with a pairing link instead.":
-    "Du kannst stattdessen einen Computer mit einem Kopplungslink hinzufügen.",
+  "You can add a computer with a connection link instead.":
+    "Du kannst stattdessen einen Computer mit einem Verbindungslink hinzufügen.",
   "Continue without an agent": "Ohne Agenten fortfahren",
   "Checking which agents can run…": "Prüfe, welche Agenten laufen können…",
   "No agent is ready yet, so chats will not start. Sign in or install one above.":
@@ -4267,8 +4268,8 @@ export const de: PhraseCatalog = {
     "Wähle ihn unten aus und drücke Erlauben. Nichts zu kopieren oder einzufügen.",
   "If this is your first machine, there is nothing to choose: continue.":
     "Wenn dies dein erster Rechner ist, gibt es nichts auszuwählen: mach weiter.",
-  "Your phone: get Persi at specwithcode.com/get and sign in as {account}. This {machine} shows up there by itself.":
-    "Dein Telefon: Hol dir Persi unter specwithcode.com/get und melde dich als {account} an. Dieser {machine} erscheint dort von selbst.",
+  "Your phone: get Persi from the App Store or Google Play and sign in as {account}. This {machine} shows up there by itself, with every other computer on this account.":
+    "Dein Telefon: Hol dir Persi im App Store oder bei Google Play und melde dich als {account} an. Dieser {machine} erscheint dort von selbst, zusammen mit jedem anderen Computer in diesem Konto.",
   "Sign in once. This {machine} then links to your account and lists your other machines by itself.":
     "Melde dich einmal an. Dieser {machine} wird dann von selbst mit deinem Konto verknüpft und zeigt deine anderen Rechner an.",
   "Turn on Persi remote access": "Persi-Fernzugriff einschalten",
@@ -4389,7 +4390,7 @@ export const de: PhraseCatalog = {
     "Damit wird {machine} im selben Klick mit deinem Konto verknüpft. Kein VPN, keine offenen Ports, kein Terminal.",
   "Linked as {account}. Reachable from anywhere, by your account only.":
     "Verknüpft als {account}. Von überall erreichbar, nur mit deinem Konto.",
-  "Pair over your own network instead.": "Stattdessen über dein eigenes Netzwerk koppeln.",
+  "Connect with a QR code instead.": "Stattdessen mit einem QR-Code verbinden.",
   "Reachable from anywhere, by its account only.": "Von überall erreichbar, nur mit seinem Konto.",
   "Scan this with the phone's camera. It opens the App Store on an iPhone and Google Play on Android. Or search the store for “Persi”.":
     "Scanne das mit der Kamera des Telefons. Auf einem iPhone öffnet es den App Store, auf Android Google Play. Oder suche im Store nach „Persi“.",
@@ -4406,8 +4407,8 @@ export const de: PhraseCatalog = {
   "iPhone or Android. The store code shows here once this machine is on Persi.":
     "iPhone oder Android. Der Store-Code erscheint hier, sobald dieser Rechner bei Persi ist.",
   "{machine} is on Persi": "{machine} ist bei Persi",
-  "{machine} shows up on the phone by itself, and the phone shows up here. Nothing to scan or type.":
-    "{machine} erscheint von selbst auf dem Telefon, und das Telefon erscheint hier. Nichts zu scannen oder einzutippen.",
+  "{machine} shows up on the phone by itself, with every other computer signed in to this account. Nothing to scan or type.":
+    "{machine} erscheint von selbst auf dem Telefon, zusammen mit jedem anderen Computer, der in diesem Konto angemeldet ist. Nichts zu scannen oder einzutippen.",
   "{machine} shows up there by itself.": "{machine} erscheint dort von selbst.",
   "Next step": "Nächster Schritt",
   "Open Persi on {machine} to do this.": "Öffne Persi auf {machine}, um das zu tun.",
@@ -4426,23 +4427,24 @@ export const de: PhraseCatalog = {
   "Code that opens the App Store or Google Play": "Code, der den App Store oder Google Play öffnet",
   "Main machine ID": "ID des Hauptrechners",
   "This machine’s ID: {code}": "ID dieses Rechners: {code}",
-  "Copy the computer address below and open it in the phone's browser. If it does not load, check Tailscale on both devices before making a code.":
-    "Kopiere die Computeradresse unten und öffne sie im Browser des Telefons. Wenn sie nicht lädt, prüfe Tailscale auf beiden Geräten, bevor du einen Code erstellst.",
-  "For when you cannot use Persi. Your phone must reach this computer directly, on the same network or over Tailscale. Prepare the connection first, then make a one-time code.":
-    "Für den Fall, dass du Persi nicht nutzen kannst. Dein Telefon muss diesen Computer direkt erreichen, im selben Netzwerk oder über Tailscale. Bereite zuerst die Verbindung vor und erstelle dann einen Einmalcode.",
-  "If scanning fails, check the address in the phone's browser, the VPN connection and the code's expiry. A working address on this computer does not prove your phone can reach it.":
-    "Wenn das Scannen fehlschlägt, prüfe die Adresse im Browser des Telefons, die VPN-Verbindung und das Ablaufdatum des Codes. Eine Adresse, die auf diesem Computer funktioniert, beweist nicht, dass dein Telefon sie erreichen kann.",
+  "One QR code connects one computer. For another computer, show a QR code there too. Computers linked to this one may join by themselves.":
+    "Ein QR-Code verbindet einen Computer. Zeige für einen weiteren Computer auch dort einen QR-Code an. Mit diesem verknüpfte Computer kommen eventuell von selbst dazu.",
+  "No account needed. The phone connects straight to this computer.":
+    "Kein Konto nötig. Das Telefon verbindet sich direkt mit diesem Computer.",
+  "Not connecting? Open this address in the phone's browser. If it does not load, the phone cannot reach this computer yet.":
+    "Klappt es nicht? Öffne diese Adresse im Browser des Telefons. Wenn sie nicht lädt, kann das Telefon diesen Computer noch nicht erreichen.",
   "Install Tailscale on your phone. Sign in to the same Tailscale network as this computer and turn the VPN on.":
     "Installiere Tailscale auf deinem Telefon. Melde dich im selben Tailscale-Netzwerk wie dieser Computer an und schalte das VPN ein.",
   "Network access, for a phone on the same Wi-Fi or network.":
     "Netzwerkzugriff, für ein Telefon im selben Wi-Fi oder Netzwerk.",
-  "Open Persi on your phone, choose Pair a machine, then Scan QR code.":
-    "Öffne Persi auf deinem Telefon, wähle Rechner koppeln und dann QR-Code scannen.",
-  "Open the computer address in the phone's browser. Once it loads, open Persi and choose Pair a machine, then Scan QR code.":
-    "Öffne die Computeradresse im Browser des Telefons. Sobald sie lädt, öffne Persi und wähle Rechner koppeln und dann QR-Code scannen.",
-  "Pair over your own network": "Über dein eigenes Netzwerk koppeln",
-  "Pairing code for the Persi phone app": "Kopplungscode für die Persi-App auf dem Telefon",
-  "Scan with your phone": "Mit deinem Telefon scannen",
+  "Open Persi, tap “Connect your computers”, then “Scan QR code”.":
+    "Öffne Persi und tippe auf „Connect your computers“, dann auf „Scan QR code“.",
+  "Already using Persi on this phone? Go to Settings > “Add another computer”, then “Scan QR code”.":
+    "Du nutzt Persi schon auf diesem Telefon? Gehe zu Settings > „Add another computer“, dann „Scan QR code“.",
+  "Connect with a QR code": "Mit einem QR-Code verbinden",
+  "QR code for the Persi phone app": "QR-Code für die Persi-App auf dem Telefon",
+  "One phone can connect to several computers. Show a QR code on each one.":
+    "Ein Telefon kann sich mit mehreren Computern verbinden. Zeige auf jedem einen QR-Code an.",
   "Show Network access and Tailscale HTTPS": "Netzwerkzugriff und Tailscale HTTPS anzeigen",
   "Tailscale HTTPS, for a phone on your Tailscale network, anywhere.":
     "Tailscale HTTPS, für ein Telefon in deinem Tailscale-Netzwerk, von überall.",
@@ -4472,37 +4474,35 @@ export const de: PhraseCatalog = {
   "Your phone and your other machines reach this machine from anywhere. Turn off and they can no longer reach it this way.":
     "Dein Telefon und deine anderen Rechner erreichen diesen Rechner von überall. Schalte aus, und sie können ihn so nicht mehr erreichen.",
   "Current machine": "Aktueller Rechner",
-  "To connect one, open a pairing link from this server’s owner with {value}, or use Add connection with that machine’s own link.":
-    "Um einen zu verbinden, öffne einen Kopplungslink vom Besitzer dieses Servers mit {value} oder nutze Verbindung hinzufügen mit dem eigenen Link dieses Rechners.",
-  "Cannot use Connect? Pair over your own network":
-    "Connect nicht nutzbar? Über dein eigenes Netzwerk koppeln",
-  "Cannot use Connect? Pair over your own network.":
-    "Connect nicht nutzbar? Über dein eigenes Netzwerk koppeln.",
-  "Scan a one-time code with the Persi app on your phone. It connects to {url}.":
-    "Scanne einen Einmalcode mit der Persi-App auf deinem Telefon. Sie verbindet sich mit {url}.",
-  "To pair over your own network, open these settings in the Persi desktop app on this computer and turn on Network access or Tailscale HTTPS.":
-    "Um über dein eigenes Netzwerk zu koppeln, öffne diese Einstellungen in der Persi-Desktop-App auf diesem Computer und schalte Netzwerkzugriff oder Tailscale HTTPS ein.",
-  "To pair over your own network, your phone needs an address for this computer. Turn on Network access or Tailscale HTTPS first.":
-    "Um über dein eigenes Netzwerk zu koppeln, braucht dein Telefon eine Adresse für diesen Computer. Schalte zuerst Netzwerkzugriff oder Tailscale HTTPS ein.",
-  "Your phone must be able to open this address. Keep this computer awake and online.":
-    "Dein Telefon muss diese Adresse öffnen können. Halte diesen Computer wach und online.",
-  "Your phone needs the Tailscale app, signed in to the same Tailscale network as this computer.":
-    "Dein Telefon braucht die Tailscale-App, angemeldet im selben Tailscale-Netzwerk wie dieser Computer.",
-  "Your phone needs to be on the same Wi-Fi as this computer. To reach it from anywhere, sign in to Persi instead.":
-    "Dein Telefon muss im selben Wi-Fi sein wie dieser Computer. Um ihn von überall zu erreichen, melde dich stattdessen bei Persi an.",
+  "To connect one, open a connection link from this server’s owner with {value}, or use Add connection with that machine’s own link.":
+    "Um einen zu verbinden, öffne einen Verbindungslink vom Besitzer dieses Servers mit {value} oder nutze Verbindung hinzufügen mit dem eigenen Link dieses Rechners.",
+  "One phone works with all your computers. Every computer signed in to this account shows up on it.":
+    "Ein Telefon reicht für alle deine Computer. Jeder Computer, der in diesem Konto angemeldet ist, erscheint darauf.",
+  "No account? Connect with a QR code.": "Kein Konto? Verbinde dich mit einem QR-Code.",
+  "Scan a one-time QR code with Persi on the phone. It connects to {url}.":
+    "Scanne einen einmaligen QR-Code mit Persi auf dem Telefon. Es verbindet sich mit {url}.",
+  "To connect with a QR code, open these settings in the Persi desktop app on this computer and turn on Network access or Tailscale HTTPS.":
+    "Um dich mit einem QR-Code zu verbinden, öffne diese Einstellungen in der Persi-Desktop-App auf diesem Computer und schalte Netzwerkzugriff oder Tailscale HTTPS ein.",
+  "To connect with a QR code, the phone needs an address for this computer. Turn on Network access or Tailscale HTTPS first.":
+    "Um dich mit einem QR-Code zu verbinden, braucht das Telefon eine Adresse für diesen Computer. Schalte zuerst Netzwerkzugriff oder Tailscale HTTPS ein.",
+  "Keep this computer awake and online.": "Lass diesen Computer eingeschaltet und online.",
+  "This build works without an account. Connect a phone with a QR code.":
+    "Diese Version funktioniert ohne Konto. Verbinde ein Telefon mit einem QR-Code.",
+  "Connect the phone to the same Wi-Fi as this computer.":
+    "Verbinde das Telefon mit demselben WLAN wie diesen Computer.",
   "Add a connection": "Verbindung hinzufügen",
   "Add connection": "Verbindung hinzufügen",
-  "Click “Add connection” to pair another machine, or connect one from Persi.":
-    "Klicke auf „Verbindung hinzufügen“, um einen weiteren Rechner zu koppeln, oder verbinde einen über Persi.",
-  "Click “Add connection” to pair another machine.":
-    "Klicke auf „Verbindung hinzufügen“, um einen weiteren Rechner zu koppeln.",
+  "Click “Add connection” to connect another computer, or pick one from Persi.":
+    "Klicke auf „Verbindung hinzufügen“, um einen weiteren Computer zu verbinden, oder verbinde einen über Persi.",
+  "Click “Add connection” to connect another computer.":
+    "Klicke auf „Verbindung hinzufügen“, um einen weiteren Computer zu verbinden.",
   "Connect a machine to see its settings and access.":
     "Verbinde einen Rechner, um seine Einstellungen und Zugriffe zu sehen.",
   "No machine connected": "Kein Rechner verbunden",
   "No saved connections": "Keine gespeicherten Verbindungen",
   "Not encrypted: anyone on the same network can capture the sign-in. Turn off and only this machine can open the app. For remote access, use Persi or Tailscale HTTPS.":
     "Unverschlüsselt: Jeder im selben Netzwerk kann die Anmeldung abfangen. Schalte aus, und nur dieser Rechner kann die App öffnen. Für Fernzugriff nutze Persi oder Tailscale HTTPS.",
-  "Pair another machine with this app.": "Einen weiteren Rechner mit dieser App koppeln.",
+  "Connect another computer to this app.": "Einen weiteren Computer mit dieser App verbinden.",
   "Run only the WSL backend. Turn off and the Windows backend runs beside it again. Persi restarts when this changes.":
     "Nur das WSL-Backend ausführen. Schalte aus, und das Windows-Backend läuft wieder daneben. Persi wird neu gestartet, wenn sich das ändert.",
   "Turn on to reach this machine at an HTTPS address on your tailnet, through Tailscale Serve.":
@@ -4830,7 +4830,7 @@ export const de: PhraseCatalog = {
   "Linked projects": "Verknüpfte Projekte",
   "Linked to it": "Mit ihm verknüpft",
   "Looking for your other machines…": "Deine anderen Rechner werden gesucht…",
-  "Make pairing link": "Kopplungslink erstellen",
+  "Make connection link": "Verbindungslink erstellen",
   "Most access for agents from {hereLabel}": "Höchster Zugriff für Agents von {hereLabel}",
   "Most its work may do": "Höchstens, was seine Arbeit darf",
   "My machine": "Mein Rechner",

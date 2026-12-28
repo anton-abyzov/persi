@@ -120,11 +120,11 @@ export const ja: Messages = {
   "wizard.connect.keepRunning":
     "Persi を起動したままにして、上でセットアップするコンピューターを選んでください。",
 
-  "wizard.pairing.failed": "ペアリングに失敗しました。",
-  "wizard.pairing.label": "ペアリングリンク",
-  "wizard.pairing.need": "ペアリングリンクが必要ですか？",
-  "wizard.pairing.pairing": "ペアリング中...",
-  "wizard.pairing.pair": "ペアリング",
+  "wizard.pairing.failed": "接続できませんでした。",
+  "wizard.pairing.label": "接続リンク",
+  "wizard.pairing.need": "接続リンクが必要ですか？",
+  "wizard.pairing.pairing": "接続中...",
+  "wizard.pairing.pair": "接続",
   "wizard.pairing.runThis": "コードがあるコンピューターでこれを実行してください。",
   "wizard.pairing.startFirst":
     "先に Persi を起動するか、{serve} を実行してください。tailnet を使うには {tailscale} を付けます。",

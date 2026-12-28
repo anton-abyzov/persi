@@ -1166,7 +1166,7 @@ export function StudioFleetRoster({
         <p className="border-t border-border/60 px-3 py-2 text-xs text-muted-foreground sm:px-4">
           {renderRich(
             tx(
-              "To connect one, open a pairing link from this server’s owner with {value}, or use Add connection with that machine’s own link.",
+              "To connect one, open a connection link from this server’s owner with {value}, or use Add connection with that machine’s own link.",
             ),
             {
               value:

@@ -86,7 +86,7 @@ export class PrimaryEnvironmentPairingCredentialRejectedError extends Schema.Tag
   },
 ) {
   override get message(): string {
-    return "This pairing link is expired, already used or unknown. A link works once and only for a few minutes: create a new one on the machine you are pairing with.";
+    return "This connection link is expired, already used or unknown. A link works once and only for a few minutes: create a new one on the computer you are connecting to.";
   }
 }
 

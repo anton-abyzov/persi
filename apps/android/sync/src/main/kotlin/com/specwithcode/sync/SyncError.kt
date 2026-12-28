@@ -7,7 +7,7 @@ import kotlin.coroutines.cancellation.CancellationException
 
 /** Failures the engine reports. Each has a sentence the UI can show as is. */
 sealed class SyncError(message: String) : Exception(message) {
-    data object UnknownMachine : SyncError("That computer is no longer paired.")
+    data object UnknownMachine : SyncError("That computer is no longer connected to this phone.")
 
     data class MachineOffline(val label: String) :
         SyncError("${label.ifEmpty { "That computer" }} is offline. Try again when it reconnects.")

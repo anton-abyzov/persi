@@ -1,15 +1,19 @@
 import SwiftUI
 
 #if os(iOS) && canImport(VisionKit)
+import AVFoundation
 import VisionKit
 
 /// Live camera QR reader. Reports the first code it reads, once.
 struct QRScanner: UIViewControllerRepresentable {
   let onCode: (String) -> Void
 
-  /// The device has a camera that can scan and the person allows it.
-  static var isAvailable: Bool {
-    DataScannerViewController.isSupported && DataScannerViewController.isAvailable
+  /// The device has a camera that can scan.
+  static var isSupported: Bool { DataScannerViewController.isSupported }
+
+  /// Whether the person allows the camera, asking them the first time.
+  static func requestAccess() async -> Bool {
+    await AVCaptureDevice.requestAccess(for: .video)
   }
 
   func makeUIViewController(context: Context) -> DataScannerViewController {
@@ -69,7 +73,9 @@ struct QRScanner: UIViewControllerRepresentable {
 struct QRScanner: View {
   let onCode: (String) -> Void
 
-  static var isAvailable: Bool { false }
+  static var isSupported: Bool { false }
+
+  static func requestAccess() async -> Bool { false }
 
   var body: some View { Color.black }
 }

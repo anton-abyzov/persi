@@ -69,7 +69,7 @@ export function phoneCardSteps(input: {
           : { text: "Sign in on the phone with the same account" },
       body: on
         ? {
-            text: "{machine} shows up on the phone by itself, and the phone shows up here. Nothing to scan or type.",
+            text: "{machine} shows up on the phone by itself, with every other computer signed in to this account. Nothing to scan or type.",
             values: { machine },
           }
         : { text: "{machine} shows up there by itself.", values: { machine } },
@@ -129,7 +129,7 @@ function connectStep(connect: MachineConnect, machine: string): Omit<PhoneCardSt
       return {
         state: "todo",
         title: { text: "Persi remote access is not in this build" },
-        body: { text: "Pair over your own network instead." },
+        body: { text: "Connect with a QR code instead." },
       };
   }
 }

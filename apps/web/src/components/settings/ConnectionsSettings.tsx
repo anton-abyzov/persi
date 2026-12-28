@@ -203,7 +203,11 @@ import {
   connectPairing as connectPairingAtom,
   connectSshEnvironment as connectSshEnvironmentAtom,
 } from "~/connection/onboarding";
-import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentScopeAccess,
+} from "~/state/session";
 import { useEnvironmentQuery } from "~/state/query";
 import {
   desktopNetworkAccessStateAtom,
@@ -342,7 +346,7 @@ const PAIRING_SCOPE_OPTIONS: ReadonlyArray<{
   {
     scope: AuthAccessReadScope,
     title: "View access",
-    description: "Inspect pairing links and authorized clients.",
+    description: "Inspect connection links and authorized clients.",
   },
   {
     scope: AuthAccessWriteScope,
@@ -508,7 +512,7 @@ function parseRemotePairingFields(input: { readonly host: string; readonly pairi
     throw new Error("Enter a backend host.");
   }
   if (!pairingCode) {
-    throw new Error("Enter a pairing code.");
+    throw new Error("Enter a connection code.");
   }
   return { host, pairingCode };
 }
@@ -557,7 +561,7 @@ function summarizeAuthorizedClients(
   const parts = [
     `${sessions.length} ${sessions.length === 1 ? "client" : "clients"}`,
     links.length > 0
-      ? `${links.length} ${links.length === 1 ? "pairing link" : "pairing links"}`
+      ? `${links.length} ${links.length === 1 ? "connection link" : "connection links"}`
       : null,
   ];
   return parts.filter((part): part is string => part !== null).join(" · ");
@@ -716,14 +720,14 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
           kind === "hosted-link"
             ? "Hosted app link copied"
             : kind === "link"
-              ? "Pairing URL copied"
-              : "Pairing code copied",
+              ? "Connection link copied"
+              : "Connection code copied",
         description:
           kind === "hosted-link"
             ? "Open it in the browser on the device you want to connect."
             : kind === "link"
-              ? "Open it in the app you want to pair with this machine."
-              : "Paste it into another client to finish pairing.",
+              ? "Open it in the app you want to connect to this computer."
+              : "Paste it into another client to finish connecting.",
       });
     },
     onError: (error, { value, kind }) => {
@@ -738,8 +742,8 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
             ? kind === "hosted-link"
               ? "Could not copy hosted app link"
               : kind === "link"
-                ? "Could not copy pairing URL"
-                : "Could not copy pairing code"
+                ? "Could not copy connection link"
+                : "Could not copy connection code"
             : "Clipboard copy unavailable",
           description: canCopyToClipboard ? error.message : "Showing the full value instead.",
         }),
@@ -765,7 +769,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
 
   const expiresAbsolute = formatAccessTimestamp(pairingLink.expiresAt);
 
-  const primaryLabel = pairingLink.label ?? "Pairing link";
+  const primaryLabel = pairingLink.label ?? "Connection link";
   const selectedQrOption = selectQrEndpointOption(
     endpointCopyOptions,
     qrEndpointId,
@@ -798,7 +802,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
               <TooltipPopup side="top">{expiresAbsolute}</TooltipPopup>
             </Tooltip>
             <span aria-hidden> · </span>
-            <AccessScopeSummary scopes={pairingLink.scopes} label={tx("Pairing link scopes")} />
+            <AccessScopeSummary scopes={pairingLink.scopes} label={tx("Connection link scopes")} />
           </p>
           {!credential ? (
             <p className="text-2xs text-muted-foreground">
@@ -848,9 +852,9 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 <DialogTitle>
                   {isRevealValueUrl
                     ? isRevealValueHostedAppPairingUrl
-                      ? tx("Hosted app pairing link")
-                      : tx("Pairing link")
-                    : tx("Pairing code")}
+                      ? tx("Hosted app connection link")
+                      : tx("Connection link")
+                    : tx("Connection code")}
                 </DialogTitle>
                 <DialogDescription>
                   {isRevealValueUrl
@@ -859,7 +863,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                           "Clipboard copy is unavailable here. Open or manually copy this hosted app link on the device you want to connect.",
                         )
                       : tx(
-                          "Clipboard copy is unavailable here. Open or manually copy this full pairing URL on the device you want to connect.",
+                          "Clipboard copy is unavailable here. Open or manually copy this full connection link on the device you want to connect.",
                         )
                     : tx(
                         "Clipboard copy is unavailable here. Manually copy this code into another client.",
@@ -881,7 +885,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                       size={132}
                       level="M"
                       marginSize={2}
-                      title={tx("Pairing link — scan to open on another device")}
+                      title={tx("QR code to open on another device")}
                     />
                   </div>
                 ) : null}
@@ -979,7 +983,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 size={168}
                 level="M"
                 marginSize={1}
-                title={tx("Pairing link — scan to open on another device")}
+                title={tx("QR code to open on another device")}
               />
             </div>
           ) : (
@@ -1143,11 +1147,11 @@ const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHeaderActio
       );
       setDialogOpen(false);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to create pairing URL.";
+      const message = error instanceof Error ? error.message : "Failed to create connection link.";
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Could not create pairing URL",
+          title: "Could not create connection link",
           description: message,
         }),
       );
@@ -1196,11 +1200,9 @@ const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHeaderActio
         />
         <DialogPopup className="max-w-md">
           <DialogHeader>
-            <DialogTitle>{tx("Create pairing link")}</DialogTitle>
+            <DialogTitle>{tx("Create connection link")}</DialogTitle>
             <DialogDescription>
-              {tx(
-                "Generate a one-time link that another device can use to pair with this backend as an authorized client.",
-              )}
+              {tx("Make a one-time link that connects another device to this computer.")}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -1376,7 +1378,7 @@ const PairingClientsList = memo(function PairingClientsList({
       {pairingLinks.length === 0 && clientSessions.length === 0 && !isLoading ? (
         <div className={accessRowClassName(presentation)}>
           <p className="text-xs text-muted-foreground">
-            {tx("No pairing links or client sessions.")}
+            {tx("No connection links or client sessions.")}
           </p>
         </div>
       ) : null}
@@ -1900,8 +1902,8 @@ function EmptyRemoteEnvironments({ cloudEnabled = true }: { readonly cloudEnable
         <EmptyTitle>{tx("No saved connections")}</EmptyTitle>
         <EmptyDescription>
           {cloudEnabled
-            ? tx("Click “Add connection” to pair another machine, or connect one from Persi.")
-            : tx("Click “Add connection” to pair another machine.")}
+            ? tx("Click “Add connection” to connect another computer, or pick one from Persi.")
+            : tx("Click “Add connection” to connect another computer.")}
         </EmptyDescription>
       </EmptyHeader>
     </Empty>
@@ -2155,6 +2157,7 @@ export function ConnectionsSettings({
   );
   const canReadAccess = useEnvironmentScope(primaryEnvironmentId, AuthAccessReadScope);
   const canWriteAccess = useEnvironmentScope(primaryEnvironmentId, AuthAccessWriteScope);
+  const accessWriteState = useEnvironmentScopeAccess(primaryEnvironmentId, AuthAccessWriteScope);
   const canReadRelay = useEnvironmentScope(primaryEnvironmentId, AuthRelayReadScope);
   const canMaintain = useEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope);
   const canManageRelay = useEnvironmentScope(primaryEnvironmentId, AuthRelayWriteScope);
@@ -2430,12 +2433,13 @@ export function ConnectionsSettings({
       try {
         await revokeServerPairingLink(id);
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Failed to revoke pairing link.";
+        const message =
+          error instanceof Error ? error.message : "Failed to revoke connection link.";
         setDesktopAccessManagementMutationError(message);
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Could not revoke pairing link",
+            title: "Could not revoke connection link",
             description: message,
           }),
         );
@@ -2488,7 +2492,7 @@ export function ConnectionsSettings({
       toastManager.add({
         type: "success",
         title: revokedCount === 1 ? "Revoked 1 other client" : `Revoked ${revokedCount} clients`,
-        description: "Other paired clients will need a new pairing link before reconnecting.",
+        description: "Other clients will need a new connection link before reconnecting.",
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to revoke other clients.";
@@ -2904,7 +2908,7 @@ export function ConnectionsSettings({
         </label>
         <label className="block">
           <span className="mb-1.5 block text-xs font-medium text-foreground">
-            {tx("Pairing code")}
+            {tx("Connection code")}
           </span>
           <Input
             value={savedBackendPairingCode}
@@ -2917,7 +2921,7 @@ export function ConnectionsSettings({
       </div>
       <div>
         <span className="mt-1 block text-2xs text-muted-foreground">
-          {tx("Paste a full pairing URL here to fill both fields automatically.")}
+          {tx("Paste a full connection link here to fill in both fields.")}
         </span>
       </div>
     </div>
@@ -3608,7 +3612,7 @@ export function ConnectionsSettings({
               desktopServerExposureState?.endpointUrl
                 ? `Reachable at ${desktopServerExposureState.endpointUrl}`
                 : desktopServerExposureState?.advertisedHost
-                  ? `Exposed on all interfaces. Pairing links use ${desktopServerExposureState.advertisedHost}.`
+                  ? `Exposed on all interfaces. Connection links use ${desktopServerExposureState.advertisedHost}.`
                   : "Exposed on all interfaces."
             }
           />
@@ -4158,6 +4162,15 @@ export function ConnectionsSettings({
                   : undefined
               }
               folded={isPhoneConnectShown()}
+              loaded={
+                primaryServerConfig !== null &&
+                currentSessionScopes !== null &&
+                accessWriteState !== "unknown" &&
+                (!canManageLocalBackend ||
+                  desktopBridge === undefined ||
+                  desktopNetworkAccess.data !== null ||
+                  desktopNetworkAccess.error !== null)
+              }
               teamRulesLock={teamRulesReachLock(primaryServerConfig?.teamRules, "phones")}
             />
           ) : null,
@@ -4208,9 +4221,9 @@ export function ConnectionsSettings({
                         <DialogDescription>
                           {routeTarget
                             ? tx(
-                                "Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.",
+                                "Connect this computer again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second computer.",
                               )
-                            : tx("Pair another machine with this app.")}
+                            : tx("Connect another computer to this app.")}
                         </DialogDescription>
                       </DialogHeader>
                       <DialogPanel>
@@ -4219,7 +4232,7 @@ export function ConnectionsSettings({
                             {renderConnectionModeCard({
                               mode: "remote",
                               title: "Remote link",
-                              description: "Enter a backend host and pairing code.",
+                              description: "Enter a backend host and connection code.",
                               icon: (
                                 <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />
                               ),

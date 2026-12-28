@@ -52,7 +52,7 @@ data class PairingUi(
             return when {
                 clean.isEmpty() -> null
                 clean.length < PairingInput.CODE_LENGTH -> "${PairingInput.CODE_LENGTH - clean.length} more characters"
-                !PairingInput.isValidCode(clean) -> "Use the 12-character code shown on your computer."
+                !PairingInput.isValidCode(clean) -> "Use the 12 characters at the end of the connection link."
                 else -> null
             }
         }
@@ -92,9 +92,9 @@ class PairingViewModel(
             mutableUi.update {
                 it.copy(
                     error = if (it.mode == PairingMode.Manual) {
-                        "Enter the computer's address and the 12-character code shown on it."
+                        "Enter the computer's address and the 12 characters at the end of its connection link."
                     } else {
-                        "Paste the pairing link from your computer."
+                        "Paste the connection link from your computer."
                     },
                 )
             }
@@ -102,7 +102,7 @@ class PairingViewModel(
         }
         if (state.fromExternalLink && state.mode == PairingMode.Link && PairingInput.isPublicCleartext(state.link)) {
             mutableUi.update {
-                it.copy(error = "This link would send the sign-in unencrypted over the internet. Use an https link, or pair on your local network or Tailscale.")
+                it.copy(error = "This link would send the sign-in unencrypted over the internet. Use an https link, or connect on your local network or Tailscale.")
             }
             return
         }

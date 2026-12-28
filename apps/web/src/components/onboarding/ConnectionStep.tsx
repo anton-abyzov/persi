@@ -280,7 +280,7 @@ function ConnectAccountOption({
             {tx("Connect sign-in did not load, so check this computer's network.")}{" "}
             {optional
               ? tx("Setup works without Connect, and you can add it later in Settings > Machines.")
-              : tx("You can add a computer with a pairing link instead.")}
+              : tx("You can add a computer with a connection link instead.")}
           </p>
           <Button
             className="shrink-0"

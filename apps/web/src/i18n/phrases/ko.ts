@@ -285,8 +285,8 @@ export const ko: PhraseCatalog = {
   "Other thread alerts": "기타 스레드 알림",
   Overrides: "재정의",
   "Paid API models": "유료 API 모델",
-  "Pair a phone": "휴대폰 페어링",
-  "Pair a phone with a private QR code": "비공개 QR 코드로 휴대폰 페어링",
+  "Connect a phone": "휴대폰 연결",
+  "Connect a phone with a QR code": "QR 코드로 휴대폰 연결",
   "Panel animations": "패널 애니메이션",
   "Pause running work after": "실행 중인 작업 일시 중지 시점",
   Permissions: "권한",
@@ -1347,7 +1347,7 @@ export const ko: PhraseCatalog = {
   "Show less": "간단히 보기",
   "Connect a machine to see its MCP servers.": "컴퓨터를 연결하면 MCP 서버를 볼 수 있습니다.",
   "Granted scopes": "부여된 권한",
-  "Pairing link scopes": "페어링 링크 권한",
+  "Connection link scopes": "연결 링크 권한",
   "Create a new link to share from this client.": "이 클라이언트에서 공유할 새 링크를 만드세요.",
   "No address another machine can open yet. Turn on Persi remote access, Tailscale HTTPS or Network access above for a shareable link, or copy the code and enter it with this machine's address.":
     "아직 다른 컴퓨터가 열 수 있는 주소가 없습니다. 공유할 링크를 만들려면 위에서 Persi 원격 액세스, Tailscale HTTPS 또는 네트워크 액세스를 켜거나, 코드를 복사해 이 컴퓨터의 주소와 함께 입력하세요.",
@@ -1355,15 +1355,16 @@ export const ko: PhraseCatalog = {
   "Copy code": "코드 복사",
   "Show link": "링크 표시",
   "Show code": "코드 표시",
-  "Hosted app pairing link": "호스팅 앱 페어링 링크",
-  "Pairing link": "페어링 링크",
+  "Hosted app connection link": "호스팅 앱 연결 링크",
+  "Connection code": "연결 코드",
+  "Connection link": "연결 링크",
   "Clipboard copy is unavailable here. Open or manually copy this hosted app link on the device you want to connect.":
     "여기서는 클립보드에 복사할 수 없습니다. 연결할 기기에서 이 호스팅 앱 링크를 열거나 직접 복사하세요.",
-  "Clipboard copy is unavailable here. Open or manually copy this full pairing URL on the device you want to connect.":
-    "여기서는 클립보드에 복사할 수 없습니다. 연결할 기기에서 이 전체 페어링 URL을 열거나 직접 복사하세요.",
+  "Clipboard copy is unavailable here. Open or manually copy this full connection link on the device you want to connect.":
+    "여기서는 클립보드에 복사할 수 없습니다. 연결할 기기에서 이 전체 연결 링크를 열거나 직접 복사하세요.",
   "Clipboard copy is unavailable here. Manually copy this code into another client.":
     "여기서는 클립보드에 복사할 수 없습니다. 이 코드를 다른 클라이언트에 직접 복사하세요.",
-  "Pairing link — scan to open on another device": "페어링 링크 — 스캔해서 다른 기기에서 열기",
+  "QR code to open on another device": "다른 기기에서 열 QR 코드",
   "Revoking…": "취소하는 중…",
   Revoke: "취소",
   "Endpoint the pairing QR code and URL use": "페어링 QR 코드와 URL이 사용하는 주소",
@@ -1377,14 +1378,14 @@ export const ko: PhraseCatalog = {
   "Revoke {count} unused": "미사용 {count}개 취소",
   "Computer sign-ins paired by link or code with no connection for 24 hours":
     "링크나 코드로 페어링되어 24시간 동안 연결이 없는 컴퓨터 로그인",
-  "Revoke {count} computer sign-ins that have had no connection for 24 hours? A computer that was only switched off for a day is among them and will need a new pairing link or code. This app, connected clients, phones, your other machines and their keys are kept.":
-    "24시간 동안 연결이 없는 컴퓨터 로그인 {count}개를 취소할까요? 하루 동안 꺼져 있었을 뿐인 컴퓨터도 포함되며 새 페어링 링크나 코드가 필요합니다. 이 앱, 연결된 클라이언트, 휴대폰, 다른 머신과 그 키는 유지됩니다.",
+  "Revoke {count} computer sign-ins that have had no connection for 24 hours? A computer that was only switched off for a day is among them and will need a new connection link or code. This app, connected clients, phones, your other machines and their keys are kept.":
+    "24시간 동안 연결이 없는 컴퓨터 로그인 {count}개를 취소할까요? 하루 동안 꺼져 있었을 뿐인 컴퓨터도 포함되며 새 연결 링크나 코드가 필요합니다. 이 앱, 연결된 클라이언트, 휴대폰, 다른 머신과 그 키는 유지됩니다.",
   "Revoked {count} unused sign-ins": "미사용 로그인 {count}개를 취소했습니다",
   "Could not revoke {count} sign-ins": "로그인 {count}개를 취소하지 못했습니다",
   "Create link": "링크 만들기",
-  "Create pairing link": "페어링 링크 만들기",
-  "Generate a one-time link that another device can use to pair with this backend as an authorized client.":
-    "다른 기기가 승인된 클라이언트로 이 백엔드와 페어링할 수 있는 일회용 링크를 생성합니다.",
+  "Create connection link": "연결 링크 만들기",
+  "Make a one-time link that connects another device to this computer.":
+    "다른 기기를 이 컴퓨터에 연결하는 일회용 링크를 만듭니다.",
   "Client label (optional)": "클라이언트 레이블(선택)",
   "e.g. Living room iPad": "예: 거실 iPad",
   "Limit what the paired client can do.": "페어링된 클라이언트가 할 수 있는 일을 제한합니다.",
@@ -1394,7 +1395,7 @@ export const ko: PhraseCatalog = {
   "This client can create or revoke access for other devices.":
     "이 클라이언트는 다른 기기의 액세스를 만들거나 취소할 수 있습니다.",
   "Creating…": "만드는 중…",
-  "No pairing links or client sessions.": "페어링 링크나 클라이언트 세션이 없습니다.",
+  "No connection links or client sessions.": "연결 링크나 클라이언트 세션이 없습니다.",
   "Setup required": "설정 필요",
   "Set as default": "기본값으로 설정",
   "Reachable at": "연결 주소",
@@ -1413,8 +1414,8 @@ export const ko: PhraseCatalog = {
   "Remove from this device…": "이 기기에서 제거…",
   "Sign in": "로그인",
   Host: "호스트",
-  "Paste a full pairing URL here to fill both fields automatically.":
-    "전체 페어링 URL을 여기에 붙여 넣으면 두 필드가 자동으로 채워집니다.",
+  "Paste a full connection link here to fill in both fields.":
+    "전체 연결 링크를 여기에 붙여 넣으면 두 필드가 채워집니다.",
   "This machine is on your Persi account. This app can open it through Connect too.":
     "이 컴퓨터는 Persi 계정에 있습니다. 이 앱에서 Connect로도 열 수 있습니다.",
   "Add Persi": "Persi 추가",
@@ -1485,8 +1486,8 @@ export const ko: PhraseCatalog = {
   "HTTPS endpoint": "HTTPS 주소",
   "Pending MagicDNS endpoint": "대기 중인 MagicDNS 주소",
   Enable: "사용",
-  "Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.":
-    "Tailscale 이름 같은 다른 주소로 이 컴퓨터를 다시 페어링합니다. 두 번째 컴퓨터를 추가하지 않고 기존 경로에 합류합니다.",
+  "Connect this computer again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second computer.":
+    "Tailscale 이름 같은 다른 주소로 이 컴퓨터를 다시 연결하세요. 두 번째 컴퓨터로 추가되지 않고 기존 경로에 합쳐집니다.",
   value: "값",
   "Choice value": "선택지 값",
   "Choice label": "선택지 레이블",
@@ -2048,21 +2049,22 @@ export const ko: PhraseCatalog = {
   "Turning on…": "켜는 중…",
   "This phone": "이 휴대폰",
   "Remove phone": "휴대폰 제거",
-  "Pair with a private QR code": "비공개 QR 코드로 페어링",
-  "Computer address · no pairing code": "컴퓨터 주소 · 페어링 코드 없음",
+  "Show QR code": "QR 코드 표시",
+  "Or search for Persi in the App Store or Google Play.":
+    "또는 App Store나 Google Play에서 Persi를 검색하세요.",
   "Copy computer address": "컴퓨터 주소 복사",
-  "This window cannot create pairing codes. Reopen Persi with access to this computer.":
-    "이 창에서는 페어링 코드를 만들 수 없습니다. 이 컴퓨터에 액세스할 수 있는 상태로 Persi를 다시 여세요.",
-  "Ready to scan. The phone has not confirmed a connection yet.":
-    "스캔할 준비가 되었습니다. 휴대폰이 아직 연결을 확인하지 않았습니다.",
-  "This code expired. Generate a new code when your phone is ready.":
-    "이 코드가 만료되었습니다. 휴대폰이 준비되면 새 코드를 생성하세요.",
-  "The computer address changed. Generate a new code for this address.":
-    "컴퓨터 주소가 바뀌었습니다. 이 주소에 대한 새 코드를 생성하세요.",
+  "This window cannot make a QR code. Reopen Persi with access to this computer.":
+    "이 창에서는 QR 코드를 만들 수 없습니다. 이 컴퓨터에 대한 접근 권한으로 Persi를 다시 여세요.",
+  "Works once, until {time}": "한 번만 사용 가능, {time}까지",
+  "This QR code expired. Show a new one when the phone is ready.":
+    "이 QR 코드가 만료되었습니다. 휴대폰이 준비되면 새 코드를 표시하세요.",
+  "This computer's address changed. Show a new QR code for it.":
+    "이 컴퓨터의 주소가 바뀌었습니다. 새 QR 코드를 표시하세요.",
   "Set up Tailscale HTTPS": "Tailscale HTTPS 설정",
-  "Copy pairing link": "페어링 링크 복사",
-  "Generate pairing code": "페어링 코드 생성",
-  "Generate new code": "새 코드 생성",
+  "Copy connection link": "연결 링크 복사",
+  "Get Persi on the phone: search for it in the App Store or Google Play.":
+    "휴대폰에 Persi를 설치하세요. App Store나 Google Play에서 검색하면 됩니다.",
+  "Show a new QR code": "새 QR 코드 표시",
   "This is the entire report. It contains versions, diagnostic counts, and failure categories. Conversation content, raw logs, files, credentials, paths, and identifiers are excluded.":
     "이것이 보고서 전체입니다. 버전, 진단 횟수, 실패 범주가 포함됩니다. 대화 내용, 원시 로그, 파일, 자격 증명, 경로, 식별자는 제외됩니다.",
   "Diagnostics report preview": "진단 보고서 미리보기",
@@ -3741,8 +3743,8 @@ export const ko: PhraseCatalog = {
     "Persi 창이 열려 있거나 최소화되어 있는 동안 연결된 머신의 알림을 이 기기에 표시합니다. 모바일 앱이 필요 없습니다.",
   "Alerts on this device from connected machines while this browser page is open. Closing it stops delivery.":
     "이 브라우저 페이지가 열려 있는 동안 연결된 머신의 알림을 이 기기에 표시합니다. 페이지를 닫으면 전달이 중단됩니다.",
-  "This window cannot create pairing codes. Quit and reopen Persi so it signs in with full access to this computer.":
-    "이 창에서는 페어링 코드를 만들 수 없습니다. Persi를 종료하고 다시 열어 이 컴퓨터에 대한 전체 접근 권한으로 로그인하게 하세요.",
+  "This window cannot make a QR code. Quit and reopen Persi so it signs in with full access to this computer.":
+    "이 창에서는 QR 코드를 만들 수 없습니다. Persi를 종료하고 다시 열어 이 컴퓨터에 대한 전체 접근 권한으로 로그인하게 하세요.",
   "Selected environment: local tracing on; external diagnostic export configured.":
     "선택한 환경: 로컬 추적 켜짐, 외부 진단 내보내기 구성됨.",
   "Selected environment: local tracing on; external diagnostic export off.":
@@ -4057,8 +4059,8 @@ export const ko: PhraseCatalog = {
   "Sign-in did not load": "로그인을 불러오지 못했습니다",
   "Connect sign-in did not load, so check this computer's network.":
     "Connect 로그인을 불러오지 못했습니다. 이 컴퓨터의 네트워크를 확인하세요.",
-  "You can add a computer with a pairing link instead.":
-    "대신 페어링 링크로 컴퓨터를 추가할 수 있습니다.",
+  "You can add a computer with a connection link instead.":
+    "대신 연결 링크로 컴퓨터를 추가할 수 있습니다.",
   "Continue without an agent": "에이전트 없이 계속",
   "Checking which agents can run…": "실행할 수 있는 에이전트를 확인하는 중…",
   "No agent is ready yet, so chats will not start. Sign in or install one above.":
@@ -4205,8 +4207,8 @@ export const ko: PhraseCatalog = {
     "아래에서 선택하고 허용을 누르세요. 복사하거나 붙여넣을 것이 없습니다.",
   "If this is your first machine, there is nothing to choose: continue.":
     "첫 번째 컴퓨터라면 선택할 것이 없습니다. 계속하세요.",
-  "Your phone: get Persi at specwithcode.com/get and sign in as {account}. This {machine} shows up there by itself.":
-    "휴대폰: specwithcode.com/get에서 Persi를 받고 {account} 계정으로 로그인하세요. 이 {machine}가 자동으로 표시됩니다.",
+  "Your phone: get Persi from the App Store or Google Play and sign in as {account}. This {machine} shows up there by itself, with every other computer on this account.":
+    "휴대폰: App Store나 Google Play에서 Persi를 받고 {account} 계정으로 로그인하세요. 이 {machine}가 이 계정의 다른 모든 컴퓨터와 함께 자동으로 표시됩니다.",
   "Sign in once. This {machine} then links to your account and lists your other machines by itself.":
     "한 번만 로그인하세요. 이 {machine}는 자동으로 계정에 연결되고 다른 컴퓨터를 표시합니다.",
   "Turn on Persi remote access": "Persi 원격 액세스 켜기",
@@ -4324,7 +4326,7 @@ export const ko: PhraseCatalog = {
     "같은 클릭으로 {machine}을(를) 내 계정에 연결합니다. VPN, 포트 개방, 터미널이 필요 없습니다.",
   "Linked as {account}. Reachable from anywhere, by your account only.":
     "{account}(으)로 연결됨. 어디서나 접속할 수 있고, 내 계정만 사용할 수 있습니다.",
-  "Pair over your own network instead.": "대신 내 네트워크로 페어링하기.",
+  "Connect with a QR code instead.": "대신 QR 코드로 연결하세요.",
   "Reachable from anywhere, by its account only.":
     "어디서나 접속할 수 있고, 해당 계정만 사용할 수 있습니다.",
   "Scan this with the phone's camera. It opens the App Store on an iPhone and Google Play on Android. Or search the store for “Persi”.":
@@ -4341,8 +4343,8 @@ export const ko: PhraseCatalog = {
   "iPhone or Android. The store code shows here once this machine is on Persi.":
     "iPhone 또는 Android. 이 컴퓨터가 Persi를 사용하면 스토어 코드가 여기에 표시됩니다.",
   "{machine} is on Persi": "{machine}이(가) Persi를 사용 중입니다",
-  "{machine} shows up on the phone by itself, and the phone shows up here. Nothing to scan or type.":
-    "{machine}이(가) 휴대폰에 자동으로 나타나고, 휴대폰도 여기에 나타납니다. 스캔하거나 입력할 필요가 없습니다.",
+  "{machine} shows up on the phone by itself, with every other computer signed in to this account. Nothing to scan or type.":
+    "{machine}이(가) 이 계정에 로그인한 다른 모든 컴퓨터와 함께 휴대폰에 자동으로 나타납니다. 스캔하거나 입력할 필요가 없습니다.",
   "{machine} shows up there by itself.": "{machine}이(가) 거기에 자동으로 나타납니다.",
   "Next step": "다음 단계",
   "Open Persi on {machine} to do this.": "이 작업을 하려면 {machine}에서 Persi를 여세요.",
@@ -4361,23 +4363,24 @@ export const ko: PhraseCatalog = {
   "Code that opens the App Store or Google Play": "App Store 또는 Google Play를 여는 코드",
   "Main machine ID": "주 컴퓨터 ID",
   "This machine’s ID: {code}": "이 컴퓨터의 ID: {code}",
-  "Copy the computer address below and open it in the phone's browser. If it does not load, check Tailscale on both devices before making a code.":
-    "아래 컴퓨터 주소를 복사해 휴대폰 브라우저에서 여세요. 열리지 않으면 코드를 만들기 전에 두 기기에서 Tailscale을 확인하세요.",
-  "For when you cannot use Persi. Your phone must reach this computer directly, on the same network or over Tailscale. Prepare the connection first, then make a one-time code.":
-    "Persi를 쓸 수 없을 때를 위한 방법입니다. 휴대폰이 같은 네트워크나 Tailscale을 통해 이 컴퓨터에 직접 연결할 수 있어야 합니다. 먼저 연결을 준비한 다음 일회용 코드를 만드세요.",
-  "If scanning fails, check the address in the phone's browser, the VPN connection and the code's expiry. A working address on this computer does not prove your phone can reach it.":
-    "스캔에 실패하면 휴대폰 브라우저에서 주소, VPN 연결, 코드 만료를 확인하세요. 이 컴퓨터에서 주소가 작동한다고 휴대폰이 접근할 수 있다는 뜻은 아닙니다.",
+  "One QR code connects one computer. For another computer, show a QR code there too. Computers linked to this one may join by themselves.":
+    "QR 코드 하나로 컴퓨터 한 대가 연결됩니다. 다른 컴퓨터는 그 컴퓨터에서도 QR 코드를 표시하세요. 이 컴퓨터에 연결된 컴퓨터는 자동으로 추가될 수 있습니다.",
+  "No account needed. The phone connects straight to this computer.":
+    "계정이 필요 없습니다. 휴대폰이 이 컴퓨터에 직접 연결됩니다.",
+  "Not connecting? Open this address in the phone's browser. If it does not load, the phone cannot reach this computer yet.":
+    "연결되지 않나요? 휴대폰 브라우저에서 이 주소를 여세요. 열리지 않으면 휴대폰이 아직 이 컴퓨터에 연결할 수 없는 상태입니다.",
   "Install Tailscale on your phone. Sign in to the same Tailscale network as this computer and turn the VPN on.":
     "휴대폰에 Tailscale을 설치하세요. 이 컴퓨터와 같은 Tailscale 네트워크에 로그인하고 VPN을 켜세요.",
   "Network access, for a phone on the same Wi-Fi or network.":
     "네트워크 접근. 같은 Wi-Fi나 네트워크에 있는 휴대폰용입니다.",
-  "Open Persi on your phone, choose Pair a machine, then Scan QR code.":
-    "휴대폰에서 Persi를 열고 컴퓨터 페어링, QR 코드 스캔 순으로 선택하세요.",
-  "Open the computer address in the phone's browser. Once it loads, open Persi and choose Pair a machine, then Scan QR code.":
-    "휴대폰 브라우저에서 컴퓨터 주소를 여세요. 열리면 Persi를 열고 컴퓨터 페어링, QR 코드 스캔 순으로 선택하세요.",
-  "Pair over your own network": "내 네트워크로 페어링",
-  "Pairing code for the Persi phone app": "Persi 휴대폰 앱용 페어링 코드",
-  "Scan with your phone": "휴대폰으로 스캔",
+  "Open Persi, tap “Connect your computers”, then “Scan QR code”.":
+    "Persi를 열고 “Connect your computers”, 이어서 “Scan QR code”를 탭하세요.",
+  "Already using Persi on this phone? Go to Settings > “Add another computer”, then “Scan QR code”.":
+    "이 휴대폰에서 이미 Persi를 사용 중인가요? Settings > “Add another computer”, 이어서 “Scan QR code”로 이동하세요.",
+  "Connect with a QR code": "QR 코드로 연결",
+  "QR code for the Persi phone app": "Persi 휴대폰 앱용 QR 코드",
+  "One phone can connect to several computers. Show a QR code on each one.":
+    "휴대폰 하나로 여러 컴퓨터에 연결할 수 있습니다. 각 컴퓨터에서 QR 코드를 표시하세요.",
   "Show Network access and Tailscale HTTPS": "네트워크 접근과 Tailscale HTTPS 표시",
   "Tailscale HTTPS, for a phone on your Tailscale network, anywhere.":
     "Tailscale HTTPS. 어디서나 Tailscale 네트워크의 휴대폰용입니다.",
@@ -4406,36 +4409,35 @@ export const ko: PhraseCatalog = {
   "Your phone and your other machines reach this machine from anywhere. Turn off and they can no longer reach it this way.":
     "휴대폰과 다른 컴퓨터가 어디서나 이 컴퓨터에 접속할 수 있습니다. 끄면 이 방식으로는 더 이상 접속할 수 없습니다.",
   "Current machine": "현재 컴퓨터",
-  "To connect one, open a pairing link from this server’s owner with {value}, or use Add connection with that machine’s own link.":
-    "연결하려면 이 서버 소유자가 보낸 {value} 포함 페어링 링크를 열거나, 그 컴퓨터의 자체 링크로 연결 추가를 사용하세요.",
-  "Cannot use Connect? Pair over your own network": "Connect를 쓸 수 없나요? 내 네트워크로 페어링",
-  "Cannot use Connect? Pair over your own network.":
-    "Connect를 쓸 수 없나요? 내 네트워크로 페어링하세요.",
-  "Scan a one-time code with the Persi app on your phone. It connects to {url}.":
-    "휴대폰의 Persi 앱으로 일회용 코드를 스캔하세요. {url}에 연결됩니다.",
-  "To pair over your own network, open these settings in the Persi desktop app on this computer and turn on Network access or Tailscale HTTPS.":
-    "내 네트워크로 페어링하려면 이 컴퓨터의 Persi 데스크톱 앱에서 이 설정을 열고 네트워크 접근 또는 Tailscale HTTPS를 켜세요.",
-  "To pair over your own network, your phone needs an address for this computer. Turn on Network access or Tailscale HTTPS first.":
-    "내 네트워크로 페어링하려면 휴대폰에 이 컴퓨터의 주소가 필요합니다. 먼저 네트워크 접근 또는 Tailscale HTTPS를 켜세요.",
-  "Your phone must be able to open this address. Keep this computer awake and online.":
-    "휴대폰에서 이 주소를 열 수 있어야 합니다. 이 컴퓨터를 절전 모드로 두지 말고 온라인 상태로 유지하세요.",
-  "Your phone needs the Tailscale app, signed in to the same Tailscale network as this computer.":
-    "휴대폰에 Tailscale 앱이 필요하며, 이 컴퓨터와 같은 Tailscale 네트워크에 로그인해야 합니다.",
-  "Your phone needs to be on the same Wi-Fi as this computer. To reach it from anywhere, sign in to Persi instead.":
-    "휴대폰이 이 컴퓨터와 같은 Wi-Fi에 있어야 합니다. 어디서나 접속하려면 대신 Persi에 로그인하세요.",
+  "To connect one, open a connection link from this server’s owner with {value}, or use Add connection with that machine’s own link.":
+    "연결하려면 이 서버 소유자가 보낸 {value} 포함 연결 링크를 열거나, 그 컴퓨터의 자체 링크로 연결 추가를 사용하세요.",
+  "One phone works with all your computers. Every computer signed in to this account shows up on it.":
+    "휴대폰 하나로 모든 컴퓨터를 사용할 수 있습니다. 이 계정에 로그인한 컴퓨터가 모두 표시됩니다.",
+  "No account? Connect with a QR code.": "계정이 없나요? QR 코드로 연결하세요.",
+  "Scan a one-time QR code with Persi on the phone. It connects to {url}.":
+    "휴대폰의 Persi로 일회용 QR 코드를 스캔하세요. {url}에 연결됩니다.",
+  "To connect with a QR code, open these settings in the Persi desktop app on this computer and turn on Network access or Tailscale HTTPS.":
+    "QR 코드로 연결하려면 이 컴퓨터의 Persi 데스크톱 앱에서 이 설정을 열고 네트워크 접근 또는 Tailscale HTTPS를 켜세요.",
+  "To connect with a QR code, the phone needs an address for this computer. Turn on Network access or Tailscale HTTPS first.":
+    "QR 코드로 연결하려면 휴대폰에 이 컴퓨터의 주소가 필요합니다. 먼저 네트워크 접근 또는 Tailscale HTTPS를 켜세요.",
+  "Keep this computer awake and online.": "이 컴퓨터를 켜 두고 온라인 상태로 유지하세요.",
+  "This build works without an account. Connect a phone with a QR code.":
+    "이 빌드는 계정 없이 작동합니다. QR 코드로 휴대폰을 연결하세요.",
+  "Connect the phone to the same Wi-Fi as this computer.":
+    "휴대폰을 이 컴퓨터와 같은 Wi-Fi에 연결하세요.",
   "Add a connection": "연결 추가",
   "Add connection": "연결 추가",
-  "Click “Add connection” to pair another machine, or connect one from Persi.":
-    "‘연결 추가’를 눌러 다른 컴퓨터를 페어링하거나 Persi에서 연결하세요.",
-  "Click “Add connection” to pair another machine.":
-    "‘연결 추가’를 눌러 다른 컴퓨터를 페어링하세요.",
+  "Click “Add connection” to connect another computer, or pick one from Persi.":
+    "‘연결 추가’를 눌러 다른 컴퓨터를 연결하거나 Persi에서 선택하세요.",
+  "Click “Add connection” to connect another computer.":
+    "‘연결 추가’를 눌러 다른 컴퓨터를 연결하세요.",
   "Connect a machine to see its settings and access.":
     "컴퓨터를 연결하면 해당 설정과 접근 권한을 볼 수 있습니다.",
   "No machine connected": "연결된 컴퓨터 없음",
   "No saved connections": "저장된 연결 없음",
   "Not encrypted: anyone on the same network can capture the sign-in. Turn off and only this machine can open the app. For remote access, use Persi or Tailscale HTTPS.":
     "암호화되지 않음: 같은 네트워크에 있는 누구나 로그인 정보를 가로챌 수 있습니다. 끄면 이 컴퓨터에서만 앱을 열 수 있습니다. 원격 접속에는 Persi 또는 Tailscale HTTPS를 사용하세요.",
-  "Pair another machine with this app.": "이 앱으로 다른 컴퓨터를 페어링합니다.",
+  "Connect another computer to this app.": "다른 컴퓨터를 이 앱에 연결합니다.",
   "Run only the WSL backend. Turn off and the Windows backend runs beside it again. Persi restarts when this changes.":
     "WSL 백엔드만 실행합니다. 끄면 Windows 백엔드가 다시 함께 실행됩니다. 변경하면 Persi가 다시 시작됩니다.",
   "Turn on to reach this machine at an HTTPS address on your tailnet, through Tailscale Serve.":
@@ -4752,7 +4754,7 @@ export const ko: PhraseCatalog = {
   "Linked projects": "연결된 프로젝트",
   "Linked to it": "연결됨",
   "Looking for your other machines…": "다른 컴퓨터를 찾는 중…",
-  "Make pairing link": "페어링 링크 만들기",
+  "Make connection link": "연결 링크 만들기",
   "Most access for agents from {hereLabel}": "{hereLabel}의 에이전트에 대한 최대 권한",
   "Most its work may do": "해당 작업의 최대 권한",
   "My machine": "내 컴퓨터",

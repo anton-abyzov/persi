@@ -6,7 +6,9 @@ The computer that does the work always decides who may start work on it.
 
 To only open a computer from your phone, a browser or another desktop app, you do not need this
 page. Turn on [Persi remote access](./remote-access.md#remote-access-through-persi) on that computer
-instead. For a phone, see [Phone app](./install.md#phone-app).
+instead. For a phone, see
+[Connect an iPhone to your computers](./phone.md#connect-an-iphone-to-your-computers) or
+[Persi on your phone](./phone.md).
 
 The examples use two names: Studio Mac takes the work, Work Laptop sends it.
 
@@ -238,7 +240,7 @@ keep running. If that machine is off, it is still removed here, and Persi says w
 there. Take that back later on the machine itself, in **Settings > Machines**: work under **Who can
 run work here**, and the key under **Advanced**, in **Authorized clients**.
 
-On a phone, a machine that you paired directly has **Remove machine** on its page.
+On a phone, a machine that you connected with a QR code or link has **Remove machine** on its page.
 
 If a project copy sent secret files there, Persi lists them with the time each was sent, so you can
 replace the ones that machine should no longer hold.

@@ -595,7 +595,7 @@ describe("Settings > Machines", () => {
     await openConnectionDetails();
     const bothWays = rendered!.root
       .findAllByType("button")
-      .find((button) => button.props.children === "Make pairing link");
+      .find((button) => button.props.children === "Make connection link");
     await act(async () => bothWays!.props.onClick());
     expect(runtime.createCredential).toHaveBeenCalledWith(
       expect.objectContaining({ label: "App on MacBook Pro" }),
@@ -610,7 +610,7 @@ describe("Settings > Machines", () => {
     );
   });
 
-  it("falls back to the pairing code when no address another machine can open is known", () => {
+  it("falls back to the connection code when no address another machine can open is known", () => {
     const html = renderToStaticMarkup(
       <ConnectBothWaysView
         machineLabel="MacBook Pro"
@@ -621,7 +621,7 @@ describe("Settings > Machines", () => {
         onDone={vi.fn()}
       />,
     );
-    expect(html).toContain("enter this machine&#x27;s private address and this pairing code");
+    expect(html).toContain("enter this machine&#x27;s private address and this connection code");
     expect(html).toContain("Works once, until 12:05 PM");
   });
 });

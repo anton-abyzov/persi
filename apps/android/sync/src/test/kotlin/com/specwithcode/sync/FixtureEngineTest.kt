@@ -281,7 +281,7 @@ class FixtureEngineTest {
     @Test fun pairingRejectsBadLinksAndAddsMachines() = runTest {
         val (model, engine) = make(FixtureScenario.Empty)
         val error = assertFailsWith<FixtureFailure> { engine.pair("https://bad.example/pair#token=1") }
-        assertTrue(error.message!!.contains("pairing link"))
+        assertTrue(error.message!!.contains("connection link"))
         assertFailsWith<FixtureFailure> { engine.pair("   ") }
         val machine = engine.pair("https://m4-mini.local:3773/pair#token=ABC")
         assertEquals("M4 mini", machine.label)

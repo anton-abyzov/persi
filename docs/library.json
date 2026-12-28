@@ -3401,10 +3401,10 @@
     },
     {
       "id": "pair-phone-private",
-      "name": "Pair a phone with a private QR code",
+      "name": "Connect a phone with a QR code",
       "benefit": "Connect a phone over your own Wi-Fi or Tailscale without a Persi account.",
       "area": "phone-and-watch",
-      "where": "Settings > Machines > Your phone > Pair with a private QR code; iPhone: Pair with a link or QR code; Android: Pair with a QR code or link",
+      "where": "Settings > Machines > Add a device or machine > A phone > Show QR code; iPhone: Scan QR code; Android: Connect with a QR code or link",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
       "guide": "remote-access"
     },
@@ -3420,9 +3420,9 @@
     {
       "id": "phone-machines-screen",
       "name": "Machines on your phone",
-      "benefit": "On the phone, see which computers are online, choose one, pause its connection or pair again.",
+      "benefit": "On the phone, see which computers are online, choose one, pause its connection or connect again.",
       "area": "phone-and-watch",
-      "where": "Phone app drawer > Machines > a computer > Disconnect, Reconnect or Pair again",
+      "where": "Phone app drawer > Machines > a computer > Disconnect, Reconnect or Connect again",
       "platforms": ["ios", "android"],
       "guide": "remote-access"
     },
@@ -3638,7 +3638,7 @@
       "name": "Persi in the phone's browser",
       "benefit": "Open your computer's Persi page on a phone without installing an app.",
       "area": "phone-and-watch",
-      "where": "Settings > Machines > Your phone > Pair with a private QR code > Computer address · no pairing code; open it in the phone's browser",
+      "where": "Settings > Machines > Add a device or machine > A phone > Show QR code > Copy computer address; open it in the phone's browser",
       "platforms": ["web"],
       "guide": "remote-access"
     },
@@ -3870,8 +3870,8 @@
     },
     {
       "id": "authorized-clients",
-      "name": "Authorized clients and pairing links",
-      "benefit": "See the browsers and apps allowed to open this computer, make a one-time pairing link, and revoke access.",
+      "name": "Authorized clients and connection links",
+      "benefit": "See the browsers and apps allowed to open this computer, make a one-time connection link, and revoke access.",
       "area": "your-machines-and-remote-access",
       "where": "Settings > Machines > Advanced > Advanced: run agents on this machine, network access, … > Authorized clients > Create link",
       "platforms": ["mac", "windows", "linux", "web"],
@@ -3880,7 +3880,7 @@
     {
       "id": "hosted-web-app",
       "name": "Open your machines in a browser",
-      "benefit": "Open a computer's Persi in a browser elsewhere with a pairing link, with nothing to install there.",
+      "benefit": "Open a computer's Persi in a browser elsewhere with a connection link, with nothing to install there.",
       "area": "your-machines-and-remote-access",
       "where": "Settings > Machines > Advanced > Advanced: run agents on this machine, network access, … > Authorized clients > Create link > Share, then open the link in a browser",
       "platforms": ["web"],

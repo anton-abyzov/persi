@@ -4,7 +4,7 @@ import Testing
 import SWCSync
 
 @MainActor
-@Suite("Add a device or machine")
+@Suite("Add another computer")
 struct AddDeviceTests {
   private let signedIn = ConnectState(methods: [], user: ConnectUser(id: "u", email: "sam@example.com"))
 
@@ -14,9 +14,9 @@ struct AddDeviceTests {
     #expect(AddDeviceView.account(nil) == nil)
   }
 
-  @Test func linksMatchTheDesktopDialog() {
+  @Test func linksOpenTheStoreAndTheDownload() {
     #expect(AddDeviceView.url(.phone).absoluteString == "https://specwithcode.com/get")
-    #expect(AddDeviceView.url(.computer).absoluteString == "https://specwithcode.com/download")
+    #expect(AddDeviceView.url(.computer).absoluteString == "https://persi.dev/download")
   }
 
   @Test func stepsSignInWithTheSameAccount() {

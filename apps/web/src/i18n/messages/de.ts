@@ -127,11 +127,11 @@ export const de: Messages = {
   "wizard.connect.keepRunning":
     "Lass Persi laufen. Wähle oben die Computer aus, die du einrichten willst.",
 
-  "wizard.pairing.failed": "Kopplung fehlgeschlagen.",
-  "wizard.pairing.label": "Kopplungslink",
-  "wizard.pairing.need": "Brauchst du einen Kopplungslink?",
-  "wizard.pairing.pairing": "Kopple...",
-  "wizard.pairing.pair": "Koppeln",
+  "wizard.pairing.failed": "Verbindung fehlgeschlagen.",
+  "wizard.pairing.label": "Verbindungslink",
+  "wizard.pairing.need": "Brauchst du einen Verbindungslink?",
+  "wizard.pairing.pairing": "Verbinde...",
+  "wizard.pairing.pair": "Verbinden",
   "wizard.pairing.runThis": "Führe das auf dem Computer mit deinem Code aus.",
   "wizard.pairing.startFirst":
     "Starte zuerst Persi oder führe {serve} aus. Füge {tailscale} hinzu, um dein Tailnet zu nutzen.",
