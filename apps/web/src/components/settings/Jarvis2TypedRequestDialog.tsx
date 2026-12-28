@@ -6,7 +6,7 @@
  * click on the floating HUD: this panel can only cancel a pending action, never approve one.
  */
 import type { DesktopJarvis2Bridge, DesktopJarvis2Event } from "@specweave-studio/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "../ui/button";
 import {
@@ -19,31 +19,15 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { jarvis2ErrorText, jarvis2TurnViewOf } from "./jarvis2Messages";
 
 export const JARVIS2_TYPE_REQUEST_ACTION = "jarvis2-type-request";
-
-function turnReplyText(value: unknown): string | null {
-  if (typeof value !== "object" || value === null) return null;
-  const reply = (value as { readonly replyText?: unknown }).replyText;
-  return typeof reply === "string" && reply.trim().length > 0 ? reply : null;
-}
-
-function turnErrorText(error: string): string {
-  switch (error) {
-    case "jarvis2_preview_disabled":
-      return "Persi Jarvis is off. Turn it on in Settings > Persi Jarvis first.";
-    case "old_jarvis_running":
-      return "Persi Jarvis is running. Stop it first; only one voice controller runs at once.";
-    case "jarvis2_starting_up":
-      return "Persi Jarvis is still starting. Try again in a moment.";
-    default:
-      return `Persi Jarvis could not run this request: ${error}`;
-  }
-}
 
 export type Jarvis2TypedRequestOutcome =
   | { readonly kind: "empty" }
   | { readonly kind: "reply"; readonly text: string }
+  /** The turn ran but was refused, denied or stopped: the typed text stays for another try. */
+  | { readonly kind: "refused"; readonly text: string }
   | { readonly kind: "error"; readonly text: string };
 
 /**
@@ -58,8 +42,8 @@ export async function runJarvis2TypedRequest(
   if (!request) return { kind: "empty" };
   try {
     const res = await bridge.runTurn(request);
-    if (res.ok) return { kind: "reply", text: turnReplyText(res.value) ?? "Done." };
-    return { kind: "error", text: turnErrorText(res.error) };
+    if (res.ok) return jarvis2TurnViewOf(res.value);
+    return { kind: "error", text: jarvis2ErrorText(res.error, res.refusedReason) };
   } catch {
     return { kind: "error", text: "Persi Jarvis could not run this request." };
   }
@@ -86,7 +70,9 @@ export function Jarvis2TypedRequestDialog({
 }) {
   const [text, setText] = useState("");
   const [running, setRunning] = useState(false);
+  const runningRef = useRef(false);
   const [reply, setReply] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [approval, setApproval] = useState<DesktopJarvis2Event["approval"] | null>(null);
 
@@ -102,18 +88,23 @@ export function Jarvis2TypedRequestDialog({
   const submit = async () => {
     const request = text.trim();
     if (!request || running) return;
+    runningRef.current = true;
     setRunning(true);
     setError(null);
     setReply(null);
+    setRefusal(null);
     try {
       const outcome = await runJarvis2TypedRequest(bridge, request);
       if (outcome.kind === "reply") {
         setText("");
         setReply(outcome.text);
+      } else if (outcome.kind === "refused") {
+        setRefusal(outcome.text);
       } else if (outcome.kind === "error") {
         setError(outcome.text);
       }
     } finally {
+      runningRef.current = false;
       setRunning(false);
       setApproval(null);
     }
@@ -132,11 +123,31 @@ export function Jarvis2TypedRequestDialog({
     }
   };
 
+  // Closing the panel never leaves a turn running headless: Escape, a click outside or the close
+  // button stops the active turn first, the same Stop the footer button sends.
+  const close = () => {
+    if (runningRef.current) {
+      runningRef.current = false;
+      void stop();
+    }
+    onClose();
+  };
+
+  // The panel can also go away without a close (the menu reopens it, the window reloads).
+  useEffect(
+    () => () => {
+      if (!runningRef.current) return;
+      runningRef.current = false;
+      void bridge.stop().catch(() => {});
+    },
+    [bridge],
+  );
+
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open) close();
       }}
     >
       <DialogPopup className="sm:max-w-lg" data-jarvis2-typed-request="">
@@ -181,6 +192,15 @@ export function Jarvis2TypedRequestDialog({
               </div>
             ) : null}
             {reply ? <p className="text-sm text-foreground">{reply}</p> : null}
+            {refusal ? (
+              <p
+                role="status"
+                data-jarvis2-refusal=""
+                className="rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-sm text-foreground"
+              >
+                {refusal}
+              </p>
+            ) : null}
             {error ? (
               <p role="alert" className="text-sm text-destructive-foreground">
                 {error}
@@ -194,7 +214,7 @@ export function Jarvis2TypedRequestDialog({
               Stop
             </Button>
           ) : (
-            <Button type="button" variant="outline" onClick={() => onClose()}>
+            <Button type="button" variant="outline" onClick={() => close()}>
               Close
             </Button>
           )}

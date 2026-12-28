@@ -36,6 +36,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
+import { jarvis2ErrorDetail, jarvis2ErrorText, jarvis2TurnViewOf } from "./jarvis2Messages";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 interface Jarvis2PermissionSnapshot {
@@ -156,6 +157,64 @@ function permissionBadgeVariant(state: string): "success" | "warning" | "error" 
   return "secondary";
 }
 
+/** One isolated secret slot: paste and save a key, or remove the saved one. */
+function Jarvis2KeyRow({
+  title,
+  description,
+  ariaLabel,
+  slot,
+  configured,
+  draft,
+  busy,
+  onDraftChange,
+  onSave,
+  onRemove,
+}: {
+  readonly title: string;
+  readonly description: string;
+  readonly ariaLabel: string;
+  readonly slot: Jarvis2SecretSlot;
+  readonly configured: boolean;
+  readonly draft: string;
+  readonly busy: boolean;
+  readonly onDraftChange: (value: string) => void;
+  readonly onSave: () => void;
+  readonly onRemove: () => void;
+}) {
+  return (
+    <SettingsRow
+      title={title}
+      description={description}
+      control={
+        <div className="flex items-center gap-1.5" data-jarvis2-key-slot={slot}>
+          <Input
+            type="password"
+            size="sm"
+            aria-label={ariaLabel}
+            autoComplete="off"
+            placeholder={configured ? "Saved (enter to replace)" : "Paste key"}
+            value={draft}
+            onChange={(e) => onDraftChange(e.target.value)}
+          />
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || draft.trim().length === 0}
+            onClick={onSave}
+          >
+            Save
+          </Button>
+          {configured ? (
+            <Button size="sm" variant="ghost" disabled={busy} onClick={onRemove}>
+              Remove
+            </Button>
+          ) : null}
+        </div>
+      }
+    />
+  );
+}
+
 export function Jarvis2PreviewCard({
   onThisMac,
   bridgeOverride,
@@ -183,28 +242,53 @@ export function Jarvis2PreviewCard({
     null,
   );
   const [turnInput, setTurnInput] = useState("");
-  const [apiKeyDraft, setApiKeyDraft] = useState("");
+  // One draft per isolated slot, so a key typed for one slot can never be saved into another.
+  const [keyDrafts, setKeyDrafts] = useState<Partial<Record<Jarvis2SecretSlot, string>>>({});
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [turnRefusal, setTurnRefusal] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [turnRunning, setTurnRunning] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const loadedOnceRef = useRef(false);
   const loadAll = useCallback(async () => {
     if (!bridge || !onThisMac) return;
-    const [cfgRes, statusRes] = await Promise.all([bridge.getConfig(), bridge.status()]);
-    let previewOn = false;
-    if (cfgRes.ok && typeof cfgRes.value === "object" && cfgRes.value !== null) {
-      const parsed = cfgRes.value as Jarvis2ConfigResponse;
-      if (parsed.config) {
-        setConfig(parsed.config);
-        previewOn = parsed.config.previewEnabled;
+    // Before the first good read the card cannot tell which Persi Jarvis is in use, so it shows
+    // an error with Retry; a later failed refresh keeps the last settings and says so.
+    const loadFailed = () => {
+      if (loadedOnceRef.current) {
+        setErrorMsg("Could not refresh Persi Jarvis settings. Click Refresh to try again.");
+      } else {
+        setLoadState("error");
       }
-      if (parsed.keys) setKeys(parsed.keys);
-      setConsentValid(parsed.consentValid ?? true);
-      setRecipients(Array.isArray(parsed.recipients) ? parsed.recipients : []);
-      setTalkShortcut(parsed.talkShortcut ?? null);
-      setSpend(parsed.spend ?? null);
-      setTimings(parsed.timings ?? null);
+    };
+    let cfgRes: Awaited<ReturnType<DesktopJarvis2Bridge["getConfig"]>>;
+    let statusRes: Awaited<ReturnType<DesktopJarvis2Bridge["status"]>>;
+    try {
+      [cfgRes, statusRes] = await Promise.all([bridge.getConfig(), bridge.status()]);
+    } catch {
+      loadFailed();
+      return;
     }
+    let previewOn = false;
+    const parsedConfig =
+      cfgRes.ok && typeof cfgRes.value === "object" && cfgRes.value !== null
+        ? (cfgRes.value as Jarvis2ConfigResponse)
+        : null;
+    if (!parsedConfig?.config) {
+      loadFailed();
+      return;
+    }
+    loadedOnceRef.current = true;
+    setLoadState("ready");
+    setConfig(parsedConfig.config);
+    previewOn = parsedConfig.config.previewEnabled;
+    if (parsedConfig.keys) setKeys(parsedConfig.keys);
+    setConsentValid(parsedConfig.consentValid ?? true);
+    setRecipients(Array.isArray(parsedConfig.recipients) ? parsedConfig.recipients : []);
+    setTalkShortcut(parsedConfig.talkShortcut ?? null);
+    setSpend(parsedConfig.spend ?? null);
+    setTimings(parsedConfig.timings ?? null);
     if (statusRes.ok && typeof statusRes.value === "object" && statusRes.value !== null) {
       const parsedStatus = statusRes.value as Jarvis2RuntimeStatus;
       setStatus(parsedStatus);
@@ -214,7 +298,12 @@ export function Jarvis2PreviewCard({
       setPermissions(null);
       return;
     }
-    const permRes = await bridge.permissions();
+    let permRes: Awaited<ReturnType<DesktopJarvis2Bridge["permissions"]>>;
+    try {
+      permRes = await bridge.permissions();
+    } catch {
+      return;
+    }
     if (permRes.ok && typeof permRes.value === "object" && permRes.value !== null) {
       setPermissions(permRes.value as Jarvis2PermissionSnapshot);
     }
@@ -269,6 +358,42 @@ export function Jarvis2PreviewCard({
     );
   }
 
+  if (loadState !== "ready") {
+    return (
+      <SettingsSection title="Persi Jarvis (new)">
+        {loadState === "error" ? (
+          <SettingsRow
+            title="Could Not Load Persi Jarvis Settings"
+            description="Persi could not read which Persi Jarvis is in use on this Mac. Nothing was changed. Try again."
+            status={
+              <span role="alert" className="text-2xs text-destructive-foreground">
+                Settings unavailable
+              </span>
+            }
+            control={
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setLoadState("loading");
+                  void loadAll();
+                }}
+              >
+                Retry
+              </Button>
+            }
+          />
+        ) : (
+          <SettingsRow
+            title="Loading Persi Jarvis Settings"
+            description="Reading the saved Persi Jarvis settings on this Mac."
+            control={<Badge variant="secondary">Loading</Badge>}
+          />
+        )}
+      </SettingsSection>
+    );
+  }
+
   /** Saves a patch; true only when it was saved, so callers keep a draft that failed to save. */
   const patchConfig = async (patch: Readonly<Record<string, unknown>>): Promise<boolean> => {
     setBusy(true);
@@ -276,7 +401,7 @@ export function Jarvis2PreviewCard({
     try {
       const res = await bridge.saveConfig(patch);
       if (!res.ok) {
-        setErrorMsg(`Could not save Persi Jarvis setting: ${res.error}`);
+        setErrorMsg(`Could not save Persi Jarvis setting: ${jarvis2ErrorDetail(res.error, res.refusedReason)}`);
         return false;
       }
       await loadAll();
@@ -293,15 +418,28 @@ export function Jarvis2PreviewCard({
   const activeSecretSlot = selectedModelDesc.secretSlot;
   const activeSlotConfigured = activeSecretSlot !== null && keys?.[activeSecretSlot] === true;
 
-  /** Stores the draft key, or removes the saved one (null), in the slot shown right now. */
-  const handleSetApiKey = async (value: string | null) => {
-    if (!activeSecretSlot) return;
+  const speechInputSlot = JARVIS2_SPEECH_INPUT_CATALOG[config.speechInput].secretSlot;
+  const voiceOutputSlot = JARVIS2_VOICE_OUTPUT_CATALOG[config.voiceOutput].secretSlot;
+  const draftOf = (slot: Jarvis2SecretSlot) => keyDrafts[slot] ?? "";
+  const setDraft = (slot: Jarvis2SecretSlot, value: string) =>
+    setKeyDrafts((prev) => ({ ...prev, [slot]: value }));
+  const clearDraft = (slot: Jarvis2SecretSlot | null) => {
+    if (slot === null) return;
+    setKeyDrafts((prev) => {
+      const { [slot]: _dropped, ...rest } = prev;
+      return rest;
+    });
+  };
+
+  /** Stores the draft key, or removes the saved one (null), in the given isolated slot. */
+  const handleSetApiKey = async (slot: Jarvis2SecretSlot | null, value: string | null) => {
+    if (!slot) return;
     const trimmed = value?.trim() ?? null;
     if (trimmed === "") return;
     setBusy(true);
     setErrorMsg(null);
     try {
-      const res = await bridge.setKey(activeSecretSlot, trimmed);
+      const res = await bridge.setKey(slot, trimmed);
       if (!res.ok) {
         setErrorMsg(
           trimmed === null
@@ -309,7 +447,7 @@ export function Jarvis2PreviewCard({
             : `Could not store API key: ${res.error}`,
         );
       } else {
-        setApiKeyDraft("");
+        clearDraft(slot);
         await loadAll();
       }
     } catch {
@@ -328,7 +466,7 @@ export function Jarvis2PreviewCard({
         setErrorMsg(
           res.error === "old_jarvis_running"
             ? "Stop Classic Persi Jarvis below before starting Persi Jarvis (new). Only one voice controller can run at once."
-            : `Could not start Persi Jarvis: ${res.error}`,
+            : `Could not start Persi Jarvis: ${jarvis2ErrorDetail(res.error, res.refusedReason)}`,
         );
       }
       await loadAll();
@@ -358,12 +496,16 @@ export function Jarvis2PreviewCard({
     setBusy(true);
     setTurnRunning(true);
     setErrorMsg(null);
+    setTurnRefusal(null);
     try {
       const res = await bridge.runTurn(text);
       if (!res.ok) {
-        setErrorMsg(`Turn failed: ${res.error}`);
+        setErrorMsg(`Turn failed: ${jarvis2ErrorDetail(res.error, res.refusedReason)}`);
       } else {
-        setTurnInput("");
+        const view = jarvis2TurnViewOf(res.value);
+        // A refused or stopped turn keeps the command for another try.
+        if (view.kind === "refused") setTurnRefusal(view.text);
+        else setTurnInput("");
         await loadAll();
       }
     } catch {
@@ -378,16 +520,21 @@ export function Jarvis2PreviewCard({
     if (!pendingApproval) return;
     const shown = pendingApproval;
     setPendingApproval(null);
-    let ok = false;
+    let failure: string | null = null;
     try {
-      ok = (await bridge.approveAction(shown.id, approved)).ok;
+      const res = await bridge.approveAction(shown.id, approved);
+      failure = res.ok ? null : res.error;
     } catch {
-      ok = false;
+      failure = "failed";
     }
-    if (!ok) {
+    if (failure !== null) {
       // Put the card back unless a newer approval or the end of the turn replaced it meanwhile.
       setPendingApproval((current) => current ?? shown);
-      setErrorMsg("Could not cancel the action. Click Stop Persi Jarvis to halt it.");
+      setErrorMsg(
+        failure === "approve_on_native_panel" || failure === "forbidden"
+          ? jarvis2ErrorText(failure)
+          : "Could not cancel the action. Click Stop Persi Jarvis to halt it.",
+      );
     }
   };
 
@@ -514,7 +661,7 @@ export function Jarvis2PreviewCard({
                     return;
                   }
                   // A key typed for one provider must never be saved into another's slot.
-                  setApiKeyDraft("");
+                  clearDraft(activeSecretSlot);
                   void patchConfig({
                     modelProvider: provider,
                     modelName: desc.defaultModel,
@@ -534,40 +681,17 @@ export function Jarvis2PreviewCard({
           />
 
           {activeSecretSlot !== null ? (
-            <SettingsRow
+            <Jarvis2KeyRow
               title="Isolated Provider API Key"
               description={`Stored only in isolated slot ${activeSecretSlot}. Zero silent fallback to other providers.`}
-              control={
-                <div className="flex items-center gap-1.5">
-                  <Input
-                    type="password"
-                    size="sm"
-                    aria-label="Persi Jarvis provider API key"
-                    autoComplete="off"
-                    placeholder={activeSlotConfigured ? "Saved (enter to replace)" : "Paste key"}
-                    value={apiKeyDraft}
-                    onChange={(e) => setApiKeyDraft(e.target.value)}
-                  />
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busy || apiKeyDraft.trim().length === 0}
-                    onClick={() => void handleSetApiKey(apiKeyDraft)}
-                  >
-                    Save
-                  </Button>
-                  {activeSlotConfigured ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => void handleSetApiKey(null)}
-                    >
-                      Remove
-                    </Button>
-                  ) : null}
-                </div>
-              }
+              ariaLabel="Persi Jarvis provider API key"
+              slot={activeSecretSlot}
+              configured={activeSlotConfigured}
+              draft={draftOf(activeSecretSlot)}
+              busy={busy}
+              onDraftChange={(value) => setDraft(activeSecretSlot, value)}
+              onSave={() => void handleSetApiKey(activeSecretSlot, draftOf(activeSecretSlot))}
+              onRemove={() => void handleSetApiKey(activeSecretSlot, null)}
             />
           ) : null}
 
@@ -666,6 +790,21 @@ export function Jarvis2PreviewCard({
             }
           />
 
+          {speechInputSlot !== null ? (
+            <Jarvis2KeyRow
+              title="Speech Input API Key"
+              description={`Stored only in isolated slot ${speechInputSlot}. Zero silent fallback to other providers.`}
+              ariaLabel="Persi Jarvis speech input API key"
+              slot={speechInputSlot}
+              configured={keys?.[speechInputSlot] === true}
+              draft={draftOf(speechInputSlot)}
+              busy={busy}
+              onDraftChange={(value) => setDraft(speechInputSlot, value)}
+              onSave={() => void handleSetApiKey(speechInputSlot, draftOf(speechInputSlot))}
+              onRemove={() => void handleSetApiKey(speechInputSlot, null)}
+            />
+          ) : null}
+
           <SettingsRow
             title="Text Parser (Replaceable)"
             description={JARVIS2_TEXT_PARSER_CATALOG[config.textParser].notes}
@@ -715,6 +854,21 @@ export function Jarvis2PreviewCard({
               </select>
             }
           />
+
+          {voiceOutputSlot !== null ? (
+            <Jarvis2KeyRow
+              title="Output Voice API Key"
+              description={`Stored only in isolated slot ${voiceOutputSlot}. Zero silent fallback to other providers.`}
+              ariaLabel="Persi Jarvis output voice API key"
+              slot={voiceOutputSlot}
+              configured={keys?.[voiceOutputSlot] === true}
+              draft={draftOf(voiceOutputSlot)}
+              busy={busy}
+              onDraftChange={(value) => setDraft(voiceOutputSlot, value)}
+              onSave={() => void handleSetApiKey(voiceOutputSlot, draftOf(voiceOutputSlot))}
+              onRemove={() => void handleSetApiKey(voiceOutputSlot, null)}
+            />
+          ) : null}
 
           <SettingsRow
             title="Mac Permissions (Read-Only Check)"
@@ -906,7 +1060,10 @@ export function Jarvis2PreviewCard({
                   value={turnInput}
                   onChange={(e) => setTurnInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && !busy) void handleRunTurn();
+                    // Enter that confirms an input-method composition is not a submit.
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy) {
+                      void handleRunTurn();
+                    }
                   }}
                 />
                 <Button
@@ -920,6 +1077,16 @@ export function Jarvis2PreviewCard({
               </div>
             }
           />
+
+          {turnRefusal ? (
+            <div
+              role="status"
+              data-jarvis2-refusal=""
+              className="mx-3 mb-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-xs text-foreground sm:mx-4"
+            >
+              {turnRefusal}
+            </div>
+          ) : null}
 
           {events.length > 0 ? (
             <div className="mx-3 mb-3 rounded-lg border border-border/60 bg-muted/20 p-2.5 text-xs sm:mx-4">

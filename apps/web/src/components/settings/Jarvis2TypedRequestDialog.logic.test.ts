@@ -39,9 +39,59 @@ describe("runJarvis2TypedRequest", () => {
     const legacy = fakeBridge({ ok: false, error: "old_jarvis_running" });
     const outcome = await runJarvis2TypedRequest(legacy.bridge, "Open Notes");
     expect(outcome).toMatchObject({ kind: "error" });
-    if (outcome.kind === "error") expect(outcome.text).toMatch(/Persi Jarvis is running/);
+    if (outcome.kind === "error") expect(outcome.text).toMatch(/^Classic Persi Jarvis is running/);
     const thrown = fakeBridge(new Error("boom"));
     expect((await runJarvis2TypedRequest(thrown.bridge, "Open Notes")).kind).toBe("error");
+  });
+});
+
+describe("refused turns and new desktop error codes", () => {
+  it("returns a refused, denied or stopped outcome as a refusal, not a reply", async () => {
+    for (const status of ["denied_approval", "planner_error", "blocked_lock", "halted_takeover", "busy"]) {
+      const f = fakeBridge({ ok: true, value: { status, replyText: "" } });
+      const outcome = await runJarvis2TypedRequest(f.bridge, "Delete the file");
+      expect(outcome.kind).toBe("refused");
+    }
+    const priced = fakeBridge({
+      ok: true,
+      value: { status: "planner_error", replyText: "Persi Jarvis did not call OpenAI API: no reviewed price." },
+    });
+    expect(await runJarvis2TypedRequest(priced.bridge, "Open Notes")).toEqual({
+      kind: "refused",
+      text: "Persi Jarvis did not call OpenAI API: no reviewed price.",
+    });
+    const done = fakeBridge({ ok: true, value: { status: "completed_planned", replyText: "Opened." } });
+    expect(await runJarvis2TypedRequest(done.bridge, "Open Notes")).toEqual({ kind: "reply", text: "Opened." });
+  });
+
+  it("explains each new desktop code in plain words, never the raw code", async () => {
+    const codes: Record<string, RegExp> = {
+      forbidden: /Persi window/,
+      approve_on_native_panel: /panel next to the pointer/,
+      consent_required: /Approve who receives/,
+      locked: /Unlock this Mac/,
+      remote_control: /controls this Mac/,
+      remote_view: /viewing this Mac/,
+      showing_remote: /screen is still open/,
+      jarvis2_turn_in_progress: /Another typed request is still running/,
+      local_base_url_not_local: /not on this Mac or your local network/,
+      unpriced_model: /no reviewed price/,
+    };
+    for (const [error, words] of Object.entries(codes)) {
+      const outcome = await runJarvis2TypedRequest(fakeBridge({ ok: false, error }).bridge, "Open Notes");
+      expect(outcome.kind).toBe("error");
+      if (outcome.kind === "error") {
+        expect(outcome.text).toMatch(words);
+        expect(outcome.text).not.toContain(error);
+      }
+    }
+    const withReason = fakeBridge({
+      ok: false,
+      error: "unpriced_model",
+      refusedReason: "Persi Jarvis did not call OpenRouter: it has no reviewed price for the model \"x\".",
+    });
+    const outcome = await runJarvis2TypedRequest(withReason.bridge, "Open Notes");
+    if (outcome.kind === "error") expect(outcome.text).toContain('for the model "x"');
   });
 });
 

@@ -607,5 +607,107 @@ describe("Jarvis2PreviewCard", () => {
       expect(container.textContent).toContain("Physical Click Required");
       expect(container.textContent).toContain("Could not cancel the action.");
     });
+
+    it("adds key entry and removal for the selected cloud voice output slot", async () => {
+      const base = makeMockBridge(true);
+      const setKey = vi.fn(async () => ({ ok: true as const, value: {} }));
+      let ttsSaved = false;
+      const bridge: DesktopJarvis2Bridge = {
+        ...base.bridge,
+        setKey: vi.fn(async (slot, key) => {
+          if (slot === JARVIS2_SECRET_SLOTS.elevenlabsTts) ttsSaved = key !== null;
+          return setKey(slot, key);
+        }) as DesktopJarvis2Bridge["setKey"],
+        getConfig: vi.fn(async () => ({
+          ok: true as const,
+          value: {
+            config: { ...JARVIS2_DEFAULT_CONFIG, previewEnabled: true, voiceOutput: "elevenlabs-tts" },
+            keys: { [JARVIS2_SECRET_SLOTS.elevenlabsTts]: ttsSaved },
+            consentValid: true,
+            recipients: [],
+          },
+        })) as DesktopJarvis2Bridge["getConfig"],
+      };
+      await act(async () => {
+        root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
+      });
+      const ttsInput = container.querySelector<HTMLInputElement>(
+        'input[aria-label="Persi Jarvis output voice API key"]',
+      )!;
+      expect(ttsInput).not.toBeNull();
+      expect(container.textContent).toContain(JARVIS2_SECRET_SLOTS.elevenlabsTts);
+      await act(async () => {
+        setValue(ttsInput, "  el-key  ");
+      });
+      await act(async () => {
+        saveNextTo(ttsInput).click();
+      });
+      expect(setKey).toHaveBeenCalledWith(JARVIS2_SECRET_SLOTS.elevenlabsTts, "el-key");
+      expect(
+        container.querySelector<HTMLInputElement>('input[aria-label="Persi Jarvis output voice API key"]')!
+          .value,
+      ).toBe("");
+      const row = container.querySelector(`[data-jarvis2-key-slot="${JARVIS2_SECRET_SLOTS.elevenlabsTts}"]`)!;
+      const remove = Array.from(row.querySelectorAll("button")).find((b) => b.textContent === "Remove")!;
+      await act(async () => {
+        remove.click();
+      });
+      expect(setKey).toHaveBeenLastCalledWith(JARVIS2_SECRET_SLOTS.elevenlabsTts, null);
+    });
+  });
+
+  it("shows an error with Retry, not Classic Persi Jarvis, when the settings cannot be read", async () => {
+    const base = makeMockBridge(true);
+    let fail = true;
+    const getConfig = vi.fn(async () => {
+      if (fail) return { ok: false as const, error: "server_unreachable" };
+      return base.bridge.getConfig();
+    });
+    const bridge: DesktopJarvis2Bridge = {
+      ...base.bridge,
+      getConfig: getConfig as DesktopJarvis2Bridge["getConfig"],
+    };
+    await act(async () => {
+      root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
+    });
+    expect(container.textContent).toContain("Could Not Load Persi Jarvis Settings");
+    expect(container.textContent).not.toContain("Classic Persi Jarvis is in use");
+    expect(container.querySelector('[aria-label="Use classic Persi Jarvis"]')).toBeNull();
+    expect(base.permissions).not.toHaveBeenCalled();
+    fail = false;
+    const retry = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Retry")!;
+    await act(async () => {
+      retry.click();
+    });
+    expect(container.textContent).toContain("The new Persi Jarvis is the default on this Mac.");
+  });
+
+  it("keeps a refused command and shows it as a refusal, with plain words for new error codes", async () => {
+    let next: { readonly ok: true; readonly value: unknown } = {
+      ok: true,
+      value: { status: "planner_error", replyText: "Persi Jarvis did not call OpenAI API: it has no reviewed price." },
+    };
+    const { bridge } = makeMockBridge(true, { runTurn: async () => next });
+    await act(async () => {
+      root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
+    });
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="Persi Jarvis command input"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "Delete it");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const run = () => Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Run")!;
+    await act(async () => {
+      run().click();
+    });
+    expect(input.value).toBe("Delete it");
+    expect(container.querySelector("[data-jarvis2-refusal]")?.textContent).toContain("no reviewed price");
+
+    next = { ok: true, value: { status: "completed_instant", replyText: "Done." } };
+    await act(async () => {
+      run().click();
+    });
+    expect(input.value).toBe("");
+    expect(container.querySelector("[data-jarvis2-refusal]")).toBeNull();
   });
 });
