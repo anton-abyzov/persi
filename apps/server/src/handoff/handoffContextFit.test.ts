@@ -43,7 +43,12 @@ import {
 import { EMPTY_HANDOFF_DOCUMENT } from "./handoffState.ts";
 import { turnRefusal } from "./HandoffTurnGate.ts";
 import { makeRig, type Rig, type RigMachine } from "./handoffTransfer.test.fixture.ts";
-import { HANDOFF_CAPABILITIES, HANDOFF_CONTEXT_FIT_CAPABILITY } from "./handoffWire.ts";
+import { ProgramSupport } from "../fleet/programSupport.ts";
+import {
+  HANDOFF_CAPABILITIES,
+  HANDOFF_CONTEXT_FIT_CAPABILITY,
+  HANDOFF_NEEDS_CAPABILITY,
+} from "./handoffWire.ts";
 
 const temporary: Array<string> = [];
 afterEach(() => {
@@ -310,6 +315,45 @@ describe("a destination from before the record", () => {
         expect.objectContaining({ threadId: t1, manualContinuationOfRunId: runId }),
       ]);
     }),
+  );
+});
+
+describe("machine requirements on an oversized running thread", () => {
+  it.effect.each(["missing", "legacy"] as const)(
+    "%s: leaves the turn and lease with the source",
+    (kind) =>
+      Effect.gen(function* () {
+        // Both destinations can keep large context records. Only one checks programs.
+        const { rig, a, b, thread } = yield* start(LARGE, {
+          running: true,
+          capabilities: HANDOFF_CAPABILITIES.filter(
+            (name) => kind !== "legacy" || name !== HANDOFF_NEEDS_CAPABILITY,
+          ),
+        });
+        thread.machineNeeds = ["ffmpeg"];
+        const before = { ...lease(a)! };
+        const refused = yield* move(a, b).pipe(Effect.flip);
+        if (kind === "legacy") {
+          expect(refused.message).toContain("cannot verify machine requirements");
+          expect(rig.callsOf("replicate", b)).toEqual([]);
+        } else {
+          expect(refused.message).toContain("FFmpeg not installed");
+          expect(rig.callsOf("replicate", b).length).toBeGreaterThan(0);
+        }
+        expect(rig.callsOf("takeover", b)).toEqual([]);
+        expect(b.launches).toHaveLength(0);
+        expect(thread.activeRunId).toBe(runId);
+        expect(lease(a)).toEqual(before);
+        expect(lease(a)).toMatchObject({
+          state: "active",
+          epoch: 1,
+          holderThreadId: t1,
+          holderEnvironmentId: a.environmentId,
+        });
+        expect(a.document.threads[t1]?.continuedOn).toBeNull();
+        expect(interrupts(a)).toEqual([]);
+        expect(restarts(a)).toEqual([]);
+      }).pipe(Effect.provideService(ProgramSupport, { check: async () => "missing" })),
   );
 });
 

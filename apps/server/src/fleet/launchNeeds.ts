@@ -4,6 +4,8 @@
  * reported and launches where this says; the machine chosen still authorizes
  * the launch itself.
  */
+import * as Schema from "effect/Schema";
+import { MachineProgram, MachineProgramObservation } from "@specweave-studio/contracts";
 import type {
   ExecutionEnvironmentPlatform,
   OrchestratorMcpLaunchNeed,
@@ -19,8 +21,26 @@ const ARCH_VALUES = new Set(["arm64", "x64", "other"]);
 
 const NEED_TEXT: Record<OrchestratorMcpLaunchNeed, string> = {
   ios_simulator: "an iOS Simulator (a Mac with Xcode)",
-  macos: "macOS (a Mac, for Xcode)",
+  macos: "macOS",
+  linux: "Linux",
+  windows: "Windows",
+  xcode: "full Xcode",
+  skydive: "Skydive",
+  blender: "Blender",
+  ffmpeg: "FFmpeg",
 };
+
+const supported: Record<MachineProgram, readonly string[]> = {
+  skydive: ["darwin"],
+  blender: ["darwin", "linux", "windows"],
+  ffmpeg: ["darwin", "linux", "windows"],
+};
+export const programsFor = (needs: readonly OrchestratorMcpLaunchNeed[], os: string) =>
+  [...new Set(needs)]
+    .filter(Schema.is(MachineProgram))
+    .filter((name) => supported[name].includes(os));
+
+export { resolveNeeds } from "./requirementInference.ts";
 
 /** This machine's own report, from its descriptor and the simulator and Xcode checks. */
 export const localMachinePlatform = (
@@ -43,11 +63,13 @@ export const localMachinePlatform = (
  */
 export const readMachinePlatform = (
   capabilities: unknown,
+  requestedAt?: number,
 ): OrchestratorMcpMachinePlatform | undefined => {
   if (typeof capabilities !== "object" || capabilities === null) return undefined;
   const platform = (capabilities as { readonly platform?: unknown }).platform;
   if (typeof platform !== "object" || platform === null) return undefined;
-  const { os, arch, iosSimulators, xcodeBuild } = platform as Record<string, unknown>;
+  const { os, arch, iosSimulators, xcodeBuild, programs, checksNeeds, sampledAt } =
+    platform as Record<string, unknown>;
   if (typeof os !== "string") return undefined;
   return {
     os: OS_VALUES.has(os) ? (os as OrchestratorMcpMachinePlatform["os"]) : "unknown",
@@ -56,19 +78,80 @@ export const readMachinePlatform = (
         ? (arch as OrchestratorMcpMachinePlatform["arch"])
         : "other",
     ...(typeof iosSimulators === "boolean" ? { iosSimulators } : {}),
+    ...(typeof checksNeeds === "boolean" ? { checksNeeds } : {}),
+    // Only a fresh, requested check is evidence. Start its age on this machine
+    // before the round trip, so the peer's wall clock cannot bias eligibility.
+    ...(requestedAt !== undefined &&
+    typeof sampledAt === "number" &&
+    Number.isFinite(sampledAt) &&
+    Array.isArray(programs) &&
+    programs.length <= 8 &&
+    programs.every(Schema.is(MachineProgramObservation)) &&
+    programs.every(
+      (program) => sampledAt >= program.observedAt && sampledAt - program.observedAt <= 60_000,
+    )
+      ? {
+          programs: programs.map(({ name, status }) => ({ name, status, observedAt: requestedAt })),
+        }
+      : {}),
     ...(typeof xcodeBuild === "boolean" ? { xcodeBuild } : {}),
   };
 };
 
-const fitOne = (
+type Mismatch = { readonly fit: "unknown" | "no"; readonly reason: string };
+const missing = (
   need: OrchestratorMcpLaunchNeed,
   platform: OrchestratorMcpMachinePlatform | undefined,
-): NeedFit => {
-  if (platform === undefined || platform.os === "unknown") return "unknown";
-  if (platform.os !== "darwin") return "no";
-  if (need === "macos") return "yes";
-  return platform.iosSimulators === undefined ? "unknown" : platform.iosSimulators ? "yes" : "no";
+  now: number | undefined,
+): Mismatch | undefined => {
+  const name = NEED_TEXT[need];
+  const unknown: Mismatch = { fit: "unknown", reason: name + " status unknown" };
+  const no = (reason: string): Mismatch => ({ fit: "no", reason });
+  if (!platform || platform.os === "unknown") return unknown;
+  if (need === "linux" || need === "windows" || need === "macos") {
+    if (platform.os !== (need === "macos" ? "darwin" : need)) return no("requires " + name);
+  } else if (need === "ios_simulator" || need === "xcode") {
+    if (platform.os !== "darwin") return no(name + " requires macOS");
+  } else if (!supported[need].includes(platform.os)) {
+    return no(name + " unavailable on " + OS_NAMES[platform.os]);
+  }
+  if (platform.checksNeeds === false && need !== "macos")
+    return {
+      fit: "unknown",
+      reason: name + " status unknown (update Persi to check this requirement)",
+    };
+  if (need === "linux" || need === "windows" || need === "macos") return undefined;
+  if (need === "ios_simulator" || need === "xcode") {
+    const ready = need === "xcode" ? platform.xcodeBuild : platform.iosSimulators;
+    return ready === undefined ? unknown : ready ? undefined : no(name + " unavailable");
+  }
+  const found = platform.programs?.filter((result) => result.name === need);
+  const observation = found?.[0];
+  if (!observation || found?.length !== 1 || !Schema.is(MachineProgramObservation)(observation))
+    return unknown;
+  if (now === undefined || now < observation.observedAt || now - observation.observedAt > 60000)
+    return { fit: "unknown", reason: name + " status unknown (stale observation)" };
+  switch (observation.status) {
+    case "enabled":
+      return undefined;
+    case "missing":
+      return no(name + " not installed");
+    case "disabled":
+      return no(name + " disabled");
+    case "unknown":
+      return unknown;
+  }
 };
+
+export const unmetNeeds = (
+  needs: readonly OrchestratorMcpLaunchNeed[],
+  platform: OrchestratorMcpMachinePlatform | undefined,
+  now?: number,
+) =>
+  [...new Set(needs)].flatMap((need) => {
+    const issue = missing(need, platform, now);
+    return issue ? [issue.reason] : [];
+  });
 
 /**
  * How well a Mac that meets the needs suits Mac work: 0 with full Xcode, 1
@@ -98,10 +181,11 @@ const withXcodeNote = <T>(
 export const needsFit = (
   needs: ReadonlyArray<OrchestratorMcpLaunchNeed>,
   platform: OrchestratorMcpMachinePlatform | undefined,
+  now?: number,
 ): NeedFit => {
-  const fits = needs.map((need) => fitOne(need, platform));
-  if (fits.includes("no")) return "no";
-  return fits.every((fit) => fit === "yes") ? "yes" : "unknown";
+  const issues = needs.map((need) => missing(need, platform, now));
+  if (issues.some((issue) => issue?.fit === "no")) return "no";
+  return issues.some(Boolean) ? "unknown" : "yes";
 };
 
 /** "Linux", "macOS without a working Xcode simctl", or "an unknown system". */
@@ -120,6 +204,7 @@ export interface NeedsCandidate<T> {
   readonly key: string;
   readonly label: string;
   readonly platform: OrchestratorMcpMachinePlatform | undefined;
+  readonly unavailable?: string | undefined;
   readonly value: T;
 }
 
@@ -133,7 +218,7 @@ export interface NeedsChoice<T> {
 export type NeedsPlacement<T> =
   | {
       readonly ok: true;
-      /** Best first: machines that meet the needs, then ones that have not said. */
+      /** Verified machines only, best first. */
       readonly chosen: ReadonlyArray<NeedsChoice<T>>;
       readonly skipped: ReadonlyArray<{ readonly machine: string; readonly reason: string }>;
     }
@@ -146,17 +231,9 @@ const listing = (labels: ReadonlyArray<string>) =>
     ? (labels[0] ?? "")
     : `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
 
-/**
- * Where work with `needs` may run. A named machine runs it unless it is known
- * not to qualify; one that has not said is allowed. Without one, `preferred`
- * (the machines this launch would use anyway, in the usual order) is tried
- * first. `fallback` (other connected machines this one may start work on) is
- * used only when no preferred machine reports the need, and its choices say
- * so. Machines that qualify come before ones that have not said, and one known
- * not to is never chosen. When none is left the launch is refused with what is
- * missing.
- */
+/** Eligibility precedes preference and load, including for a named machine. */
 export const chooseForNeeds = <T>(input: {
+  readonly now?: number;
   readonly needs: ReadonlyArray<OrchestratorMcpLaunchNeed>;
   readonly explicit?: NeedsCandidate<T> | undefined;
   readonly preferred: ReadonlyArray<NeedsCandidate<T>>;
@@ -173,31 +250,44 @@ export const chooseForNeeds = <T>(input: {
     });
   const primary = unique(input.preferred);
   const extra = unique(input.fallback ?? []);
-  const fits = (candidate: NeedsCandidate<T>, fit: NeedFit) =>
-    needsFit(needs, candidate.platform) === fit;
-  const qualifying = [...primary, ...extra].filter((candidate) => fits(candidate, "yes"));
+  const fits = (candidate: NeedsCandidate<T>) =>
+    !candidate.unavailable && needsFit(needs, candidate.platform, input.now) === "yes";
+  const reason = (candidate: NeedsCandidate<T>) =>
+    candidate.unavailable ??
+    "is " +
+      platformDescription(candidate.platform) +
+      " (" +
+      unmetNeeds(needs, candidate.platform, input.now).join(", ") +
+      ")";
+  const qualifying = [...primary, ...extra].filter((candidate) => fits(candidate));
   const others =
     qualifying.length === 0
       ? ""
       : ` Machines that can: ${listing(qualifying.map((candidate) => candidate.label))}.`;
   if (input.explicit !== undefined) {
     const explicit = input.explicit;
-    const fit = needsFit(needs, explicit.platform);
-    if (fit === "no")
+    if (!fits(explicit))
       return {
         ok: false,
-        message: `${sentence(explicit.label)} cannot run this work: it needs ${wanted}, and ${explicit.label} is ${platformDescription(explicit.platform)}.${others || " No connected machine reports it can. The user can add a Mac in Settings > Machines."}`,
+        message:
+          sentence(explicit.label) +
+          " cannot run this work: it needs " +
+          wanted +
+          ", and " +
+          explicit.label +
+          " " +
+          reason(explicit) +
+          "." +
+          others +
+          " Nothing was started.",
       };
     return {
       ok: true,
       chosen: [
         withXcodeNote(needs, {
           candidate: explicit,
-          fit,
-          note:
-            fit === "yes"
-              ? `${sentence(explicit.label)} was named and has ${wanted}.`
-              : `${sentence(explicit.label)} was named; it has not said whether it has ${wanted} (an older version), so it was used as asked.`,
+          fit: "yes",
+          note: sentence(explicit.label) + " was named and has " + wanted + ".",
         }),
       ],
       skipped: [],
@@ -205,7 +295,7 @@ export const chooseForNeeds = <T>(input: {
   }
   // The usual machines keep the work whenever one of them reports the need,
   // unless every Mac among them reports it has no full Xcode.
-  const usualQualifies = primary.filter((candidate) => fits(candidate, "yes"));
+  const usualQualifies = primary.filter((candidate) => fits(candidate));
   const outside = usualQualifies.some((candidate) => xcodeRank(needs, candidate.platform) < 2)
     ? []
     : extra;
@@ -214,13 +304,11 @@ export const chooseForNeeds = <T>(input: {
   const outsideNote = (candidate: NeedsCandidate<T>, has: string) =>
     `Chosen outside the usual machines (${usual || "none"}) because none of them reports ${missing}; ${candidate.label} ${has}.`;
   const skipped = [...primary, ...outside]
-    .filter((candidate) => fits(candidate, "no"))
+    .filter((candidate) => !fits(candidate))
     .map((candidate) => ({
       machine: candidate.label,
-      reason: `It is ${platformDescription(candidate.platform)}; this work needs ${wanted}.`,
+      reason: "It " + reason(candidate) + ".",
     }));
-  const unknownNote = (candidate: NeedsCandidate<T>) =>
-    `Tried because no machine that reports ${wanted} could take it, and ${candidate.label} has not said whether it has it (an older version).`;
   // Among machines that qualify, a Mac with full Xcode comes first and one
   // without it last; the sort is stable, so the usual order holds otherwise.
   const qualified: Array<NeedsChoice<T>> = [
@@ -230,7 +318,7 @@ export const chooseForNeeds = <T>(input: {
       note: `Chosen because this work needs ${wanted} and ${candidate.label} has it.`,
     })),
     ...outside
-      .filter((candidate) => fits(candidate, "yes"))
+      .filter((candidate) => fits(candidate))
       .map((candidate) => ({
         candidate,
         fit: "yes" as const,
@@ -240,26 +328,14 @@ export const chooseForNeeds = <T>(input: {
     (left, right) =>
       xcodeRank(needs, left.candidate.platform) - xcodeRank(needs, right.candidate.platform),
   );
-  const chosen: Array<NeedsChoice<T>> = [
-    ...qualified.map((choice) => withXcodeNote(needs, choice)),
-    ...primary
-      .filter((candidate) => fits(candidate, "unknown"))
-      .map((candidate) => ({ candidate, fit: "unknown" as const, note: unknownNote(candidate) })),
-    ...outside
-      .filter((candidate) => fits(candidate, "unknown"))
-      .map((candidate) => ({
-        candidate,
-        fit: "unknown" as const,
-        note: outsideNote(candidate, "has not said whether it has it (an older version)"),
-      })),
-  ];
+  const chosen = qualified.map((choice) => withXcodeNote(needs, choice));
   if (chosen.length > 0) return { ok: true, chosen, skipped };
   const described = [...primary, ...outside].map(
-    (candidate) => `${candidate.label} is ${platformDescription(candidate.platform)}`,
+    (candidate) => `${candidate.label} ${reason(candidate)}`,
   );
   return {
     ok: false,
-    message: `No connected machine can run this work: it needs ${wanted}${described.length > 0 ? `, and ${listing(described)}` : ""}. Nothing was started. Tell the user: they can add a Mac in Settings > Machines > Add a machine, or allow one listed there, then launch again.`,
+    message: `No connected machine can run this work: it needs ${wanted}${described.length > 0 ? `, and ${listing(described)}` : ""}. Nothing was started. Check Settings > Machines and the required programs before trying again.`,
   };
 };
 

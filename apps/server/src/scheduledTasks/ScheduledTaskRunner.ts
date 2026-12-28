@@ -67,12 +67,15 @@ import { stringifyJson } from "../json.ts";
 import { isCoordinatorOwnedRoutine, routineCopyOf } from "./ScheduledTaskCopies.ts";
 import {
   affirmsRunner,
+  checksRunnerNeeds,
+  requiresRunnerCheck,
   keepsUnchanged,
   type RoutineRunnerEdit,
   type RoutineRunnerRequest,
   type RoutineRunnerResponse,
 } from "./ScheduledTaskRunnerWire.ts";
 import { nextRunAt, taskError } from "./ScheduledTaskStorage.ts";
+import type { RoutineReturnCheck } from "./ScheduledTaskAdmission.ts";
 
 import { definitionHashOf, sameValue } from "./ScheduledTaskDefinitionHash.ts";
 import type { RoutineUpsertOptions } from "./ScheduledTaskForwardedEdit.ts";
@@ -136,6 +139,7 @@ export interface RoutineRunnerDeps {
   readonly findTask: (
     id: ScheduledTaskId,
   ) => Effect.Effect<ScheduledTask | null, ScheduledTaskError>;
+  readonly checkStoredDestination: (task: ScheduledTask) => Effect.Effect<void, ScheduledTaskError>;
   readonly listTasks: Effect.Effect<ReadonlyArray<ScheduledTask>, ScheduledTaskError>;
   /** The scheduler's own writes, which no runner rule guards. */
   readonly upsert: (
@@ -144,6 +148,7 @@ export interface RoutineRunnerDeps {
   ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
   readonly setEnabled: (
     input: ScheduledTaskSetEnabledInput,
+    returned?: RoutineReturnCheck,
   ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
   readonly remove: (
     input: ScheduledTaskDeleteInput,
@@ -1050,6 +1055,19 @@ export const makeRoutineRunner = (deps: RoutineRunnerDeps) =>
         const installed = record.installedRevision ?? null;
         if (seen.revision !== undefined && installed !== null && seen.revision !== installed)
           return yield* taskError(STALE_ROUTINE_EDIT_REFUSAL, { taskId: existing.id });
+        if (
+          (edit.kind === "save" && requiresRunnerCheck(edit.routine)) ||
+          (edit.kind === "enabled" && edit.enabled && requiresRunnerCheck(existing))
+        ) {
+          const probe = yield* peers
+            .post(record.runnerEnvironmentId, { op: "status" })
+            .pipe(Effect.result);
+          if (probe._tag === "Failure" || !checksRunnerNeeds(probe.success))
+            return yield* taskError(
+              runsElsewhereRefusal(record.runnerLabel, "cannot verify machine requirements"),
+              { taskId: existing.id },
+            );
+        }
         // A copy that shows the routine under its own limits leaves the fields its
         // caller did not change to the runner. One that cannot be asked to keep them
         // would write this copy's, so it is asked first whether it can.
@@ -1491,7 +1509,13 @@ export const makeRoutineRunner = (deps: RoutineRunnerDeps) =>
       /** This machine's own count of changes to a routine. */
       revision: (taskId: string) => records.revision(taskId).pipe(Effect.orElseSucceed(() => 0)),
       /** The scheduler's own writes, for the move and for replicas. */
-      internal: { upsert: deps.upsert, setEnabled: deps.setEnabled, remove: deps.remove },
+      internal: {
+        findTask: deps.findTask,
+        checkStoredDestination: deps.checkStoredDestination,
+        upsert: deps.upsert,
+        setEnabled: deps.setEnabled,
+        remove: deps.remove,
+      },
       /** Called once the fleet is up; before that nothing is settled with, or sent to, another machine. */
       attach: (peers: RoutineRunnerPeers) => Ref.set(peersRef, peers),
     } as const;

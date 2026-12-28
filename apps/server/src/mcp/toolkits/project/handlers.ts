@@ -82,6 +82,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { guardTopicLaunch } from "../../topicLaunch.ts";
 import { newCommandId, readCaller, resolveProjectId, unavailable } from "../../threadAccess.ts";
+import { checkLocalNeeds, requiredNeeds } from "../../../fleet/thisMachinePlatform.ts";
 import { launchOriginOf } from "../../threadOrigin.ts";
 import { projectInGrant } from "../../../fleet/workGrantPolicy.ts";
 import {
@@ -781,7 +782,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 const found = yield* projects.getById(projectId).pipe(Effect.mapError(unavailable));
                 return Option.getOrUndefined(found);
               });
-        const placed = yield* launchTarget(context, input, targetProject);
+        const needs = yield* requiredNeeds(input.needs, input.title, input.message);
+        // The sender chose this destination. Never relay its launch to a different peer.
+        const received = input.delegation !== undefined;
+        if (received) yield* checkLocalNeeds(needs);
+        const params = { ...input, needs };
+        const placed = yield* launchTarget(
+          context,
+          received ? { ...input, machine: "local", needs: undefined } : params,
+          targetProject,
+        );
         // A named provider or model could put the new conversation on a
         // provider that does not enforce the narrow mode (1687 AC-05).
         // Omitted, the thread keeps the project's own model.
@@ -811,6 +821,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         let landed: (typeof placed.candidates)[number] | undefined;
         for (const candidate of placed.candidates) {
           if (candidate.target.kind === "local") {
+            // A preceding attempt or slow peer may have delayed this choice.
+            if (!received && needs) {
+              const fit = yield* checkLocalNeeds(needs).pipe(Effect.result);
+              if (fit._tag === "Failure") {
+                if (explicit) return yield* fit.failure;
+                skipped.push({ machine: "this machine", reason: fit.failure.message });
+                continue;
+              }
+            }
             landedHere = true;
             landed = candidate;
             break;
@@ -882,7 +901,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             launchRemote({
               context,
               machine,
-              params: input,
+              params,
               project: assistantWorker ? undefined : targetProject,
               assistantWorker,
               commandId,
@@ -910,7 +929,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         }
         // The project's list leaves this machine out: never run here on its own.
         if (!landedHere && placed.strict)
-          return yield* noWorkerMachineFailure(skipped, (input.needs ?? []).length > 0);
+          return yield* noWorkerMachineFailure(skipped, needs !== undefined);
         // Work another machine started here stays inside the grant this machine gave it.
         const work = yield* admitLaunch(context, input.delegation);
         const threadId = ThreadId.make(commandId);
@@ -1296,6 +1315,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             threadId,
             projectId,
             title: lastingThreadTitle(input.title),
+            ...(needs ? { machineNeeds: needs } : {}),
             modelSelection: launchSelection,
             ...(routing === undefined ? {} : { routing }),
             ...(launchFallbackFrom === null ? {} : { launchFallbackFrom }),

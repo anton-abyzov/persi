@@ -10,6 +10,7 @@ import {
   isLocalWorkerMachine,
   OrchestratorMcpFailure,
   type OrchestratorMcpDelegation,
+  type MachineNeeds,
   type OrchestratorMcpOriginHint,
   type OrchestratorMcpMachine,
   type OrchestratorMcpMachineListResult,
@@ -49,6 +50,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import type { FleetTarget } from "../studioFleet.ts";
+import { readMachinePlatform } from "./launchNeeds.ts";
 import { ownerMachineNames } from "./machineNames.ts";
 import * as FleetTargets from "./FleetTargets.ts";
 import { incomingMachines, matchIncoming, reverseGrantMessage } from "./incomingMachines.ts";
@@ -167,6 +169,7 @@ const launchedByKey = (row: RemoteWorkerStore.RemoteWorkerRecord, key: LauncherK
 };
 
 export interface RemoteLaunchInput extends LauncherKey {
+  readonly needs?: MachineNeeds | undefined;
   readonly machine: OrchestratorMcpMachineRef;
   readonly commandId: string;
   /**
@@ -270,6 +273,7 @@ export interface RemoteWorkersShape {
   readonly listMachines: (input: {
     readonly projectId: ProjectId | undefined;
     readonly probe: boolean;
+    readonly needs?: MachineNeeds | undefined;
     readonly only?: string | undefined;
     readonly fresh?: boolean | undefined;
   }) => Effect.Effect<OrchestratorMcpMachineListResult, OrchestratorMcpFailure>;
@@ -664,6 +668,31 @@ const make = Effect.gen(function* () {
       return next;
     });
 
+  // Discover support with the original, argument-free call. Keep project
+  // pagination cached separately from the one-use program evidence.
+  const probeForPlacement = (
+    machine: OrchestratorMcpMachineRef,
+    fresh: boolean,
+    needs?: MachineNeeds,
+  ) =>
+    Effect.gen(function* () {
+      const base = yield* probe(machine, fresh);
+      if (!needs || !base.platform) return base;
+      if (base.platform.checksNeeds !== true)
+        return { ...base, platform: { ...base.platform, checksNeeds: false } };
+      const started = yield* Clock.currentTimeMillis;
+      const reply = yield* client.call({
+        machineId: machine.id,
+        tool: "orchestrator_capabilities",
+        arguments: { needs },
+      });
+      const platform = readMachinePlatform(reply, started);
+      return {
+        ...base,
+        platform: platform?.checksNeeds === true ? platform : undefined,
+      };
+    });
+
   const localProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
       Effect.map(Option.getOrUndefined),
@@ -693,6 +722,7 @@ const make = Effect.gen(function* () {
   const listMachines: RemoteWorkersShape["listMachines"] = ({
     projectId,
     probe: probing,
+    needs,
     only,
     fresh = false,
   }) =>
@@ -718,7 +748,7 @@ const make = Effect.gen(function* () {
               ...(persistedHardware === undefined ? {} : { hardware: persistedHardware }),
             };
             if (!probing || (status !== "ready" && status !== "grant_expiring")) return row;
-            let probed = yield* probe(machine, fresh).pipe(Effect.result);
+            let probed = yield* probeForPlacement(machine, fresh, needs).pipe(Effect.result);
             if (probed._tag === "Failure") {
               const error = probed.failure;
               if (error.remoteCode === RemoteStudioMcpClient.TEAM_RULES_REMOTE_CODE) {
@@ -1003,6 +1033,16 @@ const make = Effect.gen(function* () {
           runtimeMode: clamped.mode,
           loweredFrom: clamped.loweredFrom,
         });
+      if (input.needs?.some((need) => need !== "macos")) {
+        const target = yield* probe(machine).pipe(Effect.catch(failedOn(machine)));
+        if (target.platform?.checksNeeds !== true)
+          return yield* failure(
+            "machine_unsupported",
+            "Update Persi on " +
+              machine.label +
+              " to verify required programs and operating systems.",
+          );
+      }
       // Without a project here there is nothing to map: the project named
       // there, or none, and that machine makes its own scratch folder.
       const target: LaunchTarget =
@@ -1128,6 +1168,7 @@ const make = Effect.gen(function* () {
               ? { scratch: true }
               : { projectId: target.projectId }),
             title: input.title,
+            ...(input.needs ? { needs: input.needs, machine: "local" } : {}),
             ...(selection === undefined ? {} : { modelSelection: selection }),
             // Nobody named this model's speed here: that machine fits it to its
             // catalog instead of refusing it. An older one ignores the flag (1907 AC-06).

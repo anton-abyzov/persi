@@ -149,6 +149,8 @@ function launchedShell(target: Machine, id: ThreadId) {
 
 export const scenario = (
   options: {
+    readonly messages?: ReadonlyArray<string>;
+    readonly machineNeeds?: import("@specweave-studio/contracts").MachineNeeds;
     readonly linked?: boolean;
     readonly destinationSettings?: Partial<ServerSettingsValue>;
     /** The destination project's Use worktrees switch; on unless a case turns it off. */
@@ -264,6 +266,7 @@ export const scenario = (
       id: threadId,
       projectId: sourceProject,
       title: "Fix the build",
+      machineNeeds: options.machineNeeds,
       worktreePath: null,
       activeRunId: fixture.activeRunId,
       latestRunId: null,
@@ -377,7 +380,11 @@ export const scenario = (
             only?: { readonly runIds?: ReadonlyArray<string> },
           ) =>
             Effect.sync(() => ({
-              messages: [{ role: "user", text: "Fix the build", streaming: false }],
+              messages: (options.messages ?? ["Fix the build"]).map((text) => ({
+                role: "user",
+                text,
+                streaming: false,
+              })),
               // The handoff's own stop ends the run it names, and its request is on record.
               runs: (only?.runIds ?? []).map((id) => ({ id, status: "interrupted" })),
               turnItems: target.dispatched

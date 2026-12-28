@@ -3352,6 +3352,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { launchFallbackFrom: command.launchFallbackFrom }),
       ...(command.origin === undefined ? {} : { origin: command.origin }),
+      ...(command.machineNeeds === undefined ? {} : { machineNeeds: command.machineNeeds }),
       ...(command.reviewOf === undefined ? {} : { reviewOf: command.reviewOf }),
       activeProviderThreadId: null,
       lineage: {
@@ -8823,6 +8824,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runtimeMode,
         interactionMode: command.purpose === "advisor" ? "default" : command.interactionMode,
         ...(command.routing === undefined ? {} : { routing: command.routing }),
+        ...(command.machineNeeds === undefined ? {} : { machineNeeds: command.machineNeeds }),
         ...(command.reviewOf === undefined ? {} : { reviewOf: command.reviewOf }),
         // In the creation event, so the first turn already reads it.
         ...(command.advisorMode === undefined ? {} : { advisorMode: command.advisorMode }),

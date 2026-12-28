@@ -12,9 +12,14 @@ import { ThreadId } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 
+import { ProgramSupport } from "../fleet/programSupport.ts";
 import { incomingRef } from "./bundleGit.ts";
 import { HandoffPeerError } from "./handoffPeers.ts";
-import { HANDOFF_CAPABILITIES, HANDOFF_PROTOCOL_VERSION } from "./handoffWire.ts";
+import {
+  HANDOFF_CAPABILITIES,
+  HANDOFF_PROTOCOL_VERSION,
+  HANDOFF_TRANSCRIPT_MAX_MESSAGES,
+} from "./handoffWire.ts";
 import { findIncoming } from "./handoffState.ts";
 import {
   destinationProject,
@@ -148,6 +153,94 @@ describe("handoff between two machines", () => {
       expect(again.threadId).toBe(result.threadId);
       expect(destination.launches).toHaveLength(1);
     }),
+  );
+
+  it.effect("keeps the source running when the destination cannot run an installed program", () =>
+    Effect.gen(function* () {
+      const { source, destination, moves, fixture, destinationRoot } = yield* scenario({
+        machineNeeds: ["ffmpeg"],
+      });
+      NodeFS.writeFileSync(NodePath.join(destinationRoot, ".env.local"), "TOKEN=fixture");
+      fixture.activeRunId = "run-1";
+      const failure = yield* handOff(moves).pipe(Effect.flip);
+      expect(failure.message).toContain("FFmpeg disabled");
+      expect(fixture.activeRunId).toBe("run-1");
+      expect(source.dispatched).toHaveLength(0);
+      expect(destination.launches).toHaveLength(0);
+    }).pipe(Effect.provideService(ProgramSupport, { check: async () => "disabled" })),
+  );
+
+  it.effect(
+    "keeps the original requirement when a legacy thread's opening has left the transcript",
+    () =>
+      Effect.gen(function* () {
+        const { source, destination, moves, fixture, destinationRoot } = yield* scenario({
+          messages: [
+            "Run FFmpeg without audio",
+            ...Array.from({ length: HANDOFF_TRANSCRIPT_MAX_MESSAGES }, () => "Keep going"),
+          ],
+        });
+        NodeFS.writeFileSync(NodePath.join(destinationRoot, ".env.local"), "TOKEN=fixture");
+        fixture.activeRunId = "run-1";
+        const failure = yield* handOff(moves).pipe(Effect.flip);
+        expect(failure.message).toContain("FFmpeg disabled");
+        expect(fixture.activeRunId).toBe("run-1");
+        expect(source.document.threads[threadId]?.lease).toMatchObject({
+          epoch: 1,
+          state: "active",
+        });
+        expect(source.dispatched).toHaveLength(0);
+        expect(destination.launches).toHaveLength(0);
+      }).pipe(Effect.provideService(ProgramSupport, { check: async () => "disabled" })),
+  );
+
+  it.effect("does not infer a new dependency from the middle of an unconstrained thread", () =>
+    Effect.gen(function* () {
+      const { destination, moves, destinationRoot } = yield* scenario({
+        messages: [
+          "Review the project",
+          "Run FFmpeg",
+          ...Array.from({ length: HANDOFF_TRANSCRIPT_MAX_MESSAGES - 1 }, () => "Keep going"),
+        ],
+      });
+      NodeFS.writeFileSync(NodePath.join(destinationRoot, ".env.local"), "TOKEN=fixture");
+      yield* handOff(moves);
+      expect(destination.launches).toHaveLength(1);
+      expect(destination.launches[0]?.machineNeeds).toBeUndefined();
+    }).pipe(Effect.provideService(ProgramSupport, { check: async () => "disabled" })),
+  );
+
+  it.effect("keeps the source active when an older sender provides only a full tail", () =>
+    Effect.gen(function* () {
+      const { source, destination, moves, fixture, wire, destinationReceiver, destinationRoot } =
+        yield* scenario({
+          messages: [
+            "Run FFmpeg",
+            ...Array.from({ length: HANDOFF_TRANSCRIPT_MAX_MESSAGES }, () => "Continue"),
+          ],
+        });
+      wire.destination = {
+        ...destinationReceiver,
+        replicate: (caller, { machineNeeds: _omitted, ...meta }, bundle) =>
+          destinationReceiver.replicate(caller, meta, bundle),
+      };
+      NodeFS.writeFileSync(NodePath.join(destinationRoot, ".env.local"), "TOKEN=fixture");
+      fixture.activeRunId = "run-1";
+      const failure = yield* handOff(moves).pipe(Effect.flip);
+      expect(failure.message).toContain("partial transcript");
+      expect(fixture.activeRunId).toBe("run-1");
+      expect(source.document.threads[threadId]?.lease).toMatchObject({ epoch: 1, state: "active" });
+      expect(destination.launches).toHaveLength(0);
+    }),
+  );
+
+  it.effect("carries verified program requirements into a continuation thread", () =>
+    Effect.gen(function* () {
+      const { destination, moves, destinationRoot } = yield* scenario({ machineNeeds: ["ffmpeg"] });
+      NodeFS.writeFileSync(NodePath.join(destinationRoot, ".env.local"), "TOKEN=fixture");
+      yield* handOff(moves);
+      expect(destination.launches[0]).toMatchObject({ machineNeeds: ["ffmpeg"] });
+    }).pipe(Effect.provideService(ProgramSupport, { check: async () => "enabled" })),
   );
 
   it.effect("leaves the source untouched when a preflight check fails", () =>

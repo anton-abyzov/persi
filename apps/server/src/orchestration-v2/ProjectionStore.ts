@@ -403,6 +403,8 @@ export interface ProjectionRecordFilter {
   /** Restricts providerTurns only. An attempt can span multiple provider turns. */
   readonly providerTurnAttemptId?: RunAttemptId;
   readonly messageRoles?: ReadonlyArray<OrchestrationV2ConversationMessage["role"]>;
+  /** Limit the ordered messages after applying the role and ID filters. */
+  readonly firstMessageOnly?: boolean;
   readonly turnItemRunId?: RunId;
   readonly messageIds?: ReadonlyArray<MessageId>;
   readonly messageRunIds?: ReadonlyArray<RunId>;
@@ -2123,6 +2125,9 @@ export function threadShellFromProjection(
     ...(projection.thread.advisorMode == null
       ? {}
       : { advisorMode: projection.thread.advisorMode }),
+    ...(projection.thread.machineNeeds === undefined
+      ? {}
+      : { machineNeeds: projection.thread.machineNeeds }),
     ...(projection.thread.reviewOf === undefined ? {} : { reviewOf: projection.thread.reviewOf }),
     ...(projection.thread.reviewMode == null ? {} : { reviewMode: projection.thread.reviewMode }),
     ...(projection.thread.purpose === undefined ? {} : { purpose: projection.thread.purpose }),
@@ -2590,6 +2595,9 @@ function shellFromState(input: {
     ...(input.state.thread.advisorMode == null
       ? {}
       : { advisorMode: input.state.thread.advisorMode }),
+    ...(input.state.thread.machineNeeds === undefined
+      ? {}
+      : { machineNeeds: input.state.thread.machineNeeds }),
     ...(input.state.thread.reviewOf === undefined ? {} : { reviewOf: input.state.thread.reviewOf }),
     ...(input.state.thread.reviewMode == null ? {} : { reviewMode: input.state.thread.reviewMode }),
     ...(input.state.thread.purpose === undefined ? {} : { purpose: input.state.thread.purpose }),
@@ -4190,6 +4198,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   ${filter?.messageRoles === undefined ? sql`` : sql`AND role IN (SELECT value FROM json_each(${encodeIdList(filter.messageRoles)}))`}
                   ${filter?.messageRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageRunIds)}))`}
                 ORDER BY created_at ASC, message_id ASC
+                ${filter?.firstMessageOnly ? sql`LIMIT 1` : sql``}
               `
               : sql<PayloadRow>`
                 SELECT payload_json FROM orchestration_v2_projection_messages AS message
@@ -9119,13 +9128,15 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                 : projection.providerTurns.filter(
                     (row) => row.runAttemptId === filter.providerTurnAttemptId,
                   ),
-            messages: projection.messages.filter(
-              (row) =>
-                (filter?.messageRunIds === undefined ||
-                  (row.runId !== null && filter.messageRunIds.includes(row.runId))) &&
-                (filter?.messageIds === undefined || filter.messageIds.includes(row.id)) &&
-                (filter?.messageRoles === undefined || filter.messageRoles.includes(row.role)),
-            ),
+            messages: projection.messages
+              .filter(
+                (row) =>
+                  (filter?.messageRunIds === undefined ||
+                    (row.runId !== null && filter.messageRunIds.includes(row.runId))) &&
+                  (filter?.messageIds === undefined || filter.messageIds.includes(row.id)) &&
+                  (filter?.messageRoles === undefined || filter.messageRoles.includes(row.role)),
+              )
+              .slice(0, filter?.firstMessageOnly ? 1 : undefined),
             runs:
               filter?.runIds === undefined
                 ? projection.runs
@@ -9431,26 +9442,28 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
           .getThreadProjection(threadId)
           .pipe(
             Effect.map((projection) =>
-              projection.turnItems.filter(
-                (item) =>
-                  [
-                    "user_message",
-                    "assistant_message",
-                    "command_execution",
-                    "error",
-                    "run_interrupt_result",
-                    "file_change",
-                    "proposed_plan",
-                    "todo_list",
-                    "thread_created",
-                    "subagent",
-                    "dynamic_tool",
-                    "user_input_request",
-                  ].includes(item.type) &&
-                  (runIds === undefined || (item.runId !== null && runIds.includes(item.runId))),
-              ).map((item) =>
-                item.type === "dynamic_tool" ? { ...item, input: null, output: null } : item,
-              ),
+              projection.turnItems
+                .filter(
+                  (item) =>
+                    [
+                      "user_message",
+                      "assistant_message",
+                      "command_execution",
+                      "error",
+                      "run_interrupt_result",
+                      "file_change",
+                      "proposed_plan",
+                      "todo_list",
+                      "thread_created",
+                      "subagent",
+                      "dynamic_tool",
+                      "user_input_request",
+                    ].includes(item.type) &&
+                    (runIds === undefined || (item.runId !== null && runIds.includes(item.runId))),
+                )
+                .map((item) =>
+                  item.type === "dynamic_tool" ? { ...item, input: null, output: null } : item,
+                ),
             ),
           ),
       getRuntimeRecoveryProjection: (threadId) => service.getThreadProjection(threadId),

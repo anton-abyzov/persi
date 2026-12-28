@@ -31,6 +31,7 @@ import {
 import {
   HANDOFF_BUNDLE_PARTS_CAPABILITY,
   HANDOFF_CONTEXT_FIT_CAPABILITY,
+  HANDOFF_NEEDS_CAPABILITY,
   HANDOFF_CAPABILITIES,
   HANDOFF_PROTOCOL_VERSION,
   HANDOFF_WORKTREE_SET_CAPABILITY,
@@ -402,6 +403,23 @@ const judged = (
 ) => judgeTrackMachine({ environmentId, machineLabel, threadId: t1, answer });
 
 describe("what a machine's answer means for the track (AC-38)", () => {
+  it("does not automatically choose an older peer with capacity for constrained work", () => {
+    const answer = answered(
+      { evidence: evidence() },
+      HANDOFF_CAPABILITIES.filter((capability) => capability !== HANDOFF_NEEDS_CAPABILITY),
+    );
+    expect(judged(answer).state).toBe("room");
+    expect(
+      judgeTrackMachine({
+        environmentId: minis,
+        machineLabel: "Minis",
+        threadId: t1,
+        machineNeeds: ["ffmpeg"],
+        answer,
+      }).state,
+    ).toBe("needs-update");
+  });
+
   it("a machine whose project runs on one model has no room for a track, whatever is signed in", () => {
     // The receiver's own answer for a project that is not on tracks there.
     const confirmed = confirmTarget({
@@ -645,6 +663,7 @@ describe(`the automatic track start with a machine on ${PREVIOUS_RELEASE}, and w
   it("names its own capability, beside the transfer record's and the plan's", () => {
     expect(HANDOFF_TRACK_START_CAPABILITY).toBe("handoff.track-start");
     expect(HANDOFF_CAPABILITIES).toEqual([
+      HANDOFF_NEEDS_CAPABILITY,
       HANDOFF_V2_CAPABILITY,
       HANDOFF_PLAN_CAPABILITY,
       HANDOFF_TRACK_START_CAPABILITY,

@@ -21,6 +21,7 @@ import {
   isComplexTrackEmpty,
   type LimitHandoffTrackDecision,
   type LimitHandoffTrackMachine,
+  type MachineNeeds,
   MODEL_TRACK_LABELS,
   type ModelTrack,
   type OrchestrationV2ThreadShell,
@@ -343,6 +344,7 @@ export function judgeTrackMachine(input: {
   readonly machineLabel: string;
   readonly threadId: ThreadId;
   readonly answer: TrackCheckAnswer;
+  readonly machineNeeds?: MachineNeeds | undefined;
 }): JudgedTrackMachine {
   const { answer } = input;
   const label =
@@ -363,7 +365,12 @@ export function judgeTrackMachine(input: {
     evidence,
   });
   if (answer.kind === "unreachable") return row("unreachable", answer.line);
-  const check = checkAnswer({ peerLabel: label, threadId: input.threadId, answer });
+  const check = checkAnswer({
+    peerLabel: label,
+    threadId: input.threadId,
+    machineNeeds: input.machineNeeds,
+    answer,
+  });
   if (check.kind === "needs-update") return row("needs-update", check.message);
   if (check.kind !== "checked")
     return row("error", check.kind === "error" ? check.message : `${label}: not checked`);

@@ -2317,6 +2317,18 @@ describe("OrchestratorMcpService provider resolution", () => {
 
         // create_threads resolves every entry before creating any thread.
         const before = (yield* Ref.get(dispatched)).length;
+        const impossible = ["linux", "macos"] as const;
+        const refusedChild = yield* service
+          .delegateTask(scope, { task: "Check", needs: impossible })
+          .pipe(Effect.flip);
+        assert.equal(refusedChild.code, "machine_unsupported");
+        const refusedBatch = yield* service
+          .createThreads(scope, {
+            threads: [{ prompt: "One" }, { prompt: "Check", needs: impossible }],
+          })
+          .pipe(Effect.flip);
+        assert.equal(refusedBatch.code, "machine_unsupported");
+        assert.lengthOf(yield* Ref.get(dispatched), before);
         const batch = yield* service
           .createThreads(scope, {
             threads: [

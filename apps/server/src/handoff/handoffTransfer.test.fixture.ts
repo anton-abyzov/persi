@@ -137,6 +137,8 @@ export type NetworkVerdict =
   | { readonly refuse: HandoffReceiver.HandoffRefusal };
 
 export interface RigThread {
+  opening?: string;
+  machineNeeds?: import("@specweave-studio/contracts").MachineNeeds;
   readonly title: string;
   activeRunId: string | null;
   worktreePath: string | null;
@@ -431,6 +433,7 @@ export const makeRig = (
             id,
             projectId: target.projectId,
             title: thread.title,
+            machineNeeds: thread.machineNeeds,
             worktreePath: thread.worktreePath,
             activeRunId: thread.activeRunId,
             latestRunId: thread.latestRunId ?? null,
@@ -588,7 +591,13 @@ export const makeRig = (
             only?: { readonly runIds?: ReadonlyArray<string> },
           ) =>
             Effect.sync(() => ({
-              messages: [{ role: "user", text: "Fix the build", streaming: false }],
+              messages: [
+                {
+                  role: "user",
+                  text: target.threads.get(id)?.opening ?? "Fix the build",
+                  streaming: false,
+                },
+              ],
               runs: (only?.runIds ?? []).map((run) => ({ id: run, status: "interrupted" })),
               // One request is kept per run: a later one replaces it.
               turnItems: [
@@ -725,7 +734,15 @@ export const makeRig = (
         case "transfer-pull":
           return to.receiver.transferPull(caller, request as never);
         case "check":
-          return to.receiver.check(caller, request as never);
+          return to.receiver
+            .check(caller, request as never)
+            .pipe(
+              Effect.map((response) =>
+                to.capabilities === null
+                  ? response
+                  : { ...response, capabilities: to.capabilities },
+              ),
+            );
         case "folder-work":
           return to.folderWork(caller, request as never);
       }

@@ -1,3 +1,4 @@
+import { ProgramSupport } from "../fleet/programSupport.ts";
 import { assert, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -1570,3 +1571,92 @@ it.effect("refuses an enabled per-token pin before it can schedule a check", () 
     );
   }).pipe(Effect.provide(Sqlite.layerMemory)),
 );
+
+it.effect(
+  "rechecks program support before a routine's guard or queued message on a reused thread",
+  () => {
+    let enabled = true;
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(START);
+      const { state, run } = yield* harness([copilotReady, codexReady]);
+      yield* run((service) =>
+        Effect.gen(function* () {
+          const { task } = yield* service.upsert(
+            taskInput({
+              check: { command: "synthetic" },
+              brief: { inputs: [], prepareOnly: true, output: null, needs: ["ffmpeg"] },
+            }),
+          );
+          enabled = false;
+          const manual = yield* service.runNow({ id: task.id }).pipe(Effect.flip);
+          assert.include(manual.message, "FFmpeg disabled");
+          assert.equal(state.checks, 0);
+          assert.deepEqual(state.sent, []);
+          enabled = true;
+          state.checkExit = 1;
+          yield* service.runNow({ id: task.id });
+          assert.equal(state.checks, 1);
+          assert.deepEqual(state.sent, []);
+        }),
+      );
+    }).pipe(
+      Effect.provide(Sqlite.layerMemory),
+      Effect.provideService(ProgramSupport, {
+        check: async () => (enabled ? "enabled" : "disabled"),
+      }),
+    );
+  },
+);
+
+for (const once of [false, true]) {
+  it.effect(
+    `defers a blocked ${once ? "one-time" : "recurring"} routine without polling its program again until due`,
+    () => {
+      let enabled = true;
+      let probes = 0;
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(START);
+        const { state, run, fireNext, taskRow } = yield* harness([copilotReady]);
+        yield* run((service) =>
+          Effect.gen(function* () {
+            const { task } = yield* service.upsert(
+              taskInput({
+                prompt: "Run FFmpeg without audio",
+                check: { command: "synthetic" },
+                ...(once ? { schedule: { type: "once", at: "2026-10-21T07:00:00.000Z" } } : {}),
+              }),
+            );
+            enabled = false;
+            yield* fireNext;
+            const held = yield* taskRow;
+            assert.include(held.last_run_error ?? "", "FFmpeg disabled");
+            assert.equal(held.last_run_status, "failed");
+            assert.equal(held.run_count, 0);
+            assert.isTrue(Date.parse(held.next_run_at!) > Date.parse(task.nextRunAt!) + 1000);
+            const after = probes;
+            yield* state.poll!;
+            assert.equal(probes, after);
+            assert.equal(state.checks, 0);
+            assert.deepEqual(state.sent, []);
+            enabled = true;
+            yield* fireNext;
+            assert.equal(state.checks, 1);
+            assert.equal(state.sent.length, 1);
+            const fired = yield* taskRow;
+            assert.equal(fired.run_count, 1);
+            assert.isNull(fired.last_run_error);
+            if (once) assert.isNull(fired.next_run_at);
+          }),
+        );
+      }).pipe(
+        Effect.provide(Sqlite.layerMemory),
+        Effect.provideService(ProgramSupport, {
+          check: async () => {
+            probes += 1;
+            return enabled ? "enabled" : "disabled";
+          },
+        }),
+      );
+    },
+  );
+}

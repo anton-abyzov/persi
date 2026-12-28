@@ -45,7 +45,7 @@ import {
   projectMayMoveWork,
   thisMachineLoadSample,
 } from "../../../fleet/thisMachineLoad.ts";
-import { thisMachinePlatform } from "../../../fleet/thisMachinePlatform.ts";
+import { platformForNeeds } from "../../../fleet/thisMachinePlatform.ts";
 import {
   assertPersonalThreadReadable,
   type Caller,
@@ -194,7 +194,7 @@ const handlers = {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       const [platform, hardware, load] = yield* Effect.all([
-        thisMachinePlatform,
+        platformForNeeds(input.needs),
         thisMachineHardware,
         thisMachineLoadSample,
       ]);
@@ -202,7 +202,7 @@ const handlers = {
       const capabilities = {
         ...(yield* service.capabilities(scope, input)),
         ...(yield* currentVerificationFields),
-        ...(platform === undefined ? {} : { platform }),
+        ...(platform === undefined ? {} : { platform: { ...platform, checksNeeds: true } }),
         hardware,
         ...(load === undefined ? {} : { load }),
       };

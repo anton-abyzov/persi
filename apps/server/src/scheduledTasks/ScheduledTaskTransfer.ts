@@ -52,6 +52,7 @@ import * as FleetTargets from "../fleet/FleetTargets.ts";
 import type { ReceiverCaller } from "../handoff/HandoffReceiver.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { ScheduledTaskService } from "./ScheduledTaskService.ts";
+import type { RoutineReturnCheck } from "./ScheduledTaskAdmission.ts";
 import { isCoordinatorOwnedRoutine, routineCopyOf } from "./ScheduledTaskCopies.ts";
 import {
   runsHere,
@@ -60,6 +61,8 @@ import {
 } from "./ScheduledTaskRunner.ts";
 import {
   affirmsRunner,
+  checksRunnerNeeds,
+  requiresRunnerCheck,
   RoutineRunnerRequest,
   RoutineRunnerResponse,
   RoutineTransferRefusal,
@@ -118,6 +121,10 @@ export function settledRunState(
 
 export interface TransferOutDeps {
   readonly post: AwayPeerPost;
+  /** Bring back gets only IDs from Away. Read the definition that will actually be enabled. */
+  readonly verifyReturn: (
+    task: Pick<ScheduledTask, "id" | "projectId">,
+  ) => Effect.Effect<ScheduledTask, { readonly message: string }>;
   /** The routine's run state here now, whether a run is going and, when read, whether it is on. */
   readonly readState: (
     taskId: ScheduledTask["id"],
@@ -187,6 +194,7 @@ export interface TransferOutDeps {
    */
   readonly commitReturn: (input: {
     readonly task: Pick<ScheduledTask, "id" | "projectId">;
+    readonly checked: RoutineReturnCheck | undefined;
     /** The record to keep; null removes it. */
     readonly record: RoutineRunnerRecord | null;
     readonly revision: number;
@@ -512,6 +520,12 @@ export const makeTransferOut = (deps: TransferOutDeps) => {
           false,
         );
       if (!affirmsRunner(probe.success)) return failed(needsUpdateDetail(targetLabel), false);
+      if (requiresRunnerCheck(task) && !checksRunnerNeeds(probe.success))
+        return failed(
+          targetLabel +
+            " cannot verify this routine's machine requirements. Update Persi there first.",
+          false,
+        );
       const operationId = yield* deps.newOperationId;
       const self = yield* deps.selfEnvironmentId;
       const claimedOperation: MoveOperation = {
@@ -548,6 +562,10 @@ export const makeTransferOut = (deps: TransferOutDeps) => {
       const claimed = claim.task;
       const sent = deps.copyOf(claimed);
       const copy = sent === null || input.adapt === undefined ? sent : input.adapt(sent);
+      if (copy && requiresRunnerCheck(copy) && !checksRunnerNeeds(probe.success)) {
+        yield* restoreRecord(task.id, existing);
+        return failed(targetLabel + " cannot verify this routine's machine requirements.", false);
+      }
       if (copy === null) {
         yield* restoreRecord(task.id, existing);
         return failed("Stays here: this routine cannot be sent.", false);
@@ -606,7 +624,7 @@ export const makeTransferOut = (deps: TransferOutDeps) => {
       return yield* finish(task, offRecord, offOperation, null);
     });
 
-  /** Takes a moved routine back: off and gone there first, then on here with its state. */
+  /** Verify this copy before asking the other machine to remove its running copy. */
   const bringBack = (input: {
     readonly task: Pick<ScheduledTask, "id" | "projectId">;
     readonly target: EnvironmentId;
@@ -614,6 +632,14 @@ export const makeTransferOut = (deps: TransferOutDeps) => {
     readonly wasEnabled: boolean;
   }): Effect.Effect<TransferBackOutcome> =>
     Effect.gen(function* () {
+      let checked: RoutineReturnCheck | undefined;
+      if (input.wasEnabled) {
+        const checkedAt = yield* deps.nowMs;
+        const fit = yield* deps.verifyReturn(input.task).pipe(Effect.result);
+        if (fit._tag === "Failure")
+          return { kind: "failed", detail: fit.failure.message.slice(0, 500) } as const;
+        checked = { task: fit.success, checkedAt };
+      }
       const released = yield* call(input.target, {
         protocolVersion: ROUTINE_TRANSFER_PROTOCOL_VERSION,
         op: "release",
@@ -640,6 +666,7 @@ export const makeTransferOut = (deps: TransferOutDeps) => {
       // asks again, and the other machine answers with the same state.
       const saved = yield* deps.commitReturn({
         task: input.task,
+        checked,
         record: kept,
         // Above the count the other copies heard from that machine: they follow the
         // higher one, so they name this machine again.
@@ -841,6 +868,17 @@ export const makeTransfer = ({ sql, scheduled, post, projects, label }: Transfer
 
     const out = makeTransferOut({
       post,
+      verifyReturn: ({ id, projectId }) =>
+        Effect.gen(function* () {
+          const task = yield* runner.internal.findTask(id);
+          if (task === null || task.projectId !== projectId)
+            return yield* Effect.fail({
+              message: "Cannot verify the local routine. No release was requested.",
+            });
+          yield* runner.internal.checkStoredDestination(task);
+          // Enable compares the raw stored binding, even if dispatch will replace it.
+          return task;
+        }),
       readState: (id) => withSql(readStateRow(id)).pipe(logged("read run state")(null)),
       // The scheduler's own write: the public one refuses a routine that is moving.
       setEnabled: (id, enabled) =>
@@ -934,7 +972,10 @@ export const makeTransfer = ({ sql, scheduled, post, projects, label }: Transfer
                 yield* runner.records.setRevision(input.task.id, input.revision);
                 // On first, then the state: turning on computes its own next run, which the state replaces.
                 if (input.enabled)
-                  yield* runner.internal.setEnabled({ id: input.task.id, enabled: true });
+                  yield* runner.internal.setEnabled(
+                    { id: input.task.id, enabled: true },
+                    input.checked,
+                  );
                 if (input.runState !== null)
                   yield* withSql(
                     writeStateRow(input.task.projectId, input.task.id, input.runState),

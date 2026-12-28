@@ -12,6 +12,7 @@
  * Every request names its source; a remote request arrives with the source's
  * work grant, and a project joins only through an explicit link (0948).
  */
+import { checkLocalNeeds, requiredNeeds } from "../fleet/thisMachinePlatform.ts";
 import {
   teamRulesArrivingCarried,
   teamRulesClampToCarried,
@@ -153,6 +154,8 @@ import {
   capabilityFailure,
   HANDOFF_APP_VERSION,
   HANDOFF_PROTOCOL_VERSION,
+  HANDOFF_TRANSCRIPT_MAX_MESSAGES,
+  HANDOFF_TRANSCRIPT_MESSAGE_MAX_CHARS,
   versionFailure,
 } from "./handoffWire.ts";
 
@@ -499,6 +502,23 @@ export const make = Effect.gen(function* () {
       });
     });
 
+  const replicaNeeds = (title: string, detail: HandoffIncomingDetail) =>
+    Effect.gen(function* () {
+      if (detail.machineNeeds !== undefined) return detail.machineNeeds ?? undefined;
+      // Older sources sent only a bounded tail. A later message cannot stand
+      // in for the opening request when the tail may have lost it.
+      const opening = detail.transcript.find((message) => message.role === "user")?.text;
+      if (
+        detail.transcript.length >= HANDOFF_TRANSCRIPT_MAX_MESSAGES ||
+        (opening?.length === HANDOFF_TRANSCRIPT_MESSAGE_MAX_CHARS && opening.endsWith("…"))
+      )
+        return yield* Effect.fail({
+          message:
+            "Cannot verify machine requirements from a partial transcript. Update Persi on the source machine and send a new checkpoint.",
+        });
+      return yield* requiredNeeds(undefined, title, opening);
+    });
+
   /** Every failing check for one thread, worded for the user. */
   const threadFailures = (
     caller: ReceiverCaller,
@@ -568,6 +588,16 @@ export const make = Effect.gen(function* () {
       if (account !== null) failures.push({ check: "grant", message: account });
       if (replica !== undefined && hasUnsettledChild(replica.checkpoint)) {
         failures.push({ check: "checkpoint", message: at(UNKNOWN_CHILD_REFUSAL) });
+      }
+      // Shared by migration, automatic takeover and Continue here. Re-read at
+      // takeover, before any acceptance or lease is recorded.
+      if (replica && detail && project && inGrant(caller, project)) {
+        const fit = yield* replicaNeeds(replica.title, detail).pipe(
+          Effect.flatMap(checkLocalNeeds),
+          Effect.result,
+        );
+        if (fit._tag === "Failure")
+          failures.push({ check: "checkpoint", message: at(fit.failure.message).slice(0, 500) });
       }
       if (replica?.continuedThreadId != null) {
         failures.push({ check: "lease", message: at("already continues this thread") });
@@ -896,6 +926,9 @@ export const make = Effect.gen(function* () {
       const project = yield* requireProject(caller, detail.sourceProjectId);
       const root = yield* repositoryRoot(project.workspaceRoot, detail.repositoryPath);
       const checkpoint = replica.checkpoint;
+      const machineNeeds = yield* replicaNeeds(replica.title, detail).pipe(
+        Effect.mapError((error) => refuse(409, "invalid", at(error.message), "checkpoint")),
+      );
       const held = yield* Effect.promise(() =>
         refCommit(root, incomingRef(caller.sourceEnvironmentId, request.sourceThreadId)),
       );
@@ -1164,6 +1197,7 @@ export const make = Effect.gen(function* () {
             threadId,
             projectId: project.id,
             title: replica.title,
+            ...(machineNeeds ? { machineNeeds } : {}),
             modelSelection,
             runtimeMode,
             interactionMode: detail.interactionMode,

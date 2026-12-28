@@ -27,6 +27,7 @@ import {
   hasHandoffBatch,
   hasHandoffV2,
   IsoDateTime,
+  MachineNeeds,
   LogicalProjectMember,
   ModelSelection,
   NonNegativeInt,
@@ -46,7 +47,7 @@ import {
 import packageJson from "../../package.json" with { type: "json" };
 import { CoordinatorStandbyShadowWorker } from "../project/CoordinatorStandbyStore.ts";
 import { HandoffReviewLock } from "./handoffReviewLock.ts";
-import { HANDOFF_PLAN_CAPABILITY } from "./handoffPlan.ts";
+import { HANDOFF_NEEDS_CAPABILITY, HANDOFF_PLAN_CAPABILITY } from "./handoffPlan.ts";
 
 export const HANDOFF_PEER_PREFIX = "/api/handoff/v1";
 /**
@@ -110,7 +111,9 @@ export const HANDOFF_CONTEXT_FIT_CAPABILITY = "handoff.context-fit";
 export function hasContextFit(capabilities: ReadonlyArray<string> | undefined): boolean {
   return capabilities?.includes(HANDOFF_CONTEXT_FIT_CAPABILITY) === true;
 }
+export { HANDOFF_NEEDS_CAPABILITY };
 export const HANDOFF_CAPABILITIES: ReadonlyArray<string> = [
+  HANDOFF_NEEDS_CAPABILITY,
   HANDOFF_V2_CAPABILITY,
   HANDOFF_PLAN_CAPABILITY,
   HANDOFF_TRACK_START_CAPABILITY,
@@ -261,6 +264,8 @@ export const ReplicateSet = Schema.Struct({
 export type ReplicateSet = typeof ReplicateSet.Type;
 
 export const ReplicateMeta = Schema.Struct({
+  /** null means the source checked the full opening request and found no needs. */
+  machineNeeds: Schema.optional(Schema.NullOr(MachineNeeds)),
   sourceEnvironmentId: EnvironmentId,
   sourceLabel: text(120),
   sourceProjectId: ProjectId,

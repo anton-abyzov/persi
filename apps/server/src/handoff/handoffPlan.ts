@@ -24,6 +24,7 @@ import {
   type HandoffTransferDisposition,
   IsoDateTime,
   isResumableHandoffEnding,
+  MachineNeeds,
   MODEL_TRACK_LABELS,
   MODEL_TRACKS,
   ModelSelection,
@@ -57,6 +58,7 @@ import {
  * nothing about transfer records (`handoff.v2`), and they say nothing about it.
  */
 export const HANDOFF_PLAN_CAPABILITY = "handoff.plan";
+export const HANDOFF_NEEDS_CAPABILITY = "handoff.machine-needs";
 
 export function hasHandoffPlan(capabilities: ReadonlyArray<string> | undefined): boolean {
   return capabilities?.includes(HANDOFF_PLAN_CAPABILITY) === true;
@@ -106,6 +108,7 @@ export const PeerCheckRequest = Schema.Struct({
     Schema.Struct({
       sourceThreadId: ThreadId,
       sourceProjectId: ProjectId,
+      machineNeeds: Schema.optionalKey(MachineNeeds),
       /** The model the thread uses now. */
       modelSelection: ModelSelection,
       /** The thread's track at the source; null when its project is not on tracks. */
@@ -387,6 +390,7 @@ export type HandoffTargetCheck =
 export function checkAnswer(input: {
   readonly peerLabel: string;
   readonly threadId: ThreadId;
+  readonly machineNeeds?: MachineNeeds | undefined;
   readonly answer:
     | { readonly kind: "answered"; readonly response: PeerCheckResponse }
     | {
@@ -405,6 +409,11 @@ export function checkAnswer(input: {
     capabilities: response.capabilities,
   });
   if (unfit !== null) return { kind: "needs-update", message: unfit.message };
+  if (input.machineNeeds && !response.capabilities?.includes(HANDOFF_NEEDS_CAPABILITY))
+    return {
+      kind: "needs-update",
+      message: `Needs update: ${input.peerLabel} cannot verify machine requirements. Update Persi there first.`,
+    };
   const result = response.results.find((entry) => entry.sourceThreadId === input.threadId);
   if (result === undefined) {
     return { kind: "error", message: `${input.peerLabel} did not answer for this thread.` };

@@ -21,6 +21,7 @@ import {
   type HandoffPlanView,
   type HandoffRunEnding,
   isProjectCoordinatorThreadId,
+  type MachineNeeds,
   type OrchestrationV2ThreadShell,
   type Project,
   type ProjectId,
@@ -63,6 +64,9 @@ const CHECK_BATCH = 100;
 const MEASURE_CONCURRENCY = 4;
 
 export interface HandoffPlanReadDeps {
+  readonly needs: (
+    shell: OrchestrationV2ThreadShell,
+  ) => Effect.Effect<MachineNeeds | undefined, { readonly message: string }>;
   readonly self: EnvironmentId;
   readonly selfLabel: string;
   readonly shells: Effect.Effect<ReadonlyArray<OrchestrationV2ThreadShell>, HandoffModeError>;
@@ -309,8 +313,18 @@ export const makeHandoffPlanRead =
           ? { track: "review" as const, ambiguous: false }
           : { track: null, ambiguous: true };
       };
-      const asked = candidates.filter((candidate) => !candidate.projectUnread);
-      const requests = asked.map((candidate) => {
+      const checks = new Map<string, HandoffTargetCheck>();
+      const asked: Array<{ candidate: Candidate; machineNeeds: MachineNeeds | undefined }> = [];
+      for (const candidate of candidates) {
+        if (candidate.projectUnread) continue;
+        const fit = yield* deps.needs(candidate.shell).pipe(Effect.result);
+        if (fit._tag === "Failure") {
+          checks.set(candidate.shell.id, { kind: "error", message: fit.failure.message });
+          continue;
+        }
+        asked.push({ candidate, machineNeeds: fit.success });
+      }
+      const requests = asked.map(({ candidate, machineNeeds }) => {
         const driver =
           providers.find(
             (provider) => provider.instanceId === candidate.shell.modelSelection.instanceId,
@@ -320,6 +334,7 @@ export const makeHandoffPlanRead =
           candidate,
           track,
           thread: {
+            ...(machineNeeds ? { machineNeeds } : {}),
             sourceThreadId: candidate.shell.id,
             sourceProjectId: candidate.shell.projectId,
             modelSelection: candidate.shell.modelSelection,
@@ -334,7 +349,6 @@ export const makeHandoffPlanRead =
       });
 
       // 3. Ask the machine, at most a check's worth of threads at a time.
-      const checks = new Map<string, HandoffTargetCheck>();
       let unreachable: string | null = null;
       for (let start = 0; start < requests.length; start += CHECK_BATCH) {
         const chunk = requests.slice(start, start + CHECK_BATCH);
@@ -354,6 +368,7 @@ export const makeHandoffPlanRead =
             checkAnswer({
               peerLabel: label,
               threadId: entry.thread.sourceThreadId,
+              machineNeeds: entry.thread.machineNeeds,
               answer:
                 answered._tag === "Success"
                   ? { kind: "answered", response: answered.success }

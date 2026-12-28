@@ -28,6 +28,7 @@ import {
   shownOn,
 } from "./ScheduledTaskRunner.testkit.ts";
 import { ServiceUpdateHold } from "../serviceUpdate/ServiceUpdateHold.ts";
+import { ProgramSupport } from "../fleet/programSupport.ts";
 import { awaitGateOpen, makeGatedHold } from "../serviceUpdate/UpdateInstallGate.testkit.ts";
 import { RUNNER_CAPABILITIES } from "./ScheduledTaskRunnerWire.ts";
 import { RESTING_ROUTINE_NOTE } from "./ScheduledTaskCoordinatorGate.ts";
@@ -925,6 +926,67 @@ it.effect("a move cut off before it turned the routine off leaves the row as a p
     assert.equal((yield* alpha.row)?.enabled, 0);
     assert.equal((yield* alpha.record)?.state, "settled");
   }),
+);
+
+it.effect("Bring back checks the routine and only its live own thread before release", () =>
+  Effect.gen(function* () {
+    yield* start;
+    const { machines } = yield* fleet(["alpha", "beta"]);
+    const [alpha, beta] = machines as [Machine, Machine];
+    const task = yield* alpha.seed({
+      prompt: "Run FFmpeg",
+      ownThread: true,
+      threadId: "previous-run",
+    });
+    yield* alpha.sql`INSERT INTO orchestration_v2_projection_threads ${alpha.sql.insert({
+      thread_id: task.threadId,
+      project_id: task.projectId,
+      title: "Previous run",
+      default_provider: "codex",
+      runtime_mode: "full-access",
+      interaction_mode: "default",
+      created_at: NOON,
+      updated_at: NOON,
+      deleted_at: null,
+      payload_json: JSON.stringify({ machineNeeds: ["linux", "macos"] }),
+    })}`;
+    yield* beta.seed({ prompt: task.prompt });
+    yield* settle(alpha);
+    assert.equal((yield* move(alpha, beta, task)).kind, "moved");
+    const bringBack = alpha.transfer!.bringBack({
+      task: { id: task.id, projectId: task.projectId },
+      target: beta.environmentId,
+      targetLabel: beta.name,
+      wasEnabled: true,
+    });
+    // No machine satisfies both OS requirements while this thread is still in use.
+    const bound = yield* bringBack;
+    assert.equal(bound.kind, "failed");
+    assert.include(bound.detail, "cannot run this work");
+    assert.equal((yield* beta.row)?.enabled, 1);
+    // Dispatch will replace the deleted thread, but still needs the routine's FFmpeg.
+    yield* alpha.sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${NOON}
+      WHERE thread_id = ${task.threadId}`;
+    const denied = yield* bringBack.pipe(
+      Effect.provideService(ProgramSupport, { check: async () => "disabled" }),
+    );
+    assert.equal(denied.kind, "failed");
+    assert.include(denied.detail, "FFmpeg disabled");
+    assert.equal((yield* beta.row)?.enabled, 1);
+    assert.equal((yield* alpha.row)?.enabled, 0);
+    assert.equal((yield* alpha.record)?.runnerEnvironmentId, beta.environmentId);
+    // Compare against the stored binding so enable reuses the pre-release check.
+    let probes = 0;
+    const restored = yield* bringBack.pipe(
+      Effect.provideService(ProgramSupport, {
+        check: async () => (++probes === 1 ? "enabled" : "unknown"),
+      }),
+    );
+    assert.equal(restored.kind, "returned");
+    assert.equal(probes, 1);
+    assert.isUndefined(yield* beta.row);
+    assert.equal((yield* alpha.row)?.enabled, 1);
+  }).pipe(Effect.provideService(ProgramSupport, { check: async () => "enabled" })),
 );
 
 it.effect("a routine taken back is named as the runner by every other copy again", () =>
