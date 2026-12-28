@@ -25,6 +25,7 @@ SOURCES=(
   "$DIR/Jarvis2CaptureAndAX.swift"
   "$DIR/Jarvis2InputAndApps.swift"
   "$DIR/Jarvis2Takeover.swift"
+  "$DIR/Jarvis2Gestures.swift"
   "$DIR/Jarvis2LocalSpeechSeams.swift"
   "$DIR/../live-control/LiveLocalSpeech.swift"
   "$DIR/Jarvis2LocalSpeech.swift"

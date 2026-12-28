@@ -22,6 +22,20 @@ struct Jarvis2NativeRequest: Decodable {
     let engine: String?
     /// start_listening with "parakeet-local": the model folder the server downloaded to.
     let modelDirectory: String?
+    /// drag: where the button is released.
+    let toX: Double?
+    let toY: Double?
+    /// draw: one polyline of 2 to `Jarvis2Gestures.maxPoints` points.
+    let points: [Jarvis2GesturePoint]?
+    /// open_url: an http, https or mailto address.
+    let url: String?
+    /// open_path: an absolute path inside the user's home.
+    let path: String?
+}
+
+struct Jarvis2GesturePoint: Decodable, Equatable {
+    let x: Double
+    let y: Double
 }
 
 struct Jarvis2PermissionSnapshot: Encodable {

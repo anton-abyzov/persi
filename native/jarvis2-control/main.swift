@@ -335,6 +335,36 @@ private func runSelfTest() -> Int32 {
     assertEq(micOnlyRes.ok, true, "includeSpeech=false succeeds after mic allow")
     assertEq(micOnlyCalls, ["mic"], "includeSpeech=false skips speech prompt")
 
+    // 10. Gestures and open targets (pure; nothing is posted or opened)
+    let line = Jarvis2Gestures.path(along: [CGPoint(x: 0, y: 0), CGPoint(x: 60, y: 0)])
+    assertEq(line.count, 10, "drag path steps every 6 px")
+    assertEq(line.last, CGPoint(x: 60, y: 0), "drag path ends on the release point")
+    let far = Jarvis2Gestures.path(along: [CGPoint(x: 0, y: 0), CGPoint(x: 16_000, y: 0), CGPoint(x: 0, y: 16_000)])
+    assertEq(far.count <= Jarvis2Gestures.maxSteps, true, "draw path is bounded")
+    assertEq(Jarvis2Gestures.validPolyline([CGPoint(x: 1, y: 1)]), false, "one point is not a stroke")
+    assertEq(Jarvis2Gestures.validPolyline(Array(repeating: CGPoint(x: 1, y: 1), count: 201)), false, "201 points refused")
+    assertEq(Jarvis2Gestures.validPolyline([CGPoint(x: 1, y: 1), CGPoint(x: 20_000, y: 1)]), false, "out of range point refused")
+    let generation = Jarvis2Gestures.currentGeneration()
+    Jarvis2Gestures.cancelAll()
+    assertEq(Jarvis2Gestures.isCancelled(since: generation), true, "cancel stops earlier gestures")
+    assertEq(Jarvis2Json.decodeRequest("{\"id\":\"g1\",\"op\":\"draw\",\"points\":[{\"x\":1,\"y\":2},{\"x\":3,\"y\":4}]}")?.points?.count, 2, "decode draw points")
+    let h = "/Users/someone"
+    assertEq(Jarvis2OpenTargets.pathRefusal("/Users/someone/Documents/report.pdf", home: h), nil, "document in home opens")
+    assertEq(Jarvis2OpenTargets.pathRefusal("/Users/someone/Documents/../.ssh/id_rsa", home: h), "path_not_normalized", "traversal refused")
+    assertEq(Jarvis2OpenTargets.pathRefusal("/Users/someone/.specwithcode/userdata", home: h), "hidden_path_blocked", "Persi state refused")
+    assertEq(Jarvis2OpenTargets.pathRefusal("/Users/someone/Library/Application Support/Persi", home: h), "library_blocked", "Library refused")
+    assertEq(Jarvis2OpenTargets.pathRefusal("/Users/someone/Downloads/run.command", home: h), "executable_blocked", "script refused")
+    assertEq(Jarvis2OpenTargets.pathRefusal("/Users/someone/Applications/Tool.app/Contents", home: h), "executable_blocked", "inside an app refused")
+    assertEq(Jarvis2OpenTargets.pathRefusal("/etc/hosts", home: h), "outside_home", "outside home refused")
+    assertEq(Jarvis2OpenTargets.pathRefusal("/Users/someoneelse/notes.txt", home: h), "outside_home", "sibling home refused")
+    assertEq(Jarvis2OpenTargets.urlRefusal("https://example.com/page"), nil, "public https opens")
+    assertEq(Jarvis2OpenTargets.urlRefusal("file:///etc/passwd"), "scheme_blocked", "file url refused")
+    assertEq(Jarvis2OpenTargets.urlRefusal("persi://thread/1"), "persi_link_blocked", "Persi link refused")
+    assertEq(Jarvis2OpenTargets.urlRefusal("https://user:pw@example.com"), "credentials_blocked", "credentials refused")
+    assertEq(Jarvis2OpenTargets.urlRefusal("http://127.0.0.1:3773/"), "local_address_blocked", "loopback refused")
+    assertEq(Jarvis2OpenTargets.urlRefusal("http://2130706433/"), "local_address_blocked", "numeric loopback refused")
+    assertEq(Jarvis2OpenTargets.urlRefusal("http://[::1]/"), "local_address_blocked", "ipv6 loopback refused")
+
     if failures.isEmpty {
         print("jarvis2-control self-test: PASS (all pure-logic checks green; 0 windows, 0 TCC prompts, 0 downloads)")
         return 0
@@ -353,8 +383,16 @@ private func runStdioLoop() -> Int32 {
     let hud = Jarvis2LiveTakeoverAndHud()
     let voiceAuthLock = NSLock()
     var voiceAuthInFlight = false
+    // Drag and draw run here, off the reader, so halt and cancel_turn are read mid-stroke.
+    let gestureQueue = DispatchQueue(label: "persi.jarvis2.gestures", qos: .userInitiated)
+    let finishGestures = {
+        Jarvis2Gestures.cancelAll()
+        // Waits for a running stroke to stop at its next point and release the button.
+        gestureQueue.sync {}
+    }
 
     let handleTakeover: (Jarvis2TakeoverReason) -> Void = { reason in
+        Jarvis2Gestures.cancelAll()
         voice.stopListening()
         voice.stopSpeaking()
         hud.stopMonitoring()
@@ -472,6 +510,36 @@ private func runStdioLoop() -> Int32 {
             case "scroll":
                 let res = Jarvis2InputAndApps.scroll(deltaX: req.deltaX ?? 0, deltaY: req.deltaY ?? 0)
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
+            case "move_pointer":
+                let res = Jarvis2Gestures.movePointer(x: req.x ?? .nan, y: req.y ?? .nan, takeover: hud.detector)
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
+            case "drag", "draw":
+                // The generation is taken in request order, so a halt read after this line stops it.
+                let generation = Jarvis2Gestures.currentGeneration()
+                let requestId = req.id
+                let points: [CGPoint]
+                if req.op == "drag" {
+                    guard let x = req.x, let y = req.y, let toX = req.toX, let toY = req.toY else {
+                        Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: false, detail: "invalid_gesture"))
+                        break
+                    }
+                    points = [CGPoint(x: x, y: y), CGPoint(x: toX, y: toY)]
+                } else {
+                    points = (req.points ?? []).map { CGPoint(x: $0.x, y: $0.y) }
+                }
+                let isDrag = req.op == "drag"
+                gestureQueue.async {
+                    let res = isDrag
+                        ? Jarvis2Gestures.drag(from: points[0], to: points[1], generation: generation, takeover: hud.detector)
+                        : Jarvis2Gestures.draw(points: points, generation: generation, takeover: hud.detector)
+                    Jarvis2Json.emit(Jarvis2NativeResponse(id: requestId, ok: res.ok, detail: res.detail))
+                }
+            case "open_url":
+                let res = Jarvis2OpenTargets.openURL(req.url ?? "")
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
+            case "open_path":
+                let res = Jarvis2OpenTargets.openPath(req.path ?? "")
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
             case "start_listening":
                 let res = voice.startListening(engine: req.engine, modelDirectory: req.modelDirectory)
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
@@ -511,16 +579,19 @@ private func runStdioLoop() -> Int32 {
                 hud.hideApproval()
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "approval_hidden"))
             case "cancel_turn":
+                Jarvis2Gestures.cancelAll()
                 voice.stopSpeaking()
                 hud.hideApproval()
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "turn_cancelled"))
             case "halt":
+                Jarvis2Gestures.cancelAll()
                 voice.stopListening()
                 voice.stopSpeaking()
                 hud.stopMonitoring()
                 hud.hideHud()
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "halted"))
             case "shutdown":
+                finishGestures()
                 voice.stopListening()
                 voice.stopSpeaking()
                 hud.stopMonitoring()
@@ -531,6 +602,7 @@ private func runStdioLoop() -> Int32 {
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: false, detail: "unknown_op:\(req.op)"))
             }
         }
+        finishGestures()
         exit(0)
     }
 

@@ -26,7 +26,8 @@ const PLANNER_TIMEOUT_MS = 20_000;
 const DEFAULT_LOCAL_BASE_URL = "http://127.0.0.1:11434/v1";
 
 const JSON_RESPONSE_FORMAT_INSTRUCTIONS = [
-  'Return strictly valid JSON with shape: {"replyText": "<under 15 words>", "actions": [{"id": "s1", "kind": "open_app|focus_app|click|type_text|hotkey|scroll", "targetApp": "...", "label": "...", "text": "...", "hotkey": "...", "x": 0, "y": 0, "deltaX": 0, "deltaY": 0, "irreversibleHint": false}]}',
+  'Return strictly valid JSON with shape: {"replyText": "<under 15 words>", "actions": [{"id": "s1", "kind": "open_app|focus_app|click|type_text|hotkey|scroll|move_pointer|drag|draw|open_url|open_path", "targetApp": "...", "label": "...", "text": "...", "hotkey": "...", "x": 0, "y": 0, "deltaX": 0, "deltaY": 0, "toX": 0, "toY": 0, "points": [{"x": 0, "y": 0}], "url": "https://...", "path": "/absolute/path", "irreversibleHint": false}]}',
+  "move_pointer uses x, y. drag presses at x, y and releases at toX, toY inside one app. draw is one stroke of 2 to 200 points in a drawing canvas. Give gesture coordinates like click coordinates. open_url opens an https address in the default browser. open_path opens a file or folder inside the user's home in its default app; open apps with open_app, never by path.",
   "Only emit executable Mac primitives grounded in the visible screenshot or AX summary. Always include a descriptive label on clicks, and set irreversibleHint=true for sending, deleting, paying, submitting auth, or changing settings. If no action is needed, return an empty actions array.",
 ].join("\n");
 

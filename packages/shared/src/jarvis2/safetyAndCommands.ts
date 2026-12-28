@@ -21,6 +21,11 @@ const Jarvis2ActionKindSchema = Schema.Literals([
   "submit_auth",
   "change_system_setting",
   "run_shell",
+  "move_pointer",
+  "drag",
+  "draw",
+  "open_url",
+  "open_path",
 ]);
 export type Jarvis2ActionKind = typeof Jarvis2ActionKindSchema.Type;
 
@@ -36,6 +41,19 @@ const Jarvis2ProposedActionSchema = Schema.Struct({
   deltaX: Schema.optional(Schema.Number),
   deltaY: Schema.optional(Schema.Number),
   irreversibleHint: Schema.optional(Schema.Boolean),
+  /** drag: where the button is released. */
+  toX: Schema.optional(Schema.Number),
+  toY: Schema.optional(Schema.Number),
+  /** draw: one polyline, at most `JARVIS2_MAX_DRAW_POINTS` points. */
+  points: Schema.optional(
+    Schema.Array(Schema.Struct({ x: Schema.Number, y: Schema.Number })).check(
+      Schema.isMaxLength(200), // JARVIS2_MAX_DRAW_POINTS, declared below
+    ),
+  ),
+  /** open_url: an http, https or mailto address, opened in its default app. */
+  url: Schema.optional(Schema.String),
+  /** open_path: an absolute path inside the user's home, opened in its default app. */
+  path: Schema.optional(Schema.String),
 });
 export type Jarvis2ProposedAction = typeof Jarvis2ProposedActionSchema.Type;
 
@@ -80,6 +98,14 @@ export interface Jarvis2ActionSafetyContext {
   readonly elementUnderPointerOwnerApp?: string | undefined;
   readonly elementUnderPointerOwnerBundleId?: string | undefined;
   readonly elementUnderPointerLabel?: string | undefined;
+  /** drag and draw: the element under the point where the stroke ends. */
+  readonly gestureEndChecked?: boolean | undefined;
+  readonly gestureEndRole?: string | undefined;
+  readonly gestureEndTitle?: string | undefined;
+  readonly gestureEndOwnerApp?: string | undefined;
+  readonly gestureEndOwnerBundleId?: string | undefined;
+  /** open_path: the user's home folder; paths outside it are blocked, and so is any path without it. */
+  readonly homeDirectory?: string | undefined;
 }
 
 const SELF_APP_PATTERNS = [
@@ -363,6 +389,388 @@ function matchesAnyApp(candidates: readonly string[], patterns: readonly string[
   );
 }
 
+/** Bounds shared by the planner parser, the helper request schema and the Swift helper. */
+export const JARVIS2_MAX_DRAW_POINTS = 200;
+export const JARVIS2_MAX_GESTURE_COORD = 16_384;
+export const JARVIS2_MAX_OPEN_URL_LENGTH = 2_048;
+export const JARVIS2_MAX_OPEN_PATH_LENGTH = 1_024;
+
+interface Jarvis2GesturePoint {
+  readonly x: number;
+  readonly y: number;
+}
+
+function isGestureCoord(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    Math.abs(value) <= JARVIS2_MAX_GESTURE_COORD
+  );
+}
+
+/**
+ * Where a gesture starts and ends, or null when it is not a gesture or its geometry is missing
+ * or out of bounds. move_pointer has no separate end.
+ */
+export function jarvis2GestureEndpoints(action: Jarvis2ProposedAction): {
+  readonly start: Jarvis2GesturePoint;
+  readonly end: Jarvis2GesturePoint | null;
+} | null {
+  if (action.kind === "move_pointer") {
+    if (!isGestureCoord(action.x) || !isGestureCoord(action.y)) return null;
+    return { start: { x: action.x, y: action.y }, end: null };
+  }
+  if (action.kind === "drag") {
+    if (
+      !isGestureCoord(action.x) ||
+      !isGestureCoord(action.y) ||
+      !isGestureCoord(action.toX) ||
+      !isGestureCoord(action.toY)
+    ) {
+      return null;
+    }
+    return { start: { x: action.x, y: action.y }, end: { x: action.toX, y: action.toY } };
+  }
+  if (action.kind === "draw") {
+    const points = action.points;
+    if (
+      points === undefined ||
+      points.length < 2 ||
+      points.length > JARVIS2_MAX_DRAW_POINTS ||
+      !points.every((p) => isGestureCoord(p.x) && isGestureCoord(p.y))
+    ) {
+      return null;
+    }
+    const first = points[0]!;
+    const last = points[points.length - 1]!;
+    return { start: { x: first.x, y: first.y }, end: { x: last.x, y: last.y } };
+  }
+  return null;
+}
+
+const DOCK_PATTERNS = ["dock", "com.apple.dock"] as const;
+const TRASH_TITLE_PATTERN = /\b(?:trash|bin|wastebasket)\b/i;
+
+/**
+ * move_pointer, drag and draw. Persi, protected apps and terminals at either end were already
+ * handled by the caller; this needs both ends verified by the helper, keeps every stroke inside
+ * one app, and asks for a physical click for the Dock, the Trash, messaging apps and risky labels.
+ */
+function classifyJarvis2Gesture(
+  action: Jarvis2ProposedAction,
+  context: Jarvis2ActionSafetyContext | undefined,
+  effectiveApps: readonly string[],
+): Jarvis2SafetyVerdict {
+  const endpoints = jarvis2GestureEndpoints(action);
+  if (endpoints === null) {
+    return {
+      decision: "blocked",
+      reason: `Gesture (${action.kind}) coordinates are missing or out of range.`,
+    };
+  }
+  const startApp = (
+    context?.elementUnderPointerOwnerBundleId ||
+    context?.elementUnderPointerOwnerApp ||
+    ""
+  )
+    .trim()
+    .toLowerCase();
+  const endApp = (context?.gestureEndOwnerBundleId || context?.gestureEndOwnerApp || "")
+    .trim()
+    .toLowerCase();
+  const hasEnd = endpoints.end !== null;
+  if (
+    context?.elementUnderPointerChecked !== true ||
+    startApp.length === 0 ||
+    (hasEnd && (context?.gestureEndChecked !== true || endApp.length === 0))
+  ) {
+    return {
+      decision: "confirm_physical_click",
+      reason: `The app under the ${action.kind} ${hasEnd ? "start and end points" : "target point"} could not be verified; physical click required.`,
+      voiceApprovalAllowed: false,
+    };
+  }
+  const ownerApps = [
+    (context?.elementUnderPointerOwnerApp ?? "").trim().toLowerCase(),
+    (context?.elementUnderPointerOwnerBundleId ?? "").trim().toLowerCase(),
+    (context?.gestureEndOwnerApp ?? "").trim().toLowerCase(),
+    (context?.gestureEndOwnerBundleId ?? "").trim().toLowerCase(),
+  ];
+  const titles = [
+    context?.elementUnderPointerTitle ?? "",
+    context?.elementUnderPointerLabel ?? "",
+    context?.gestureEndTitle ?? "",
+    action.label ?? "",
+  ];
+  if (ownerApps.some((app) => DOCK_PATTERNS.some((pattern) => app === pattern))) {
+    return {
+      decision: "confirm_physical_click",
+      reason: `A ${action.kind} that starts or ends on the Dock requires physical click approval.`,
+      voiceApprovalAllowed: false,
+    };
+  }
+  if (action.kind !== "move_pointer" && titles.some((t) => TRASH_TITLE_PATTERN.test(t))) {
+    return {
+      decision: "confirm_physical_click",
+      reason: `A ${action.kind} onto the Trash requires physical click approval.`,
+      voiceApprovalAllowed: false,
+    };
+  }
+  if (action.kind === "move_pointer") {
+    return {
+      decision: "harmless_immediate",
+      reason: "Deterministic harmless Mac step (move_pointer) over a verified app.",
+    };
+  }
+  if (matchesAnyApp(effectiveApps, COMMS_APP_PATTERNS)) {
+    return {
+      decision: "confirm_physical_click",
+      reason: `A ${action.kind} inside a messaging or mail app requires physical click approval.`,
+      voiceApprovalAllowed: false,
+    };
+  }
+  if (startApp !== endApp) {
+    return {
+      decision: "confirm_physical_click",
+      reason: `A ${action.kind} from one app into another can move or share content; physical click required.`,
+      voiceApprovalAllowed: false,
+    };
+  }
+  if (titles.some((t) => RISKY_LABEL_PATTERN.test(t))) {
+    return {
+      decision: "confirm_physical_click",
+      reason: `The ${action.kind} target indicates a high-impact step; physical click required.`,
+      voiceApprovalAllowed: false,
+    };
+  }
+  return {
+    decision: "harmless_immediate",
+    reason: `Deterministic harmless Mac step (${action.kind}) inside one verified app.`,
+  };
+}
+
+const UNSAFE_OPEN_TARGET_CHAR_PATTERN = /[\u0000-\u0020\u007f-\u00a0\u2028\u2029\\]|\p{Cf}/u;
+const PERSI_LINK_SCHEME_PATTERN = /^(?:persi|studio|specwithcode|specweave)/i;
+const BLOCKED_URL_HOSTS = new Set<string>([
+  "localhost",
+  "0.0.0.0",
+  "[::]",
+  "[::1]",
+  "metadata",
+  "metadata.google.internal",
+  "instance-data",
+]);
+
+function isBlockedUrlHost(host: string): boolean {
+  if (BLOCKED_URL_HOSTS.has(host) || host.endsWith(".localhost")) return true;
+  if (/^(?:127|0)\.\d+\.\d+\.\d+$/.test(host) || /^169\.254\.\d+\.\d+$/.test(host)) {
+    return true;
+  }
+  // IPv4-mapped or -compatible IPv6 literals can reach the loopback address.
+  if (host.startsWith("[") && /^\[(?:::ffff:|::)[0-9a-f.:]*\]$/.test(host)) return true;
+  return host.startsWith("[fe8") || host.startsWith("[fe9") || host.startsWith("[fea") || host.startsWith("[feb");
+}
+
+function isPrivateOrLocalUrlHost(host: string): boolean {
+  if (host.startsWith("[")) return true;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) return true;
+  if (!host.includes(".")) return true;
+  return host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".home.arpa");
+}
+
+/**
+ * open_url: public http and https pages open at once; mailto needs a physical click; Persi deep
+ * links, file, javascript, data and every other scheme, credentials in the address, loopback,
+ * link-local and cloud metadata hosts are blocked. LAN and IP-literal hosts need a physical click.
+ */
+export function classifyJarvis2OpenUrl(raw: string | undefined): Jarvis2SafetyVerdict {
+  const value = raw ?? "";
+  if (
+    value.length === 0 ||
+    value.length > JARVIS2_MAX_OPEN_URL_LENGTH ||
+    UNSAFE_OPEN_TARGET_CHAR_PATTERN.test(value)
+  ) {
+    return { decision: "blocked", reason: "The address is empty, too long or has unsafe characters." };
+  }
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(value)?.[1]?.toLowerCase();
+  if (scheme === undefined) {
+    return { decision: "blocked", reason: "The address has no scheme." };
+  }
+  if (PERSI_LINK_SCHEME_PATTERN.test(scheme)) {
+    return { decision: "blocked", reason: "Persi links are blocked; Jarvis never acts inside Persi." };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return { decision: "blocked", reason: "The address could not be read." };
+  }
+  if (parsed.protocol !== `${scheme}:`) {
+    return { decision: "blocked", reason: "The address scheme is ambiguous." };
+  }
+  if (scheme === "mailto") {
+    return {
+      decision: "confirm_physical_click",
+      reason: "Opening a mail draft requires physical click approval.",
+      voiceApprovalAllowed: false,
+    };
+  }
+  if (scheme !== "http" && scheme !== "https") {
+    return {
+      decision: "blocked",
+      reason: `Only web addresses open from Jarvis; ${scheme}: links are blocked.`,
+    };
+  }
+  if (parsed.username.length > 0 || parsed.password.length > 0) {
+    return { decision: "blocked", reason: "Addresses with a user name or password are blocked." };
+  }
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  if (host.length === 0 || isBlockedUrlHost(host)) {
+    return {
+      decision: "blocked",
+      reason: "Local, loopback and metadata addresses are blocked; they can reach Persi's own server.",
+    };
+  }
+  if (isPrivateOrLocalUrlHost(host)) {
+    return {
+      decision: "confirm_physical_click",
+      reason: `A local network address (${host}) requires physical click approval.`,
+      voiceApprovalAllowed: false,
+    };
+  }
+  return {
+    decision: "harmless_immediate",
+    reason: `Opens a public web page (${host}) in the default browser.`,
+  };
+}
+
+/** Never opened from open_path: apps, installers, scripts, links and other things that run. */
+const BLOCKED_OPEN_PATH_EXTENSIONS = new Set<string>([
+  "app",
+  "appex",
+  "action",
+  "applescript",
+  "bash",
+  "bat",
+  "bundle",
+  "cmd",
+  "command",
+  "configprofile",
+  "csh",
+  "dmg",
+  "exe",
+  "fileloc",
+  "fish",
+  "framework",
+  "inetloc",
+  "jar",
+  "kext",
+  "ksh",
+  "mobileconfig",
+  "mpkg",
+  "msi",
+  "osax",
+  "pkg",
+  "pl",
+  "plugin",
+  "prefpane",
+  "py",
+  "pyw",
+  "qlgenerator",
+  "rb",
+  "saver",
+  "scpt",
+  "scptd",
+  "service",
+  "sh",
+  "shortcut",
+  "systemextension",
+  "tcsh",
+  "terminal",
+  "tool",
+  "url",
+  "vbs",
+  "webloc",
+  "workflow",
+  "xpc",
+  "zsh",
+]);
+
+const CREDENTIAL_SEGMENT_PATTERN =
+  /^(?:keychains?|credentials?|secrets?|tokens?|passwords?|private[-_ ]?keys?)$|keychain|^id_(?:rsa|dsa|ecdsa|ed25519)|\.(?:pem|p12|pfx|kdbx|gpg|pgp|ovpn)$/i;
+
+function isNormalizedAbsolutePath(path: string): boolean {
+  if (!path.startsWith("/") || path === "/") return false;
+  return path
+    .slice(1)
+    .split("/")
+    .every((segment) => segment.length > 0 && segment !== "." && segment !== "..");
+}
+
+/**
+ * open_path, a lexical check the Swift helper repeats after resolving links: an absolute,
+ * normalized path inside the user's home (or home itself), never a hidden folder or file
+ * (`.ssh`, `.specwithcode`, `.specweave-studio`, `.aws`, `.env`), never `~/Library` (Keychains,
+ * Application Support/Persi, other apps' data), never a credential-named file and never anything
+ * that runs. The file opens in its default app.
+ */
+export function classifyJarvis2OpenPath(
+  raw: string | undefined,
+  homeDirectory: string | undefined,
+): Jarvis2SafetyVerdict {
+  const path = raw ?? "";
+  if (
+    path.length === 0 ||
+    path.length > JARVIS2_MAX_OPEN_PATH_LENGTH ||
+    UNSAFE_OPEN_TARGET_CHAR_PATTERN.test(path.replaceAll(" ", "_"))
+  ) {
+    return { decision: "blocked", reason: "The path is empty, too long or has unsafe characters." };
+  }
+  if (!isNormalizedAbsolutePath(path)) {
+    return {
+      decision: "blocked",
+      reason: "Only absolute, normalized paths open (no ~, ., .. or empty parts).",
+    };
+  }
+  const home = (homeDirectory ?? "").replace(/\/+$/, "");
+  if (home.length === 0 || !isNormalizedAbsolutePath(home)) {
+    return { decision: "blocked", reason: "The home folder is unknown, so no path can open." };
+  }
+  if (path !== home && !path.startsWith(`${home}/`)) {
+    return { decision: "blocked", reason: "Only paths inside your home folder open." };
+  }
+  const inside = path === home ? [] : path.slice(home.length + 1).split("/");
+  if (inside.some((segment) => segment.startsWith("."))) {
+    return {
+      decision: "blocked",
+      reason: "Hidden folders and files (Persi state, keys, credentials) never open.",
+    };
+  }
+  if (inside[0]?.toLowerCase() === "library") {
+    return {
+      decision: "blocked",
+      reason: "The Library folder (Keychains, Persi and other app data) never opens.",
+    };
+  }
+  if (inside.some((segment) => CREDENTIAL_SEGMENT_PATTERN.test(segment))) {
+    return { decision: "blocked", reason: "Keychains, keys and credential files never open." };
+  }
+  for (const segment of inside) {
+    const dot = segment.lastIndexOf(".");
+    const ext = dot > 0 ? segment.slice(dot + 1).toLowerCase() : "";
+    if (BLOCKED_OPEN_PATH_EXTENSIONS.has(ext)) {
+      return {
+        decision: "blocked",
+        reason: `Apps, installers and scripts (.${ext}) never open from a path; open apps by name.`,
+      };
+    }
+  }
+  return {
+    decision: "harmless_immediate",
+    reason: "Opens a file or folder inside your home folder in its default app.",
+  };
+}
+
 /**
  * Strict allowlist safety gate.
  *
@@ -380,10 +788,25 @@ export function classifyJarvis2Action(
   const frontBundleLower = (context?.frontmostBundleId ?? "").trim().toLowerCase();
   const ownerAppLower = (context?.elementUnderPointerOwnerApp ?? "").trim().toLowerCase();
   const ownerBundleLower = (context?.elementUnderPointerOwnerBundleId ?? "").trim().toLowerCase();
+  const endOwnerAppLower = (context?.gestureEndOwnerApp ?? "").trim().toLowerCase();
+  const endOwnerBundleLower = (context?.gestureEndOwnerBundleId ?? "").trim().toLowerCase();
+  // open_url and open_path hand a target to its default app, like open_app: they never act in
+  // the frontmost window. A gesture also counts the app under its end point.
   const effectiveApps =
-    action.kind === "open_app" || action.kind === "focus_app"
+    action.kind === "open_app" ||
+    action.kind === "focus_app" ||
+    action.kind === "open_url" ||
+    action.kind === "open_path"
       ? [targetAppLower]
-      : [targetAppLower, frontAppLower, frontBundleLower, ownerAppLower, ownerBundleLower];
+      : [
+          targetAppLower,
+          frontAppLower,
+          frontBundleLower,
+          ownerAppLower,
+          ownerBundleLower,
+          endOwnerAppLower,
+          endOwnerBundleLower,
+        ];
 
   const combinedText = [
     action.label ?? "",
@@ -391,6 +814,8 @@ export function classifyJarvis2Action(
     action.hotkey ?? "",
     context?.elementUnderPointerTitle ?? "",
     context?.elementUnderPointerLabel ?? "",
+    context?.gestureEndTitle ?? "",
+    action.path ?? "",
   ]
     .join(" ")
     .trim();
@@ -614,6 +1039,17 @@ export function classifyJarvis2Action(
       };
     }
 
+    case "move_pointer":
+    case "drag":
+    case "draw":
+      return classifyJarvis2Gesture(action, context, effectiveApps);
+
+    case "open_url":
+      return classifyJarvis2OpenUrl(action.url);
+
+    case "open_path":
+      return classifyJarvis2OpenPath(action.path, context?.homeDirectory);
+
     default:
       return {
         decision: "confirm_physical_click",
@@ -703,6 +1139,36 @@ export function formatJarvis2ApprovalSummary(
     return plannerNote && plannerNote !== realTitle
       ? `${realTarget} (note: ${plannerNote})`
       : realTarget;
+  }
+  const withNote = (base: string, shown?: string) =>
+    plannerNote && plannerNote !== shown ? `${base} (note: ${plannerNote})` : base;
+  const at = (x: number | undefined, y: number | undefined) =>
+    `(${Math.round(x ?? 0)}, ${Math.round(y ?? 0)})`;
+  if (action.kind === "open_url") {
+    const url = escapeJarvis2ApprovalText(action.url ?? "(no address)");
+    return withNote(`"${url}" (open link in its default app)`, url);
+  }
+  if (action.kind === "open_path") {
+    const path = escapeJarvis2ApprovalText(action.path ?? "(no path)");
+    return withNote(`"${path}" (open in its default app)`, path);
+  }
+  if (action.kind === "move_pointer") {
+    return withNote(`move pointer to ${at(action.x, action.y)} in ${realApp}`);
+  }
+  if (action.kind === "drag" || action.kind === "draw") {
+    const startTitle = context?.elementUnderPointerTitle?.trim();
+    const endTitle = context?.gestureEndTitle?.trim();
+    const endApp = escapeJarvis2ApprovalText(context?.gestureEndOwnerApp?.trim() || realApp);
+    const first = action.kind === "draw" ? action.points?.[0] : { x: action.x, y: action.y };
+    const last =
+      action.kind === "draw"
+        ? action.points?.[action.points.length - 1]
+        : { x: action.toX, y: action.toY };
+    const from = `${at(first?.x, first?.y)}${startTitle ? ` "${escapeJarvis2ApprovalText(startTitle)}"` : ""} in ${realApp}`;
+    const to = `${at(last?.x, last?.y)}${endTitle ? ` "${escapeJarvis2ApprovalText(endTitle)}"` : ""} in ${endApp}`;
+    const verb =
+      action.kind === "draw" ? `draw ${action.points?.length ?? 0} points` : "drag";
+    return withNote(`${verb} from ${from} to ${to}`);
   }
   const target = escapeJarvis2ApprovalText(action.targetApp?.trim() || realApp);
   const extraRaw = action.text?.trim() || action.hotkey?.trim() || plannerNoteRaw || "";
@@ -953,6 +1419,10 @@ export class Jarvis2LayoutCache {
   }
 }
 
+const GestureCoord = Schema.Finite.check(
+  Schema.isBetween({ minimum: -JARVIS2_MAX_GESTURE_COORD, maximum: JARVIS2_MAX_GESTURE_COORD }),
+);
+
 export const Jarvis2NativeRequestSchema = Schema.Union([
   Schema.Struct({ id: Schema.String, op: Schema.Literal("ping") }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("capabilities") }),
@@ -993,6 +1463,33 @@ export const Jarvis2NativeRequestSchema = Schema.Union([
     op: Schema.Literal("scroll"),
     deltaX: Schema.Number,
     deltaY: Schema.Number,
+  }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("move_pointer"), x: GestureCoord, y: GestureCoord }),
+  Schema.Struct({
+    id: Schema.String,
+    op: Schema.Literal("drag"),
+    x: GestureCoord,
+    y: GestureCoord,
+    toX: GestureCoord,
+    toY: GestureCoord,
+  }),
+  Schema.Struct({
+    id: Schema.String,
+    op: Schema.Literal("draw"),
+    points: Schema.Array(Schema.Struct({ x: GestureCoord, y: GestureCoord })).check(
+      Schema.isMinLength(2),
+      Schema.isMaxLength(JARVIS2_MAX_DRAW_POINTS),
+    ),
+  }),
+  Schema.Struct({
+    id: Schema.String,
+    op: Schema.Literal("open_url"),
+    url: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(JARVIS2_MAX_OPEN_URL_LENGTH)),
+  }),
+  Schema.Struct({
+    id: Schema.String,
+    op: Schema.Literal("open_path"),
+    path: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(JARVIS2_MAX_OPEN_PATH_LENGTH)),
   }),
   Schema.Struct({
     id: Schema.String,
@@ -1142,7 +1639,38 @@ const VALID_ACTION_KINDS = new Set<Jarvis2ActionKind>([
   "submit_auth",
   "change_system_setting",
   "run_shell",
+  "move_pointer",
+  "drag",
+  "draw",
+  "open_url",
+  "open_path",
 ]);
+
+/** A whole polyline or nothing: 2 to 200 finite points inside the screenshot bounds. */
+function parsePlannerPoints(raw: unknown): Array<{ x: number; y: number }> | undefined {
+  if (!Array.isArray(raw) || raw.length < 2 || raw.length > JARVIS2_MAX_DRAW_POINTS) {
+    return undefined;
+  }
+  const points: Array<{ x: number; y: number }> = [];
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null) return undefined;
+    const { x, y } = item as Record<string, unknown>;
+    if (
+      typeof x !== "number" ||
+      typeof y !== "number" ||
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      x < 0 ||
+      y < 0 ||
+      x > JARVIS2_MAX_GESTURE_COORD ||
+      y > JARVIS2_MAX_GESTURE_COORD
+    ) {
+      return undefined;
+    }
+    points.push({ x, y });
+  }
+  return points;
+}
 
 export interface Jarvis2ParsedPlannerOutput {
   readonly replyText: string;
@@ -1196,6 +1724,17 @@ export function parseJarvis2PlannerJson(rawText: string): Jarvis2ParsedPlannerOu
         : {}),
       ...(typeof rec.irreversibleHint === "boolean"
         ? { irreversibleHint: rec.irreversibleHint }
+        : {}),
+      ...(typeof rec.toX === "number" && Number.isFinite(rec.toX) ? { toX: rec.toX } : {}),
+      ...(typeof rec.toY === "number" && Number.isFinite(rec.toY) ? { toY: rec.toY } : {}),
+      ...(rec.kind === "draw" && parsePlannerPoints(rec.points) !== undefined
+        ? { points: parsePlannerPoints(rec.points)! }
+        : {}),
+      ...(typeof rec.url === "string" && rec.url.length <= JARVIS2_MAX_OPEN_URL_LENGTH
+        ? { url: rec.url }
+        : {}),
+      ...(typeof rec.path === "string" && rec.path.length <= JARVIS2_MAX_OPEN_PATH_LENGTH
+        ? { path: rec.path }
         : {}),
     };
     actions.push(action);
