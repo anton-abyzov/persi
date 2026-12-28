@@ -358,7 +358,7 @@ const addAddressCommand = Command.make("add-address", {
             ? "It can be saved. Nothing was changed."
             : added.change === "unchanged"
               ? "It was already saved. Nothing was changed."
-              : `Saved. Agents here use it when ${added.label} does not answer over Persi. Remove it with \`${cliName()} fleet remove-address ${added.id}\`.`,
+              : `Saved. Agents here use it when ${added.label} does not answer over Persi. Remove it with \`${currentCliName()} fleet remove-address ${added.id}\`.`,
           "",
         ].join("\n"),
       );

@@ -104,7 +104,9 @@ describe("specweave-studio fleet", () => {
         const args = ["fleet", "add-address", "Mac M1", tailscale, "--base-dir", baseDir];
         assert.include(yield* captureStdout(runCli([...args, "--check"])), "Nothing was changed");
         assert.deepEqual(NodeFS.readdirSync(baseDir), ["studio-fleet.json"]);
-        assert.include(yield* captureStdout(runCli(args)), "Saved.");
+        const savedMessage = yield* captureStdout(runCli(args));
+        assert.include(savedMessage, "Saved.");
+        assert.match(savedMessage, /Remove it with `\S+ fleet remove-address \S+`\./);
         assert.strictEqual(NodeFS.readFileSync(file, "utf8"), before);
         const saved = () =>
           JSON.parse(
