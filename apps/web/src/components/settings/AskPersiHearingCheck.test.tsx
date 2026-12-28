@@ -32,6 +32,7 @@ const ENDINGS = [
   "noPermission",
   "noRecognizer",
   "noMicrophone",
+  "startTimeout",
   "unavailable",
 ] as const;
 
@@ -44,6 +45,7 @@ describe("the welcome voice check", () => {
       "noPermission",
       "noRecognizer",
       "noMicrophone",
+      "startTimeout",
       "unavailable",
     ]);
     for (const scene of ["day", "sunset", "night"] as const)
@@ -84,7 +86,14 @@ describe("the welcome voice check", () => {
   it("says the microphone is off only for a result the helper reports after releasing it", () => {
     for (const phase of ["heard", "missed", "silence"] as const)
       expect(copy(phase).hint).toContain("off again");
-    for (const phase of [null, "preparing", "stopping", "listening", "recognizing"] as const)
+    for (const phase of [
+      null,
+      "preparing",
+      "stopping",
+      "startTimeout",
+      "listening",
+      "recognizing",
+    ] as const)
       expect(copy(phase).hint).not.toContain("off again");
     // While cancelling, never claim the microphone is already off.
     expect(copy("stopping").title).toBe("Cancelling voice check…");
@@ -114,6 +123,9 @@ describe("the welcome voice check", () => {
   it("keeps the permission prompt and the sample page's own text", () => {
     expect(copy(null, { needsAccess: true }).hint).toContain("Allow voice on this Mac");
     expect(copy(null, { page: "sample" }).title).toBe("Hear a sample reply");
+    expect(copy(null, { page: "sample", needsAccess: true }).hint).toContain(
+      "Allow voice on this Mac",
+    );
     expect(copy("heard", { page: "sample", playing: true }).hint).toContain("End playback");
     expect(copy("heard", { page: "sample" }).hint).toContain("try another voice");
   });
@@ -143,6 +155,7 @@ describe("the welcome voice check", () => {
       "stopping",
       "missed",
       "silence",
+      "startTimeout",
       "unavailable",
     ] as const)
       expect(text(phase, "open Safari")).toBe("null");
