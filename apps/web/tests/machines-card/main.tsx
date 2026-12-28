@@ -1,6 +1,6 @@
 // Another machine's card in Settings > Machines (2081), in the real Settings sheet, on invented
 // machines. Query:
-//   ?scene=<a name in SCENES, mocks.tsx>&theme=light|dark
+//   ?scene=<a name in SCENES, mocks.tsx>&theme=light|dark&sheets=<how many sheets are open, 1>
 // verify.mjs opens the card and its Set up and repair fold by pressing the page's own buttons.
 import {
   createMemoryHistory,
@@ -8,6 +8,8 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
+import { MessageCircleQuestionIcon } from "lucide-react";
+import { useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { ConfirmDialogHost } from "../../src/components/ConfirmDialogHost";
@@ -16,41 +18,85 @@ import { SettingsAreaTabs } from "../../src/components/settings/SettingsAreaTabs
 import { SettingsBreadcrumb } from "../../src/components/settings/SettingsBreadcrumb";
 import { SettingsDialog } from "../../src/components/settings/SettingsDialog";
 import { SettingsSidebarNav } from "../../src/components/settings/SettingsSidebarNav";
+import { AppSheet } from "../../src/components/ui/app-sheet";
 import { SidebarProvider } from "../../src/components/ui/sidebar";
-import { AnchoredToastProvider, ToastProvider } from "../../src/components/ui/toast";
+import { AnchoredToastProvider, ToastProvider, toastManager } from "../../src/components/ui/toast";
 import { setLocalePreference } from "../../src/i18n";
 import { AppAtomRegistryProvider } from "../../src/rpc/atomRegistry";
 import { calls } from "./mocks";
 import "./fixture.css";
 
 const PATH = "/settings/machines";
-document.documentElement.classList.toggle(
-  "dark",
-  new URLSearchParams(location.search).get("theme") === "dark",
-);
+const query = new URLSearchParams(location.search);
+document.documentElement.classList.toggle("dark", query.get("theme") === "dark");
 setLocalePreference("en");
-const fixture = { calls, closed: 0 };
+
+/** Raises the notice of a thread that waits on the person, as ThreadNotificationCoordinator does. */
+function raiseToast(thread: string) {
+  const toastId = toastManager.add({
+    type: "warning",
+    title: "Input needed",
+    description: (
+      <>
+        <span className="block">{thread}</span>
+        <span className="block text-muted-foreground">Which branch should this start from?</span>
+      </>
+    ),
+    timeout: 0,
+    data: {
+      hideCopyButton: true,
+      leadingIcon: (
+        <MessageCircleQuestionIcon aria-hidden className="size-4 text-info-foreground" />
+      ),
+    },
+    actionProps: {
+      children: "Open thread",
+      onClick: () => {
+        toastManager.close(toastId);
+        fixture.opened.push(thread);
+      },
+    },
+  });
+}
+/** An ordinary notice, which goes by itself. */
+const raisePassingToast = () => void toastManager.add({ type: "success", title: "Copied" });
+const fixture = { calls, closed: 0, opened: [] as string[], raiseToast, raisePassingToast };
 Object.assign(window, { fixture });
 
 /** The sheet as routes/settings.tsx composes it, with only this page in it. */
 function Settings() {
+  const [sheets, showSheets] = useState(Number(query.get("sheets") ?? 1));
+  Object.assign(fixture, { showSheets });
   return (
     <AppAtomRegistryProvider>
       <ToastProvider>
         <AnchoredToastProvider>
           <SidebarProvider>
-            <SettingsDialog
-              onClose={() => void fixture.closed++}
-              nav={<SettingsSidebarNav pathname={PATH} />}
-              header={<SettingsBreadcrumb pathname={PATH} />}
-            >
-              <div className="min-h-0 flex flex-1 flex-col">
-                <SettingsAreaTabs pathname={PATH} />
+            {sheets > 0 ? (
+              <SettingsDialog
+                onClose={() => void fixture.closed++}
+                nav={<SettingsSidebarNav pathname={PATH} />}
+                header={<SettingsBreadcrumb pathname={PATH} />}
+              >
                 <div className="min-h-0 flex flex-1 flex-col">
-                  <MachinesSettingsPanel />
+                  <SettingsAreaTabs pathname={PATH} />
+                  <div className="min-h-0 flex flex-1 flex-col">
+                    <MachinesSettingsPanel />
+                  </div>
                 </div>
-              </div>
-            </SettingsDialog>
+              </SettingsDialog>
+            ) : null}
+            {sheets > 1 ? (
+              <AppSheet
+                title="Usage"
+                closeLabel="Close usage"
+                slot="usage-sheet"
+                header="Usage"
+                onClose={() => showSheets(1)}
+              >
+                {null}
+              </AppSheet>
+            ) : null}
           </SidebarProvider>
           <ConfirmDialogHost />
         </AnchoredToastProvider>
