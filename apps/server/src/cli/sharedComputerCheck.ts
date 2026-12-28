@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { currentCliName } from "./cliName.ts";
 import {
   parseProcNetListeners,
   PROC_NET_TCP_FILES,
@@ -285,7 +286,7 @@ export async function runSharedComputerCheck(input: SharedCheckInput): Promise<S
             ok: false,
             label: "Service log",
             detail: `${input.serviceLogPath} is ${octal(log.mode)}: other users can read it.`,
-            fix: "Run `specweave-studio service install`, which replaces it with a 600 log while the service is stopped.",
+            fix: `Run \`${currentCliName()} service install\`, which replaces it with a 600 log while the service is stopped.`,
           },
   );
 
@@ -295,7 +296,7 @@ export async function runSharedComputerCheck(input: SharedCheckInput): Promise<S
       ok: false,
       label: "Project folders",
       detail: "Not checked: the running app could not list this instance's projects.",
-      fix: "Start the service (`specweave-studio service restart`) and run this check again.",
+      fix: `Start the service (\`${currentCliName()} service restart\`) and run this check again.`,
     });
   } else {
     const exposed: string[] = [];

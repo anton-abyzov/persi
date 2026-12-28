@@ -1534,7 +1534,7 @@ it.layer(NodeServices.layer)("boot service install from the npm package", (it) =
 
       const error = yield* service.install().pipe(Effect.flip);
 
-      expect(error.message).toContain("downloading the specweave-studio release checksums");
+      expect(error.message).toContain("downloading the Persi release checksums");
       expect(requests).toEqual([
         "https://github.com/anton-abyzov/persi/releases/download/v1.2.4/SHA256SUMS",
       ]);
@@ -1584,7 +1584,7 @@ it.layer(NodeServices.layer)("boot service install from the npm package", (it) =
 
       const error = yield* service.install().pipe(Effect.flip);
 
-      expect(error.message).toContain("downloading the specweave-studio release checksums");
+      expect(error.message).toContain("downloading the Persi release checksums");
       expect(requests).toEqual([
         "https://github.com/anton-abyzov/persi/releases/download/v1.2.3/SHA256SUMS",
       ]);
@@ -1633,7 +1633,7 @@ it.layer(NodeServices.layer)("boot service install from the npm package", (it) =
       const error = yield* service.install().pipe(Effect.flip);
 
       // The pin is treated as the install target and the release is fetched instead.
-      expect(error.message).toContain("downloading the specweave-studio release checksums");
+      expect(error.message).toContain("downloading the Persi release checksums");
       expect(requests).toEqual([
         "https://github.com/anton-abyzov/persi/releases/download/v1.2.3/SHA256SUMS",
       ]);

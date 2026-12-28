@@ -9,6 +9,7 @@ import * as NodeCrypto from "node:crypto";
 
 import { ACCOUNT_HOME_MARKER_ENV, MAIN_ACCOUNT_ID } from "@specweave-studio/shared/accountHomes";
 import type * as Redacted from "effect/Redacted";
+import { currentCliName } from "../cli/cliName.ts";
 import { inheritedAccountHomeEnvironment } from "../accountHome.ts";
 import { processOwnerEnvironment } from "../processOwner.ts";
 import { withGitHubSpawnEnvironment } from "../sourceControl/gitHubSpawnEnvironment.ts";
@@ -174,8 +175,12 @@ Run every automated browser check, screenshot, recording and scraper headless (h
  * 16-core machine at a load of 54. See docs/operations/heavy-checks.md.
  */
 export const STUDIO_HEAVY_CHECKS_INSTRUCTIONS = `<heavy_checks>
-Run full lint, typecheck and test suites only through \`specweave-studio checks run -- <command>\`, inside the copy from \`specweave-studio checks copy <repository> --ref <ref>\`. Never clone the repository per thread. Run renders and game-engine builds in your own checkout with \`--lane render\`.
+Run full lint, typecheck and test suites only through \`persi checks run -- <command>\`, inside the copy from \`persi checks copy <repository> --ref <ref>\`. Never clone the repository per thread. Run renders and game-engine builds in your own checkout with \`--lane render\`.
 </heavy_checks>`;
+
+/** The same rule with the command name this machine has. scripts/studio-agent-eval reads the constant. */
+export const heavyChecksInstructions = (cli: string = currentCliName()): string =>
+  STUDIO_HEAVY_CHECKS_INSTRUCTIONS.replaceAll("`persi ", `\`${cli} `);
 
 /**
  * Prefer a render service before placing work on a user's machine. An idle
@@ -390,7 +395,7 @@ export function buildRuntimeInstructions(runtime: {
       : `<agent_instructions>\n${agentInstructions}\n</agent_instructions>\n\n`;
   const decisionsBlock =
     runtime.fullAccessDecisions === true ? `\n\n${STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS}` : "";
-  return `${agentBlock}<runtime_info>You are running in Persi through the ${harness} harness${modelInfo}${effortInfo}; mention it only if asked. ${STUDIO_MEDIA_INSTRUCTIONS}</runtime_info>\n\n${responseStyleInstructions(runtime.responseStyle)}${decisionsBlock}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${STUDIO_HEADLESS_INSTRUCTIONS}\n\n${STUDIO_CLOUD_RESOURCES_INSTRUCTIONS}\n\n${STUDIO_HEAVY_CHECKS_INSTRUCTIONS}\n\n${STUDIO_MEDIA_GENERATION_INSTRUCTIONS}${advisorBlock}`;
+  return `${agentBlock}<runtime_info>You are running in Persi through the ${harness} harness${modelInfo}${effortInfo}; mention it only if asked. ${STUDIO_MEDIA_INSTRUCTIONS}</runtime_info>\n\n${responseStyleInstructions(runtime.responseStyle)}${decisionsBlock}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${STUDIO_HEADLESS_INSTRUCTIONS}\n\n${STUDIO_CLOUD_RESOURCES_INSTRUCTIONS}\n\n${heavyChecksInstructions()}\n\n${STUDIO_MEDIA_GENERATION_INSTRUCTIONS}${advisorBlock}`;
 }
 
 function toSingleLine(value: string): string {

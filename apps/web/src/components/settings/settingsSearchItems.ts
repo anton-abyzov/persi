@@ -1306,7 +1306,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Hold webhooks while offline",
     to: "/settings/machines",
     targetId: "connections-environment",
-    searchTerms: ["webhook automations offline queue mailbox specweave-studio connect"],
+    searchTerms: ["webhook automations offline queue mailbox persi specweave-studio connect"],
     cloudOnly: true,
     managedTunnelOnly: true,
   },
@@ -1365,7 +1365,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Saved connections",
     to: "/settings/machines",
     searchTerms: [
-      "environments remote add pair backend host code ssh config agent tunnel saved specweave-studio connect",
+      "environments remote add pair backend host code ssh config agent tunnel saved persi specweave-studio connect",
     ],
   },
   {

@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
+import { currentCliName } from "./cliName.ts";
 import {
   HostProcessArguments,
   HostProcessExecutablePath,
@@ -63,10 +64,20 @@ it("treats stable installs as direct invocations", () => {
     "",
   ]) {
     assert.equal(
-      formatCliCommand({ subcommand: "serve", entryPath, version: "0.0.31" }),
-      "specweave-studio serve",
+      formatCliCommand({ subcommand: "serve", entryPath, version: "0.0.31", cli: "persi" }),
+      "persi serve",
     );
   }
+});
+
+it("suggests the npx package that is running, else the command's own name", () => {
+  const npx = (entryPath: string) =>
+    formatCliCommand({ subcommand: "serve", entryPath, version: "1.3.45", cli: "persi" });
+  assert.equal(npx("/home/dev/.npm/_npx/abc/node_modules/.bin/persi"), "npx persi serve");
+  assert.equal(
+    npx("/home/dev/.npm/_npx/abc/node_modules/specwithcode/bin.mjs"),
+    "npx specwithcode serve",
+  );
 });
 
 it("re-suggests the prerelease channel only for prerelease builds", () => {
@@ -106,7 +117,7 @@ it.effect("keeps a user-installed Node reachable when the command runs under sud
         "/home/dev/.local/node/bin/node",
         "/home/dev/.local/lib/node_modules/specweave-studio/dist/bin.mjs",
       ),
-    ).toBe('sudo env "PATH=$PATH" specweave-studio browser setup');
+    ).toBe(`sudo env "PATH=$PATH" ${currentCliName()} browser setup`);
   }),
 );
 

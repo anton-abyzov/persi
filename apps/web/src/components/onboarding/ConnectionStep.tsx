@@ -269,7 +269,7 @@ function ConnectAccountOption({
               ) : null}
             </div>
             <p className="text-sm text-muted-foreground">{t("wizard.connect.runThis")}</p>
-            <CommandBlock command="specweave-studio connect" className="mt-3" />
+            <CommandBlock command="persi connect" className="mt-3" />
             <p className="mt-3 text-xs text-muted-foreground">{t("wizard.connect.keepRunning")}</p>
           </div>
         </CollapsiblePanel>
@@ -399,10 +399,10 @@ function PairingForm({
           </div>
           <CollapsiblePanel>
             <p className="pt-3 text-sm text-muted-foreground">{t("wizard.pairing.runThis")}</p>
-            <CommandBlock command="specweave-studio pair" className="mt-2" />
+            <CommandBlock command="persi pair" className="mt-2" />
             <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
               {renderRich(t("wizard.pairing.startFirst"), {
-                serve: <code className="font-mono">specweave-studio serve</code>,
+                serve: <code className="font-mono">persi serve</code>,
                 tailscale: <code className="font-mono">--tailscale</code>,
               })}
             </p>

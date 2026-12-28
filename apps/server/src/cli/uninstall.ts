@@ -6,6 +6,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 
 import {
+  HostProcessArguments,
   HostProcessEnvironment,
   HostProcessIsExecutable,
   HostProcessPlatform,
@@ -143,6 +144,19 @@ export function spawnWindowsRuntimeRemoval(
   );
 }
 
+/**
+ * How to remove a CLI that runs from a script. `entry` is its resolved path, so an npm install
+ * names the package it really is: `persi` and `specwithcode` are two packages.
+ */
+export const formatScriptRemoval = (entry: string): string => {
+  const npmPackage = /[\\/]node_modules[\\/](persi|specwithcode|specweave-studio)[\\/]/.exec(
+    entry,
+  )?.[1];
+  return npmPackage === undefined
+    ? "  This command runs from the Persi app or from source. Remove the app, or delete the checkout."
+    : `  This command was installed by npm. Remove it with \`npm uninstall -g ${npmPackage}\`.`;
+};
+
 export const uninstallCommand = Command.make("uninstall", {
   ...projectLocationFlags,
   yes: Flag.Boolean("yes").pipe(
@@ -154,7 +168,7 @@ export const uninstallCommand = Command.make("uninstall", {
   ),
 }).pipe(
   Command.withDescription(
-    "Remove specweave-studio from this machine: the background service, the launcher, and every downloaded version. Your projects and threads are kept.",
+    "Remove Persi from this machine: the background service, the launcher, and every downloaded version. Your projects and threads are kept.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -182,13 +196,13 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   const plan = yield* planUninstall({ baseDir: input.baseDir });
 
   if (!plan.service && plan.launcher === undefined && plan.runtimeDir === undefined) {
-    yield* Console.log(
-      `Nothing to remove: specweave-studio is not installed for ${input.baseDir}.`,
-    );
+    yield* Console.log(`Nothing to remove: Persi is not installed for ${input.baseDir}.`);
     if (!(yield* HostProcessIsExecutable)) {
-      yield* Console.log(
-        "  This specweave-studio runs from a Node script, so it was installed by npm or built from source. Remove it the same way (`npm uninstall -g specweave-studio`, or delete the checkout).",
-      );
+      const args = yield* HostProcessArguments;
+      const entry = yield* fs
+        .realPath(args[1] ?? "")
+        .pipe(Effect.orElseSucceed(() => args[1] ?? ""));
+      yield* Console.log(formatScriptRemoval(entry));
     }
     // An earlier uninstall or a by-hand removal can leave the Terminal block behind.
     if (platform !== "win32") yield* removeTerminalCommands(input.baseDir);
@@ -216,7 +230,7 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
       });
     }
     const confirmed = yield* Prompt.run(
-      Prompt.Confirm({ message: "Remove specweave-studio from this machine?", initial: false }),
+      Prompt.Confirm({ message: "Remove Persi from this machine?", initial: false }),
     ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
     if (!confirmed) {
       yield* Console.log("Left as is.");
@@ -252,7 +266,7 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
             reason: `Could not schedule removal of ${runtimeDir}. Delete it yourself once this window is closed.`,
           }),
       });
-      yield* Console.log(`${runtimeDir} will be removed once specweave-studio exits.`);
+      yield* Console.log(`${runtimeDir} will be removed once Persi exits.`);
     } else {
       yield* fs
         .remove(plan.runtimeDir, { recursive: true, force: true })
@@ -266,7 +280,7 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   }
   if (platform !== "win32") yield* removeTerminalCommands(input.baseDir);
   yield* Console.log("");
-  yield* Console.log("specweave-studio is uninstalled. Thanks for trying Persi.");
+  yield* Console.log("Persi is uninstalled. Thanks for trying it.");
 });
 
 /** The Terminal block and the commands folder it lists; a file that refused is named, not fatal. */

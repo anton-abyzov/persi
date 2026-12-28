@@ -26,6 +26,7 @@ import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import type { ChildProcessSpawner } from "effect/process";
 
+import { currentCliName } from "./cli/cliName.ts";
 import { writeFileStringAtomically } from "./atomicWrite.ts";
 import { INSTANCE_SETTINGS_FILE, readInstanceSettingsFile } from "./instanceSettings.ts";
 import type { PersistedServerRuntimeState } from "./serverRuntimeState.ts";
@@ -408,7 +409,7 @@ export function formatPortOwnershipLines(report: PortOwnershipReport): string[] 
   const taken = report.storedPortTaken;
   if (taken !== undefined) {
     lines.push(
-      `  Warning: the stored port ${String(taken.port)} is held by ${uidList(taken.heldBy)}, so this instance runs on the temporary port ${String(taken.temporaryPort)} and stays reachable through Connect. Stop that process or pick another port with \`specweave-studio service install --port\`.`,
+      `  Warning: the stored port ${String(taken.port)} is held by ${uidList(taken.heldBy)}, so this instance runs on the temporary port ${String(taken.temporaryPort)} and stays reachable through Connect. Stop that process or pick another port with \`${currentCliName()} service install --port\`.`,
     );
   }
   for (const mapping of report.serveMappings ?? []) {

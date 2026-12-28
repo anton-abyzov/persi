@@ -29,6 +29,7 @@ import * as Schema from "effect/Schema";
 import { CliError, Command, Flag, GlobalFlag } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 
+import { currentCliName } from "./cliName.ts";
 import * as ServerConfig from "../config.ts";
 import { OWNER_LINK_LABEL } from "../auth/deviceApprover.ts";
 import { resolveBaseDir } from "../os-jank.ts";
@@ -91,7 +92,7 @@ export class NoRunningServerError extends Schema.TaggedError<NoRunningServerErro
     return [
       "No running Persi server found.",
       ...this.checkedStatePaths.map((statePath) => `  checked ${statePath}`),
-      "Start one with `specweave-studio serve`, or connect this machine with Persi: `specweave-studio connect`.",
+      `Start one with \`${currentCliName()} serve\`, or connect this machine with Persi: \`${currentCliName()} connect\`.`,
     ].join("\n");
   }
 }
@@ -286,7 +287,7 @@ export const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (inpu
       payload: {
         scopes,
         ...ttl,
-        label: Option.getOrElse(input.label, () => "specweave-studio pair"),
+        label: Option.getOrElse(input.label, () => `${currentCliName()} pair`),
       },
     });
   }).pipe(Effect.mapError(liveServiceRequestError(origin, "issue a pairing token")));

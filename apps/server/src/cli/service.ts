@@ -12,6 +12,7 @@ import * as Terminal from "effect/Terminal";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 
+import { currentCliName } from "./cliName.ts";
 import packageJson from "../../package.json" with { type: "json" };
 import { ExtraAccountHomeServiceError, isExtraAccountHome } from "../accountHome.ts";
 import * as BootService from "../cloud/bootService.ts";
@@ -104,7 +105,7 @@ export function formatServiceStatus(
     return "Persi service\n  Status: unavailable on this machine\n  Supported on: Linux with systemd, macOS with launchd, Windows with Task Scheduler";
   }
   if (!status.installed) {
-    return "Persi service\n  Status: not installed\n  Next: Run `specweave-studio service install`.";
+    return `Persi service\n  Status: not installed\n  Next: Run \`${currentCliName()} service install\`.`;
   }
   const installedVersion = status.installedVersion ?? cliVersion;
   const problems = (status.problems ?? []).map(
@@ -117,20 +118,22 @@ export function formatServiceStatus(
   ) {
     return [
       "Persi service",
-      `  Status: installed · specweave-studio@${installedVersion} (newer than this specweave-studio@${cliVersion} CLI)`,
+      `  Status: installed · Persi ${installedVersion} (newer than this CLI, Persi ${cliVersion})`,
       `  Unit: ${status.unitPath}`,
       `  Logs: ${status.logPath}`,
       ...problems,
-      `  Next: Run \`specweave-studio update ${installedVersion}\` to match it, or pass \`--allow-downgrade\` to \`specweave-studio service install\` explicitly.`,
+      `  Next: Run \`${currentCliName()} update ${installedVersion}\` to match it, or pass \`--allow-downgrade\` to \`${currentCliName()} service install\` explicitly.`,
     ].join("\n");
   }
   return [
     "Persi service",
-    `  Status: ${status.current ? `installed · specweave-studio@${installedVersion}` : "needs an update or repair"}`,
+    `  Status: ${status.current ? `installed · Persi ${installedVersion}` : "needs an update or repair"}`,
     `  Unit: ${status.unitPath}`,
     `  Logs: ${status.logPath}`,
     ...problems,
-    ...(status.current ? [] : ["  Next: Run `specweave-studio service install` to repair it."]),
+    ...(status.current
+      ? []
+      : [`  Next: Run \`${currentCliName()} service install\` to repair it.`]),
   ].join("\n");
 }
 
@@ -156,8 +159,8 @@ export interface InstanceStatusInput {
 export function formatInstanceStatus(input: InstanceStatusInput): string {
   const lines = [
     "This OS user's instance",
-    `  Name: ${input.effectiveName} (${input.settings.name === undefined ? "this computer's name; set one with `specweave-studio service install --name`" : "stored"})`,
-    `  Port: ${input.settings.port === undefined ? `${input.defaultPort} (default; set one with \`specweave-studio service install --port\`)` : `${input.settings.port} (stored)`}`,
+    `  Name: ${input.effectiveName} (${input.settings.name === undefined ? `this computer's name; set one with \`${currentCliName()} service install --name\`` : "stored"})`,
+    `  Port: ${input.settings.port === undefined ? `${input.defaultPort} (default; set one with \`${currentCliName()} service install --port\`)` : `${input.settings.port} (stored)`}`,
     `  Running on: ${input.runningPort === undefined ? "no running server recorded" : `127.0.0.1:${input.runningPort}`}`,
     input.linger === "on"
       ? "  Linger: on (starts at boot, keeps running after logout)"
@@ -168,11 +171,11 @@ export function formatInstanceStatus(input: InstanceStatusInput): string {
   const probe = input.defaultPortProbe;
   if (probe._tag === "descriptor" && probe.descriptor.environmentId !== input.ownEnvironmentId) {
     lines.push(
-      `  Warning: another Persi instance (environment ${probe.descriptor.environmentId}) answers on 127.0.0.1:${input.defaultPort}. Give this instance its own port with \`specweave-studio service install --port\`.`,
+      `  Warning: another Persi instance (environment ${probe.descriptor.environmentId}) answers on 127.0.0.1:${input.defaultPort}. Give this instance its own port with \`${currentCliName()} service install --port\`.`,
     );
     if (probe.descriptor.label.trim() === input.effectiveName.trim()) {
       lines.push(
-        `  Warning: that instance has the same name, "${input.effectiveName}". Give this instance its own with \`specweave-studio service install --name\`.`,
+        `  Warning: that instance has the same name, "${input.effectiveName}". Give this instance its own with \`${currentCliName()} service install --name\`.`,
       );
     }
   }
@@ -397,19 +400,19 @@ const serviceInstallCommand = Command.make("install", {
           const restarted = yield* (yield* BootService.BootService).restart;
           if (restarted) {
             yield* Console.log(
-              `Restarted the Persi service on specweave-studio@${packageJson.version} so it shows its new name.`,
+              `Restarted the Persi service on version ${packageJson.version} so it shows its new name.`,
             );
             return;
           }
         }
         if (!result.changed) {
           yield* Console.log(
-            `Persi service is already installed with specweave-studio@${packageJson.version}.`,
+            `Persi service is already installed with version ${packageJson.version}.`,
           );
           return;
         }
         yield* Console.log(
-          `${result.previouslyInstalled ? "Updated" : "Installed"} Persi service with specweave-studio@${packageJson.version}.\nLogs: ${result.plan.logPath}`,
+          `${result.previouslyInstalled ? "Updated" : "Installed"} Persi service with version ${packageJson.version}.\nLogs: ${result.plan.logPath}`,
         );
       }),
     ),
@@ -419,24 +422,24 @@ const serviceInstallCommand = Command.make("install", {
 // Kept one release for muscle memory and old docs. It did what `specweave-studio service
 // install` does; the way to move to a newer release is `specweave-studio update`.
 const serviceUpdateCommand = Command.make("update", serviceReconcileFlags).pipe(
-  Command.withDescription("Deprecated. Run `specweave-studio update` to move to a newer release."),
+  Command.withDescription(
+    `Deprecated. Run \`${currentCliName()} update\` to move to a newer release.`,
+  ),
   Command.unlisted,
   Command.withHandler((flags) =>
     runServiceCommand(
       flags,
       Effect.gen(function* () {
         yield* Console.log(
-          "`specweave-studio service update` is deprecated: run `specweave-studio update` to move to a newer release, or `specweave-studio service install` to repair the service. Repairing now.",
+          `\`${currentCliName()} service update\` is deprecated: run \`${currentCliName()} update\` to move to a newer release, or \`${currentCliName()} service install\` to repair the service. Repairing now.`,
         );
         const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
         if (!result.changed) {
-          yield* Console.log(
-            `Persi service is already using specweave-studio@${packageJson.version}.`,
-          );
+          yield* Console.log(`Persi service is already using version ${packageJson.version}.`);
           return;
         }
         yield* Console.log(
-          `${result.previouslyInstalled ? "Updated" : "Installed"} Persi service with specweave-studio@${packageJson.version}.\nLogs: ${result.plan.logPath}`,
+          `${result.previouslyInstalled ? "Updated" : "Installed"} Persi service with version ${packageJson.version}.\nLogs: ${result.plan.logPath}`,
         );
       }),
     ),
@@ -445,7 +448,7 @@ const serviceUpdateCommand = Command.make("update", serviceReconcileFlags).pipe(
 
 const serviceRestartCommand = Command.make("restart", projectLocationFlags).pipe(
   Command.withDescription(
-    "Restart the background service. Picks up a version installed by `specweave-studio update` that was not restarted at the time.",
+    `Restart the background service. Picks up a version installed by \`${currentCliName()} update\` that was not restarted at the time.`,
   ),
   Command.withHandler((flags) =>
     runServiceCommand(
@@ -456,7 +459,7 @@ const serviceRestartCommand = Command.make("restart", projectLocationFlags).pipe
         const restarted = yield* service.restart;
         yield* Console.log(
           restarted
-            ? `Restarted the Persi service${status.installedVersion === undefined ? "" : ` on specweave-studio@${status.installedVersion}`}.`
+            ? `Restarted the Persi service${status.installedVersion === undefined ? "" : ` on version ${status.installedVersion}`}.`
             : "Persi service is not installed.",
         );
       }),
@@ -548,7 +551,7 @@ export const offerServiceDuringOnboarding = Effect.gen(function* () {
     compareExactServiceVersions(status.installedVersion, packageJson.version) > 0
   ) {
     yield* Console.log(
-      `A newer specweave-studio@${status.installedVersion} background service is installed. Leaving it unchanged.`,
+      `A newer background service (Persi ${status.installedVersion}) is installed. Leaving it unchanged.`,
     );
     // This CLI cannot verify the newer service. Keep the manual fallback available.
     return false;

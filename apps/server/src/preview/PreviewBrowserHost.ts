@@ -92,7 +92,7 @@ export const APPARMOR_PROFILE_PATH = "/etc/apparmor.d/studio-chrome-headless-she
  * the user namespace Chrome's sandbox runs in. Modelled on the profile Ubuntu
  * ships for Google Chrome; `unconfined` adds nothing beyond `userns`.
  */
-export const APPARMOR_PROFILE = `# Written by \`specweave-studio browser setup\`: lets Persi's headless browser use Chrome's sandbox.
+export const APPARMOR_PROFILE = `# Written by the \`browser setup\` command: lets Persi's headless browser use Chrome's sandbox.
 abi <abi/4.0>,
 include <tunables/global>
 

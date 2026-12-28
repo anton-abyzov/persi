@@ -63,7 +63,7 @@ import {
   removeFleetMachineEverywhere,
   revokeWorkerAccessByLabel,
 } from "../studioFleetJoin.ts";
-import { crossMachineCliName, invokedCliName } from "./cliName.ts";
+import { crossMachineCliName, currentCliName } from "./cliName.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
 import { type FleetInviteVia, fleetInviteLabel } from "../studioFleetInvite.ts";
 import {
@@ -75,9 +75,6 @@ import {
   LiveServiceUnsupportedError,
 } from "./liveService.ts";
 import { type DiscoveredPairTarget, discoverPairTarget, makePairServerConfig } from "./pair.ts";
-
-/** The name the user typed, so printed commands can be pasted as they are. */
-const cliName = () => invokedCliName({ env: process.env.STUDIO_CLI_NAME, argv1: process.argv[1] });
 
 export class FleetCommandError extends Schema.TaggedError<FleetCommandError>()(
   "FleetCommandError",
@@ -229,14 +226,14 @@ const inviteCommand = Command.make("invite", {
           ? `${url} (private to your tailnet)`
           : `${url} (Persi)`;
       const revoke = invitation.sessionId
-        ? `Revoke it with \`${cliName()} auth session revoke ${invitation.sessionId}\`.`
-        : `Use it within an hour, by ${invitation.redeemBy ?? "then"}; it works once, and anyone who sees it first can use it from the internet. Revoke it unused with \`${cliName()} auth pairing revoke ${invitation.pairingId ?? "<id>"}\`.`;
+        ? `Revoke it with \`${currentCliName()} auth session revoke ${invitation.sessionId}\`.`
+        : `Use it within an hour, by ${invitation.redeemBy ?? "then"}; it works once, and anyone who sees it first can use it from the internet. Revoke it unused with \`${currentCliName()} auth pairing revoke ${invitation.pairingId ?? "<id>"}\`.`;
       // A v2 line (no session id) needs a main machine from this release on.
       const compatibility = invitation.sessionId
         ? []
         : [
             "",
-            `Note: a main machine on an older Persi does not accept this line. Update it, or run \`${cliName()} fleet invite --via tailscale\` for a Tailscale-only line.`,
+            `Note: a main machine on an older Persi does not accept this line. Update it, or run \`${currentCliName()} fleet invite --via tailscale\` for a Tailscale-only line.`,
           ];
       yield* Console.log(
         [
@@ -245,7 +242,7 @@ const inviteCommand = Command.make("invite", {
           "On your primary machine, run:",
           "",
           // Run on the primary machine, which may predate the persi name.
-          `  ${crossMachineCliName(cliName())} fleet add ${code}`,
+          `  ${crossMachineCliName(currentCliName())} fleet add ${code}`,
           "",
           "or paste the line below into Settings > Machines > Add a machine there.",
           "",
@@ -357,7 +354,7 @@ const listCommand = Command.make("list", { baseDir: baseDirFlag }).pipe(
           return;
         }
         yield* Console.log(
-          `No other machines are configured. Run \`${crossMachineCliName(cliName())} fleet invite --coordinator '<main-machine-environment-id>'\` on one. Replace <main-machine-environment-id> with the environment ID from Settings > Machines on your main machine. This explicitly approves that machine to manage access here. Then \`fleet add\` here.\n`,
+          `No other machines are configured. Run \`${crossMachineCliName(currentCliName())} fleet invite --coordinator '<main-machine-environment-id>'\` on one. Replace <main-machine-environment-id> with the environment ID from Settings > Machines on your main machine. This explicitly approves that machine to manage access here. Then \`fleet add\` here.\n`,
         );
         return;
       }
@@ -485,7 +482,7 @@ const removeCommand = Command.make("remove", {
         });
       }
       // Its one command runs on the removed machine, which may predate the persi name.
-      yield* Console.log(`${fleetRemoveSummary(removed, crossMachineCliName(cliName()))}\n`);
+      yield* Console.log(`${fleetRemoveSummary(removed, crossMachineCliName(currentCliName()))}\n`);
       const sent = yield* Effect.promise(() => secretsSentTo(baseDir, removed.environmentId));
       if (sent.length > 0)
         yield* Console.log(

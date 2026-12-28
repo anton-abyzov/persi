@@ -8,34 +8,65 @@ import { Command } from "effect/cli";
 import { describe, expect } from "vite-plus/test";
 
 import { makeCli } from "../binCli.ts";
-import { crossMachineCliName, invokedCliName } from "./cliName.ts";
+import {
+  crossMachineCliName,
+  invokedCliName,
+  serverCliName,
+  type StudioCliName,
+} from "./cliName.ts";
 
 describe("invokedCliName", () => {
-  it("prefers the name a Studio launcher passes in", () => {
-    expect(invokedCliName({ env: "specwithcode", argv1: "/r/releases/abc/bin.mjs" })).toBe(
-      "specwithcode",
+  it("takes the name a launcher passes in when it runs bin.mjs", () => {
+    for (const env of ["specweave-studio", "specwithcode", "persi"]) {
+      expect(invokedCliName({ env, argv1: "/r/releases/abc/bin.mjs" })).toBe(env);
+    }
+  });
+
+  it("takes the npm command's own name over a variable inherited from a Persi thread", () => {
+    const env = "specweave-studio";
+    expect(invokedCliName({ env, argv1: "/usr/local/bin/persi" })).toBe("persi");
+    expect(invokedCliName({ env, argv1: "/home/a/.npm/_npx/1/node_modules/.bin/persi" })).toBe(
+      "persi",
     );
-    expect(invokedCliName({ env: "specweave-studio", argv1: "/usr/local/bin/specwithcode" })).toBe(
+    expect(invokedCliName({ env, argv1: "/usr/lib/node_modules/persi/bin.mjs" })).toBe("persi");
+    expect(invokedCliName({ env, argv1: "/usr/local/bin/specwithcode" })).toBe("specwithcode");
+    expect(invokedCliName({ env: "persi", argv1: "/usr/local/bin/specweave-studio" })).toBe(
       "specweave-studio",
     );
-    expect(invokedCliName({ env: "persi", argv1: "/r/releases/abc/bin.mjs" })).toBe("persi");
-  });
-
-  it("falls back to the linked bin name, then to specweave-studio", () => {
-    expect(invokedCliName({ argv1: "/usr/local/bin/specwithcode" })).toBe("specwithcode");
-    expect(invokedCliName({ argv1: "C:\\npm\\specwithcode.js" })).toBe("specwithcode");
-    expect(invokedCliName({ argv1: "/usr/local/bin/specweave-studio" })).toBe("specweave-studio");
-    expect(invokedCliName({ argv1: "/usr/local/bin/persi" })).toBe("persi");
     expect(invokedCliName({ argv1: "C:\\npm\\persi.cmd" })).toBe("persi");
-    // A suffixed fleet launcher (persi-m4) is not one of the names.
-    expect(invokedCliName({ env: "persi-m4", argv1: "/r/bin.mjs" })).toBe("specweave-studio");
-    expect(invokedCliName({ argv1: "/r/releases/abc/bin.mjs" })).toBe("specweave-studio");
-    expect(invokedCliName({})).toBe("specweave-studio");
   });
 
-  it("never prints a name other than the Studio names", () => {
-    expect(invokedCliName({ env: "rm -rf", argv1: "/tmp/evil" })).toBe("specweave-studio");
-    expect(invokedCliName({ env: "", argv1: "/usr/local/bin/specwithcode" })).toBe("specwithcode");
+  it("does not read the single executable's fixed file name as the typed name", () => {
+    const argv1 = "C:\\persi\\versions\\1.3.45\\specweave-studio.exe";
+    expect(invokedCliName({ env: "persi", argv1, executable: true })).toBe("persi");
+    expect(invokedCliName({ argv1, executable: true })).toBe("specweave-studio");
+    expect(
+      invokedCliName({ env: "specweave-studio", argv1: "/usr/bin/persi", executable: true }),
+    ).toBe("persi");
+  });
+
+  it("accepts only the known names", () => {
+    // A suffixed fleet launcher (persi-m4) is not one of them.
+    expect(invokedCliName({ env: "persi-m4", argv1: "/r/bin.mjs" })).toBeUndefined();
+    expect(invokedCliName({ env: "rm -rf", argv1: "/tmp/evil" })).toBeUndefined();
+    expect(invokedCliName({})).toBeUndefined();
+  });
+});
+
+describe("serverCliName", () => {
+  const installed = (name: StudioCliName) => () => name;
+
+  it("keeps the name a person started the server with", () => {
+    expect(serverCliName("persi", installed("specwithcode"))).toBe("persi");
+    expect(serverCliName("specwithcode", installed("persi"))).toBe("specwithcode");
+  });
+
+  it("replaces the service launcher's fixed name with a command that is installed", () => {
+    expect(serverCliName("specweave-studio", installed("persi"))).toBe("persi");
+    expect(serverCliName("specweave-studio", installed("specweave-studio"))).toBe(
+      "specweave-studio",
+    );
+    expect(serverCliName(undefined, installed("specwithcode"))).toBe("specwithcode");
   });
 });
 
