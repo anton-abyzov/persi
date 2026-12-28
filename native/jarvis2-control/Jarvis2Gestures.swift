@@ -99,6 +99,18 @@ enum Jarvis2Gestures {
         return true
     }
 
+    /// Escape down and up, tagged as the agent's own event so the takeover monitor ignores it.
+    private static func postEscape(takeover _: Jarvis2TakeoverDetector) -> Bool {
+        let escape: CGKeyCode = 53
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: escape, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: escape, keyDown: false) else { return false }
+        for event in [down, up] {
+            event.setIntegerValueField(.eventSourceUserData, value: Jarvis2InputAndApps.agentEventUserDataTag)
+            event.post(tap: .cghidEventTap)
+        }
+        return true
+    }
+
     static func movePointer(x: Double, y: Double, takeover: Jarvis2TakeoverDetector) -> (ok: Bool, detail: String) {
         guard AXIsProcessTrusted() else { return (false, "permission_required:accessibility") }
         guard validCoord(x), validCoord(y) else { return (false, "invalid_gesture") }
@@ -117,8 +129,7 @@ enum Jarvis2Gestures {
     }
 
     /// Presses at the first point and traces the polyline. A completed stroke releases at the last
-    /// point; an early exit releases where `Jarvis2StrokeRunner` decides: at the pointer after a
-    /// takeover, otherwise inside the gate-checked app, at the checked end, or at the start.
+    /// point; an early exit presses Escape and releases where the pointer is (`Jarvis2StrokeRunner`).
     private static func pressAndTrace(
         _ points: [CGPoint],
         kind: String,
@@ -134,18 +145,19 @@ enum Jarvis2Gestures {
             kind: kind,
             stepMicros: stepMicros,
             post: { step, point in
+                if step == .cancelKey { return postEscape(takeover: takeover) }
                 let type: CGEventType
                 switch step {
                 case .move: type = .mouseMoved
                 case .down: type = .leftMouseDown
                 case .drag: type = .leftMouseDragged
                 case .up: type = .leftMouseUp
+                case .cancelKey: return false
                 }
                 return post(type, at: point, takeover: takeover)
             },
             isCancelled: { isCancelled(since: generation) },
             pause: { usleep($0) },
-            ownerAt: { Jarvis2CaptureAndAX.elementAtPoint(x: Double($0.x), y: Double($0.y)).element?.ownerBundleId },
             pointerTakenOver: { pointerTakeoverCount() != takeoversAtStart },
             currentPointer: { CGEvent(source: nil)?.location }
         )

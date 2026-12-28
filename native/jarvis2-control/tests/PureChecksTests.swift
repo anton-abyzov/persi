@@ -17,13 +17,9 @@ struct Recorded: Equatable {
     let point: CGPoint
 }
 
-/// Owners: a closure from point to bundle id. `exitOwners` replaces it once the stroke is cancelled
-/// or failed, to model the screen under the stroke changing.
 func runStroke(
     cancelAfterDrags: Int? = nil,
     failDragAt: Int? = nil,
-    owners: @escaping (CGPoint) -> String? = { _ in "com.example.app" },
-    exitOwners: ((CGPoint) -> String?)? = nil,
     takenOver: Bool = false,
     pointer: CGPoint? = CGPoint(x: 500, y: 500)
 ) -> (result: (ok: Bool, detail: String), events: [Recorded]) {
@@ -51,7 +47,6 @@ func runStroke(
             return cancelled
         },
         pause: { _ in },
-        ownerAt: { point in exiting ? (exitOwners ?? owners)(point) : owners(point) },
         pointerTakenOver: { takenOver },
         currentPointer: { pointer }
     )
@@ -63,65 +58,46 @@ let end = CGPoint(x: 110, y: 10)
 let mid = CGPoint(x: 50, y: 10) // the last drag point posted before a cancel after 4 drags
 func ups(_ events: [Recorded]) -> [Recorded] { events.filter { $0.step == .up } }
 func afterDown(_ events: [Recorded]) -> Bool { events.contains { $0.step == .down } }
+/// The pointer only moves on .move and .drag; an abandoned stroke must post neither after the
+/// last trace point it reached.
+func movesAfter(_ events: [Recorded], _ point: CGPoint) -> Bool {
+    guard let i = events.lastIndex(of: Recorded(step: .drag, point: point)) else { return true }
+    return events[(i + 1)...].contains { $0.step == .drag || $0.step == .move }
+}
 
 let done = runStroke()
 check(done.result.ok && done.result.detail == "dragged:10_steps", "stroke: a completed stroke succeeds")
 check(done.events.last == Recorded(step: .up, point: end), "stroke: a completed stroke releases at the end point")
 check(ups(done.events).count == 1, "stroke: a completed stroke releases once")
+check(!done.events.contains { $0.step == .cancelKey }, "stroke: a completed stroke never presses Escape")
 
-// Halt inside the one checked app: released where it is, with no drag back to the start.
+// Halt mid-stroke: Escape while the button is down, then release where it is, never moving.
 let cancelled = runStroke(cancelAfterDrags: 4)
 check(!cancelled.result.ok && cancelled.result.detail == "cancelled_mid_stroke", "stroke: halt mid-stroke reports cancelled_mid_stroke")
-check(cancelled.events.last == Recorded(step: .up, point: mid) && ups(cancelled.events).count == 1,
-      "stroke: halt inside the checked app releases in place, once")
-check(!cancelled.events.contains(Recorded(step: .drag, point: start)), "stroke: halt inside the checked app never drags back to the start")
+check(cancelled.events.suffix(2) == [Recorded(step: .cancelKey, point: mid), Recorded(step: .up, point: mid)],
+      "stroke: halt presses Escape before releasing in place")
+check(ups(cancelled.events).count == 1, "stroke: halt releases once")
+check(!movesAfter(cancelled.events, mid), "stroke: halt never moves the pointer to the end or the start")
+check(!cancelled.events.contains(Recorded(step: .up, point: end)), "stroke: halt never performs the drop at the end point")
+check(!cancelled.events.contains(Recorded(step: .up, point: start)), "stroke: halt never releases back on the start point")
 
-// Halt over another app: moved straight to the checked end and released there.
-let overOther = runStroke(cancelAfterDrags: 4, owners: { $0.x > 30 && $0.x < 100 ? "com.example.other" : "com.example.app" })
-check(overOther.events.suffix(2) == [Recorded(step: .drag, point: end), Recorded(step: .up, point: end)],
-      "stroke: halt over an unchecked app moves to the checked end and releases there")
-
-// The end changed owner after the press: back to the start.
-let endChanged = runStroke(cancelAfterDrags: 4, exitOwners: { $0 == end ? "com.example.popup" : ($0 == start ? "com.example.app" : "com.example.other") })
-check(endChanged.events.suffix(2) == [Recorded(step: .drag, point: start), Recorded(step: .up, point: start)],
-      "stroke: halt with the end no longer checked returns to the start and releases there")
-
-// A drag between two apps: in place is never chosen, because the start and end owners differ.
-let crossApp = runStroke(cancelAfterDrags: 4, owners: { $0 == end ? "com.example.mail" : "com.example.finder" })
-check(crossApp.events.suffix(2) == [Recorded(step: .drag, point: end), Recorded(step: .up, point: end)],
-      "stroke: halt in a cross-app drag releases on the checked end, not in place")
-
-// Unknown owners everywhere: the start, which the gate checked.
-let unknown = runStroke(cancelAfterDrags: 4, owners: { _ in nil })
-check(unknown.events.suffix(2) == [Recorded(step: .drag, point: start), Recorded(step: .up, point: start)],
-      "stroke: halt with unknown owners returns to the start")
-
-for (name, run) in [("cancelled", cancelled), ("over other", overOther), ("end changed", endChanged), ("cross app", crossApp), ("unknown", unknown)] {
-    let up = ups(run.events)
-    let allowed: Bool = up.count == 1 && {
-        guard let point = up.first?.point else { return false }
-        if point == start || point == end { return true }
-        return point == mid && run.events.last == Recorded(step: .up, point: mid)
-    }()
-    check(allowed, "stroke: \(name) releases once on a checked point")
-}
-
-// A pointer takeover: released at the user's pointer, which is never moved.
+// A pointer takeover: Escape, then release at the user's pointer, which is never moved.
 let takeover = runStroke(cancelAfterDrags: 4, takenOver: true)
-check(takeover.events.last == Recorded(step: .up, point: CGPoint(x: 500, y: 500)), "stroke: a takeover releases at the current pointer")
-check(takeover.events.suffix(2).first == Recorded(step: .drag, point: mid), "stroke: a takeover never moves the pointer before the release")
+check(takeover.events.suffix(2) == [Recorded(step: .cancelKey, point: CGPoint(x: 500, y: 500)), Recorded(step: .up, point: CGPoint(x: 500, y: 500))],
+      "stroke: a takeover presses Escape and releases at the current pointer")
+check(!movesAfter(takeover.events, mid), "stroke: a takeover never moves the pointer before the release")
 check(ups(takeover.events).count == 1, "stroke: a takeover releases once")
 let takeoverNoPointer = runStroke(cancelAfterDrags: 4, takenOver: true, pointer: nil)
 check(takeoverNoPointer.events.last == Recorded(step: .up, point: mid) && ups(takeoverNoPointer.events).count == 1,
       "stroke: a takeover with no pointer reading releases at the last posted point")
 
 let failed = runStroke(failDragAt: 3)
+let failedAt = CGPoint(x: 30, y: 10)
 check(!failed.result.ok && failed.result.detail == "cgevent_create_failed", "stroke: a failed event reports cgevent_create_failed")
-check(failed.events.last == Recorded(step: .up, point: CGPoint(x: 30, y: 10)), "stroke: a failed event inside the checked app releases in place")
+check(failed.events.suffix(2) == [Recorded(step: .cancelKey, point: failedAt), Recorded(step: .up, point: failedAt)],
+      "stroke: a failed event presses Escape and releases in place")
 check(ups(failed.events).count == 1, "stroke: a failed stroke releases once")
-let failedOverOther = runStroke(failDragAt: 3, owners: { $0.x > 20 && $0.x < 100 ? "com.example.other" : "com.example.app" })
-check(failedOverOther.events.suffix(2) == [Recorded(step: .drag, point: end), Recorded(step: .up, point: end)],
-      "stroke: a failed event over another app releases at the checked end")
+check(!movesAfter(failed.events, failedAt), "stroke: a failed stroke never moves the pointer")
 
 let early = runStroke(cancelAfterDrags: 0)
 check(early.result.detail == "cancelled_before_gesture" && early.events.isEmpty && !afterDown(early.events), "stroke: cancel before the press posts nothing")

@@ -8,20 +8,22 @@ import Foundation
 
 /// Runs one press-and-trace stroke through injected effects, so the release point can be tested.
 /// The button goes down at the first point and is released exactly once on every path out.
-/// Only a stroke that reaches its end is released there. On an early exit:
-/// - a pointer takeover (the user moved the mouse): released where the pointer is now, and the
-///   pointer is never moved, so the user keeps the mouse they took over;
-/// - halt, cancel_turn, Esc-Esc, Stop or a failed event: released in place when the current point
-///   belongs to the gate-checked app (the same owner as the start and the end); otherwise moved
-///   straight to the end point when its owner is still the one checked before the press; otherwise
-///   moved back to the start point, which the gate checked. It never drags back to the start just
-///   to release inside the same app, which could click a button there.
+/// Only a stroke that reaches its end is released there. On any early exit (halt, cancel_turn,
+/// Esc-Esc, Stop, a pointer takeover or a failed event) the stroke is abandoned, not finished:
+/// - Escape is pressed while the button is still down, which cancels a drag-and-drop session in
+///   Finder and AppKit apps, so nothing is dropped;
+/// - the button is then released where the pointer already is (after a takeover, where the user's
+///   pointer is now), and the pointer is never moved, so no unchecked point is clicked and the
+///   user keeps the mouse they took over.
+/// Proof limit: an app that ignores Escape during a drag sees the drag end where it stopped.
 enum Jarvis2StrokeRunner {
     enum Step: Equatable {
         case move
         case down
         case drag
         case up
+        /// Escape key down and up, tagged as the agent's own event.
+        case cancelKey
     }
 
     static func run(
@@ -32,16 +34,11 @@ enum Jarvis2StrokeRunner {
         post: (Step, CGPoint) -> Bool,
         isCancelled: () -> Bool,
         pause: (useconds_t) -> Void,
-        ownerAt: (CGPoint) -> String?,
         pointerTakenOver: () -> Bool,
         currentPointer: () -> CGPoint?
     ) -> (ok: Bool, detail: String) {
         if isCancelled() { return (false, "cancelled_before_gesture") }
         let end = trace.last ?? start
-        // The owners the gate checked, read before the press.
-        let startOwner = ownerAt(start)
-        let endOwner = ownerAt(end)
-        if isCancelled() { return (false, "cancelled_before_gesture") }
         guard post(.move, start) else { return (false, "cgevent_create_failed") }
         pause(stepMicros)
         if isCancelled() { return (false, "cancelled_before_gesture") }
@@ -52,12 +49,9 @@ enum Jarvis2StrokeRunner {
             if completed {
                 _ = post(.up, end)
             } else {
-                let release = earlyReleasePoint(
-                    here: here, start: start, end: end, startOwner: startOwner, endOwner: endOwner,
-                    ownerAt: ownerAt, pointerTakenOver: pointerTakenOver(), currentPointer: currentPointer
-                )
-                if release.moveFirst { _ = post(.drag, release.point) }
-                _ = post(.up, release.point)
+                let point = earlyReleasePoint(here: here, pointerTakenOver: pointerTakenOver(), currentPointer: currentPointer)
+                _ = post(.cancelKey, point)
+                _ = post(.up, point)
             }
         }
         pause(stepMicros * 2)
@@ -73,28 +67,14 @@ enum Jarvis2StrokeRunner {
         return (true, "\(kind):\(trace.count)_steps")
     }
 
-    /// Pure: where an unfinished stroke releases, and whether the pointer moves there first.
+    /// Pure: where an abandoned stroke releases. Never a point the pointer has to move to.
     static func earlyReleasePoint(
         here: CGPoint,
-        start: CGPoint,
-        end: CGPoint,
-        startOwner: String?,
-        endOwner: String?,
-        ownerAt: (CGPoint) -> String?,
         pointerTakenOver: Bool,
         currentPointer: () -> CGPoint?
-    ) -> (point: CGPoint, moveFirst: Bool) {
-        if pointerTakenOver {
-            // Release where the user's pointer is; never warp it. Unknown: the last point posted.
-            return (currentPointer() ?? here, false)
-        }
-        if let startOwner, startOwner == endOwner, ownerAt(here) == startOwner {
-            return (here, false)
-        }
-        if let endOwner, ownerAt(end) == endOwner {
-            return (end, here != end)
-        }
-        return (start, here != start)
+    ) -> CGPoint {
+        if pointerTakenOver { return currentPointer() ?? here }
+        return here
     }
 }
 
