@@ -96,14 +96,13 @@ function previewOf(input: {
 
 const success = (value: unknown) => ({ _tag: "Success", value });
 const failure = (error: unknown) => ({ _tag: "Failure", error });
-let previews = 0;
 async function run(name: string, payload: { readonly input?: unknown }) {
   sent.push({ name, input: payload?.input });
   const input = payload?.input as never;
   if (name === "preview") {
-    previews += 1;
-    // The first list loads; the next one fails, as a selection that grew too large does.
-    if (scene === "preview-error" && previews > 1) return failure({ code: "too_large" });
+    // Leaving a file out fails here, as a selection that grew too large does.
+    const { choices } = input as { choices?: { remove: readonly string[] } };
+    if (scene === "preview-error" && choices?.remove.length) return failure({ code: "too_large" });
     return success(previewOf(input));
   }
   if (name === "freeze") return success({ manifest: { id: "bundle-1", rootHash: "b".repeat(64) } });
