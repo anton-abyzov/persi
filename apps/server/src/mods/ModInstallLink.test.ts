@@ -133,7 +133,14 @@ interface Machine {
 
 /** A scratch machine with its own mods folder; `projects` share mods from their own folders. */
 const withMachine = <A, E>(
-  input: { readonly machine?: Seeds; readonly projects?: Readonly<Record<string, Seeds>> },
+  input: {
+    readonly machine?: Seeds;
+    readonly projects?: Readonly<Record<string, Seeds>>;
+    /** Runs inside a save, as its files are staged: after the folder was looked at the first time. */
+    readonly whileStaging?: (
+      modsDir: string,
+    ) => Effect.Effect<void, unknown, FileSystem.FileSystem>;
+  },
   body: (machine: Machine) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
 ) =>
   Effect.gen(function* () {
@@ -199,6 +206,18 @@ const withMachine = <A, E>(
           Layer.provide(ModsWatcher.layerSilent),
           Layer.provide(ProjectMods.layerOf(projects)),
           Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
+          Layer.provide(
+            Layer.succeed(FileSystem.FileSystem, {
+              ...fs,
+              makeDirectory: (target, options) =>
+                (input.whileStaging !== undefined && path.basename(target).startsWith(".proposal-")
+                  ? input
+                      .whileStaging(modsDir)
+                      .pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.orDie)
+                  : Effect.void
+                ).pipe(Effect.andThen(fs.makeDirectory(target, options))),
+            }),
+          ),
         ),
       ),
     );
@@ -897,10 +916,19 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
       Effect.gen(function* () {
         const catalog = serving(MOD);
         const discard = { ...LINK, discard: true };
-        const discarded = { status: "discarded", name: SLUG } as const;
+        const discarded = { status: "discarded", name: SLUG, removed: false } as const;
         yield* machine.install(LINK, catalog.fetcher);
         assert.deepEqual(yield* machine.entries, [SLUG]);
-        assert.deepEqual(yield* machine.install(discard, catalog.fetcher), discarded);
+        // Asking about other contents removes nothing and forgets nothing.
+        assert.deepEqual(
+          yield* machine.install({ ...discard, sha256: "d".repeat(64) }, catalog.fetcher),
+          discarded,
+        );
+        assert.deepEqual(yield* machine.entries, [SLUG]);
+        assert.deepEqual(yield* machine.install(discard, catalog.fetcher), {
+          ...discarded,
+          removed: true,
+        });
         // The folder is gone, the mod is not listed, and nothing was downloaded for it.
         assert.deepEqual(yield* machine.entries, []);
         assert.isUndefined(yield* machineMod(machine));
@@ -957,17 +985,89 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
     );
   });
 
-  it.effect("forgets what a link made once the person approved it", () =>
-    withMachine({}, (machine) =>
+  it.effect("forgets what a link made once the person approved it or turned it off", () => {
+    const edited = filesOf(
+      { name: SLUG, version: "1.0.1", main: "register.js" },
+      `${MODULE}// my own edits\n`,
+    );
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      for (const decide of ["approve", "disable"] as const) {
+        yield* withMachine({}, (machine) =>
+          Effect.gen(function* () {
+            const put = (files: CatalogFiles) =>
+              Effect.gen(function* () {
+                yield* fs.writeFileString(
+                  path.join(machine.modsDir, SLUG, "mod.json"),
+                  files.manifest,
+                );
+                yield* fs.writeFileString(
+                  path.join(machine.modsDir, SLUG, "register.js"),
+                  files.source,
+                );
+              });
+            // The link makes the folder; the person decides about it in Settings.
+            yield* machine.install(LINK, serving(MOD).fetcher);
+            yield* decide === "approve"
+              ? machine.mods.approve({ name: SLUG, sha256: MOD.sha256 })
+              : machine.mods.disable({ name: SLUG });
+            // Later they edit it, approve their own contents, and go back to the first files.
+            yield* put(edited);
+            yield* machine.mods.approve({ name: SLUG, sha256: edited.sha256 });
+            yield* put(MOD);
+            const before = yield* machine.files;
+            // A notice of that first link, left open, ends now: the folder is theirs.
+            assert.deepEqual(
+              yield* machine.install({ ...LINK, discard: true }, serving(MOD).fetcher),
+              {
+                status: "discarded",
+                name: SLUG,
+                removed: false,
+              },
+            );
+            assert.deepEqual(yield* machine.files, before);
+          }),
+        );
+      }
+    });
+  });
+
+  it.effect("keeps an approval when the write it would have gone for is given up", () => {
+    const mine = filesOf(
+      { name: SLUG, version: "0.9.0", main: "register.js" },
+      `${MODULE}// my own edits\n`,
+    );
+    const folderOf = (modsDir: string, files: CatalogFiles) =>
       Effect.gen(function* () {
-        const catalog = serving(MOD);
-        yield* machine.install(LINK, catalog.fetcher);
-        yield* machine.mods.approve({ name: SLUG, sha256: MOD.sha256 });
-        assert.deepInclude(yield* machine.install(LINK, catalog.fetcher), { status: "approved" });
-        assert.isFalse(machine.state.takeWritten(SLUG, MOD.sha256));
-      }),
-    ),
-  );
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fs.makeDirectory(path.join(modsDir, SLUG), { recursive: true });
+        yield* fs.writeFileString(path.join(modsDir, SLUG, "mod.json"), files.manifest);
+        yield* fs.writeFileString(path.join(modsDir, SLUG, "register.js"), files.source);
+      });
+    let appear = false;
+    return withMachine(
+      { whileStaging: (modsDir) => (appear ? folderOf(modsDir, mine) : Effect.void) },
+      (machine) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          // Approved once, then the folder was removed by hand: the record is still there.
+          yield* machine.install(LINK, serving(MOD).fetcher);
+          yield* machine.mods.approve({ name: SLUG, sha256: MOD.sha256 });
+          yield* fs.remove(path.join(machine.modsDir, SLUG), { recursive: true });
+          // The link again, and a folder appears while its files are staged: nothing is written.
+          appear = true;
+          const result = yield* machine.install(LINK, serving(MOD).fetcher);
+          appear = false;
+          assert.deepInclude(result, { status: "replace", existingSha256: mine.sha256 });
+          // The person's own copy of the approved files is still approved.
+          yield* folderOf(machine.modsDir, MOD);
+          assert.strictEqual((yield* machineMod(machine))?.status, "approved");
+        }),
+    );
+  });
 
   it.effect("gives its place back when a link's call is interrupted", () =>
     withMachine({}, (machine) =>
@@ -984,7 +1084,11 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
         const running = yield* machine.install(LINK, silent.fetcher).pipe(Effect.forkChild);
         yield* Effect.promise(() => reached);
         assert.isFalse(machine.state.enter(0));
+        const request = silent.calls[0]?.init?.signal;
+        assert.isFalse(request?.aborted);
         yield* Fiber.interrupt(running);
+        // The request is given up with the call, not left to its 15 seconds.
+        assert.isTrue(request?.aborted);
         assert.isTrue(machine.state.enter(0));
         assert.deepEqual(yield* machine.entries, []);
       }),

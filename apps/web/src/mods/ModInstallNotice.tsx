@@ -131,8 +131,14 @@ export function ModInstallNotice(props: {
   const onAnswer = async (label: string): Promise<string | null> => {
     if (view?.kind !== "card") return null;
     if (label !== MOD_APPROVE_LABEL) {
+      if (view.created && !discarded.current) {
+        // Declined: the folder this link made goes, and the notice says what
+        // became of it instead of leaving a card for a mod that is gone.
+        discarded.current = true;
+        show(await ask({ slug, sha256, discard: true }));
+        return null;
+      }
       setAnswer("declined");
-      discardUnapproved(view);
       return null;
     }
     const result = await approveMod({

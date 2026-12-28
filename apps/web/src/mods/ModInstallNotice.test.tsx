@@ -69,7 +69,7 @@ beforeEach(() => {
   for (const mock of Object.values(state)) mock.mockReset();
   onClose.mockReset();
   // What the machine answers to `discard`.
-  state.install.mockResolvedValue(answer({ status: "discarded", name: SLUG }));
+  state.install.mockResolvedValue(answer({ status: "discarded", name: SLUG, removed: true }));
   root = createRoot(document.body.appendChild(document.createElement("div")));
 });
 afterEach(async () => {
@@ -98,14 +98,30 @@ it("has a folder the link made taken away once when the notice is closed", async
   expect(state.approve).not.toHaveBeenCalled();
 });
 
-it("has it taken away once when declined, and not again on close", async () => {
+it("has it taken away once when declined, says so and closes", async () => {
   state.install.mockResolvedValueOnce(review({ saved: true, created: true }));
   await open();
   await press("Decline");
   expect(discards()).toEqual([[DISCARD]]);
-  expect(card()?.dataset.status).toBe("completed");
-  expect(onClose).not.toHaveBeenCalled();
-  await press("Close");
+  expect(state.toast).toHaveBeenCalledWith({
+    type: "info",
+    title: `${SLUG} was not installed`,
+    description: "Its files were removed from your mods folder again.",
+  });
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it("says a declined mod stays pending when its folder could not go", async () => {
+  state.install.mockResolvedValueOnce(review({ saved: true, created: true }));
+  state.install.mockResolvedValueOnce(answer({ status: "discarded", name: SLUG, removed: false }));
+  await open();
+  await press("Decline");
+  expect(state.toast).toHaveBeenCalledWith(
+    expect.objectContaining({
+      description:
+        "It stays pending and does not run. You can still approve it in Settings > Mods.",
+    }),
+  );
   expect(discards()).toHaveLength(1);
   expect(onClose).toHaveBeenCalledTimes(1);
 });

@@ -83,7 +83,9 @@ export function modInstallView(result: ModInstallLinkResult): ModInstallView {
         kind: "message",
         tone: "info",
         title: `${result.name} was not installed`,
-        text: "Nothing of it is left waiting in your mods folder.",
+        text: result.removed
+          ? "Its files were removed from your mods folder again."
+          : "It stays pending and does not run. You can still approve it in Settings > Mods.",
       };
     case "refused":
       return {

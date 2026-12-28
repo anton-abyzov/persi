@@ -64,6 +64,8 @@ import {
 export const MAX_MODS = 32;
 export const MAX_MANIFEST_BYTES = 16 * 1024;
 export const MAX_MODULE_BYTES = 256 * 1024;
+/** Folders a link made that are remembered until someone decides about them. */
+const MAX_UNDECIDED = 64;
 
 const decodeManifestExit = Schema.decodeUnknownExit(Schema.fromJsonString(ModManifest));
 
@@ -234,6 +236,13 @@ export interface ModProposal {
    * nothing is written and the result says `existingChanged`.
    */
   readonly expectedExisting?: string | null;
+  /**
+   * Nobody asked this machine for these files (a link brought them). When
+   * they are written where no folder was, `discardPending` may take that
+   * folder away again, until a person decides about the mod: approves it,
+   * turns it off, or has it written again.
+   */
+  readonly discardable?: boolean;
 }
 
 /** What a proposal came to: the folder as written, or why nothing was written. */
@@ -269,9 +278,10 @@ export class StudioMods extends Context.Service<
      */
     readonly propose: (input: ModProposal) => Effect.Effect<ModProposalResult, ModsError>;
     /**
-     * Removes a machine mod folder nobody decided about: only a plain folder
-     * that holds exactly the two files of these contents and that has no
-     * approval record at this hash. Says whether it removed anything.
+     * Removes a machine mod folder nobody decided about: only one a
+     * `discardable` proposal made at this hash, that is still a plain folder
+     * with exactly those two files, and that no person approved, turned off
+     * or had written again since. Says whether it removed anything.
      */
     readonly discardPending: (input: {
       readonly name: string;
@@ -376,6 +386,11 @@ const make = Effect.gen(function* () {
   const watcher = yield* ModsWatcher.ModsWatcher;
   const projects = yield* ModProjects;
   const writes = yield* Semaphore.make(1);
+  /**
+   * Machine folders a `discardable` proposal made and nobody decided about
+   * yet, by name, with the hash written. Read and changed only under `writes`.
+   */
+  const undecided = new Map<string, string>();
   const serviceScope = yield* Effect.scope;
   /** The projects whose folders are followed now, as one comparable value. */
   const followedProjects = yield* Ref.make<string | null>(null);
@@ -497,6 +512,8 @@ const make = Effect.gen(function* () {
         }
         const approvals = yield* readApprovals;
         yield* writeApprovals(yield* update(mod, approvals));
+        // A person decided about this folder: it is theirs, whatever it holds later.
+        if (mod.project === undefined && mod.starter !== true) undecided.delete(mod.name);
         // Approvals live outside the mods folder, so the watcher never sees this.
         yield* watcher.notify;
         return yield* list;
@@ -716,14 +733,20 @@ const make = Effect.gen(function* () {
             }
           }
         }
-        if (input.forgetApproval === true) {
+        let approvalForgotten = false;
+        const forgetApproval = Effect.gen(function* () {
+          if (input.forgetApproval !== true) return;
           const key = modApprovalKey({ name: input.name, project });
           const approvals = yield* readApprovals;
           if (Object.hasOwn(approvals, key) && approvals[key]?.sha256 === checked.sha256) {
             const { [key]: _forgotten, ...kept } = approvals;
             yield* writeApprovals(kept);
+            approvalForgotten = true;
           }
-        }
+        });
+        // A machine mod's record is dropped only once nothing can stop the
+        // write any more (below): a write given up leaves the mod as it was.
+        if (shared !== null) yield* forgetApproval;
         // Written beside the target and moved into place, so a reader never
         // sees half a mod. Dot folders are skipped by the list.
         const staging = path.join(
@@ -772,6 +795,8 @@ const make = Effect.gen(function* () {
               existingChanged = true;
               return stale;
             }
+            // Before the files are in place, so they are never there approved.
+            yield* forgetApproval;
             if (expected === null) {
               // Nothing is removed for a name that held nothing: a folder made
               // in this instant stops the move when it holds anything.
@@ -812,9 +837,21 @@ const make = Effect.gen(function* () {
           Effect.mapError(proposalFailure),
         );
         const written = yield* write;
-        if (existingChanged) return changedUnder();
-        if (written.problems.length > 0 || written.sha256 === null) {
-          return refused(...written.problems);
+        if (existingChanged || written.problems.length > 0 || written.sha256 === null) {
+          // The record went and the files did not arrive: windows list again.
+          if (approvalForgotten && shared === null) yield* watcher.notify;
+          return existingChanged ? changedUnder() : refused(...written.problems);
+        }
+        if (shared === null) {
+          // Written again: what an earlier link made under this name is settled.
+          undecided.delete(input.name);
+          if (input.discardable === true && expected === null) {
+            undecided.set(input.name, written.sha256);
+            for (const oldest of undecided.keys()) {
+              if (undecided.size <= MAX_UNDECIDED) break;
+              undecided.delete(oldest);
+            }
+          }
         }
         yield* watcher.notify;
         // As the list holds it now, with its origin.
@@ -841,6 +878,10 @@ const make = Effect.gen(function* () {
     writes.withPermits(1)(
       Effect.gen(function* () {
         if (!MOD_NAME_PATTERN.test(input.name)) return false;
+        // Only what a link made and nobody decided about, at exactly that hash.
+        // Asking about another hash changes nothing.
+        if (undecided.get(input.name) !== input.sha256) return false;
+        undecided.delete(input.name);
         // A folder that hides a starter is a person's own: nothing writes one, nothing removes one.
         if (starters.some((starter) => starter.name === input.name)) return false;
         const target = path.join(modsDir, input.name);

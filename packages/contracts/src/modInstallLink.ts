@@ -46,7 +46,7 @@ export type ModInstallLinkInput = typeof ModInstallLinkInput.Type;
  *   written. `hidden` says a folder of the same name hides the built-in one.
  * - `replace`: the mods folder holds another mod of this name; nothing was
  *   written. Asking again with `replace` set to `existingSha256` replaces it.
- * - `discarded`: the answer to `discard`, whether or not a folder went.
+ * - `discarded`: the answer to `discard`; `removed` says whether the folder went.
  * - `refused`: nothing was written; `message` says why in plain words.
  *
  * `saved` says this call wrote the files; without it they were there already.
@@ -64,6 +64,8 @@ export const ModInstallLinkResult = Schema.Union([
   Schema.Struct({
     status: Schema.Literal("discarded"),
     name: Schema.String,
+    /** The folder went. Without it the mod is as it was: pending, or a person's own. */
+    removed: Schema.Boolean,
   }),
   Schema.Struct({
     status: Schema.Literal("starter"),

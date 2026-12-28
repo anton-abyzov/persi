@@ -62,31 +62,22 @@ const SHA256_PATTERN = /^[0-9a-f]{64}$/u;
 /** Downloads a machine starts for links within `LINK_WINDOW_MS`, at most. */
 export const MAX_LINKS_PER_WINDOW = 6;
 const LINK_WINDOW_MS = 60_000;
-/** Folders written and not yet decided about that are remembered for `discard`. */
-const MAX_REMEMBERED_WRITES = 64;
 
 /**
  * What a machine remembers about install links between calls, across all of
- * its connections: whether one is being acted on, when the last few began,
- * and which folders a link wrote where nothing was before.
+ * its connections: whether one is being acted on, and when the last few
+ * began. (Which folders a link made is `StudioMods`'s to remember, beside
+ * the approvals that settle them.)
  */
 export interface ModInstallLinkState {
   /** Takes the one place for a download, or says no: one is running, or too many began lately. */
   readonly enter: (nowMs: number) => boolean;
   readonly leave: () => void;
-  /** A link wrote this folder where there was none. */
-  readonly noteWritten: (slug: string, sha256: string) => void;
-  /** Whether a link wrote it; forgotten once asked. */
-  readonly takeWritten: (slug: string, sha256: string) => boolean;
-  /** The folder of this name is a person's now: replaced with their word, or approved. */
-  readonly forgetWritten: (slug: string) => void;
 }
 
 export const makeModInstallLinkState = (): ModInstallLinkState => {
   let busy = false;
   let began: ReadonlyArray<number> = [];
-  /** By name: one folder of a name, so one memory of it. */
-  const written = new Map<string, string>();
   return {
     enter: (nowMs) => {
       // A start that lies ahead of now is from before the clock was set back: it holds no place.
@@ -99,20 +90,6 @@ export const makeModInstallLinkState = (): ModInstallLinkState => {
     leave: () => {
       busy = false;
     },
-    noteWritten: (slug, sha256) => {
-      written.delete(slug);
-      written.set(slug, sha256);
-      for (const oldest of written.keys()) {
-        if (written.size <= MAX_REMEMBERED_WRITES) break;
-        written.delete(oldest);
-      }
-    },
-    takeWritten: (slug, sha256) => {
-      const noted = written.get(slug) === sha256;
-      written.delete(slug);
-      return noted;
-    },
-    forgetWritten: (slug) => void written.delete(slug),
   };
 };
 
@@ -250,11 +227,17 @@ async function readCapped(
 export async function downloadCatalogMod(
   slug: string,
   fetcher: typeof globalThis.fetch,
-  options: { readonly timeoutMs?: number } = {},
+  options: {
+    readonly timeoutMs?: number;
+    /** Gives the request up at once: the call it was made for was stopped. */
+    readonly signal?: AbortSignal;
+  } = {},
 ): Promise<CatalogDownload> {
   const url = catalogModUrl(slug);
   if (url === null) return failed(MOD_LINK_MESSAGES.host);
-  const signal = AbortSignal.timeout(options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS);
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS);
+  const signal =
+    options.signal === undefined ? timeout : AbortSignal.any([timeout, options.signal]);
   let response: Response;
   try {
     response = await fetcher(url, {
@@ -399,8 +382,6 @@ const saveDownload = (
             `This machine's mods folder holds more than ${StudioMods.MAX_MODS} mods, the most Persi loads, and "${slug}" is one of those left out. Remove a mod folder you do not use, then use the link again.`,
           );
         }
-        // Approved: a person decided about this folder, so no link takes it away.
-        if (own.status === "approved") deps.state.forgetWritten(slug);
         return {
           status: own.status === "approved" ? "approved" : "review",
           name: slug,
@@ -420,9 +401,6 @@ const saveDownload = (
         } satisfies ModInstallLinkResult;
       }
       expectedExisting = existingSha256;
-      // Replaced with the person's word: whatever a link made under this name
-      // earlier, the folder is theirs from here on and is never taken away.
-      deps.state.forgetWritten(slug);
     }
 
     const proposal = yield* mods.propose({
@@ -432,6 +410,9 @@ const saveDownload = (
       // Files a link brought wait for the card, whatever was approved under this name before.
       forgetApproval: true,
       expectedExisting,
+      // Only a folder made where there was none is taken away again unapproved;
+      // one the person agreed to replace stays as they left it.
+      discardable: true,
     });
     if (!proposal.written) {
       if (proposal.existingChanged === true && again) {
@@ -445,9 +426,6 @@ const saveDownload = (
       // a card is never shown for a hash the link did not name.
       return refused(otherContents(slug));
     }
-    // Only a folder made where there was none is taken away again unapproved;
-    // one the person agreed to replace stays as they left it.
-    if (expectedExisting === null) deps.state.noteWritten(slug, sha256);
     yield* Effect.logInfo("mods.installLink.saved", { name: slug, sha256 });
     if (proposal.mod.status === "approved") {
       // Cannot happen once the earlier record is dropped; never report files a
@@ -483,11 +461,9 @@ const installModFromLink = Effect.fn("ModInstallLink.install")(function* (
   if (input.discard === true) {
     // The notice was closed or declined: the folder goes only when a link
     // wrote it, it is still exactly those two files, and nobody approved it.
-    const removed = state.takeWritten(slug, sha256)
-      ? yield* mods.discardPending({ name: slug, sha256 })
-      : false;
+    const removed = yield* mods.discardPending({ name: slug, sha256 });
     if (removed) yield* Effect.logInfo("mods.installLink.discarded", { name: slug, sha256 });
-    return { status: "discarded", name: slug } satisfies ModInstallLinkResult;
+    return { status: "discarded", name: slug, removed } satisfies ModInstallLinkResult;
   }
 
   const builtIn = starterCatalogHashes.get(slug);
@@ -510,7 +486,10 @@ const installModFromLink = Effect.fn("ModInstallLink.install")(function* (
   if (blocked !== null) return blocked;
 
   const download = Effect.gen(function* () {
-    const download = yield* Effect.promise(() => downloadCatalogMod(slug, deps.fetcher));
+    // The signal ends the request when this call is stopped, not 15 seconds later.
+    const download = yield* Effect.promise((signal) =>
+      downloadCatalogMod(slug, deps.fetcher, { signal }),
+    );
     if (!download.ok) return refused(download.message);
     if (download.sha256 !== sha256) return refused(otherContents(slug));
     // The rules every mod folder meets, with the name the link gave as the folder's.

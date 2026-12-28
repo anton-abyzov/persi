@@ -32,7 +32,8 @@ describe("the notice of a mod install link", () => {
       { kind: "card", saved: true, created: true },
     );
     for (const view of [
-      modInstallView({ status: "discarded", name: "pr-board" }),
+      modInstallView({ status: "discarded", name: "pr-board", removed: true }),
+      modInstallView({ status: "discarded", name: "pr-board", removed: false }),
       modInstallView({ status: "approved", name: "pr-board", sha256: SHA }),
       modInstallView({ status: "refused", message: "Nothing was saved." }),
       modInstallView({ status: "starter", name: "quota-gauge", hidden: false }),
@@ -40,6 +41,18 @@ describe("the notice of a mod install link", () => {
     ]) {
       assert.equal(view.kind, "message");
     }
+  });
+
+  it("says what became of a declined mod: removed, or still pending", () => {
+    const of = (removed: boolean) =>
+      modInstallView({ status: "discarded", name: "pr-board", removed });
+    assert.deepInclude(of(true), {
+      tone: "info",
+      text: "Its files were removed from your mods folder again.",
+    });
+    assert.deepInclude(of(false), {
+      text: "It stays pending and does not run. You can still approve it in Settings > Mods.",
+    });
   });
 
   it("asks before another mod of the name is replaced, with both hashes", () => {
