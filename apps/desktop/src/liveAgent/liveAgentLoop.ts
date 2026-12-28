@@ -2925,6 +2925,15 @@ export class LiveAgentLoop {
     );
   }
 
+  /** Words answered on this Mac as they stand: a bare "make it bigger" only after a font question. */
+  #answersOnThisMac(text: string): boolean {
+    return (
+      projectRequest(text) !== null ||
+      jarvisIntent(text) !== null ||
+      this.#jarvisAssistantIntent(text) !== null
+    );
+  }
+
   /** A bare "make it bigger" with no font question before it: Persi's font only when Persi is in front. */
   #bareFontIntent(text: string): JarvisAssistantIntent | null {
     const intent = parseJarvisAssistantIntent(text);
@@ -2949,10 +2958,6 @@ export class LiveAgentLoop {
             this.#openAsk(action.text) !== null ||
             (this.#can("windowTargets") && windowRequest(action.text) !== null) ||
             this.#isLocalJarvisRequest(action.text) ||
-            // Words that finish an earlier sentence are judged with it.
-            this.#isLocalJarvisRequest(
-              `${this.#carryFor(action.utterance, action.text)?.prefix ?? ""} ${action.text}`,
-            ) ||
             showBar(action.text) ||
             // Even the first quiet can trigger a screenshot before the final words arrive.
             couldBeMicCheck(action.text) ||
@@ -3461,7 +3466,11 @@ export class LiveAgentLoop {
     const final = !bound && !carry && !this.#finalCapped;
     // Final words that finish an earlier sentence: the joined sentence is complete, so the
     // answers of this Mac read it too. Only the checks on the new words alone need `final`.
-    const settled = !bound && !this.#finalCapped;
+    // Not once the earlier words were answered aloud or drawn for: a second answer would repeat it.
+    const settled =
+      !bound &&
+      !this.#finalCapped &&
+      (!carry || (!carry.source.drew && carry.source.said.length === 0));
     // Read before the questions of this Mac are taken: the last question asked is the one answered.
     const answers = final && !busy ? this.#openAsk(text) : null;
     // "No" opened an answer, and its question ran out since: then it only stops.
@@ -8492,7 +8501,7 @@ export class LiveAgentLoop {
       this.#deps.now() - asked.at < ASSISTANT_ASK_TTL_MS &&
       this.#deps.grants.grant?.session === asked.session &&
       !this.#askedSince(asked.at) &&
-      !this.#isLocalJarvisRequest(text) &&
+      !this.#answersOnThisMac(text) &&
       !showBar(text) &&
       parseRunTests(text) === null &&
       !(this.#can("windowTargets") && windowRequest(text) !== null)

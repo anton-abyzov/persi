@@ -1142,11 +1142,11 @@ describe("local Jarvis requests", () => {
       },
     });
     // Partial speech never starts a plan for it: the window in front is read on the final.
-    r.loop.handle({ event: "partial", utterance: 1, revision: 1, text: "make it bigger" });
+    r.loop.handle({ event: "partial", utterance: 1, revision: 1, text: "make it bigger here" });
     r.advance(500);
     await flush();
     expect(r.turnRequests).toHaveLength(0);
-    r.loop.handle({ event: "final", utterance: 1, revision: 1, text: "make it bigger" });
+    r.loop.handle({ event: "final", utterance: 1, revision: 1, text: "make it bigger here" });
     await vi.waitFor(() => expect(r.rows).toHaveLength(1));
     expect(setFontSizeInterface).toHaveBeenCalledOnce();
     expect(r.spoken.at(-1)).toMatchObject({ kind: "exact" });
