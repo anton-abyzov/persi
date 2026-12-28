@@ -20,7 +20,9 @@ import * as ServerConfig from "../config.ts";
 import * as WorkerAskSync from "./WorkerAskSync.ts";
 import {
   askForWork,
+  forgetReceivedAsk,
   readWorkerAsks,
+  receiveAsk,
   silenceAsk,
   WORKER_ASK_SILENCE_MS,
   WORKER_ASK_TTL_MS,
@@ -160,6 +162,33 @@ describe("an ask to start work on another machine", () => {
       allowedAt: () => allowedAt,
     });
     expect(view.received).toEqual([]);
+  });
+
+  it("keeps what was saved on this machine while a read was under way", async () => {
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"], now: start });
+    await receiveAsk(askedDir, { environmentId: OTHER, id: "ask-from-other" });
+    await ask();
+    await round("asked", true, async () => {
+      vi.setSystemTime(start + 1_000);
+      await askForWork(askedDir, { environmentId: OTHER, heldUntil: null });
+      await silenceAsk(askedDir, { environmentId: OTHER, id: "ask-from-other" });
+      await receiveAsk(askedDir, { environmentId: "env-third", id: "ask-from-third" });
+    });
+    const file = await readWorkerAsks(askedDir);
+    expect(file.sent.map((entry) => entry.environmentId)).toEqual([OTHER]);
+    expect(file.silenced.map((entry) => entry.environmentId)).toEqual([OTHER]);
+    expect(file.received.map((entry) => entry.environmentId).toSorted()).toEqual(
+      [OTHER, "env-third", WAITING].toSorted(),
+    );
+  });
+
+  it("forgets only the ask that was answered, not a newer one from that machine", async () => {
+    await receiveAsk(askedDir, { environmentId: WAITING, id: "newer-ask" });
+    await forgetReceivedAsk(askedDir, { environmentId: WAITING, id: "older-ask" });
+    expect((await readWorkerAsks(askedDir)).received).toMatchObject([{ id: "newer-ask" }]);
+    await forgetReceivedAsk(askedDir, { environmentId: WAITING, id: "newer-ask" });
+    expect((await readWorkerAsks(askedDir)).received).toEqual([]);
   });
 
   it("goes only to the machine it names, by that machine's own key", async () => {

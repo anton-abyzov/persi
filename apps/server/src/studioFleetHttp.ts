@@ -64,6 +64,7 @@ import { readAccountJoins, recordAccountJoin } from "./fleet/accountJoins.ts";
 import {
   askAnswered,
   askForWork,
+  forgetReceivedAsk,
   forgetSentAsk,
   readWorkerAsks,
   receiveAsk,
@@ -550,9 +551,9 @@ export const layer = HttpApiBuilder.group(
           machines.find((machine) => machine.environmentId === environmentId)?.workers;
         for (const ask of file.sent)
           if (askAnswered(ask, workersOf(ask.environmentId)))
-            yield* Effect.tryPromise(() => forgetSentAsk(config.baseDir, ask.environmentId)).pipe(
-              Effect.ignore,
-            );
+            yield* Effect.tryPromise(() =>
+              forgetSentAsk(config.baseDir, ask.environmentId, ask.id),
+            ).pipe(Effect.ignore);
         const sessions = yield* environmentAuth
           .listSessions()
           .pipe(Effect.orElseSucceed((): ReadonlyArray<never> => []));
@@ -571,7 +572,7 @@ export const layer = HttpApiBuilder.group(
         for (const ask of file.received)
           if (allowedAt(ask.environmentId) > ask.receivedAt)
             yield* Effect.tryPromise(() =>
-              receiveAsk(config.baseDir, { environmentId: ask.environmentId, id: null }),
+              forgetReceivedAsk(config.baseDir, { environmentId: ask.environmentId, id: ask.id }),
             ).pipe(Effect.ignore);
         return workerAsksView(file, {
           canAsk: yield* askableMachines,

@@ -66,7 +66,11 @@ export async function syncWorkerAsks(input: {
       const readAt = DateTime.toEpochMillis(DateTime.nowUnsafe());
       const ask = await readPeerAsk(link, peer, quiet ? (last?.id ?? null) : null);
       if (ask !== undefined)
-        await receiveAsk(input.baseDir, { environmentId: peer.environmentId, id: ask }, readAt);
+        await receiveAsk(input.baseDir, {
+          environmentId: peer.environmentId,
+          id: ask,
+          receivedAt: readAt,
+        });
     }),
   );
 }

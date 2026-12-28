@@ -234,18 +234,37 @@ export async function collectAskFor(
 export const forgetSentAsk = (
   baseDir: string,
   environmentId: string,
-  now: number = currentMillis(),
+  /** Only this ask, for a caller that read the file earlier. */
+  id?: string,
 ) =>
-  update(baseDir, now, (file) =>
-    file.sent.some((ask) => ask.environmentId === environmentId)
+  update(baseDir, currentMillis(), (file) =>
+    file.sent.some((ask) => ask.environmentId === environmentId && (id ?? ask.id) === ask.id)
       ? { ...file, sent: others(file.sent, environmentId) }
       : file,
   );
 
-/** Keeps what the pinned machine `environmentId` answered: its one ask, or none. */
+/** Drops the ask `id` from `environmentId`, answered since; a newer one stays. */
+export const forgetReceivedAsk = (
+  baseDir: string,
+  input: { readonly environmentId: string; readonly id: string },
+) =>
+  update(baseDir, currentMillis(), (file) =>
+    file.received.some((ask) => ask.environmentId === input.environmentId && ask.id === input.id)
+      ? { ...file, received: others(file.received, input.environmentId) }
+      : file,
+  );
+
+/**
+ * Keeps what the pinned machine `environmentId` answered: its one ask, or none. `receivedAt` dates
+ * the ask alone; `now` stays the time of the write, or entries saved since would look unborn and go.
+ */
 export const receiveAsk = (
   baseDir: string,
-  input: { readonly environmentId: string; readonly id: string | null },
+  input: {
+    readonly environmentId: string;
+    readonly id: string | null;
+    readonly receivedAt?: number;
+  },
   now: number = currentMillis(),
 ) =>
   update(baseDir, now, (file) => {
@@ -257,7 +276,13 @@ export const receiveAsk = (
         ...others(file.received, input.environmentId),
         ...(input.id === null
           ? []
-          : [{ environmentId: input.environmentId, id: input.id, receivedAt: now }]),
+          : [
+              {
+                environmentId: input.environmentId,
+                id: input.id,
+                receivedAt: Math.min(input.receivedAt ?? now, now),
+              },
+            ]),
       ],
     };
   });
