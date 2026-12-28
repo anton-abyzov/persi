@@ -19,6 +19,8 @@ enum Jarvis2Gestures {
 
     private static let cancelLock = NSLock()
     private static var cancelGeneration: UInt64 = 0
+    /// Counts pointer takeovers (the user moved the mouse), so a stroke knows to release in place.
+    private static var pointerTakeovers: UInt64 = 0
 
     static func currentGeneration() -> UInt64 {
         cancelLock.lock()
@@ -26,11 +28,19 @@ enum Jarvis2Gestures {
         return cancelGeneration
     }
 
-    /// Stops every gesture that started before this call, at its next point.
-    static func cancelAll() {
+    /// Stops every gesture that started before this call, at its next point. `pointerTakeover`
+    /// marks that the user took the mouse, so a running stroke releases where the pointer is.
+    static func cancelAll(pointerTakeover: Bool = false) {
         cancelLock.lock()
         cancelGeneration &+= 1
+        if pointerTakeover { pointerTakeovers &+= 1 }
         cancelLock.unlock()
+    }
+
+    static func pointerTakeoverCount() -> UInt64 {
+        cancelLock.lock()
+        defer { cancelLock.unlock() }
+        return pointerTakeovers
     }
 
     static func isCancelled(since generation: UInt64) -> Bool {
@@ -107,7 +117,8 @@ enum Jarvis2Gestures {
     }
 
     /// Presses at the first point and traces the polyline. A completed stroke releases at the last
-    /// point; any early exit returns to the start point before releasing (`Jarvis2StrokeRunner`).
+    /// point; an early exit releases where `Jarvis2StrokeRunner` decides: at the pointer after a
+    /// takeover, otherwise inside the gate-checked app, at the checked end, or at the start.
     private static func pressAndTrace(
         _ points: [CGPoint],
         kind: String,
@@ -116,6 +127,7 @@ enum Jarvis2Gestures {
     ) -> (ok: Bool, detail: String) {
         guard AXIsProcessTrusted() else { return (false, "permission_required:accessibility") }
         guard validPolyline(points) else { return (false, "invalid_gesture") }
+        let takeoversAtStart = pointerTakeoverCount()
         return Jarvis2StrokeRunner.run(
             start: points[0],
             trace: path(along: points),
@@ -132,7 +144,10 @@ enum Jarvis2Gestures {
                 return post(type, at: point, takeover: takeover)
             },
             isCancelled: { isCancelled(since: generation) },
-            pause: { usleep($0) }
+            pause: { usleep($0) },
+            ownerAt: { Jarvis2CaptureAndAX.elementAtPoint(x: Double($0.x), y: Double($0.y)).element?.ownerBundleId },
+            pointerTakenOver: { pointerTakeoverCount() != takeoversAtStart },
+            currentPointer: { CGEvent(source: nil)?.location }
         )
     }
 }
@@ -239,19 +254,6 @@ enum Jarvis2OpenTargets {
         if components.user != nil || components.password != nil { return "credentials_blocked" }
         guard let host = components.host, !host.isEmpty else { return "invalid_url" }
         return isBlockedHost(host) ? "local_address_blocked" : nil
-    }
-
-    static func openURL(_ raw: String) -> (ok: Bool, detail: String) {
-        if let refusal = urlRefusal(raw) { return (false, refusal) }
-        guard let url = URL(string: raw) else { return (false, "invalid_url") }
-        // A public name can resolve to a local address (nip.io, lvh.me): every address it
-        // resolves to must be public, and a failed lookup is refused.
-        if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-            guard let host = URLComponents(string: raw)?.host else { return (false, "invalid_url") }
-            if let refusal = Jarvis2AddressPolicy.resolvedHostRefusal(host) { return (false, refusal) }
-        }
-        // Always the default app for the scheme; the planner never picks the app.
-        return NSWorkspace.shared.open(url) ? (true, "opened_url") : (false, "open_failed")
     }
 
     static func openPath(_ path: String) -> (ok: Bool, detail: String) {

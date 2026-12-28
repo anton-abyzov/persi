@@ -429,13 +429,15 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
 
     @objc private func approveClicked() {
         guard let id = pendingApprovalId else { return }
-        // Only a real left click from the HID system state approves; a key press, an
-        // accessibility press or an event the agent posted is ignored.
+        // Only a real left click approves: from the HID system state or from no process, never
+        // from this helper or tagged as the agent's. A key press or an accessibility press is ignored.
         let cg = NSApp.currentEvent?.cgEvent
         guard Jarvis2PhysicalClick.isPhysicalApproval(
             eventType: cg?.type,
             userData: cg?.getIntegerValueField(.eventSourceUserData) ?? 0,
             sourceStateID: cg?.getIntegerValueField(.eventSourceStateID) ?? -1,
+            sourcePID: cg?.getIntegerValueField(.eventSourceUnixProcessID) ?? -1,
+            ownPID: Int64(getpid()),
             agentTag: Jarvis2InputAndApps.agentEventUserDataTag
         ) else { return }
         pendingApprovalId = nil

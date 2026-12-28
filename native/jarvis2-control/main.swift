@@ -385,6 +385,8 @@ private func runStdioLoop() -> Int32 {
     var voiceAuthInFlight = false
     // Drag and draw run here, off the reader, so halt and cancel_turn are read mid-stroke.
     let gestureQueue = DispatchQueue(label: "persi.jarvis2.gestures", qos: .userInitiated)
+    // open_url runs here: its host lookup can be slow or offline, and must not hold up halt.
+    let openURLQueue = DispatchQueue(label: "persi.jarvis2.open-url", qos: .userInitiated)
     let finishGestures = {
         Jarvis2Gestures.cancelAll()
         // Waits for a running stroke to stop at its next point and release the button.
@@ -392,7 +394,7 @@ private func runStdioLoop() -> Int32 {
     }
 
     let handleTakeover: (Jarvis2TakeoverReason) -> Void = { reason in
-        Jarvis2Gestures.cancelAll()
+        Jarvis2Gestures.cancelAll(pointerTakeover: reason == .mouseMove)
         voice.stopListening()
         voice.stopSpeaking()
         hud.stopMonitoring()
@@ -541,8 +543,21 @@ private func runStdioLoop() -> Int32 {
                     Jarvis2Json.emit(Jarvis2NativeResponse(id: requestId, ok: res.ok, detail: res.detail))
                 }
             case "open_url":
-                let res = Jarvis2OpenTargets.openURL(req.url ?? "")
-                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
+                // The generation is taken in request order: a halt or cancel_turn read while the
+                // host resolves, or right after, means nothing opens.
+                let generation = Jarvis2Gestures.currentGeneration()
+                let requestId = req.id
+                Jarvis2OpenURLFlow.start(
+                    raw: req.url ?? "",
+                    approvedLocal: req.approvedLocal == true,
+                    on: openURLQueue,
+                    isCancelled: { Jarvis2Gestures.isCancelled(since: generation) },
+                    refusal: { Jarvis2OpenTargets.urlRefusal($0) },
+                    // Always the default app for the scheme; the planner never picks the app.
+                    open: { NSWorkspace.shared.open($0) }
+                ) { res in
+                    Jarvis2Json.emit(Jarvis2NativeResponse(id: requestId, ok: res.ok, detail: res.detail))
+                }
             case "open_path":
                 let res = Jarvis2OpenTargets.openPath(req.path ?? "")
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))

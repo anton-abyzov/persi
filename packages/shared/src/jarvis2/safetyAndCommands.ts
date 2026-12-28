@@ -2000,6 +2000,11 @@ export const Jarvis2NativeRequestSchema = Schema.Union([
     id: Schema.String,
     op: Schema.Literal("open_url"),
     url: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(JARVIS2_MAX_OPEN_URL_LENGTH)),
+    /**
+     * Set only after a physical-click approval of this URL: lets the helper open a private, shared
+     * (CGNAT) or unique-local address. Loopback, link-local and multicast never open.
+     */
+    approvedLocal: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     id: Schema.String,
