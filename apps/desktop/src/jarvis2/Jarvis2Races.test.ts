@@ -5,6 +5,8 @@ import * as NodePath from "node:path";
 
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
+import { liveControlGate } from "../window/liveControlGate.ts";
+import { createLiveControlGateLock, jarvis2LeaseRefusal } from "./Jarvis2DesktopService.ts";
 import { Jarvis2NativeProcess, compileDevHelperOnce } from "./Jarvis2NativeProcess.ts";
 import { Jarvis2VoiceCoordinator } from "./Jarvis2VoiceCoordinator.ts";
 
@@ -246,5 +248,39 @@ describe("Jarvis 2 voice coordinator races", () => {
     expect(h.coordinator.state.mic).toBe("listening");
     expect(h.log.filter((l) => l === "mic:start")).toHaveLength(1);
     expect(h.log.filter((l) => l === "mic:stop")).toHaveLength(1);
+  });
+});
+
+describe("Jarvis 2 gate after a helper crash", () => {
+  it("a lease released with input that may be held keeps the gate's held record", () => {
+    const gateLock = createLiveControlGateLock();
+    const lease = gateLock.acquireLease("jarvis2");
+    expect(lease).not.toBeNull();
+    lease!.release([]);
+    try {
+      expect(liveControlGate.jarvis2Running).toBe(false);
+      expect(liveControlGate.releasePending).toEqual([]);
+      // Nothing takes the gate until the person on this Mac answers the release prompt.
+      expect(gateLock.acquireLease("jarvis2")).toBeNull();
+      const asked: string[] = [];
+      expect(
+        jarvis2LeaseRefusal(async () => {
+          asked.push("prompt");
+          return false;
+        }),
+      ).toBe("input_may_be_held");
+      expect(asked).toEqual(["prompt"]);
+    } finally {
+      const shown = liveControlGate.heldWarning();
+      if (shown) liveControlGate.acknowledgeHeldWarning(shown);
+    }
+    expect(liveControlGate.releasePending).toBeNull();
+  });
+
+  it("a plain release leaves no held record", () => {
+    const lease = createLiveControlGateLock().acquireLease("jarvis2");
+    lease!.release();
+    expect(liveControlGate.releasePending).toBeNull();
+    expect(liveControlGate.jarvis2Running).toBe(false);
   });
 });

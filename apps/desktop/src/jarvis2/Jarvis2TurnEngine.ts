@@ -52,7 +52,8 @@ import type { Jarvis2VoiceCoordinator } from "./Jarvis2VoiceCoordinator.ts";
 
 export interface Jarvis2ControlLease {
   readonly requester: "legacy" | "jarvis2";
-  release(): void;
+  /** `mayBeHeld`: input the session may have left down (`[]` when unknown), or null. */
+  release(mayBeHeld?: readonly string[] | null): void;
 }
 
 export interface Jarvis2ControlLock {
