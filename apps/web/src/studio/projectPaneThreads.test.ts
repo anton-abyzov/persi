@@ -5,6 +5,7 @@ import {
   chatNavigationTarget,
   chatProjectPaneTarget,
   currentSidebarChatKey,
+  fullPageThreadEnvironment,
   isProjectOwnedChat,
   paneSelectionCorrection,
   parseProjectWorkspaceSearch,
@@ -57,6 +58,19 @@ describe("projectPaneThread", () => {
     ];
     for (const id of ["native", "grandchild", "fork"])
       expect(projectPaneThread(threads, scope, id).kind).toBe("pane");
+  });
+  it("opens a thread named by id alone on the machine it was found on", () => {
+    const threads = [shell("remote", { environmentId: "laptop" })];
+    const open = (id: string, requested?: string) =>
+      fullPageThreadEnvironment(
+        projectPaneThread(threads, scope, id, requested),
+        requested,
+        scope.environmentId,
+      );
+    expect(open("remote")).toBe("laptop");
+    // The caller's own machine wins; a thread found nowhere opens on the checkout shown.
+    expect(open("remote", "desk")).toBe("desk");
+    expect(open("unlisted")).toBe("host");
   });
   it("leaves another project's thread, another environment's, and its subagents outside", () => {
     const threads = [

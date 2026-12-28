@@ -232,6 +232,7 @@ import {
   resolveCompactArchivedBatchThreadShells,
   resolveCompactBatchThreadShells,
 } from "./orchestration-v2/ShellCompaction.ts";
+import { lookUpThreadShell } from "./orchestration-v2/ThreadShellLookup.ts";
 import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION } from "./orchestration-v2/ProjectionStore.ts";
 import { bufferLiveStream } from "./orchestration-v2/LiveStreamBudget.ts";
 import {
@@ -2725,6 +2726,27 @@ const layerWsRpc = (
                       }),
                   ),
                 ),
+            ),
+          ),
+        [ORCHESTRATION_V2_WS_METHODS.getThreadShell]: (input) =>
+          lookUpThreadShell({
+            threadId: input.threadId,
+            getThreadShell: threadManagement.getThreadShell,
+            hasThreadRecord: (threadId) =>
+              sql<{ readonly found: number }>`
+                SELECT 1 AS found
+                FROM orchestration_v2_projection_threads
+                WHERE thread_id = ${threadId}
+                LIMIT 1
+              `.pipe(Effect.map((rows) => rows.length > 0)),
+          }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationV2GetThreadProjectionError({
+                  threadId: input.threadId,
+                  message: `Failed to look up orchestration V2 thread ${input.threadId}`,
+                  cause,
+                }),
             ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.launchThread]: (input) =>

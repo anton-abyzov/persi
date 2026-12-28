@@ -12,6 +12,7 @@ const base = {
   host: "host-loading" as const,
   machine: "ministorm",
   waitedMs: 0,
+  lookup: "pending" as const,
 };
 
 describe("threadRouteProblem", () => {
@@ -42,11 +43,41 @@ describe("threadRouteProblem", () => {
     expect(threadRouteProblem({ ...base, state: "missing", deleted: true }).kind).toBe("deleted");
   });
   it("waits a moment before calling a thread missing, for one started just now", () => {
-    const missing = { ...base, state: "missing" as const, host: "not-registered" as const };
+    const missing = {
+      ...base,
+      state: "missing" as const,
+      host: "not-registered" as const,
+      lookup: "missing" as const,
+    };
     expect(threadRouteProblem(missing).kind).toBe("opening");
     const found = threadRouteProblem({ ...missing, waitedMs: THREAD_ROUTE_GRACE_MS });
     expect(found.kind).toBe("missing");
-    expect(found.detail).toContain("ministorm has no such thread");
+    expect(found.detail).toContain("ministorm has no thread at this address");
+  });
+  it("never calls a thread missing from the window's list alone", () => {
+    const listed = { ...base, state: "missing" as const, host: "not-registered" as const };
+    expect(threadRouteProblem({ ...listed, waitedMs: THREAD_ROUTE_GRACE_MS }).kind).toBe("opening");
+    const silent = threadRouteProblem({
+      ...listed,
+      lookup: "unavailable",
+      waitedMs: THREAD_ROUTE_GRACE_MS,
+    });
+    expect(silent.kind).toBe("unchecked");
+    expect(silent.detail).toContain("ministorm did not answer");
+  });
+  it("names the machines that were asked and those that could not be", () => {
+    const problem = threadRouteProblem({
+      ...base,
+      state: "missing",
+      host: "not-registered",
+      lookup: "missing",
+      asked: ["studio", "air"],
+      unasked: ["mini"],
+      waitedMs: THREAD_ROUTE_GRACE_MS,
+    });
+    expect(problem.detail).toBe(
+      "ministorm has no thread at this address. studio and air were asked too and do not have it. mini could not be asked, so it may be there.",
+    );
   });
   it("never calls a thread missing while its machine has not answered", () => {
     const missing = { ...base, state: "missing" as const };
