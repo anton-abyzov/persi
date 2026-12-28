@@ -84,6 +84,8 @@ export const StatusService = Schema.Struct({
   days: Schema.Array(StatusDay),
   /** Share of known checks that were operational; null before any. */
   uptimePercent: Schema.NullOr(Schema.Number),
+  /** After this moment a client that kept the snapshot must not trust the service's level. */
+  staleAt: Schema.optional(Schema.String),
 });
 export type StatusService = typeof StatusService.Type;
 
