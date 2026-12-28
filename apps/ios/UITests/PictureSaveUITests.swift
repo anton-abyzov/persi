@@ -86,8 +86,9 @@ final class PictureSaveUITests: SWCUITestCase {
     XCTAssertTrue(waitUntil { picture.isEnabled && picture.isHittable })
     picture.press(forDuration: 1.2)
     tap(button("Save to Photos"))
-    let refuse = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Don")).firstMatch
-    if refuse.waitForExistence(timeout: 4) { refuse.tap() }
+    let refuse = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons.matching(NSPredicate(format: "identifier ENDSWITH %@ OR label BEGINSWITH %@", "PhotosAdd-deny-button", "Don")).firstMatch
+    // Answered here, before any look at the app lets XCTest's own handler tap Allow.
+    if refuse.waitForExistence(timeout: 6) { refuse.tap() }
     XCTAssertTrue(app.alerts["Photos access is off"].waitForExistence(timeout: timeout), "A refused save says nothing")
     capture("denied")
     XCTAssertTrue(app.alerts.buttons["Open Settings"].exists)
