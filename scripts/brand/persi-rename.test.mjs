@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { classify, OLD_NAME_SPELLINGS, renameLine, SI_BLOCKED_SPELLINGS } from "./persi-rename.mjs";
+import {
+  classify,
+  OLD_IOS_PRODUCT_NAME,
+  OLD_NAME_SPELLINGS,
+  renameLine,
+  scanIosProductNames,
+  SI_BLOCKED_SPELLINGS,
+} from "./persi-rename.mjs";
 
 const kind = (file, line) => classify(file, line, line.indexOf("SpecWithCode")).kind;
 
@@ -94,4 +101,33 @@ test("SI is spelled out only as two words", () => {
   ]) {
     assert.match(line, SI_BLOCKED_SPELLINGS, line);
   }
+});
+
+test("an iPhone or Watch bundle may not be named after the earlier product", () => {
+  for (const line of [
+    "        PRODUCT_NAME: SpecWithCode",
+    "        PRODUCT_NAME: SpecWithCodeWatch",
+    '    productName: "SpecWithCode"',
+    'APP="$DERIVED_DATA/Build/Products/Debug-iphonesimulator/SpecWithCode.app"',
+    'xcrun simctl install "$watch" "$PHONE_APP/Watch/SpecWithCodeWatch.app"',
+    "PlugIns/SpecWithCodeVoiceActivity.appex",
+    `--predicate 'process == "SpecWithCode"'`,
+  ]) {
+    assert.match(line, OLD_IOS_PRODUCT_NAME, line);
+  }
+  for (const line of [
+    "        PRODUCT_NAME: Persi",
+    "        PRODUCT_MODULE_NAME: SpecWithCode",
+    "  SpecWithCodeWatch:",
+    "xcodebuild -project SpecWithCode.xcodeproj -scheme SpecWithCode",
+    "-only-testing:SpecWithCodeUITests/DuoFoldUITests",
+    "        PRODUCT_BUNDLE_IDENTIFIER: com.specwithcode.ios",
+  ]) {
+    assert.doesNotMatch(line, OLD_IOS_PRODUCT_NAME, line);
+  }
+});
+
+test("this checkout builds no iPhone or Watch bundle with the earlier name", () => {
+  const root = new URL("../..", import.meta.url).pathname;
+  assert.deepEqual(scanIosProductNames(root), []);
 });
