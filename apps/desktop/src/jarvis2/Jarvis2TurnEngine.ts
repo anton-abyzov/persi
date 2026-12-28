@@ -131,6 +131,7 @@ function sameElement(
   const norm = (v: string | null | undefined) => (v ?? "").trim();
   return (
     norm(a?.ownerBundleId) === norm(b?.ownerBundleId) &&
+    norm(a?.ownerAppName) === norm(b?.ownerAppName) &&
     norm(a?.role) === norm(b?.role) &&
     norm(a?.title) === norm(b?.title)
   );

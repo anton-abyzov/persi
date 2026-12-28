@@ -35,6 +35,7 @@ rl.on("line", (line) => {
   if (req.op === "ping" && req.id.startsWith("hang")) return;
   if (req.op === "click" && req.x === 13) process.exit(3);
   if (req.op === "ping" && req.id.startsWith("crash")) process.exit(4);
+  if (req.op === "speak" || req.op === "shutdown") emit({ event: "speech_done", interrupted: false });
   emit({ event: "response", id: req.id, ok: true, detail: "ok:" + req.op });
   if (req.op === "shutdown") process.exit(0);
 });
@@ -112,6 +113,19 @@ describe("Jarvis 2 native helper process races", () => {
     await expect(pinging.send({ id: "crash-1", op: "ping" })).rejects.toThrow();
     await pingExit;
     expect(pinging.mayHaveLeftInputHeld).toBe(false);
+  });
+
+  it("hears events while running and none from a stopped helper still draining stdout", async () => {
+    const proc = new Jarvis2NativeProcess(fakeHelper());
+    const events: string[] = [];
+    proc.onEvent((event) => events.push(event.event));
+    proc.start();
+    expect(await proc.send({ id: "s1", op: "speak", text: "hi" })).toMatchObject({ ok: true });
+    expect(events).toEqual(["speech_done"]);
+    // The fake helper emits one more speech_done while answering the shutdown request.
+    await proc.stop();
+    await sleep(50);
+    expect(events).toEqual(["speech_done"]);
   });
 
   it("shares one shutdown between concurrent stops", async () => {

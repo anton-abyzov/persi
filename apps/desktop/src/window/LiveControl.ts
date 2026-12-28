@@ -349,6 +349,8 @@ async function openOverlay(
         return notify("End the project call before opening Live Control.");
       if (liveControlGate.agentRunning)
         return notify(`Stop ${LIVE_AGENT_NAME} before opening Live Control.`);
+      if (liveControlGate.jarvis2Running)
+        return notify("Stop Persi Jarvis (new) before opening Live Control.");
       return notify(
         liveControlGate.active
           ? "Live Control is already open."

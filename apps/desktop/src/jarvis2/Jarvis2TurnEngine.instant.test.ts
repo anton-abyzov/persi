@@ -628,6 +628,26 @@ describe("Jarvis 2 partial stop, corrections and post-approval checks", () => {
     expect(typed.executeOptions).toEqual([undefined]);
   });
 
+  it("an approved click is cancelled when an unbundled app with the same button replaced it", async () => {
+    const ok = { role: "AXButton", title: "OK", ownerAppName: "toolA", ownerBundleId: "" };
+    let approved = false;
+    const h = harness({
+      plan: async () => ({
+        replyText: "",
+        actions: [{ id: "a", kind: "click", x: 10, y: 10, label: "OK", irreversibleHint: true }],
+      }),
+      elementAtPoint: async () => (approved ? { ...ok, ownerAppName: "toolB" } : ok),
+      approval: async () => {
+        approved = true;
+        return { approved: true, method: "physical_click" };
+      },
+    });
+    const outcome = await h.engine.handleUtterance("press the ok button for me");
+    expect(h.approvals).toHaveLength(1);
+    expect(outcome.status).toBe("cancelled_screen_changed");
+    expect(h.executed).toEqual([]);
+  });
+
   it("an approved click or drag is cancelled when the element under it changed", async () => {
     const button = { role: "AXButton", title: "Archive", ownerAppName: "Safari", ownerBundleId: "com.apple.Safari" };
     const swapped = { ...button, title: "Delete All" };

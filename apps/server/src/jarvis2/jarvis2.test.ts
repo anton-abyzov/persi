@@ -700,6 +700,69 @@ rl.on("line", (line) => {
     expect(sent).toBe(0);
   });
 
+  it("kills a Codex planner that ignores SIGTERM after the request goes away", async () => {
+    const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "jarvis2-codex-kill-"));
+    const pidPath = NodePath.join(tmpDir, "pid");
+    try {
+      const stubborn = makeFakeCodexScript(
+        tmpDir,
+        "fake-codex-stubborn.js",
+        `
+process.on("SIGTERM", () => {});
+require("node:fs").writeFileSync(${JSON.stringify(pidPath)}, String(process.pid));
+setInterval(() => {}, 1000);
+`,
+      );
+      const caller = new AbortController();
+      const transport = createLiveJarvis2Transport({
+        readSecret: async () => null,
+        codexBinary: stubborn,
+        signal: caller.signal,
+      });
+      const pending = transport({
+        provider: "machine-chatgpt-codex",
+        model: "gpt-6.2-sol",
+        speedMode: "balanced",
+        baseUrl: null,
+        hasScreenshot: false,
+        prompt: buildMacSystemPrompt({
+          transcript: "Open Notes",
+          activeApp: "Finder",
+          windowTitle: "Desktop",
+          axSummary: "",
+          layoutOrientation: null,
+          hasScreenshot: false,
+        }),
+        transcript: "Open Notes",
+      });
+      const settled = pending.then(
+        () => "resolved",
+        (err: Error) => err.message,
+      );
+      for (let i = 0; i < 200 && !NodeFS.existsSync(pidPath); i++) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const pid = Number(NodeFS.readFileSync(pidPath, "utf8"));
+      caller.abort();
+      expect(await settled).toBe("aborted");
+      const alive = () => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      expect(alive()).toBe(true);
+      for (let i = 0; i < 400 && alive(); i++) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      expect(alive()).toBe(false);
+    } finally {
+      NodeFS.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it("stops a planner call when the HTTP request goes away, and refuses a non-local model address", async () => {
     const prompt = buildMacSystemPrompt({
       transcript: "Click Add",

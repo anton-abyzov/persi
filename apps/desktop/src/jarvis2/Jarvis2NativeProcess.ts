@@ -224,6 +224,7 @@ export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
     }
   >();
   private readonly listeners = new Set<Jarvis2NativeEventListener>();
+  private rl: NodeReadline.Interface | null = null;
   private readonly exitListeners = new Set<Jarvis2NativeExitListener>();
 
   constructor(
@@ -281,6 +282,7 @@ export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
     });
 
     const rl = NodeReadline.createInterface({ input: child.stdout });
+    this.rl = rl;
     rl.on("line", (line) => {
       let parsed: unknown;
       try {
@@ -303,6 +305,9 @@ export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
         }
       }
 
+      // A stopped helper still answers its shutdown request, but its late events must not reach
+      // the session that replaced it.
+      if (this.stopped) return;
       for (const listener of Array.from(this.listeners)) {
         try {
           listener(event);
@@ -425,7 +430,10 @@ export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
 
   private async shutdown(): Promise<void> {
     const child = this.child;
-    if (!child) return;
+    if (!child) {
+      this.listeners.clear();
+      return;
+    }
     try {
       if (!child.killed && child.exitCode === null && !child.stdin.destroyed) {
         const req: Jarvis2NativeRequest = { id: `shutdown-${++this.shutdownSeq}`, op: "shutdown" };
@@ -466,6 +474,9 @@ export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
       }
     }
     this.child = null;
+    this.rl?.close();
+    this.rl = null;
+    this.listeners.clear();
     this.rejectAllPending(new Error("jarvis2_helper_stopped"));
   }
 }

@@ -34,6 +34,8 @@ import {
 } from "./Jarvis2Spend.ts";
 
 const PLANNER_TIMEOUT_MS = 20_000;
+/** How long Codex gets to exit after SIGTERM before it is killed. */
+const CODEX_KILL_GRACE_MS = 1_500;
 /** Cloud voice deadline, longest text it speaks and largest audio it accepts back. */
 export const JARVIS2_TTS_TIMEOUT_MS = 20_000;
 export const JARVIS2_TTS_MAX_TEXT_CHARS = 4_000;
@@ -335,14 +337,23 @@ async function runCodexSubscriptionTurn(input: {
       { resolve: (val: unknown) => void; reject: (err: Error) => void }
     >();
 
+    let rl: NodeReadline.Interface | null = null;
+    const alive = () => child.exitCode === null && child.signalCode === null;
     const cleanup = () => {
+      rl?.close();
       try {
         child.stdin.end();
       } catch {
         // ignore
       }
-      if (!child.killed && child.exitCode === null) {
+      if (alive()) {
         child.kill("SIGTERM");
+        // A Codex that ignores SIGTERM is killed, never left running.
+        const killTimer = setTimeout(() => {
+          if (alive()) child.kill("SIGKILL");
+        }, CODEX_KILL_GRACE_MS);
+        killTimer.unref?.();
+        child.once("exit", () => clearTimeout(killTimer));
       }
     };
 
@@ -399,7 +410,7 @@ async function runCodexSubscriptionTurn(input: {
         }
       });
 
-    const rl = NodeReadline.createInterface({ input: child.stdout });
+    rl = NodeReadline.createInterface({ input: child.stdout });
     rl.on("line", (line) => {
       let msg: Record<string, unknown>;
       try {

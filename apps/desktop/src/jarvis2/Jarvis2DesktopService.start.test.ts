@@ -72,6 +72,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopJarvis2 from "./Jarvis2DesktopService.ts";
+import { liveControlGate } from "../window/liveControlGate.ts";
 import { Jarvis2NativeProcess } from "./Jarvis2NativeProcess.ts";
 
 type FakeHelperMode = "grant" | "hang_auth" | "timeout_auth" | "crash_auth" | "crash_listen" | "takeover_listen";
@@ -186,7 +187,10 @@ function serveConfig(extra: Record<string, unknown> = {}): void {
   );
 }
 
-const bootService = (mode: FakeHelperMode, options: { readonly packaged?: boolean } = {}) =>
+const bootService = (
+  mode: FakeHelperMode,
+  options: { readonly packaged?: boolean; readonly refuseSpeak?: boolean } = {},
+) =>
   Effect.gen(function* () {
     emittedEvents.length = 0;
     if (localPlaceOverride.value === null) serveConfig();
@@ -210,6 +214,9 @@ const bootService = (mode: FakeHelperMode, options: { readonly packaged?: boolea
       if (mode === "timeout_auth" && req.op === "request_voice_permissions") {
         Deferred.doneUnsafe(onVoicePromptSent, Exit.void);
         return Promise.reject(new Error("jarvis2_helper_timeout:request_voice_permissions"));
+      }
+      if (options.refuseSpeak === true && req.op === "speak") {
+        return Promise.resolve({ event: "response", id: req.id, ok: false, detail: "empty_noop" });
       }
       const result = origSend.call(this, req, opts);
       if (req.op === "request_voice_permissions") {
@@ -648,5 +655,49 @@ describe("Jarvis2DesktopService IPC trust, helper path and start gates", () => {
           expect(harness.sentOps).toContain("stop_takeover_monitor");
         }),
       ),
+  );
+
+  it.effect("a lock during helper startup stops the helper before the gate opens", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* bootService("grant");
+        const origStart = Jarvis2NativeProcess.prototype.start;
+        vi.spyOn(Jarvis2NativeProcess.prototype, "start").mockImplementation(function (
+          this: Jarvis2NativeProcess,
+        ) {
+          origStart.call(this);
+          powerState.idle = "locked";
+        });
+        const gateHeldAtStop: boolean[] = [];
+        const origStop = Jarvis2NativeProcess.prototype.stop;
+        vi.spyOn(Jarvis2NativeProcess.prototype, "stop").mockImplementation(function (
+          this: Jarvis2NativeProcess,
+        ) {
+          gateHeldAtStop.push(liveControlGate.jarvis2Running);
+          return origStop.call(this);
+        });
+        const res = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: false });
+        expect(res).toEqual({ ok: false, error: "locked" });
+        expect(gateHeldAtStop[0]).toBe(true);
+        expect(liveControlGate.active).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("a spoken reply the helper refuses ends at once, not at the fallback timer", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* bootService("grant", { refuseSpeak: true });
+        const started = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: false });
+        expect(started).toMatchObject({ ok: true });
+        const t0 = Date.now();
+        const turn = yield* harness.call(IpcChannels.JARVIS2_RUN_TURN_CHANNEL, {
+          transcript: "Open Notes",
+        });
+        expect(turn.ok).toBe(true);
+        expect(harness.sentOps).toContain("speak");
+        expect(Date.now() - t0).toBeLessThan(2_000);
+      }),
+    ),
   );
 });

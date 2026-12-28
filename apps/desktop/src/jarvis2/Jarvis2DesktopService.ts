@@ -1044,23 +1044,35 @@ const make = Effect.gen(function* () {
           if (signal?.aborted || sessionToken !== activeSessionToken || !sessionRunning) {
             return;
           }
+          // Ends on speech_done, abort, a refused or failed send, or the fallback timer.
+          let endWait: () => void = () => undefined;
           const waitDone = new Promise<void>((resolve) => {
-            const fallbackTimer = setTimeout(() => {
-              if (speechDoneWaiter === finish) speechDoneWaiter = null;
-              resolve();
-            }, Math.min(20_000, Math.max(2_500, text.length * 110)));
             const finish = () => {
               clearTimeout(fallbackTimer);
+              signal?.removeEventListener("abort", finish);
+              if (speechDoneWaiter === finish) speechDoneWaiter = null;
               resolve();
             };
+            const fallbackTimer = setTimeout(
+              finish,
+              Math.min(20_000, Math.max(2_500, text.length * 110)),
+            );
+            signal?.addEventListener("abort", finish, { once: true });
             speechDoneWaiter = finish;
+            endWait = finish;
           });
-          await proc.send({
-            id: `speak-${++helperRequestSeq}`,
-            op: "speak",
-            text,
-            voiceName,
-          });
+          try {
+            const sent = await proc.send({
+              id: `speak-${++helperRequestSeq}`,
+              op: "speak",
+              text,
+              voiceName,
+            });
+            if (sent.event === "response" && !sent.ok) endWait();
+          } catch (err) {
+            endWait();
+            throw err;
+          }
           await waitDone;
         },
         stopSpeaking: async () => {
@@ -1185,6 +1197,8 @@ const make = Effect.gen(function* () {
     });
 
     proc.onEvent((nativeEvent) => {
+      // A stopped or replaced helper can still drain buffered stdout; its events belong to no session.
+      if (helperProcess !== proc || sessionToken !== activeSessionToken) return;
       if (nativeEvent.event === "speech_done") {
         if (speechDoneWaiter !== null) {
           const done = speechDoneWaiter;
@@ -1559,13 +1573,14 @@ const make = Effect.gen(function* () {
                 mySessionToken !== activeSessionToken ||
                 !previewEnabledCached
               ) {
-                if (activeSessionLease === lease) activeSessionLease = null;
-                lease.release();
+                // Stop the spawned helper before the gate opens to anyone else.
                 if (built.ok) {
                   await stopSessionAsync("Cancelled during startup.", {
                     expectedSessionToken: mySessionToken,
                   });
                 }
+                if (activeSessionLease === lease) activeSessionLease = null;
+                lease.release();
                 return {
                   ok: false,
                   error: built.ok ? (lateRefusal ?? startupAbortError()) : built.error,
@@ -1746,13 +1761,14 @@ const make = Effect.gen(function* () {
                   mySessionToken !== activeSessionToken ||
                   !previewEnabledCached
                 ) {
-                  if (activeSessionLease === tempLease) activeSessionLease = null;
-                  tempLease?.release();
+                  // Stop the spawned helper before the gate opens to anyone else.
                   if (built.ok) {
                     await stopSessionAsync("Cancelled during startup.", {
                       expectedSessionToken: mySessionToken,
                     });
                   }
+                  if (activeSessionLease === tempLease) activeSessionLease = null;
+                  tempLease?.release();
                   return {
                     ok: false,
                     error: built.ok ? (lateRefusal ?? "cancelled_during_startup") : built.error,
