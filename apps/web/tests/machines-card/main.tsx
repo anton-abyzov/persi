@@ -1,6 +1,7 @@
 // Another machine's card in Settings > Machines (2081), in the real Settings sheet, on invented
 // machines. Query:
 //   ?scene=<a name in SCENES, mocks.tsx>&theme=light|dark&sheets=<how many sheets are open, 1>
+//   &nav=<the settings page the sheet's nav shows as open, /settings/machines>
 // verify.mjs opens the card and its Set up and repair fold by pressing the page's own buttons.
 import {
   createMemoryHistory,
@@ -28,6 +29,7 @@ import "./fixture.css";
 
 const PATH = "/settings/machines";
 const query = new URLSearchParams(location.search);
+const NAV_PATH = query.get("nav") ?? PATH;
 document.documentElement.classList.toggle("dark", query.get("theme") === "dark");
 setLocalePreference("en");
 
@@ -75,7 +77,7 @@ function Settings() {
             {sheets > 0 ? (
               <SettingsDialog
                 onClose={() => void fixture.closed++}
-                nav={<SettingsSidebarNav pathname={PATH} />}
+                nav={<SettingsSidebarNav pathname={NAV_PATH} />}
                 header={<SettingsBreadcrumb pathname={PATH} />}
               >
                 <div className="min-h-0 flex flex-1 flex-col">

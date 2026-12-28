@@ -976,6 +976,86 @@ async function toastClearOfSheet({ page, name, viewport, theme }) {
   await atRest("after the sheet closed");
 }
 
+/**
+ * Every entry of the sheet's nav can be brought clear of the toasts (piled, not spread out), at
+ * the nav's longest: the App area open, whose pages come last.
+ */
+async function toastClearOfNav({ page, name, viewport, theme }) {
+  await cardOf(page, "Garden Mac").waitFor();
+  const entries = page.locator('[data-slot="settings-nav"] nav button');
+  const navEnd = () =>
+    page
+      .locator('[data-slot="settings-nav"] [data-slot="scroll-area-viewport"]')
+      .evaluate((element) => Math.round(element.getBoundingClientRect().bottom));
+  const endAtRest = await navEnd();
+  const covered = async () => {
+    await settled(page);
+    const toasts = await toastBoxes(page);
+    const under = [];
+    for (const entry of await entries.all()) {
+      await entry.evaluate((element) => element.scrollIntoView({ block: "nearest" }));
+      const [left, top, right, bottom] = await entry.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        return [box.left, box.top, box.right, box.bottom];
+      });
+      if (toasts.some((box) => box[0] < right && left < box[2] && box[1] < bottom && top < box[3]))
+        under.push(await entry.innerText());
+    }
+    // The last entry takes a press down to its edge: a toast also answers a little above itself.
+    const pressable = await entries.last().evaluate((element) => {
+      const { left, right, bottom } = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint((left + right) / 2, bottom - 1));
+    });
+    if (!pressable) under.push("the last entry's edge");
+    return under;
+  };
+  check(
+    `${name}: found the App pages`,
+    (await entries.count()) > 12,
+    String(await entries.count()),
+  );
+  await raise(page, "Fix the login test");
+  await page.locator('[data-slot="toast-action"]').first().waitFor();
+  equal(`${name}: nav entries stuck under one toast`, await covered(), []);
+  await clearOfSheet(page, name);
+  await shoot(page, `toast-nav-${theme}-${viewport.width}`);
+  for (const thread of ["Plan the launch", "Tidy the docs"]) await raise(page, thread);
+  equal(`${name}: nav entries stuck under three toasts`, await covered(), []);
+
+  // The nav takes its room back once the toasts are gone.
+  for (let left = 3; left > 0; left--) {
+    await page.locator('[data-slot="toast-close"]').first().click();
+    await page.waitForFunction(
+      (count) => document.querySelectorAll('[data-slot="toast-action"]').length === count,
+      left - 1,
+    );
+  }
+  equal(`${name}: nav is full height again`, await navEnd(), endAtRest);
+}
+
+/** Below `md` the nav is on top of the page, with no column beside it: toasts stay where they were. */
+async function toastInNarrowWindow({ page, name, viewport }) {
+  await cardOf(page, "Garden Mac").waitFor();
+  await raise(page, "Fix the login test");
+  await page.locator('[data-slot="toast-action"]').first().waitFor();
+  await settled(page);
+  const [box] = await toastBoxes(page);
+  const { closeEnd, scroll } = await page.evaluate(() => {
+    const close = [...document.querySelectorAll('[aria-label="Close settings"]')].find(
+      (button) => button.getClientRects().length > 0,
+    );
+    return {
+      closeEnd: close.getBoundingClientRect().bottom,
+      scroll: document.querySelector("[data-settings-page-scroll]").getBoundingClientRect().top,
+    };
+  });
+  check(
+    `${name}: toast between the close button and the page at ${viewport.height}`,
+    box[1] >= closeEnd && box[3] <= scroll,
+    JSON.stringify({ box, closeEnd, scroll }),
+  );
+}
+
 /** Opens one scene, runs its checks, takes its pictures. */
 const run = (id, scene, theme, viewport) =>
   onPage(
@@ -1066,6 +1146,26 @@ if (stage === "after")
         viewport,
         toastClearOfSheet,
       );
+if (stage === "after") {
+  const nav = "scene=dated&theme=dark&nav=/settings/general";
+  for (const viewport of [
+    LAPTOP,
+    DESKTOP,
+    { width: 1024, height: 768 },
+    { width: 768, height: 700 },
+  ])
+    await onPage(`toast over the nav ${viewport.width}`, nav, viewport, toastClearOfNav);
+  for (const viewport of [
+    { width: 700, height: 800 },
+    { width: 390, height: 844 },
+  ])
+    await onPage(
+      `toast ${viewport.width}`,
+      "scene=dated&theme=dark",
+      viewport,
+      toastInNarrowWindow,
+    );
+}
 
 await browser.close();
 server.close();
