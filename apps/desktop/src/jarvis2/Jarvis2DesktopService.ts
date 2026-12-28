@@ -85,6 +85,7 @@ import {
   type Jarvis2ControlLock,
   type Jarvis2PhysicalApprovalResult,
   type Jarvis2TurnPlan,
+  type Jarvis2TurnTimingDraft,
 } from "./Jarvis2TurnEngine.ts";
 import { Jarvis2VoiceCoordinator } from "./Jarvis2VoiceCoordinator.ts";
 
@@ -201,6 +202,14 @@ export function createLiveControlGateLock(): Jarvis2LiveControlGateLock {
  */
 export function decodeServerTurnResultToPlan(res: DesktopJarvis2Result): Jarvis2TurnPlan {
   if (!res.ok) {
+    if (res.error === "spend_cap_reached") {
+      return {
+        replyText:
+          "Persi Jarvis 2 did not call the per-token planner: this month's spend cap would be passed. Raise the cap or switch to the ChatGPT plan or a local model in Settings > Persi Jarvis.",
+        actions: [],
+        planError: "spend_cap_reached",
+      };
+    }
     if (res.error === "consent_required") {
       return {
         replyText:
@@ -629,6 +638,10 @@ const make = Effect.gen(function* () {
   let audioSeq = 0;
   let openSettingsFromEntry: () => void = () => undefined;
   let menuVisible = false;
+  /** Sends one content-free turn timing to the local server; set once the server is reachable. */
+  let recordTurnTimings: ((draft: Jarvis2TurnTimingDraft) => void) | null = null;
+  /** When the first partial transcript of the utterance in progress arrived. */
+  let speechStartMs: number | null = null;
 
   const pendingApprovals = new Map<
     string,
@@ -997,6 +1010,7 @@ const make = Effect.gen(function* () {
       speakReplies: config.speakReplies,
       nowMs,
       homeDirectory: NodeOS.homedir(),
+      onTurnTimings: (draft) => recordTurnTimings?.(draft),
       onSessionStop: (reason) => {
         if (turnEngine === engine) {
           void stopSessionAsync(`Halted by ${reason}.`, { skipEngineTakeover: true, expectedSessionToken: sessionToken });
@@ -1115,6 +1129,7 @@ const make = Effect.gen(function* () {
         if (nativeEvent.listening) {
           voice.markMicOpen();
         } else {
+          speechStartMs = null;
           voice.markMicClosed();
         }
         emitEvent(
@@ -1129,10 +1144,18 @@ const make = Effect.gen(function* () {
         emitEvent("transcript", nativeEvent.text);
         if (nativeEvent.text.trim().length > 0) {
           if (nativeEvent.isFinal) {
-            void engine.handleUtterance(nativeEvent.text, { isPartial: false }).then((outcome) => {
+            const speechMs = speechStartMs === null ? undefined : nowMs() - speechStartMs;
+            speechStartMs = null;
+            void engine
+              .handleUtterance(nativeEvent.text, {
+                isPartial: false,
+                ...(speechMs !== undefined ? { speechMs } : {}),
+              })
+              .then((outcome) => {
               emitEvent("turn_result", `${outcome.status}: ${outcome.replyText}`);
             });
           } else {
+            speechStartMs ??= nowMs();
             // Forward partials so spoken "stop" / "cancel" / "halt" interrupts in-flight turns immediately.
             void engine.handleUtterance(nativeEvent.text, { isPartial: true });
           }
@@ -1264,6 +1287,11 @@ const make = Effect.gen(function* () {
         clearTimeout(shortcutRetry);
       }),
     );
+    recordTurnTimings = (draft) => {
+      void Effect.runPromiseWith(context)(
+        serverRequest("POST", JARVIS2_ROUTES.timings, { ...draft }),
+      ).catch(() => {});
+    };
 
     yield* ipc.handle({
       channel: IpcChannels.JARVIS2_STATUS_CHANNEL,

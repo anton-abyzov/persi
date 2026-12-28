@@ -17,7 +17,11 @@
  *   step re-captures, re-plans and reclassifies, and approvals never carry between steps.
  */
 import { persiDestinationById } from "@specweave-studio/shared/jarvis2/persiKnowledge";
-import type { Jarvis2TextParserId } from "@specweave-studio/shared/jarvis2/protocol";
+import type {
+  Jarvis2ActionTiming,
+  Jarvis2TextParserId,
+  Jarvis2TurnTimingRecord,
+} from "@specweave-studio/shared/jarvis2/protocol";
 import {
   JARVIS2_INSTANT_REPEAT_WINDOW_MS,
   JARVIS2_LOOP_MAX_IDENTICAL_PLANS,
@@ -182,6 +186,11 @@ export interface Jarvis2TurnOutcome {
   };
 }
 
+/** A turn's timing record before the server stamps `v` and `atMs` and sanitizes it. */
+export type Jarvis2TurnTimingDraft = Omit<Jarvis2TurnTimingRecord, "v" | "atMs">;
+
+type MutableActionTiming = { -readonly [K in keyof Jarvis2ActionTiming]: Jarvis2ActionTiming[K] };
+
 function baseScreenHashOf(hash: string | undefined): string {
   if (!hash) return "";
   return hash.split("-")[0] ?? "";
@@ -330,6 +339,8 @@ export class Jarvis2TurnEngine {
   private readonly loopMaxWallMs: number;
   private readonly loopMaxIdenticalPlans: number;
   private readonly onStepProgress: ((progress: Jarvis2StepProgress) => void) | undefined;
+  private readonly onTurnTimings: ((record: Jarvis2TurnTimingDraft) => void) | undefined;
+  private turnSeq = 0;
   private readonly awaitPhysicalApproval: (
     action: Jarvis2ProposedAction,
     reason: string,
@@ -367,6 +378,8 @@ export class Jarvis2TurnEngine {
     readonly requestPlan: (input: Jarvis2PlanRequestInput) => Promise<Jarvis2TurnPlan>;
     readonly loopBudget?: Jarvis2LoopBudget;
     readonly onStepProgress?: (progress: Jarvis2StepProgress) => void;
+    /** Content-free stage durations of each turn that was not ignored (never throws back). */
+    readonly onTurnTimings?: (record: Jarvis2TurnTimingDraft) => void;
     readonly awaitPhysicalApproval: (
       action: Jarvis2ProposedAction,
       reason: string,
@@ -393,6 +406,7 @@ export class Jarvis2TurnEngine {
     this.nowMs = options.nowMs;
     this.homeDirectory = options.homeDirectory;
     this.onSessionStop = options.onSessionStop;
+    this.onTurnTimings = options.onTurnTimings;
     this.requestPlan = options.requestPlan;
     this.awaitPhysicalApproval = options.awaitPhysicalApproval;
     this.navigatePersi = options.navigatePersi;
@@ -403,6 +417,11 @@ export class Jarvis2TurnEngine {
       options.loopBudget?.maxIdenticalPlans ?? JARVIS2_LOOP_MAX_IDENTICAL_PLANS,
     );
     this.onStepProgress = options.onStepProgress;
+  }
+
+  /** The clock for stage timings only: read only when someone records them. */
+  private stamp(): number {
+    return this.onTurnTimings === undefined ? 0 : this.nowMs();
   }
 
   get isStopped(): boolean {
@@ -505,7 +524,33 @@ export class Jarvis2TurnEngine {
 
   async handleUtterance(
     rawTranscript: string,
-    options?: { readonly isPartial?: boolean },
+    options?: { readonly isPartial?: boolean; readonly speechMs?: number },
+  ): Promise<Jarvis2TurnOutcome> {
+    const actionTimings: MutableActionTiming[] = [];
+    const turnId = `t${(++this.turnSeq).toString(36)}-${Math.round(this.stamp()).toString(36)}`;
+    const outcome = await this.runUtterance(rawTranscript, options, actionTimings);
+    if (outcome.status !== "ignored" && this.onTurnTimings !== undefined) {
+      try {
+        this.onTurnTimings({
+          turnId,
+          status: outcome.status,
+          captureMs: outcome.timingMs.captureMs,
+          plannerMs: outcome.timingMs.plannerMs,
+          totalMs: outcome.timingMs.totalMs,
+          speechMs: options?.speechMs ?? null,
+          actions: actionTimings,
+        });
+      } catch {
+        // Timings are best-effort and never change a turn.
+      }
+    }
+    return outcome;
+  }
+
+  private async runUtterance(
+    rawTranscript: string,
+    options: { readonly isPartial?: boolean } | undefined,
+    actionTimings: MutableActionTiming[],
   ): Promise<Jarvis2TurnOutcome> {
     const startMs = this.nowMs();
     const isPartial = options?.isPartial ?? false;
@@ -673,12 +718,22 @@ export class Jarvis2TurnEngine {
         };
       }
       if (instant.kind === "open_app" && this.textParser !== "planner-direct") {
+        const instantClassifyStart = this.stamp();
         const instantVerdict = classifyJarvis2Action({
           id: `instant-open-${instant.canonicalApp}`,
           kind: "open_app",
           targetApp: instant.canonicalApp,
         });
         this.lastInstantStep = null;
+        const instantTiming: MutableActionTiming = {
+          id: "instant-open",
+          kind: "open_app",
+          decision: instantVerdict.decision,
+          ok: false,
+          classifyMs: this.stamp() - instantClassifyStart,
+          executeMs: 0,
+        };
+        actionTimings.push(instantTiming);
         if (instantVerdict.decision === "blocked") {
           return {
             status: "denied_approval",
@@ -711,7 +766,10 @@ export class Jarvis2TurnEngine {
             };
           }
         }
+        const openStart = this.stamp();
         const opened = await this.adapter.openApp(instant.canonicalApp);
+        instantTiming.executeMs = this.stamp() - openStart;
+        instantTiming.ok = opened.ok;
         if (isAborted()) return haltedOutcome([], false, 0, 0);
         if (opened.ok && instantVerdict.decision === "harmless_immediate") {
           this.lastInstantStep = {
@@ -1019,7 +1077,17 @@ export class Jarvis2TurnEngine {
           ...(this.homeDirectory !== undefined ? { homeDirectory: this.homeDirectory } : {}),
         };
 
+        const classifyStart = this.stamp();
         const verdict = classifyJarvis2Action(action, safetyContext);
+        const stepTiming: MutableActionTiming = {
+          id: action.id,
+          kind: action.kind,
+          decision: verdict.decision,
+          ok: false,
+          classifyMs: this.stamp() - classifyStart,
+          executeMs: 0,
+        };
+        actionTimings.push(stepTiming);
         if (verdict.decision === "blocked") {
           return {
             status: "denied_approval",
@@ -1072,7 +1140,10 @@ export class Jarvis2TurnEngine {
         // Moving within Persi ends the turn: once Persi is in front nothing else runs, so no
         // later step can click, type or scroll in Persi's windows.
         if (action.kind === "navigate_persi") {
+          const navigateStart = this.stamp();
           const navigated = await this.dispatchPersiNavigation(action, turnController.signal);
+          stepTiming.executeMs = this.stamp() - navigateStart;
+          stepTiming.ok = navigated !== "halted" && navigated.ok;
           if (navigated === "halted") {
             return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
           }
@@ -1101,7 +1172,10 @@ export class Jarvis2TurnEngine {
           };
         }
 
+        const executeStart = this.stamp();
         const receipt = await this.adapter.executeAction(action);
+        stepTiming.executeMs = this.stamp() - executeStart;
+        stepTiming.ok = receipt.ok;
         if (isAborted()) {
           return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
         }

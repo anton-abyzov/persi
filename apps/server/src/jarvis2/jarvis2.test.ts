@@ -25,6 +25,7 @@ import {
   evaluateJarvis2Capabilities,
   executeJarvis2PlanTurn,
 } from "./Jarvis2Router.ts";
+import { createJarvis2SpendMeter } from "./Jarvis2Spend.ts";
 import { createLiveJarvis2Transport, synthesizeJarvis2CloudVoice } from "./Jarvis2Transports.ts";
 
 function makeMemorySecretStoreLayer(options?: { readonly failRemove?: boolean }) {
@@ -541,6 +542,12 @@ rl.on("line", (line) => {
     const transport = createLiveJarvis2Transport({
       readSecret: async (slot) => (slot === "jarvis2-openai-api" ? "sk-isolated" : null),
       fetchImpl: mockFetch,
+      spend: {
+        meter: createJarvis2SpendMeter({
+          stateDir: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "jarvis2-spend-route-")),
+        }),
+        capUsd: 5,
+      },
     });
 
     const prompt = buildMacSystemPrompt({

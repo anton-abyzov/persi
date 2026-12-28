@@ -142,7 +142,10 @@ export function evaluateJarvis2Capabilities(input: {
   const speechDesc = JARVIS2_SPEECH_INPUT_CATALOG[config.speechInput];
   const speechGaps: string[] = [];
   let speechReadiness: Jarvis2SlotReadiness["readiness"] = "ready";
-  if (speechDesc.secretSlot !== null && !keys[speechDesc.secretSlot]) {
+  if (!speechDesc.desktopWired) {
+    speechReadiness = "unverified_unknown";
+    speechGaps.push(`${speechDesc.label} is not wired on this Mac yet. ${speechDesc.notes}`);
+  } else if (speechDesc.secretSlot !== null && !keys[speechDesc.secretSlot]) {
     speechReadiness = "missing_key";
     speechGaps.push(`Missing secret slot ${speechDesc.secretSlot} for ${speechDesc.label}.`);
   } else if (speechDesc.requiresLocalWeights) {
