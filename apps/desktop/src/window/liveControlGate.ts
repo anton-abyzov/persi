@@ -88,6 +88,7 @@ class LiveControlGate {
   get agentBlocker() {
     if (this.overlay === "controls") return "live_control_on" as const;
     if (this.overlay === "display") return "project_call_on" as const;
+    if (this.overlay === "jarvis2") return "jarvis2_on" as const;
     if (this.remoteControllers) return "remote_control" as const;
     if (this.viewers) return "remote_view" as const;
     if (this.agents) return "computer_action_on" as const;

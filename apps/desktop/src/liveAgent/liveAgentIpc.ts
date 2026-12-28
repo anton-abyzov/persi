@@ -135,6 +135,8 @@ export function startRefusalMessage(
       return "A project call is in progress. Wait for the call to end, then press the shortcut again.";
     case "computer_action_on":
       return "A computer action is running. Wait for it to finish, then press the shortcut again.";
+    case "jarvis2_on":
+      return "The new Persi Jarvis is running. Stop it, then press the shortcut again.";
     case "busy":
     case "gate_busy":
       return `Wait for the current ${LIVE_AGENT_NAME} check or session to finish.`;
