@@ -1,0 +1,609 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Writes temporary fake Codex CLI scripts in unit tests.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { it as effectIt } from "@effect/vitest";
+import {
+  JARVIS2_DEFAULT_CONFIG,
+  JARVIS2_SECRET_SLOTS,
+  type Jarvis2SecretSlot,
+} from "@specweave-studio/shared/jarvis2/protocol";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import { describe, expect, it } from "vite-plus/test";
+
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as Jarvis2ConfigStoreLayer from "./Jarvis2ConfigStore.ts";
+import { checkJarvis2HttpGate, runJarvis2PlannerEffect } from "./Jarvis2Http.ts";
+import {
+  buildMacSystemPrompt,
+  evaluateJarvis2Capabilities,
+  executeJarvis2PlanTurn,
+} from "./Jarvis2Router.ts";
+import { createLiveJarvis2Transport, synthesizeJarvis2CloudVoice } from "./Jarvis2Transports.ts";
+
+function makeMemorySecretStoreLayer(options?: { readonly failRemove?: boolean }) {
+  const map = new Map<string, Uint8Array>();
+  return Layer.succeed(ServerSecretStore.ServerSecretStore, {
+    get: (name) => Effect.succeed(Option.fromNullishOr(map.get(name))),
+    set: (name, value) =>
+      Effect.sync(() => {
+        map.set(name, value);
+      }),
+    create: (name, value) =>
+      Effect.sync(() => {
+        map.set(name, value);
+      }),
+    getOrCreateRandom: (name, bytes) =>
+      Effect.sync(() => {
+        const existing = map.get(name);
+        if (existing !== undefined) return existing;
+        const fresh = new Uint8Array(bytes);
+        map.set(name, fresh);
+        return fresh;
+      }),
+    remove: (name) =>
+      options?.failRemove
+        ? Effect.fail(new Error("remove_failed") as never)
+        : Effect.sync(() => {
+            map.delete(name);
+          }),
+  });
+}
+
+function emptyKeys(): Record<Jarvis2SecretSlot, boolean> {
+  return {
+    [JARVIS2_SECRET_SLOTS.openaiApi]: false,
+    [JARVIS2_SECRET_SLOTS.openrouter]: false,
+    [JARVIS2_SECRET_SLOTS.anthropicApi]: false,
+    [JARVIS2_SECRET_SLOTS.openaiTranscribe]: false,
+    [JARVIS2_SECRET_SLOTS.openaiTts]: false,
+    [JARVIS2_SECRET_SLOTS.elevenlabsTts]: false,
+  };
+}
+
+function makeFakeCodexScript(dir: string, name: string, bodyJs: string): string {
+  const filePath = NodePath.join(dir, name);
+  NodeFS.writeFileSync(filePath, `#!${process.execPath}\n${bodyJs}\n`, { mode: 0o755 });
+  return filePath;
+}
+
+describe("Jarvis 2 isolated config store and router", () => {
+  effectIt.effect(
+    "persists isolated jarvis2-config.json and jarvis2-* secret slots without touching liveAgent",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* Jarvis2ConfigStoreLayer.Jarvis2ConfigStore;
+        const initial = yield* store.read;
+        expect(initial.config.modelProvider).toBe("machine-chatgpt-codex");
+        expect(initial.config.voiceOutput).toBe("macos-avspeech");
+        expect(initial.keys[JARVIS2_SECRET_SLOTS.openaiApi]).toBe(false);
+
+        const savedKey = yield* store.setKey(JARVIS2_SECRET_SLOTS.openaiApi, "sk-test-isolated");
+        expect(savedKey).toBe(true);
+        expect(yield* store.hasKey(JARVIS2_SECRET_SLOTS.openaiApi)).toBe(true);
+
+        const updated = yield* store.patch({
+          modelProvider: "openai-api",
+          voiceOutput: "elevenlabs-tts",
+          agreeRecipients: true,
+        });
+        expect(updated.ok).toBe(true);
+        if (updated.ok) {
+          expect(updated.snapshot.consentValid).toBe(true);
+          expect(updated.snapshot.recipients).toEqual(["ElevenLabs API", "OpenAI API"]);
+        }
+
+        const blocked = yield* store.patch({ modelProvider: "claude-code-subscription" });
+        expect(blocked).toMatchObject({ ok: false, code: "blocked_tos" });
+      }).pipe(
+        Effect.provide(
+          Jarvis2ConfigStoreLayer.layer.pipe(
+            Layer.provide(makeMemorySecretStoreLayer()),
+            Layer.provide(
+              ServerConfig.layerTest(process.cwd(), {
+                prefix: "jarvis2-test-",
+              }),
+            ),
+            Layer.provide(NodeServices.layer),
+          ),
+        ),
+      ),
+  );
+
+  effectIt.effect("reports secret removal failures honestly instead of returning true", () =>
+    Effect.gen(function* () {
+      const store = yield* Jarvis2ConfigStoreLayer.Jarvis2ConfigStore;
+      const removed = yield* store.setKey(JARVIS2_SECRET_SLOTS.openaiApi, null);
+      expect(removed).toBe(false);
+    }).pipe(
+      Effect.provide(
+        Jarvis2ConfigStoreLayer.layer.pipe(
+          Layer.provide(makeMemorySecretStoreLayer({ failRemove: true })),
+          Layer.provide(
+            ServerConfig.layerTest(process.cwd(), {
+              prefix: "jarvis2-fail-",
+            }),
+          ),
+          Layer.provide(NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+
+  it("reports honest capabilities and refuses missing API keys with zero silent paid fallback", async () => {
+    const config = {
+      ...JARVIS2_DEFAULT_CONFIG,
+      modelProvider: "openai-api" as const,
+      modelName: "gpt-6.1-terra",
+      speedMode: "ultra-fast" as const,
+      speechInput: "parakeet-local" as const,
+    };
+    const report = evaluateJarvis2Capabilities({ config, keys: emptyKeys() });
+    expect(report.skydiveInternals).toBe("unknown");
+    expect(report.planner.readiness).toBe("missing_key");
+    expect(report.speechInput.readiness).toBe("not_installed");
+    expect(report.ultraFastStatus).toBe("unverified_unknown");
+
+    let transportCalled = false;
+    const plan = await executeJarvis2PlanTurn({
+      config,
+      keys: emptyKeys(),
+      turn: {
+        transcript: "Open Blender and add a cube",
+        activeApp: "Finder",
+        windowTitle: "Desktop",
+        axSummary: "",
+        layoutOrientation: null,
+        hasScreenshot: true,
+      },
+      transport: async () => {
+        transportCalled = true;
+        return { replyText: "unexpected", actions: [] };
+      },
+    });
+    expect(transportCalled).toBe(false);
+    expect(plan.ok).toBe(false);
+    expect(plan.error).toBe("missing_key");
+    expect(plan.fallbackAttempted).toBe(false);
+    expect(plan.refusedReason).toContain("jarvis2-openai-api");
+  });
+
+  it("classifies planner actions using real foreground app and includes layout/image dimensions in prompt", async () => {
+    const prompt = buildMacSystemPrompt({
+      transcript: "Add a cube in Blender",
+      activeApp: "Blender",
+      windowTitle: "Untitled.blend",
+      axSummary: "menu bar only",
+      layoutOrientation: null,
+      layoutSummary: "3D Viewport center, Outliner top-right",
+      hasScreenshot: true,
+      imageWidth: 1280,
+      imageHeight: 831,
+      viewportWidth: 1512,
+      viewportHeight: 982,
+    });
+    expect(prompt.stablePrefix).toContain("macOS");
+    expect(prompt.dynamicContext).toContain("3D Viewport center");
+    expect(prompt.dynamicContext).toContain("1280x831");
+    expect(prompt.dynamicContext).toContain("AX @(x,y,wxh) frames use screenshot pixel coordinates");
+    expect(prompt.promptHypothesisNote).toContain("unknown");
+
+    const axOnlyPrompt = buildMacSystemPrompt({
+      transcript: "Click Refresh",
+      activeApp: "Safari",
+      windowTitle: "Docs",
+      axSummary: '[coords: display-local points 1920x1080] AXButton "Refresh"@(188,200,80x30)',
+      layoutOrientation: null,
+      hasScreenshot: false,
+      viewportWidth: 1920,
+      viewportHeight: 1080,
+    });
+    expect(axOnlyPrompt.dynamicContext).toContain("active-display-local points");
+
+    const plan = await executeJarvis2PlanTurn({
+      config: JARVIS2_DEFAULT_CONFIG,
+      keys: emptyKeys(),
+      turn: {
+        transcript: "Run command in active Terminal",
+        activeApp: "Terminal",
+        bundleId: "com.apple.Terminal",
+        windowTitle: "zsh",
+        axSummary: "",
+        layoutOrientation: null,
+        hasScreenshot: true,
+      },
+      transport: async () => ({
+        replyText: "Running command.",
+        actions: [
+          // Forged targetApp "Notes" must still be gated because real activeApp is Terminal!
+          { id: "1", kind: "type_text", targetApp: "Notes", text: "echo hi\n" },
+        ],
+      }),
+    });
+    expect(plan.ok).toBe(true);
+    expect(plan.actions[0]?.safety).toMatchObject({
+      decision: "confirm_physical_click",
+      voiceApprovalAllowed: false,
+    });
+  });
+
+  it("enforces HTTP gate: 404 when disabled, 403 without proof or with browser Cookie/Origin headers", () => {
+    expect(
+      checkJarvis2HttpGate({ enabled: false, ownApp: true, proofHolds: true, canOperate: true }),
+    ).toEqual({ ok: false, status: 404, error: "jarvis2_disabled" });
+    expect(
+      checkJarvis2HttpGate({ enabled: true, ownApp: false, proofHolds: true, canOperate: true }),
+    ).toEqual({ ok: false, status: 403, error: "forbidden" });
+    expect(
+      checkJarvis2HttpGate({
+        enabled: true,
+        ownApp: true,
+        proofHolds: true,
+        canOperate: true,
+        hasCookieOrOrigin: true,
+      }),
+    ).toEqual({ ok: false, status: 403, error: "forbidden" });
+    expect(
+      checkJarvis2HttpGate({ enabled: true, ownApp: true, proofHolds: true, canOperate: true }),
+    ).toEqual({ ok: true });
+  });
+
+  it("suppresses Codex MCP/hooks, rejects unexpected tool items, and survives stdin EPIPE", async () => {
+    const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "jarvis2-codex-test-"));
+    try {
+      // 1. Happy path: checks CLI disable flags + config/read MCP disable overrides.
+      const seenPath = NodePath.join(tmpDir, "seen.json");
+      const happyCodex = makeFakeCodexScript(
+        tmpDir,
+        "fake-codex-ok.js",
+        `
+const fs = require("node:fs");
+const rl = require("node:readline").createInterface({ input: process.stdin });
+const seen = { argv: process.argv.slice(2), threadStartConfig: null };
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    console.log(JSON.stringify({ id: msg.id, result: { ok: true } }));
+  } else if (msg.method === "account/read") {
+    console.log(JSON.stringify({ id: msg.id, result: { account: { type: "chatgpt" } } }));
+  } else if (msg.method === "config/read") {
+    console.log(JSON.stringify({ id: msg.id, result: { config: { mcp_servers: { supermetrics: {}, higgsfield: {} } } } }));
+  } else if (msg.method === "thread/start") {
+    seen.threadStartConfig = msg.params.config;
+    fs.writeFileSync(${JSON.stringify(seenPath)}, JSON.stringify(seen));
+    console.log(JSON.stringify({ id: msg.id, result: { thread: { id: "thr-1" } } }));
+  } else if (msg.method === "turn/start") {
+    console.log(JSON.stringify({ id: msg.id, result: { turn: { id: "turn-1" } } }));
+    console.log(JSON.stringify({ method: "item/agentMessage/delta", params: { delta: JSON.stringify({ replyText: "Done", actions: [{ id: "a1", kind: "open_app", targetApp: "Calculator" }] }) } }));
+    console.log(JSON.stringify({ method: "turn/completed", params: { turn: { status: "completed" } } }));
+  }
+});
+`,
+      );
+
+      const prompt = buildMacSystemPrompt({
+        transcript: "Open Calculator",
+        activeApp: "Finder",
+        windowTitle: "Desktop",
+        axSummary: "",
+        layoutOrientation: null,
+        hasScreenshot: false,
+      });
+
+      const okTransport = createLiveJarvis2Transport({
+        readSecret: async () => null,
+        codexBinary: happyCodex,
+      });
+      const out = await okTransport({
+        provider: "machine-chatgpt-codex",
+        model: "gpt-6.2-sol",
+        speedMode: "balanced",
+        baseUrl: null,
+        hasScreenshot: false,
+        prompt,
+        transcript: "Open Calculator",
+      });
+      expect(out.replyText).toBe("Done");
+      expect(out.actions[0]).toMatchObject({ id: "a1", kind: "open_app", targetApp: "Calculator" });
+
+      const seen = JSON.parse(NodeFS.readFileSync(seenPath, "utf8")) as {
+        argv: string[];
+        threadStartConfig: Record<string, unknown>;
+      };
+      expect(seen.argv).toContain("hooks");
+      expect(seen.argv).toContain("apps");
+      expect(seen.argv).toContain("plugins");
+      expect(seen.threadStartConfig["mcp_servers.supermetrics.enabled"]).toBe(false);
+      expect(seen.threadStartConfig["mcp_servers.higgsfield.enabled"]).toBe(false);
+      expect(seen.threadStartConfig.web_search).toBe("disabled");
+
+      // 2. Unexpected MCP tool call fails immediately.
+      const toolCodex = makeFakeCodexScript(
+        tmpDir,
+        "fake-codex-tool.js",
+        `
+const rl = require("node:readline").createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") console.log(JSON.stringify({ id: msg.id, result: {} }));
+  else if (msg.method === "account/read") console.log(JSON.stringify({ id: msg.id, result: { account: { type: "chatgpt" } } }));
+  else if (msg.method === "config/read") console.log(JSON.stringify({ id: msg.id, result: { config: {} } }));
+  else if (msg.method === "thread/start") console.log(JSON.stringify({ id: msg.id, result: { thread: { id: "thr-2" } } }));
+  else if (msg.method === "turn/start") {
+    console.log(JSON.stringify({ id: msg.id, result: { turn: { id: "turn-2" } } }));
+    console.log(JSON.stringify({ method: "item/started", params: { item: { type: "mcpToolCall" } } }));
+  }
+});
+`,
+      );
+      const toolTransport = createLiveJarvis2Transport({
+        readSecret: async () => null,
+        codexBinary: toolCodex,
+      });
+      await expect(
+        toolTransport({
+          provider: "machine-chatgpt-codex",
+          model: "gpt-6.2-sol",
+          speedMode: "balanced",
+          baseUrl: null,
+          hasScreenshot: false,
+          prompt,
+          transcript: "Run",
+        }),
+      ).rejects.toThrow("codex_unexpected_tool_item:mcpToolCall");
+
+      // 3. Failed turn/completed fails cleanly instead of returning empty reply.
+      const failCodex = makeFakeCodexScript(
+        tmpDir,
+        "fake-codex-fail.js",
+        `
+const rl = require("node:readline").createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") console.log(JSON.stringify({ id: msg.id, result: {} }));
+  else if (msg.method === "account/read") console.log(JSON.stringify({ id: msg.id, result: { account: { type: "chatgpt" } } }));
+  else if (msg.method === "config/read") console.log(JSON.stringify({ id: msg.id, result: { config: {} } }));
+  else if (msg.method === "thread/start") console.log(JSON.stringify({ id: msg.id, result: { thread: { id: "thr-3" } } }));
+  else if (msg.method === "turn/start") {
+    console.log(JSON.stringify({ id: msg.id, result: { turn: { id: "turn-3" } } }));
+    console.log(JSON.stringify({ method: "turn/completed", params: { turn: { status: "failed", error: { message: "rate_limited" } } } }));
+  }
+});
+`,
+      );
+      const failTransport = createLiveJarvis2Transport({
+        readSecret: async () => null,
+        codexBinary: failCodex,
+      });
+      await expect(
+        failTransport({
+          provider: "machine-chatgpt-codex",
+          model: "gpt-6.2-sol",
+          speedMode: "balanced",
+          baseUrl: null,
+          hasScreenshot: false,
+          prompt,
+          transcript: "Run",
+        }),
+      ).rejects.toThrow("codex_turn_error:");
+
+      // 3b. config/read failure fails closed and NEVER calls thread/start.
+      const cfgFailPath = NodePath.join(tmpDir, "cfg-fail-started.txt");
+      const cfgFailCodex = makeFakeCodexScript(
+        tmpDir,
+        "fake-codex-cfgfail.js",
+        `
+const fs = require("node:fs");
+const rl = require("node:readline").createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") console.log(JSON.stringify({ id: msg.id, result: {} }));
+  else if (msg.method === "account/read") console.log(JSON.stringify({ id: msg.id, result: { account: { type: "chatgpt" } } }));
+  else if (msg.method === "config/read") console.log(JSON.stringify({ id: msg.id, error: { code: -32000, message: "disk_err" } }));
+  else if (msg.method === "thread/start") {
+    fs.writeFileSync(${JSON.stringify(cfgFailPath)}, "STARTED");
+    console.log(JSON.stringify({ id: msg.id, result: { thread: { id: "thr-bad" } } }));
+  }
+});
+`,
+      );
+      const cfgFailTransport = createLiveJarvis2Transport({
+        readSecret: async () => null,
+        codexBinary: cfgFailCodex,
+      });
+      await expect(
+        cfgFailTransport({
+          provider: "machine-chatgpt-codex",
+          model: "gpt-6.2-sol",
+          speedMode: "balanced",
+          baseUrl: null,
+          hasScreenshot: false,
+          prompt,
+          transcript: "Run",
+        }),
+      ).rejects.toThrow("codex_config_read_failed:");
+      expect(NodeFS.existsSync(cfgFailPath)).toBe(false);
+
+      // 3c. MCP server name containing a dot fails with clear message before thread/start.
+      const dotCodex = makeFakeCodexScript(
+        tmpDir,
+        "fake-codex-dot.js",
+        `
+const rl = require("node:readline").createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") console.log(JSON.stringify({ id: msg.id, result: {} }));
+  else if (msg.method === "account/read") console.log(JSON.stringify({ id: msg.id, result: { account: { type: "chatgpt" } } }));
+  else if (msg.method === "config/read") console.log(JSON.stringify({ id: msg.id, result: { config: { mcp_servers: { "my.server": {} } } } }));
+});
+`,
+      );
+      const dotTransport = createLiveJarvis2Transport({
+        readSecret: async () => null,
+        codexBinary: dotCodex,
+      });
+      await expect(
+        dotTransport({
+          provider: "machine-chatgpt-codex",
+          model: "gpt-6.2-sol",
+          speedMode: "balanced",
+          baseUrl: null,
+          hasScreenshot: false,
+          prompt,
+          transcript: "Run",
+        }),
+      ).rejects.toThrow("codex_mcp_server_name_contains_dot:my.server");
+
+      // 3d. Strict allowlist rejects any unknown future tool item type.
+      const unknownItemCodex = makeFakeCodexScript(
+        tmpDir,
+        "fake-codex-unknown-item.js",
+        `
+const rl = require("node:readline").createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") console.log(JSON.stringify({ id: msg.id, result: {} }));
+  else if (msg.method === "account/read") console.log(JSON.stringify({ id: msg.id, result: { account: { type: "chatgpt" } } }));
+  else if (msg.method === "config/read") console.log(JSON.stringify({ id: msg.id, result: { config: {} } }));
+  else if (msg.method === "thread/start") console.log(JSON.stringify({ id: msg.id, result: { thread: { id: "thr-u" } } }));
+  else if (msg.method === "turn/start") {
+    console.log(JSON.stringify({ id: msg.id, result: { turn: { id: "turn-u" } } }));
+    console.log(JSON.stringify({ method: "item/started", params: { item: { type: "futureSystemTool" } } }));
+  }
+});
+`,
+      );
+      const unknownItemTransport = createLiveJarvis2Transport({
+        readSecret: async () => null,
+        codexBinary: unknownItemCodex,
+      });
+      await expect(
+        unknownItemTransport({
+          provider: "machine-chatgpt-codex",
+          model: "gpt-6.2-sol",
+          speedMode: "balanced",
+          baseUrl: null,
+          hasScreenshot: false,
+          prompt,
+          transcript: "Run",
+        }),
+      ).rejects.toThrow("codex_unexpected_tool_item:futureSystemTool");
+
+      // 4. Immediate process exit (stdin EPIPE) rejects without crashing the server.
+      const crashCodex = makeFakeCodexScript(tmpDir, "fake-codex-crash.js", "process.exit(1);");
+      const crashTransport = createLiveJarvis2Transport({
+        readSecret: async () => null,
+        codexBinary: crashCodex,
+      });
+      await expect(
+        crashTransport({
+          provider: "machine-chatgpt-codex",
+          model: "gpt-6.2-sol",
+          speedMode: "balanced",
+          baseUrl: null,
+          hasScreenshot: false,
+          prompt,
+          transcript: "Run",
+        }),
+      ).rejects.toThrow(/codex/i);
+    } finally {
+      NodeFS.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("routes live planner transports without silent paid fallback and blocks consumer Claude subscription", async () => {
+    const calls: string[] = [];
+    const mockFetch: typeof fetch = async (input) => {
+      calls.push(String(input));
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  replyText: "Clicked Add.",
+                  actions: [{ id: "c1", kind: "click", x: 100, y: 200, label: "Add" }],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const transport = createLiveJarvis2Transport({
+      readSecret: async (slot) => (slot === "jarvis2-openai-api" ? "sk-isolated" : null),
+      fetchImpl: mockFetch,
+    });
+
+    const prompt = buildMacSystemPrompt({
+      transcript: "Click Add",
+      activeApp: "Notes",
+      windowTitle: "Draft",
+      axSummary: "AXButton Add",
+      layoutOrientation: null,
+      hasScreenshot: false,
+    });
+
+    const out = await transport({
+      provider: "openai-api",
+      model: "gpt-6.1-terra",
+      speedMode: "balanced",
+      baseUrl: null,
+      hasScreenshot: false,
+      prompt,
+      transcript: "Click Add",
+    });
+    expect(calls[0]).toBe("https://api.openai.com/v1/chat/completions");
+    expect(out.replyText).toBe("Clicked Add.");
+    expect(out.actions[0]).toMatchObject({ id: "c1", kind: "click", x: 100, y: 200 });
+
+    await expect(
+      transport({
+        provider: "claude-code-subscription",
+        model: "claude-sonnet-5-5",
+        speedMode: "balanced",
+        baseUrl: null,
+        hasScreenshot: false,
+        prompt,
+        transcript: "Click Add",
+      }),
+    ).rejects.toThrow("blocked_tos");
+
+    await expect(
+      transport({
+        provider: "anthropic-api",
+        model: "claude-haiku-5-5",
+        speedMode: "balanced",
+        baseUrl: null,
+        hasScreenshot: false,
+        prompt,
+        transcript: "Click Add",
+      }),
+    ).rejects.toThrow("missing_secret:jarvis2-anthropic-api");
+
+    const voiceMissing = await synthesizeJarvis2CloudVoice({
+      provider: "elevenlabs-tts",
+      text: "Hello",
+      voiceName: null,
+      readSecret: async () => null,
+      fetchImpl: mockFetch,
+    });
+    expect(voiceMissing).toEqual({ ok: false, error: "missing_secret:jarvis2-elevenlabs-tts" });
+  });
+
+  effectIt.effect("preserves original planner error message through runJarvis2PlannerEffect", () =>
+    Effect.gen(function* () {
+      const msg = yield* runJarvis2PlannerEffect(() =>
+        Promise.reject(new Error("codex_requires_chatgpt_plan_signin")),
+      ).pipe(Effect.flip);
+      expect(msg).toBe("codex_requires_chatgpt_plan_signin");
+    }),
+  );
+});

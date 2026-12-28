@@ -34,6 +34,20 @@ const liveControlSources = [
 
 export const MAC_LIVE_CONTROL_SOURCES = [...liveControlSources];
 
+/** Jarvis 2 (2069): separate clean-room macOS helper shipped beside persi-live-control. */
+export const MAC_JARVIS2_CONTROL_NAME = "persi-jarvis2-control";
+export const MAC_JARVIS2_CONTROL_SOURCES = [
+  "Jarvis2Protocol.swift",
+  "Jarvis2Permissions.swift",
+  "Jarvis2AppResolver.swift",
+  "Jarvis2LayoutSummary.swift",
+  "Jarvis2CaptureAndAX.swift",
+  "Jarvis2InputAndApps.swift",
+  "Jarvis2Takeover.swift",
+  "Jarvis2VoiceBridge.swift",
+  "main.swift",
+].map((name) => `native/jarvis2-control/${name}`);
+
 export function macVoicePrograms(voiceExecutable: string) {
   return [
     { name: voiceExecutable, flags: [], sources: ["native/voice/main.swift"] },
@@ -41,6 +55,11 @@ export function macVoicePrograms(voiceExecutable: string) {
       name: MAC_LIVE_CONTROL_NAME,
       flags: ["-swift-version", "5"],
       sources: MAC_LIVE_CONTROL_SOURCES,
+    },
+    {
+      name: MAC_JARVIS2_CONTROL_NAME,
+      flags: ["-swift-version", "5"],
+      sources: MAC_JARVIS2_CONTROL_SOURCES,
     },
   ] as const;
 }

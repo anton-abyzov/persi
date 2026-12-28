@@ -1,6 +1,6 @@
 import { LIVE_AGENT_NAME } from "@specweave-studio/shared/liveAgent/names";
 
-type Overlay = "controls" | "display" | "agent";
+type Overlay = "controls" | "display" | "agent" | "jarvis2";
 
 /** One held-input record as the person is shown it; its identity is what an acknowledgement names. */
 export interface HeldWarning {
@@ -69,6 +69,16 @@ class LiveControlGate {
     return this.overlay === "agent";
   }
 
+  /** Jarvis 2 (optional Mac preview) holds the gate, mutually exclusive with Ask Persi. */
+  get jarvis2Running(): boolean {
+    return this.overlay === "jarvis2";
+  }
+
+  /** Either Ask Persi or Jarvis 2 holds exclusive desktop control (blocks remote screen viewers). */
+  get voiceAgentRunning(): boolean {
+    return this.overlay === "agent" || this.overlay === "jarvis2";
+  }
+
   /** A device views this Mac, counting a view still opening and one still tearing down. */
   get viewing(): boolean {
     return this.viewers !== 0;
@@ -99,27 +109,28 @@ class LiveControlGate {
     if (this.held !== null) return false;
     if (this.active || this.remoteControllers !== 0) return false;
     if (kind !== "display" && this.agents !== 0) return false;
-    if (kind === "agent" && this.viewers !== 0) return false;
+    if ((kind === "agent" || kind === "jarvis2") && this.viewers !== 0) return false;
     this.overlay = kind;
-    if (kind === "agent") this.agentChanged();
+    if (kind === "agent" || kind === "jarvis2") this.agentChanged();
     return true;
   }
 
   /** `mayBeHeld`: Ask Persi exited without proving its keys and buttons were released. */
   end(mayBeHeld?: readonly string[] | null): void {
     const wasAgent = this.overlay === "agent";
+    const wasVoiceAgent = wasAgent || this.overlay === "jarvis2";
     // A new record is a new object, so a prompt shown for an older one cannot lift it.
-    if (wasAgent && mayBeHeld)
+    if (wasVoiceAgent && mayBeHeld)
       this.held = Object.freeze({
         held: Object.freeze([...new Set([...(this.held?.held ?? []), ...mayBeHeld])]),
       });
     this.overlay = null;
-    if (wasAgent) this.agentChanged();
+    if (wasVoiceAgent) this.agentChanged();
   }
 
   /**
-   * Called after Ask Persi takes or gives back the gate, so screen sharing can tell its server
-   * that this Mac is busy for viewers. Returns the unsubscribe.
+   * Called after Ask Persi or Jarvis 2 takes or gives back the gate, so screen sharing can tell
+   * its server that this Mac is busy for viewers. Returns the unsubscribe.
    */
   onAgentChange(listener: () => void): () => void {
     this.agentListeners.add(listener);
@@ -153,10 +164,10 @@ class LiveControlGate {
 
   /**
    * A device viewing this Mac takes this when its session opens and before anything awaits, and
-   * gives it back once the session and its helpers are gone. Null while Ask Persi runs.
+   * gives it back once the session and its helpers are gone. Null while Ask Persi or Jarvis 2 runs.
    */
   admitViewer(): (() => void) | null {
-    if (this.overlay === "agent") return null;
+    if (this.overlay === "agent" || this.overlay === "jarvis2") return null;
     this.viewers++;
     let held = true;
     return () => {
@@ -172,6 +183,8 @@ class LiveControlGate {
       throw new Error("Stop Live Control on this Mac before using computer controls.");
     if (this.overlay === "agent")
       throw new Error(`Stop ${LIVE_AGENT_NAME} on this Mac before using computer controls.`);
+    if (this.overlay === "jarvis2")
+      throw new Error("Stop Jarvis 2 on this Mac before using computer controls.");
     if (this.held !== null) throw new Error(HELD_WARNING);
     this.agents++;
     try {

@@ -1,0 +1,668 @@
+/**
+ * Optional Mac preview settings and live control panel for Jarvis 2 (2069).
+ *
+ * - Off by default (`previewEnabled: false`); legacy Persi Jarvis stays the working fallback.
+ * - Completely isolated from `LiveAgentSettings.tsx` (zero imports from `liveAgent`).
+ * - Spawns zero native helpers while preview is off (never calls `permissions()` when off).
+ * - Exposes replaceable Model / Speech Input / Text Parser / Output Voice selectors with honest
+ *   capability badges, explicit recipient consent approval, non-prompting macOS permission chips,
+ *   visible live event stream, always-clickable Stop control, and physical-click-only approval
+ *   for irreversible actions.
+ */
+import type { DesktopJarvis2Bridge, DesktopJarvis2Event } from "@specweave-studio/contracts";
+import {
+  JARVIS2_DEFAULT_CONFIG,
+  JARVIS2_MODEL_CATALOG,
+  JARVIS2_SPEECH_INPUT_CATALOG,
+  JARVIS2_TEXT_PARSER_CATALOG,
+  JARVIS2_VOICE_OUTPUT_CATALOG,
+  type Jarvis2CapabilityState,
+  type Jarvis2Config,
+  type Jarvis2ModelProviderId,
+  type Jarvis2SecretSlot,
+  type Jarvis2SpeechInputId,
+  type Jarvis2SpeedMode,
+  type Jarvis2TextParserId,
+  type Jarvis2VoiceOutputId,
+} from "@specweave-studio/shared/jarvis2/protocol";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Switch } from "../ui/switch";
+import { SettingsRow, SettingsSection } from "./settingsLayout";
+
+interface Jarvis2PermissionSnapshot {
+  readonly accessibility: string;
+  readonly screenRecording: string;
+  readonly microphone: string;
+  readonly speechRecognition: string;
+}
+
+interface Jarvis2ConfigResponse {
+  readonly config: Jarvis2Config;
+  readonly keys: Readonly<Record<Jarvis2SecretSlot, boolean>>;
+  readonly consentValid?: boolean;
+  readonly recipients?: readonly string[];
+}
+
+interface Jarvis2RuntimeStatus {
+  readonly enabled: boolean;
+  readonly previewEnabled: boolean;
+  readonly running: boolean;
+  readonly listening: boolean;
+  readonly speaking: boolean;
+  readonly lockOwner: "none" | "legacy" | "jarvis2";
+}
+
+function getJarvis2Bridge(): DesktopJarvis2Bridge | undefined {
+  return typeof window !== "undefined" ? window.desktopBridge?.jarvis2 : undefined;
+}
+
+function capabilityBadgeVariant(
+  state: Jarvis2CapabilityState,
+): "success" | "warning" | "error" | "secondary" {
+  switch (state) {
+    case "verified":
+      return "success";
+    case "unverified_unknown":
+      return "warning";
+    case "blocked_tos":
+      return "error";
+    default:
+      return "secondary";
+  }
+}
+
+function capabilityLabel(state: Jarvis2CapabilityState): string {
+  switch (state) {
+    case "verified":
+      return "Verified";
+    case "unverified_unknown":
+      return "Unverified";
+    case "blocked_tos":
+      return "Blocked (ToS)";
+    case "not_installed":
+      return "Not installed";
+    case "unsupported":
+      return "Unsupported";
+  }
+}
+
+function permissionBadgeVariant(state: string): "success" | "warning" | "error" | "secondary" {
+  if (state === "granted") return "success";
+  if (state === "denied" || state === "restricted") return "error";
+  if (state === "not_determined") return "warning";
+  return "secondary";
+}
+
+export function Jarvis2PreviewCard({
+  onThisMac,
+  bridgeOverride,
+}: {
+  readonly onThisMac: boolean;
+  readonly bridgeOverride?: DesktopJarvis2Bridge;
+}) {
+  const bridge = bridgeOverride ?? getJarvis2Bridge();
+  const [config, setConfig] = useState<Jarvis2Config>(JARVIS2_DEFAULT_CONFIG);
+  const [keys, setKeys] = useState<Readonly<Record<Jarvis2SecretSlot, boolean>> | null>(null);
+  const [consentValid, setConsentValid] = useState(true);
+  const [recipients, setRecipients] = useState<readonly string[]>([]);
+  const [status, setStatus] = useState<Jarvis2RuntimeStatus | null>(null);
+  const [permissions, setPermissions] = useState<Jarvis2PermissionSnapshot | null>(null);
+  const [events, setEvents] = useState<
+    readonly { readonly seqId: number; readonly event: DesktopJarvis2Event }[]
+  >([]);
+  const eventSeqRef = useRef(0);
+  const [pendingApproval, setPendingApproval] = useState<DesktopJarvis2Event["approval"] | null>(
+    null,
+  );
+  const [turnInput, setTurnInput] = useState("");
+  const [apiKeyDraft, setApiKeyDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [turnRunning, setTurnRunning] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const loadAll = useCallback(async () => {
+    if (!bridge || !onThisMac) return;
+    const [cfgRes, statusRes] = await Promise.all([bridge.getConfig(), bridge.status()]);
+    let previewOn = false;
+    if (cfgRes.ok && typeof cfgRes.value === "object" && cfgRes.value !== null) {
+      const parsed = cfgRes.value as Jarvis2ConfigResponse;
+      if (parsed.config) {
+        setConfig(parsed.config);
+        previewOn = parsed.config.previewEnabled;
+      }
+      if (parsed.keys) setKeys(parsed.keys);
+      setConsentValid(parsed.consentValid ?? true);
+      setRecipients(Array.isArray(parsed.recipients) ? parsed.recipients : []);
+    }
+    if (statusRes.ok && typeof statusRes.value === "object" && statusRes.value !== null) {
+      const parsedStatus = statusRes.value as Jarvis2RuntimeStatus;
+      setStatus(parsedStatus);
+      if (parsedStatus.previewEnabled) previewOn = true;
+    }
+    if (!previewOn) {
+      setPermissions(null);
+      return;
+    }
+    const permRes = await bridge.permissions();
+    if (permRes.ok && typeof permRes.value === "object" && permRes.value !== null) {
+      setPermissions(permRes.value as Jarvis2PermissionSnapshot);
+    }
+  }, [bridge, onThisMac]);
+
+  useEffect(() => {
+    let active = true;
+    const run = async () => {
+      if (!active) return;
+      await loadAll();
+    };
+    void run();
+    return () => {
+      active = false;
+    };
+  }, [loadAll]);
+
+  useEffect(() => {
+    if (!bridge || !onThisMac) return;
+    return bridge.onEvent((event) => {
+      const seqId = ++eventSeqRef.current;
+      setEvents((prev) => [{ seqId, event }, ...prev].slice(0, 20));
+      if (event.kind === "approval_needed" && event.approval) {
+        setPendingApproval(event.approval);
+      } else if (event.kind === "takeover" || event.kind === "turn_result") {
+        setPendingApproval(null);
+      }
+      if (event.state) {
+        setStatus((prev) =>
+          prev
+            ? {
+                ...prev,
+                running: event.state!.running,
+                listening: event.state!.listening,
+                speaking: event.state!.speaking,
+              }
+            : prev,
+        );
+      }
+    });
+  }, [bridge, onThisMac]);
+
+  if (!onThisMac || !bridge) {
+    return (
+      <SettingsSection title="Jarvis 2 (Mac Preview)">
+        <SettingsRow
+          title="Optional Mac Preview"
+          description="Available only in the Persi desktop app on macOS. Windows and Linux follow after Mac verification."
+          control={<Badge variant="secondary">Mac first</Badge>}
+        />
+      </SettingsSection>
+    );
+  }
+
+  const patchConfig = async (patch: Readonly<Record<string, unknown>>) => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await bridge.saveConfig(patch);
+      if (!res.ok) {
+        setErrorMsg(`Could not save Jarvis 2 setting: ${res.error}`);
+      } else {
+        await loadAll();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const selectedModelDesc = JARVIS2_MODEL_CATALOG[config.modelProvider];
+  const activeSecretSlot = selectedModelDesc.secretSlot;
+  const activeSlotConfigured = activeSecretSlot !== null && keys?.[activeSecretSlot] === true;
+
+  const handleSaveApiKey = async () => {
+    if (!activeSecretSlot) return;
+    const trimmed = apiKeyDraft.trim();
+    if (!trimmed) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await bridge.setKey(activeSecretSlot, trimmed);
+      if (!res.ok) {
+        setErrorMsg(`Could not store API key: ${res.error}`);
+      } else {
+        setApiKeyDraft("");
+        await loadAll();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStart = async (listen: boolean) => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await bridge.start({ listen });
+      if (!res.ok) {
+        setErrorMsg(
+          res.error === "old_jarvis_running"
+            ? "Stop Persi Jarvis above before starting Jarvis 2. Only one voice controller can run at once."
+            : `Could not start Jarvis 2: ${res.error}`,
+        );
+      } else {
+        await loadAll();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStop = async () => {
+    setErrorMsg(null);
+    try {
+      await bridge.stop();
+      setPendingApproval(null);
+      setTurnRunning(false);
+      await loadAll();
+    } catch {
+      // Stop is best-effort and always clickable.
+    }
+  };
+
+  const handleRunTurn = async () => {
+    const text = turnInput.trim();
+    if (!text) return;
+    setBusy(true);
+    setTurnRunning(true);
+    setErrorMsg(null);
+    try {
+      const res = await bridge.runTurn(text);
+      if (!res.ok) {
+        setErrorMsg(`Turn failed: ${res.error}`);
+      } else {
+        setTurnInput("");
+        await loadAll();
+      }
+    } finally {
+      setTurnRunning(false);
+      setBusy(false);
+    }
+  };
+
+  const handleApproval = async (approved: boolean) => {
+    if (!pendingApproval) return;
+    const id = pendingApproval.id;
+    setPendingApproval(null);
+    await bridge.approveAction(id, approved);
+  };
+
+  const isRunning = status?.running === true;
+  const showStopControl = isRunning || turnRunning;
+
+  return (
+    <SettingsSection
+      title="Jarvis 2 (Mac Preview)"
+      headerAction={
+        <Badge variant={config.previewEnabled ? (isRunning ? "success" : "info") : "secondary"}>
+          {!config.previewEnabled ? "Off" : isRunning ? "Active" : "Ready"}
+        </Badge>
+      }
+    >
+      <SettingsRow
+        title="Enable Jarvis 2 Preview"
+        description="Optional clean-room Mac preview beside Persi Jarvis. Off by default; legacy Persi Jarvis remains your working fallback and both never run at once."
+        control={
+          <Switch
+            aria-label="Enable Jarvis 2 Preview"
+            checked={config.previewEnabled}
+            disabled={busy}
+            onCheckedChange={(checked) => {
+              void patchConfig({ previewEnabled: checked });
+            }}
+          />
+        }
+      />
+
+      {errorMsg ? (
+        <div
+          role="alert"
+          className="mx-3 mb-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-foreground sm:mx-4"
+        >
+          {errorMsg}
+        </div>
+      ) : null}
+
+      {config.previewEnabled ? (
+        <>
+          {!consentValid && recipients.length > 0 ? (
+            <div
+              role="region"
+              aria-label="Jarvis 2 recipient consent"
+              className="mx-3 mb-2 rounded-lg border border-warning/50 bg-warning/10 p-3 text-xs sm:mx-4"
+            >
+              <div className="font-medium text-foreground">
+                Approve Screen &amp; Audio Data Recipients
+              </div>
+              <div className="mt-1 text-muted-foreground">
+                Visual turns and cloud voice send screenshots or audio only when you trigger a turn
+                to: <span className="font-medium text-foreground">{recipients.join(", ")}</span>.
+                Switching to a new provider clears approval and asks again.
+              </div>
+              <div className="mt-2">
+                <Button
+                  size="sm"
+                  variant="default"
+                  disabled={busy}
+                  onClick={() => void patchConfig({ agreeRecipients: true })}
+                >
+                  Approve Screen &amp; Audio Recipients
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          <SettingsRow
+            title="Planner Model (Replaceable)"
+            description={selectedModelDesc.notes}
+            status={
+              <span className="inline-flex flex-wrap items-center gap-1.5">
+                <Badge size="sm" variant={capabilityBadgeVariant(selectedModelDesc.status)}>
+                  {capabilityLabel(selectedModelDesc.status)}
+                </Badge>
+                <Badge size="sm" variant="outline">
+                  {selectedModelDesc.billing === "subscription"
+                    ? "Machine plan (no API spend)"
+                    : selectedModelDesc.billing === "local_free"
+                      ? "Local free"
+                      : activeSlotConfigured
+                        ? "Isolated key saved"
+                        : "Key required"}
+                </Badge>
+              </span>
+            }
+            control={
+              <select
+                aria-label="Jarvis 2 planner model provider"
+                className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                disabled={busy}
+                value={config.modelProvider}
+                onChange={(e) => {
+                  const provider = e.target.value as Jarvis2ModelProviderId;
+                  const desc = JARVIS2_MODEL_CATALOG[provider];
+                  if (desc.status === "blocked_tos") {
+                    setErrorMsg(desc.notes);
+                    return;
+                  }
+                  void patchConfig({
+                    modelProvider: provider,
+                    modelName: desc.defaultModel,
+                  });
+                }}
+              >
+                {(Object.keys(JARVIS2_MODEL_CATALOG) as Jarvis2ModelProviderId[]).map((id) => {
+                  const item = JARVIS2_MODEL_CATALOG[id];
+                  return (
+                    <option key={id} value={id} disabled={item.status === "blocked_tos"}>
+                      {item.label} ({capabilityLabel(item.status)})
+                    </option>
+                  );
+                })}
+              </select>
+            }
+          />
+
+          {activeSecretSlot !== null ? (
+            <SettingsRow
+              title="Isolated Provider API Key"
+              description={`Stored only in isolated slot ${activeSecretSlot}. Zero silent fallback to other providers.`}
+              control={
+                <div className="flex items-center gap-1.5">
+                  <Input
+                    type="password"
+                    size="sm"
+                    placeholder={activeSlotConfigured ? "Saved (enter to replace)" : "Paste key"}
+                    value={apiKeyDraft}
+                    onChange={(e) => setApiKeyDraft(e.target.value)}
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy || apiKeyDraft.trim().length === 0}
+                    onClick={() => void handleSaveApiKey()}
+                  >
+                    Save
+                  </Button>
+                </div>
+              }
+            />
+          ) : null}
+
+          <SettingsRow
+            title="Speed Mode"
+            description="Ultra Fast mode requests fast tier when supported; sustained throughput on real visual loops is still unverified."
+            control={
+              <select
+                aria-label="Jarvis 2 speed mode"
+                className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                disabled={busy}
+                value={config.speedMode}
+                onChange={(e) =>
+                  void patchConfig({ speedMode: e.target.value as Jarvis2SpeedMode })
+                }
+              >
+                <option value="balanced">Balanced (Verified)</option>
+                <option value="ultra-fast">Ultra Fast (Unverified)</option>
+              </select>
+            }
+          />
+
+          <SettingsRow
+            title="Speech Input (Replaceable)"
+            description={JARVIS2_SPEECH_INPUT_CATALOG[config.speechInput].notes}
+            control={
+              <select
+                aria-label="Jarvis 2 speech input"
+                className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                disabled={busy}
+                value={config.speechInput}
+                onChange={(e) =>
+                  void patchConfig({ speechInput: e.target.value as Jarvis2SpeechInputId })
+                }
+              >
+                {(Object.keys(JARVIS2_SPEECH_INPUT_CATALOG) as Jarvis2SpeechInputId[]).map((id) => {
+                  const item = JARVIS2_SPEECH_INPUT_CATALOG[id];
+                  return (
+                    <option key={id} value={id}>
+                      {item.label} ({capabilityLabel(item.status)})
+                    </option>
+                  );
+                })}
+              </select>
+            }
+          />
+
+          <SettingsRow
+            title="Text Parser (Replaceable)"
+            description={JARVIS2_TEXT_PARSER_CATALOG[config.textParser].notes}
+            control={
+              <select
+                aria-label="Jarvis 2 text parser"
+                className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                disabled={busy}
+                value={config.textParser}
+                onChange={(e) =>
+                  void patchConfig({ textParser: e.target.value as Jarvis2TextParserId })
+                }
+              >
+                {(Object.keys(JARVIS2_TEXT_PARSER_CATALOG) as Jarvis2TextParserId[]).map((id) => {
+                  const item = JARVIS2_TEXT_PARSER_CATALOG[id];
+                  return (
+                    <option key={id} value={id}>
+                      {item.label} ({capabilityLabel(item.status)})
+                    </option>
+                  );
+                })}
+              </select>
+            }
+          />
+
+          <SettingsRow
+            title="Output Voice (Replaceable)"
+            description={JARVIS2_VOICE_OUTPUT_CATALOG[config.voiceOutput].notes}
+            control={
+              <select
+                aria-label="Jarvis 2 output voice"
+                className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                disabled={busy}
+                value={config.voiceOutput}
+                onChange={(e) =>
+                  void patchConfig({ voiceOutput: e.target.value as Jarvis2VoiceOutputId })
+                }
+              >
+                {(Object.keys(JARVIS2_VOICE_OUTPUT_CATALOG) as Jarvis2VoiceOutputId[]).map((id) => {
+                  const item = JARVIS2_VOICE_OUTPUT_CATALOG[id];
+                  return (
+                    <option key={id} value={id}>
+                      {item.label} ({capabilityLabel(item.status)})
+                    </option>
+                  );
+                })}
+              </select>
+            }
+          />
+
+          <SettingsRow
+            title="Mac Permissions (Read-Only Check)"
+            description="Screenshots run only on demand, never continuously. Checking permissions never opens macOS prompts."
+            status={
+              permissions ? (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  <Badge size="sm" variant={permissionBadgeVariant(permissions.accessibility)}>
+                    Accessibility: {permissions.accessibility}
+                  </Badge>
+                  <Badge size="sm" variant={permissionBadgeVariant(permissions.screenRecording)}>
+                    Screen: {permissions.screenRecording}
+                  </Badge>
+                  <Badge size="sm" variant={permissionBadgeVariant(permissions.microphone)}>
+                    Mic: {permissions.microphone}
+                  </Badge>
+                  <Badge size="sm" variant={permissionBadgeVariant(permissions.speechRecognition)}>
+                    Speech: {permissions.speechRecognition}
+                  </Badge>
+                </div>
+              ) : (
+                "Checking macOS permissions..."
+              )
+            }
+            control={
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => void loadAll()}>
+                Refresh
+              </Button>
+            }
+          />
+
+          <SettingsRow
+            title="Live Preview Session"
+            description="Esc twice, moving the mouse, or clicking Stop halts immediately. Actions cancel automatically if the screen changes."
+            control={
+              <div className="flex flex-wrap items-center gap-1.5">
+                {!showStopControl ? (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="default"
+                      disabled={busy}
+                      onClick={() => void handleStart(false)}
+                    >
+                      Start Preview
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => void handleStart(true)}
+                    >
+                      Start with Mic
+                    </Button>
+                  </>
+                ) : (
+                  <Button size="sm" variant="destructive" onClick={() => void handleStop()}>
+                    Stop Jarvis 2
+                  </Button>
+                )}
+              </div>
+            }
+          />
+
+          {pendingApproval ? (
+            <div
+              role="alert"
+              className="mx-3 mb-2 rounded-lg border border-warning/50 bg-warning/10 p-3 text-xs sm:mx-4"
+            >
+              <div className="max-h-40 overflow-y-auto whitespace-pre-wrap break-all font-medium text-foreground">
+                Physical Click Required: {pendingApproval.summary}
+              </div>
+              <div className="mt-1 text-muted-foreground">
+                {pendingApproval.reason} Click Approve on the floating Jarvis 2 HUD panel at the top
+                of the screen so the active app keeps focus. Voice approval is disabled for
+                irreversible actions.
+              </div>
+              <div className="mt-2 flex items-center gap-2">
+                <Button size="sm" variant="outline" onClick={() => void handleApproval(false)}>
+                  Cancel Action
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          <SettingsRow
+            title="Run One Preview Command"
+            description='Try an instant command like "Open Calculator" or a visual turn on the active window.'
+            control={
+              <div className="flex w-full items-center gap-1.5">
+                <Input
+                  size="sm"
+                  aria-label="Jarvis 2 command input"
+                  placeholder="Open Calculator"
+                  value={turnInput}
+                  onChange={(e) => setTurnInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void handleRunTurn();
+                  }}
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || turnInput.trim().length === 0}
+                  onClick={() => void handleRunTurn()}
+                >
+                  Run
+                </Button>
+              </div>
+            }
+          />
+
+          {events.length > 0 ? (
+            <div className="mx-3 mb-3 rounded-lg border border-border/60 bg-muted/20 p-2.5 text-xs sm:mx-4">
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="font-medium text-foreground">Visible Activity Stream</span>
+                <Button size="xs" variant="outline" onClick={() => setEvents([])}>
+                  Clear
+                </Button>
+              </div>
+              <ul className="space-y-1 font-mono text-2xs text-muted-foreground">
+                {events.slice(0, 8).map(({ seqId, event }) => (
+                  <li key={seqId}>
+                    [{event.kind}] {event.detail}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </>
+      ) : null}
+    </SettingsSection>
+  );
+}

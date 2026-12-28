@@ -1,0 +1,776 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Reads native/jarvis2-control Swift source list in unit test.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import { describe, expect, it } from "vite-plus/test";
+import { Jarvis2LayoutCache } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
+import {
+  createMacHelperAdapter,
+  createPlatformAdapterForHost,
+} from "./Jarvis2HelperPipe.ts";
+import { JARVIS2_SWIFT_SOURCES, Jarvis2NativeProcess } from "./Jarvis2NativeProcess.ts";
+import {
+  Jarvis2EngineLock,
+  Jarvis2TurnEngine,
+  scaleClickActionToDisplayPoints,
+} from "./Jarvis2TurnEngine.ts";
+import { Jarvis2VoiceCoordinator } from "./Jarvis2VoiceCoordinator.ts";
+import {
+  createLiveControlGateLock,
+  decodeServerTurnResultToPlan,
+} from "./Jarvis2DesktopService.ts";
+import { liveControlGate } from "../window/liveControlGate.ts";
+
+function makeVoiceHarness() {
+  const log: string[] = [];
+  const coordinator = new Jarvis2VoiceCoordinator({
+    transport: {
+      startListening: async (engine) => {
+        log.push(`mic:start:${engine}`);
+      },
+      stopListening: async () => {
+        log.push("mic:stop");
+      },
+      speak: async (engine, text) => {
+        log.push(`tts:speak:${engine}:${text}`);
+      },
+      stopSpeaking: async () => {
+        log.push("tts:stop");
+      },
+    },
+    speechEngine: "apple-speech",
+    voiceOutput: "macos-avspeech",
+    voiceName: null,
+    halfDuplexEchoSafe: true,
+  });
+  return { coordinator, log };
+}
+
+describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters", () => {
+  it("opens Mac apps in 0 ms instant path without invoking the planner and mutes mic during TTS", async () => {
+    const { coordinator, log } = makeVoiceHarness();
+    await coordinator.startSession();
+    let plannerCalled = false;
+
+    const adapter = createMacHelperAdapter({
+      send: async (req) => ({
+        event: "response",
+        id: req.id,
+        ok: true,
+        detail: `launched:${req.op === "open_app" ? req.appName : ""}`,
+      }),
+    });
+
+    let clock = 1_000;
+    const engine = new Jarvis2TurnEngine({
+      adapter,
+      voice: coordinator,
+      lock: new Jarvis2EngineLock(),
+      nowMs: () => (clock += 5),
+      requestPlan: async () => {
+        plannerCalled = true;
+        return { replyText: "unexpected", actions: [] };
+      },
+      awaitPhysicalApproval: async () => ({ approved: false, method: "cancelled" }),
+    });
+
+    const outcome = await engine.handleUtterance("Open Notes");
+    expect(plannerCalled).toBe(false);
+    expect(outcome.status).toBe("completed_instant");
+    expect(outcome.executedActionIds).toEqual(["instant-open-Notes"]);
+    expect(log).toEqual([
+      "mic:start:apple-speech",
+      "mic:stop",
+      "tts:speak:macos-avspeech:Opened Notes.",
+      "mic:start:apple-speech",
+    ]);
+    expect(coordinator.state.mic).toBe("listening");
+  });
+
+  it("unwraps real server { action, safety }[] plan responses and executes scaled clicks end-to-end", async () => {
+    const { coordinator } = makeVoiceHarness();
+    const executedActions: Array<{ id: string; x?: number | undefined; y?: number | undefined }> = [];
+
+    const adapter = createMacHelperAdapter(
+      {
+        send: async (req) => ({ event: "response", id: req.id, ok: true, detail: "ok" }),
+      },
+      {
+        captureLook: async () => ({
+          bundleId: "org.blenderfoundation.blender",
+          appName: "Blender",
+          windowTitle: "Scene.blend",
+          viewportWidth: 1512,
+          viewportHeight: 982,
+          displayOriginX: 100,
+          displayOriginY: 20,
+          imageWidth: 1280,
+          imageHeight: 831,
+          axSummary: "AXButton Add Cube",
+          hasScreenshot: true,
+          screenHash: "hash1111",
+          layoutOrientation: null,
+        }),
+        screenFingerprint: async () => ({
+          bundleId: "org.blenderfoundation.blender",
+          appName: "Blender",
+          windowTitle: "Scene.blend",
+          screenHash: "hash1111",
+        }),
+        elementAtPoint: async () => ({ role: "AXButton", title: "Add Cube", ownerAppName: "Blender", ownerBundleId: "org.blenderfoundation.blender" }),
+        executeAction: async (action) => {
+          executedActions.push({ id: action.id, x: action.x, y: action.y });
+          return { ok: true, detail: "clicked" };
+        },
+      },
+    );
+
+    const serverWireResponse = {
+      ok: true as const,
+      value: {
+        ok: true,
+        replyText: "Clicking Add Cube.",
+        actions: [
+          {
+            action: { id: "click-1", kind: "click", x: 640, y: 415.5, label: "Add Cube" },
+            safety: {
+              decision: "harmless_immediate",
+              reason: "Reversible UI click.",
+              voiceApprovalAllowed: true,
+            },
+          },
+        ],
+      },
+    };
+
+    const engine = new Jarvis2TurnEngine({
+      adapter,
+      voice: coordinator,
+      lock: new Jarvis2EngineLock(),
+      nowMs: () => 5_000,
+      requestPlan: async () => decodeServerTurnResultToPlan(serverWireResponse),
+      awaitPhysicalApproval: async () => ({ approved: false, method: "cancelled" }),
+    });
+
+    const outcome = await engine.handleUtterance("Click Add Cube in Blender");
+    expect(outcome.status).toBe("completed_planned");
+    expect(outcome.executedActionIds).toEqual(["click-1"]);
+    // 100 + (640 * 1512 / 1280) = 856, 20 + (415.5 * 982 / 831) = 511
+    expect(executedActions).toEqual([{ id: "click-1", x: 856, y: 511 }]);
+
+    // Direct scaling helper check.
+    const scaled = scaleClickActionToDisplayPoints(
+      { id: "s1", kind: "click", x: 640, y: 415.5, label: "Add" },
+      {
+        viewportWidth: 1512,
+        viewportHeight: 982,
+        displayOriginX: 100,
+        displayOriginY: 20,
+        imageWidth: 1280,
+        imageHeight: 831,
+      },
+    );
+    expect(scaled).toMatchObject({ x: 856, y: 511 });
+
+    // No-screenshot secondary monitor (originX=1512): AX frame x=1700 was converted to display-local 188,
+    // and scaling adds displayOriginX once to land back at 1700 (never 3212).
+    const scaledAxOnly = scaleClickActionToDisplayPoints(
+      { id: "s2", kind: "click", x: 188, y: 200, label: "Refresh" },
+      {
+        viewportWidth: 1920,
+        viewportHeight: 1080,
+        displayOriginX: 1512,
+        displayOriginY: 0,
+      },
+    );
+    expect(scaledAxOnly).toMatchObject({ x: 1700, y: 200 });
+  });
+
+  it("caches unfamiliar app visual layouts across turns and enforces physical-click approval", async () => {
+    const { coordinator } = makeVoiceHarness();
+    const cache = new Jarvis2LayoutCache({ ttlMs: 60_000 });
+    const executed: string[] = [];
+
+    const adapter = createMacHelperAdapter(
+      {
+        send: async (req) => ({ event: "response", id: req.id, ok: true, detail: "ok" }),
+      },
+      {
+        captureLook: async () => ({
+          bundleId: "org.blenderfoundation.blender",
+          appName: "Blender",
+          windowTitle: "Scene.blend",
+          viewportWidth: 1512,
+          viewportHeight: 982,
+          axSummary: "custom OpenGL viewport",
+          hasScreenshot: true,
+          screenHash: "blender-1",
+          layoutOrientation: null,
+        }),
+        screenFingerprint: async () => ({
+          bundleId: "org.blenderfoundation.blender",
+          appName: "Blender",
+          windowTitle: "Scene.blend",
+          screenHash: "blender-1",
+        }),
+        elementAtPoint: async () => ({ role: "AXButton", title: "Add Cube", ownerAppName: "Blender", ownerBundleId: "org.blenderfoundation.blender" }),
+        executeAction: async (action) => {
+          executed.push(action.id);
+          return { ok: true, detail: "done" };
+        },
+      },
+    );
+
+    let clock = 5_000;
+    let approvalMethod: "physical_click" | "voice" = "voice";
+    const engine = new Jarvis2TurnEngine({
+      adapter,
+      voice: coordinator,
+      lock: new Jarvis2EngineLock(),
+      layoutCache: cache,
+      nowMs: () => (clock += 10),
+      requestPlan: async ({ cachedLayout }) => ({
+        replyText: cachedLayout === null ? "Learned Blender layout and added cube." : "Moved cube.",
+        actions:
+          cachedLayout === null
+            ? [{ id: "step-1", kind: "click", targetApp: "Blender", label: "Add Cube" }]
+            : [{ id: "step-2", kind: "delete_file", targetApp: "Finder", label: "Delete" }],
+        discoveredLayout:
+          cachedLayout === null
+            ? {
+                bundleId: "org.blenderfoundation.blender",
+                appName: "Blender",
+                windowTitle: "Scene.blend",
+                viewportWidth: 1512,
+                viewportHeight: 982,
+                regions: [{ zone: "canvas", label: "3D Viewport", x: 0, y: 60, width: 1100, height: 800 }],
+                summary: "Blender 3D Viewport + Properties sidebar",
+                capturedAtMs: 5_010,
+              }
+            : undefined,
+      }),
+      awaitPhysicalApproval: async () => ({ approved: true, method: approvalMethod }),
+    });
+
+    const first = await engine.handleUtterance("Open Blender and add a cube");
+    expect(first.status).toBe("completed_planned");
+    expect(first.usedLayoutCache).toBe(false);
+    expect(executed).toEqual(["step-1"]);
+
+    // Second turn reuses cached layout, then pauses and REJECTS voice-only approval on delete.
+    const second = await engine.handleUtterance("Delete the temporary render");
+    expect(second.usedLayoutCache).toBe(true);
+    expect(second.status).toBe("denied_approval");
+    expect(executed).toEqual(["step-1"]);
+
+    // Physical click approval succeeds.
+    approvalMethod = "physical_click";
+    const third = await engine.handleUtterance("Delete the temporary render");
+    expect(third.status).toBe("completed_planned");
+    expect(executed).toEqual(["step-1", "step-2"]);
+  });
+
+  it("aborts in-flight planner turns on Stop, blocks concurrent overlapping turns, and never respawns stopped helper", async () => {
+    const { coordinator } = makeVoiceHarness();
+    const lock = new Jarvis2EngineLock();
+    const adapter = createMacHelperAdapter(
+      {
+        send: async (req) => ({ event: "response", id: req.id, ok: true, detail: "ok" }),
+      },
+      {
+        captureLook: async () => ({
+          bundleId: "com.apple.Notes",
+          appName: "Notes",
+          windowTitle: "Note 1",
+          viewportWidth: 1440,
+          viewportHeight: 900,
+          axSummary: "",
+          hasScreenshot: true,
+          screenHash: "notes-1",
+          layoutOrientation: null,
+        }),
+      },
+    );
+
+    const plannerRef: { signal: AbortSignal | null; release: (() => void) | null } = {
+      signal: null,
+      release: null,
+    };
+    let markPlannerStarted: (() => void) | null = null;
+    const plannerStarted = new Promise<void>((resolve) => {
+      markPlannerStarted = resolve;
+    });
+    const engine = new Jarvis2TurnEngine({
+      adapter,
+      voice: coordinator,
+      lock,
+      nowMs: () => 1_000,
+      requestPlan: async ({ signal }) => {
+        plannerRef.signal = signal;
+        markPlannerStarted?.();
+        await new Promise<void>((resolve) => {
+          plannerRef.release = resolve;
+          signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        return {
+          replyText: "should not speak",
+          actions: [{ id: "never-run", kind: "click", targetApp: "Notes", label: "New" }],
+        };
+      },
+      awaitPhysicalApproval: async () => ({ approved: false, method: "cancelled" }),
+    });
+
+    const firstPromise = engine.handleUtterance("Create a new note in Notes");
+    await plannerStarted;
+
+    // Concurrent second turn while first is in flight returns busy immediately.
+    const second = await engine.handleUtterance("Click another button");
+    expect(second.status).toBe("busy");
+
+    // Trigger takeover (Stop): aborts in-flight AbortSignal immediately.
+    await engine.triggerTakeover("stop_button");
+    expect(plannerRef.signal?.aborted).toBe(true);
+    plannerRef.release?.();
+
+    const halted = await firstPromise;
+    expect(halted.status).toBe("halted_takeover");
+    expect(halted.executedActionIds).toEqual([]);
+
+    // Stopped Jarvis2NativeProcess refuses to respawn on subsequent sends.
+    const proc = new Jarvis2NativeProcess("/nonexistent/binary");
+    await proc.stop();
+    expect(await proc.send({ id: "after-stop", op: "ping" })).toEqual({
+      event: "response",
+      id: "after-stop",
+      ok: false,
+      detail: "native_helper_stopped",
+    });
+    expect(proc.running).toBe(false);
+  });
+
+  it("stops batch fail-fast when focus_app fails and honors planner-direct + speakReplies: false", async () => {
+    const { coordinator, log } = makeVoiceHarness();
+    const executed: string[] = [];
+
+    const adapter = createMacHelperAdapter(
+      {
+        send: async (req) => ({ event: "response", id: req.id, ok: true, detail: "ok" }),
+      },
+      {
+        captureLook: async () => ({
+          bundleId: "com.apple.Notes",
+          appName: "Notes",
+          windowTitle: "Draft",
+          viewportWidth: 1440,
+          viewportHeight: 900,
+          axSummary: "",
+          hasScreenshot: true,
+          screenHash: "notes-failfast",
+          layoutOrientation: null,
+        }),
+        screenFingerprint: async () => ({
+          bundleId: "com.apple.Notes",
+          appName: "Notes",
+          windowTitle: "Draft",
+          screenHash: "notes-failfast",
+        }),
+        executeAction: async (action) => {
+          executed.push(action.id);
+          if (action.kind === "focus_app") {
+            return { ok: false, detail: "app_not_running" };
+          }
+          return { ok: true, detail: "ok" };
+        },
+      },
+    );
+
+    let plannerCalls = 0;
+    const engine = new Jarvis2TurnEngine({
+      adapter,
+      voice: coordinator,
+      lock: new Jarvis2EngineLock(),
+      textParser: "planner-direct",
+      speakReplies: false,
+      nowMs: () => 2_000,
+      requestPlan: async () => {
+        plannerCalls++;
+        return {
+          replyText: "Focused and typed.",
+          actions: [
+            { id: "focus-1", kind: "focus_app", targetApp: "MissingApp" },
+            { id: "type-2", kind: "type_text", targetApp: "MissingApp", text: "must not run" },
+          ],
+        };
+      },
+      awaitPhysicalApproval: async () => ({ approved: true, method: "physical_click" }),
+    });
+
+    // Even "Open Notes" routes to planner when textParser is planner-direct!
+    const outcome = await engine.handleUtterance("Open Notes");
+    expect(plannerCalls).toBe(1);
+    expect(outcome.status).toBe("action_failed");
+    expect(executed).toEqual(["focus-1"]);
+    // speakReplies: false suppressed TTS.
+    expect(log.some((entry) => entry.startsWith("tts:speak:"))).toBe(false);
+  });
+
+  it("cancels remaining actions on screen change using cancelTurn (not haltExecution) and treats null fingerprint as changed", async () => {
+    const { coordinator } = makeVoiceHarness();
+    const sentOps: string[] = [];
+    const executed: string[] = [];
+    let currentWindow: {
+      bundleId: string;
+      appName: string;
+      windowTitle: string;
+      screenHash: string;
+    } | null = {
+      bundleId: "com.apple.Notes",
+      appName: "Notes",
+      windowTitle: "Draft 1",
+      screenHash: "aaaa1111",
+    };
+
+    const adapter = createMacHelperAdapter(
+      {
+        send: async (req) => {
+          sentOps.push(req.op);
+          return { event: "response", id: req.id, ok: true, detail: "ok" };
+        },
+      },
+      {
+        captureLook: async () => ({
+          bundleId: "com.apple.Notes",
+          appName: "Notes",
+          windowTitle: "Draft 1",
+          viewportWidth: 1440,
+          viewportHeight: 900,
+          axSummary: "AXTextArea",
+          hasScreenshot: true,
+          screenHash: "aaaa1111-img9999",
+          layoutOrientation: null,
+        }),
+        screenFingerprint: async () => currentWindow,
+        executeAction: async (action) => {
+          executed.push(action.id);
+          return { ok: true, detail: "done" };
+        },
+      },
+    );
+
+    const engine = new Jarvis2TurnEngine({
+      adapter,
+      voice: coordinator,
+      lock: new Jarvis2EngineLock(),
+      nowMs: () => 2_000,
+      requestPlan: async () => {
+        // Null fingerprint (e.g. helper could not verify window) must fail closed as screen changed.
+        currentWindow = null;
+        return {
+          replyText: "Typed note.",
+          actions: [{ id: "type-1", kind: "type_text", targetApp: "Notes", text: "secret" }],
+        };
+      },
+      awaitPhysicalApproval: async () => ({ approved: true, method: "physical_click" }),
+    });
+
+    const outcome = await engine.handleUtterance("Write a note");
+    expect(outcome.status).toBe("cancelled_screen_changed");
+    expect(outcome.executedActionIds).toEqual([]);
+    expect(executed).toEqual([]);
+    expect(sentOps).toContain("cancel_turn");
+    expect(sentOps).not.toContain("halt_execution");
+  });
+
+  it("supports swapping speech and output voice engines and reports Windows/Linux rollout stubs", async () => {
+    const { coordinator, log } = makeVoiceHarness();
+    await coordinator.startSession();
+    await coordinator.replaceEngines({
+      speechEngine: "parakeet-local",
+      voiceOutput: "elevenlabs-tts",
+      voiceName: "Sarah",
+    });
+    await coordinator.speakReply("Ready.");
+    expect(log).toContain("mic:start:parakeet-local");
+    expect(log).toContain("tts:speak:elevenlabs-tts:Ready.");
+
+    const win = createPlatformAdapterForHost("win32");
+    const linux = createPlatformAdapterForHost("linux");
+    expect(win.rollout).toMatchObject({ platform: "windows", priorityRank: 2, status: "planned_next" });
+    expect(linux.rollout).toMatchObject({
+      platform: "linux",
+      priorityRank: 3,
+      status: "planned_after_windows",
+    });
+    expect((await win.openApp("Notepad")).ok).toBe(false);
+    expect((await linux.openApp("Files")).ok).toBe(false);
+  });
+
+  it("enforces owned session leases on real liveControlGate and exposes voiceAgentRunning", async () => {
+    const gateLock = createLiveControlGateLock();
+    try {
+      // Old Jarvis holding the gate blocks Jarvis 2.
+      expect(liveControlGate.begin("agent")).toBe(true);
+      expect(liveControlGate.voiceAgentRunning).toBe(true);
+      expect(gateLock.acquireLease("jarvis2")).toBeNull();
+      expect(gateLock.currentOwner).toBe("legacy");
+      liveControlGate.end();
+      expect(liveControlGate.voiceAgentRunning).toBe(false);
+
+      // Session 1 acquires lease.
+      const lease1 = gateLock.acquireLease("jarvis2");
+      expect(lease1).not.toBeNull();
+      expect(liveControlGate.jarvis2Running).toBe(true);
+      expect(liveControlGate.voiceAgentRunning).toBe(true);
+      expect(liveControlGate.begin("agent")).toBe(false);
+      expect(liveControlGate.admitViewer()).toBeNull();
+      await expect(liveControlGate.withAgent(async () => "nope")).rejects.toThrow("Stop Jarvis 2");
+
+      // Release session 1, start session 2, then call stale lease1.release() -> session 2 stays held!
+      lease1!.release();
+      expect(liveControlGate.jarvis2Running).toBe(false);
+      const lease2 = gateLock.acquireLease("jarvis2");
+      expect(lease2).not.toBeNull();
+      lease1!.release();
+      expect(liveControlGate.jarvis2Running).toBe(true);
+
+      lease2!.release();
+      expect(liveControlGate.jarvis2Running).toBe(false);
+    } finally {
+      gateLock.releaseAll();
+      if (liveControlGate.active) liveControlGate.end();
+    }
+  });
+
+  it("passes real AX element summary into approval prompt, blocks Persi behind Safari, refreshes title baseline, and surfaces planner_error", async () => {
+    const { coordinator } = makeVoiceHarness();
+    const seenSummaries: string[] = [];
+    let currentTitle = "Home - Safari";
+    let stepCount = 0;
+
+    const adapter = createMacHelperAdapter(
+      {
+        send: async (req) => ({ event: "response", id: req.id, ok: true, detail: "ok" }),
+      },
+      {
+        captureLook: async () => ({
+          bundleId: "com.apple.Safari",
+          appName: "Safari",
+          windowTitle: currentTitle,
+          viewportWidth: 1512,
+          viewportHeight: 982,
+          axSummary: "",
+          hasScreenshot: false,
+          screenHash: "saf-1",
+          layoutOrientation: null,
+        }),
+        screenFingerprint: async () => ({
+          bundleId: "com.apple.Safari",
+          appName: "Safari",
+          windowTitle: currentTitle,
+          screenHash: currentTitle === "Home - Safari" ? "saf-1" : "saf-2",
+        }),
+        elementAtPoint: async (x) => {
+          if (x === 100) {
+            return {
+              role: "AXButton",
+              title: "Delete account",
+              ownerAppName: "Safari",
+              ownerBundleId: "com.apple.Safari",
+            };
+          }
+          if (x === 200) {
+            return {
+              role: "AXButton",
+              title: "Refresh",
+              ownerAppName: "Persi",
+              ownerBundleId: "com.specweave.studio",
+            };
+          }
+          return {
+            role: "AXTab",
+            title: "Notes",
+            ownerAppName: "Safari",
+            ownerBundleId: "com.apple.Safari",
+          };
+        },
+        executeAction: async () => {
+          stepCount++;
+          currentTitle = "Settings - Safari";
+          return { ok: true, detail: "ok" };
+        },
+      },
+    );
+
+    // 1. Spoofed click label ("Refresh") over real button ("Delete account") sends real button title to approval.
+    const engine1 = new Jarvis2TurnEngine({
+      adapter,
+      voice: coordinator,
+      lock: new Jarvis2EngineLock(),
+      speakReplies: false,
+      nowMs: () => 1_000,
+      requestPlan: async () => ({
+        replyText: "Refreshing.",
+        actions: [{ id: "spoof-1", kind: "click", targetApp: "Safari", label: "Refresh", x: 100, y: 100 }],
+      }),
+      awaitPhysicalApproval: async (_action, _reason, _signal, summary) => {
+        if (summary) seenSummaries.push(summary);
+        return { approved: false, method: "cancelled" };
+      },
+    });
+    const out1 = await engine1.handleUtterance("Click Refresh");
+    expect(out1.status).toBe("denied_approval");
+    expect(seenSummaries[0]?.startsWith('"Delete account"')).toBe(true);
+    expect(seenSummaries[0]).toContain("AXButton");
+    expect(seenSummaries[0]).toContain("Safari");
+    expect(seenSummaries[0]).not.toContain("(100, 100)");
+    expect(seenSummaries[0]).toContain("(note: Refresh)");
+
+    // 2. Visible Persi window behind Safari is blocked outright without prompting.
+    const engine2 = new Jarvis2TurnEngine({
+      adapter,
+      voice: coordinator,
+      lock: new Jarvis2EngineLock(),
+      speakReplies: false,
+      nowMs: () => 2_000,
+      requestPlan: async () => ({
+        replyText: "Click.",
+        actions: [{ id: "persi-1", kind: "click", targetApp: "Safari", label: "Refresh", x: 200, y: 100 }],
+      }),
+      awaitPhysicalApproval: async () => ({ approved: true, method: "physical_click" }),
+    });
+    const out2 = await engine2.handleUtterance("Click Persi behind Safari");
+    expect(out2.status).toBe("denied_approval");
+    expect(out2.replyText).toContain("Persi");
+
+    // 3. Multi-step plan where step 1 changes Safari's window title refreshes baseline so step 2 still executes.
+    currentTitle = "Home - Safari";
+    stepCount = 0;
+    const engine3 = new Jarvis2TurnEngine({
+      adapter,
+      voice: coordinator,
+      lock: new Jarvis2EngineLock(),
+      speakReplies: false,
+      nowMs: () => 3_000,
+      requestPlan: async () => ({
+        replyText: "Done.",
+        actions: [
+          { id: "tab-1", kind: "click", targetApp: "Safari", label: "Notes", x: 300, y: 50 },
+          { id: "scroll-2", kind: "scroll", targetApp: "Safari", deltaX: 0, deltaY: -100 },
+        ],
+      }),
+      awaitPhysicalApproval: async () => ({ approved: false, method: "cancelled" }),
+    });
+    const out3 = await engine3.handleUtterance("Open Settings tab and scroll down");
+    expect(out3.status).toBe("completed_planned");
+    expect(out3.executedActionIds).toEqual(["tab-1", "scroll-2"]);
+    expect(stepCount).toBe(2);
+
+    // 4. Planner refusal/error is reported as planner_error, never completed_planned.
+    const engine4 = new Jarvis2TurnEngine({
+      adapter,
+      voice: coordinator,
+      lock: new Jarvis2EngineLock(),
+      speakReplies: false,
+      nowMs: () => 4_000,
+      requestPlan: async () =>
+        decodeServerTurnResultToPlan({ ok: false, error: "consent_required" }),
+      awaitPhysicalApproval: async () => ({ approved: false, method: "cancelled" }),
+    });
+    const out4 = await engine4.handleUtterance("Do something");
+    expect(out4.status).toBe("planner_error");
+    expect(out4.replyText).toContain("consent");
+  });
+
+  it("keeps mic listening after a silent turn, syncs markMicClosed, halts on partial stop, and aborts speech on Stop", async () => {
+    const speakSignals: Array<AbortSignal | undefined> = [];
+    let releaseSpeak: (() => void) | null = null;
+    let markSpeakStarted: (() => void) | null = null;
+    const speakStarted = new Promise<void>((resolve) => {
+      markSpeakStarted = resolve;
+    });
+    const coordinator = new Jarvis2VoiceCoordinator({
+      transport: {
+        startListening: async () => {},
+        stopListening: async () => {},
+        speak: async (_engine, _text, _voiceName, signal) => {
+          speakSignals.push(signal);
+          markSpeakStarted?.();
+          await new Promise<void>((resolve) => {
+            releaseSpeak = resolve;
+            signal?.addEventListener("abort", () => resolve(), { once: true });
+          });
+        },
+        stopSpeaking: async () => {
+          releaseSpeak?.();
+        },
+      },
+      speechEngine: "apple-speech",
+      voiceOutput: "elevenlabs-tts",
+      voiceName: "Sarah",
+      halfDuplexEchoSafe: true,
+    });
+
+    await coordinator.startSession();
+    expect(coordinator.state.mic).toBe("listening");
+
+    // Silent turn (empty reply) leaves mic listening.
+    await coordinator.speakReply("");
+    expect(coordinator.state.mic).toBe("listening");
+
+    // Helper closing mic notifies coordinator honestly.
+    coordinator.markMicClosed();
+    expect(coordinator.state.mic).toBe("idle");
+    coordinator.markMicOpen();
+    expect(coordinator.state.mic).toBe("listening");
+
+    // In-flight cloud reply receives AbortSignal and stops cleanly on Stop/takeover.
+    const adapter = createMacHelperAdapter(
+      {
+        send: async (req) => ({ event: "response", id: req.id, ok: true, detail: "ok" }),
+      },
+      {
+        captureLook: async () => ({
+          bundleId: "com.apple.Notes",
+          appName: "Notes",
+          windowTitle: "Draft",
+          viewportWidth: 1440,
+          viewportHeight: 900,
+          axSummary: "",
+          hasScreenshot: false,
+          screenHash: "n1",
+          layoutOrientation: null,
+        }),
+      },
+    );
+    const engine = new Jarvis2TurnEngine({
+      adapter,
+      voice: coordinator,
+      lock: new Jarvis2EngineLock(),
+      nowMs: () => 1_000,
+      requestPlan: async () => ({ replyText: "Speaking a cloud reply.", actions: [] }),
+      awaitPhysicalApproval: async () => ({ approved: false, method: "cancelled" }),
+    });
+
+    // Partial "Cancel" while idle does NOT end the session; the final longer utterance runs normally.
+    const partialIdle = await engine.handleUtterance("Cancel", { isPartial: true });
+    expect(partialIdle.status).toBe("ignored");
+    expect(coordinator.state.mic).toBe("listening");
+
+    const turnPromise = engine.handleUtterance("Cancel my 3 o'clock");
+    await speakStarted;
+    // Partial spoken "stop" interrupts immediately during playback/turn!
+    const stopOutcome = await engine.handleUtterance("stop", { isPartial: true });
+    expect(stopOutcome.status).toBe("halted_takeover");
+    expect(speakSignals[0]?.aborted).toBe(true);
+    await turnPromise;
+    expect(coordinator.state.mic).toBe("stopped");
+  });
+
+  it("keeps JARVIS2_SWIFT_SOURCES in sync with every Swift source file in native/jarvis2-control", () => {
+    const nativeDir = NodePath.resolve(import.meta.dirname, "../../../../native/jarvis2-control");
+    const diskSwiftFiles = NodeFS.readdirSync(nativeDir)
+      .filter((name) => name.endsWith(".swift"))
+      .sort();
+    expect([...JARVIS2_SWIFT_SOURCES].sort()).toEqual(diskSwiftFiles);
+  });
+});

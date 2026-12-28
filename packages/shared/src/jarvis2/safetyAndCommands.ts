@@ -1,0 +1,1136 @@
+/**
+ * Jarvis 2 deterministic safety gate, 0 ms instant Mac command parser, ephemeral unfamiliar-app
+ * layout cache, shared server-to-desktop plan response contract, and native Swift helper JSONL
+ * wire contract.
+ */
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+const Jarvis2ActionKindSchema = Schema.Literals([
+  "open_app",
+  "focus_app",
+  "look",
+  "click",
+  "type_text",
+  "hotkey",
+  "scroll",
+  "overlay_annotate",
+  "send_message",
+  "delete_file",
+  "purchase_or_pay",
+  "submit_auth",
+  "change_system_setting",
+  "run_shell",
+]);
+export type Jarvis2ActionKind = typeof Jarvis2ActionKindSchema.Type;
+
+const Jarvis2ProposedActionSchema = Schema.Struct({
+  id: Schema.String,
+  kind: Jarvis2ActionKindSchema,
+  targetApp: Schema.optional(Schema.String),
+  label: Schema.optional(Schema.String),
+  text: Schema.optional(Schema.String),
+  hotkey: Schema.optional(Schema.String),
+  x: Schema.optional(Schema.Number),
+  y: Schema.optional(Schema.Number),
+  deltaX: Schema.optional(Schema.Number),
+  deltaY: Schema.optional(Schema.Number),
+  irreversibleHint: Schema.optional(Schema.Boolean),
+});
+export type Jarvis2ProposedAction = typeof Jarvis2ProposedActionSchema.Type;
+
+const Jarvis2SafetyVerdictSchema = Schema.Union([
+  Schema.Struct({ decision: Schema.Literal("harmless_immediate"), reason: Schema.String }),
+  Schema.Struct({
+    decision: Schema.Literal("confirm_physical_click"),
+    reason: Schema.String,
+    voiceApprovalAllowed: Schema.Literal(false),
+  }),
+  Schema.Struct({ decision: Schema.Literal("blocked"), reason: Schema.String }),
+]);
+export type Jarvis2SafetyVerdict = typeof Jarvis2SafetyVerdictSchema.Type;
+
+const Jarvis2CheckedActionSchema = Schema.Struct({
+  action: Jarvis2ProposedActionSchema,
+  safety: Jarvis2SafetyVerdictSchema,
+});
+
+const Jarvis2ServerPlanResponseSchema = Schema.Struct({
+  ok: Schema.Boolean,
+  error: Schema.optional(Schema.String),
+  refusedReason: Schema.optional(Schema.String),
+  replyText: Schema.optional(Schema.String),
+  actions: Schema.optional(Schema.Array(Jarvis2CheckedActionSchema)),
+});
+export type Jarvis2ServerPlanResponse = typeof Jarvis2ServerPlanResponseSchema.Type;
+
+const decodeServerPlanResponseOption = Schema.decodeUnknownOption(Jarvis2ServerPlanResponseSchema);
+
+export function decodeJarvis2ServerPlanResponse(raw: unknown): Jarvis2ServerPlanResponse | null {
+  const decoded = decodeServerPlanResponseOption(raw);
+  return Option.isSome(decoded) ? decoded.value : null;
+}
+
+export interface Jarvis2ActionSafetyContext {
+  readonly frontmostApp?: string | undefined;
+  readonly frontmostBundleId?: string | undefined;
+  readonly elementUnderPointerChecked?: boolean | undefined;
+  readonly elementUnderPointerRole?: string | undefined;
+  readonly elementUnderPointerTitle?: string | undefined;
+  readonly elementUnderPointerOwnerApp?: string | undefined;
+  readonly elementUnderPointerOwnerBundleId?: string | undefined;
+  readonly elementUnderPointerLabel?: string | undefined;
+}
+
+const SELF_APP_PATTERNS = [
+  "persi",
+  "specwithcode",
+  "specweave",
+  "com.specweave.studio",
+  "com.persi.",
+  "electron",
+] as const;
+
+const TERMINAL_APP_PATTERNS = [
+  "terminal",
+  "iterm",
+  "warp",
+  "alacritty",
+  "kitty",
+  "wezterm",
+  "ghostty",
+  "hyper",
+  "com.apple.terminal",
+  "com.googlecode.iterm2",
+  "dev.warp.warp",
+  "org.alacritty",
+  "net.kovidgoyal.kitty",
+  "com.mitchellh.ghostty",
+] as const;
+
+const PROTECTED_APP_PATTERNS = [
+  "system settings",
+  "system preferences",
+  "keychain",
+  "1password",
+  "bitwarden",
+  "passwords",
+  "securityagent",
+  "com.apple.securityagent",
+  "coreservicesuiagent",
+  "com.apple.coreservices.uiagent",
+  "usernotificationcenter",
+  "com.apple.usernotificationcenter",
+  "coreautha",
+  "com.apple.localauthentication.uicore",
+  "universalaccessauthwarn",
+  "com.apple.universalaccessauthwarn",
+  "com.apple.installer",
+  "com.apple.systempreferences",
+  "com.apple.keychainaccess",
+  "com.apple.passwords",
+] as const;
+
+/**
+ * Named native macOS apps where Accessibility navigation roles (AXTab, AXRow, AXCell, etc.)
+ * represent local app chrome rather than untrusted web page controls. Any app outside this
+ * allowlist (including all browsers and Electron web wrappers) must match the strict click
+ * label allowlist or require physical click approval.
+ */
+const SAFE_NATIVE_NAV_BUNDLE_IDS = new Set<string>([
+  "com.apple.finder",
+  "com.apple.notes",
+  "com.apple.textedit",
+  "com.apple.preview",
+  "com.apple.calculator",
+  "com.apple.ical",
+  "com.apple.reminders",
+  "com.apple.addressbook",
+  "com.apple.music",
+  "com.apple.photos",
+  "com.apple.iwork.keynote",
+  "com.apple.iwork.pages",
+  "com.apple.iwork.numbers",
+  "com.apple.freeform",
+  "com.apple.activitymonitor",
+  "com.apple.console",
+  "com.apple.ibooksx",
+  "com.apple.maps",
+  "com.apple.weather",
+  "com.apple.stocks",
+  "com.apple.clock",
+  "com.apple.podcasts",
+  "com.apple.voicememos",
+  "com.apple.dt.xcode",
+  "org.blenderfoundation.blender",
+  "com.apple.garageband10",
+]);
+
+const COMMS_APP_PATTERNS = [
+  "messages",
+  "mail",
+  "slack",
+  "discord",
+  "telegram",
+  "whatsapp",
+  "signal",
+  "facetime",
+  "com.apple.mobilesms",
+  "com.apple.mail",
+  "com.tinyspeck.slackmacgap",
+  "com.hnc.discord",
+  "ru.keepcoder.telegram",
+  "net.whatsapp.whatsapp",
+] as const;
+
+const IRREVERSIBLE_KINDS = new Set<Jarvis2ActionKind>([
+  "send_message",
+  "delete_file",
+  "purchase_or_pay",
+  "submit_auth",
+  "change_system_setting",
+  "run_shell",
+]);
+
+const RISKY_LABEL_PATTERN =
+  /\b(send|post|publish|reply|forward|delete|erase|remove|trash|empty\s+trash|move\s+to\s+trash|pay|purchase|checkout|buy|order|place\s+order|submit|confirm|transfer|wire|sign\s*in|log\s*in|sign\s*out|log\s*out|authorize|grant|allow|approve|install|uninstall|reset|format|quit|shut\s*down|restart|sudo|rm\s+-rf|merge|deploy|discard|unsubscribe|don['’]t\s+save|dont\s+save)\b/i;
+
+const RISKY_SHELL_PATTERN = /\|\s*(?:sh|bash|zsh)\b|;\s*rm\b|&&\s*rm\b|`[^`]+`|\$\([^)]+\)/i;
+
+const FORBIDDEN_PERSI_STATE_PATTERN =
+  /statev2\.sqlite|serversecretstore|keychain|x-specwithcode-desktop-proof/i;
+
+const DISALLOWED_APP_PATH_PATTERN = /[/\\\0~]|\.\./;
+
+const SAFE_NAVIGATION_HOTKEYS = new Set<string>([
+  "cmd+c",
+  "cmd+f",
+  "cmd+l",
+  "cmd+t",
+  "cmd+r",
+  "cmd+[",
+  "cmd+]",
+  "cmd+0",
+  "cmd+=",
+  "cmd+-",
+  "escape",
+  "esc",
+  "tab",
+  "up",
+  "down",
+  "left",
+  "right",
+  "pageup",
+  "pagedown",
+]);
+
+const BARE_AX_ROLE_PATTERN = /^AX[A-Z][A-Za-z0-9]*$/;
+
+const SAFE_FOCUS_ONLY_ROLES = new Set<string>([
+  "AXTextField",
+  "AXTextArea",
+  "AXSearchField",
+  "AXScrollBar",
+  "AXDisclosureTriangle",
+]);
+
+const SAFE_NAVIGATION_ROLES = new Set<string>([
+  "AXTab",
+  "AXOutlineRow",
+  "AXRow",
+  "AXCell",
+  "AXMenuBarItem",
+]);
+
+const SAFE_BUTTON_LABELS = new Set<string>([
+  "add cube",
+  "new tab",
+  "new note",
+  "new window",
+  "new folder",
+  "show sidebar",
+  "hide sidebar",
+  "show details",
+  "hide details",
+  "show toolbar",
+  "hide toolbar",
+  "show inspector",
+  "hide inspector",
+  "show preview",
+  "hide preview",
+  "close",
+  "cancel",
+  "back",
+  "next",
+  "previous",
+  "prev",
+  "refresh",
+  "reload",
+  "search",
+  "filter",
+  "sort",
+  "view",
+  "zoom",
+  "zoom in",
+  "zoom out",
+  "expand",
+  "collapse",
+  "play",
+  "pause",
+  "mute",
+  "unmute",
+  "undo",
+  "redo",
+  "copy",
+  "details",
+  "info",
+  "help",
+  "home",
+  "inbox",
+  "drafts",
+  "today",
+  "calendar",
+  "notes",
+  "finder",
+  "menu",
+  "tab",
+  "clear",
+  "ac",
+  "c",
+]);
+
+const SAFE_CALCULATOR_KEY_PATTERN = /^(?:\d+|[+\-*/=.])$/;
+
+function isSafeAllowlistedClickLabel(label: string): boolean {
+  const normalized = label.trim().replace(/\s+/g, " ").toLowerCase();
+  return SAFE_BUTTON_LABELS.has(normalized) || SAFE_CALCULATOR_KEY_PATTERN.test(normalized);
+}
+
+function normalizeHotkeyChord(raw: string): string {
+  const parts = raw
+    .toLowerCase()
+    .split("+")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const mods: string[] = [];
+  let key = "";
+  for (const part of parts) {
+    if (part === "command" || part === "meta" || part === "cmd") {
+      if (!mods.includes("cmd")) mods.push("cmd");
+    } else if (part === "control" || part === "ctrl") {
+      if (!mods.includes("ctrl")) mods.push("ctrl");
+    } else if (part === "option" || part === "opt" || part === "alt") {
+      if (!mods.includes("alt")) mods.push("alt");
+    } else if (part === "shift") {
+      if (!mods.includes("shift")) mods.push("shift");
+    } else {
+      key = part;
+    }
+  }
+  mods.sort();
+  return key ? [...mods, key].join("+") : mods.join("+");
+}
+
+function matchesAnyApp(candidates: readonly string[], patterns: readonly string[]): boolean {
+  return candidates.some(
+    (value) => value.length > 0 && patterns.some((pattern) => value.includes(pattern)),
+  );
+}
+
+/**
+ * Exact macOS bundle-id allowlist check for native navigation controls.
+ * Never consults planner-supplied `targetApp`: if the clicked element's owner bundle id
+ * is known, it alone decides; otherwise the frontmost app's bundle id decides; if neither
+ * is known, fails closed (returns false -> requires physical click).
+ */
+function isSafeNativeNavClickTarget(context?: Jarvis2ActionSafetyContext): boolean {
+  const ownerBundleLower = (context?.elementUnderPointerOwnerBundleId ?? "").trim().toLowerCase();
+  if (ownerBundleLower.length > 0) {
+    return SAFE_NATIVE_NAV_BUNDLE_IDS.has(ownerBundleLower);
+  }
+  const ownerAppLower = (context?.elementUnderPointerOwnerApp ?? "").trim().toLowerCase();
+  if (ownerAppLower.length > 0) {
+    return false;
+  }
+  const frontBundleLower = (context?.frontmostBundleId ?? "").trim().toLowerCase();
+  return frontBundleLower.length > 0 && SAFE_NATIVE_NAV_BUNDLE_IDS.has(frontBundleLower);
+}
+
+/**
+ * Strict allowlist safety gate.
+ *
+ * Uses both the action's declared `targetApp` AND the real OS `frontmostApp` / `frontmostBundleId`
+ * and `elementUnderPointerLabel` when available. Refuses Persi self-control, blocks path escapes,
+ * and requires a physical click for terminals, protected apps, non-navigation hotkeys, newlines,
+ * unlabelled clicks, risky labels, and any unknown step.
+ */
+export function classifyJarvis2Action(
+  action: Jarvis2ProposedAction,
+  context?: Jarvis2ActionSafetyContext,
+): Jarvis2SafetyVerdict {
+  const targetAppLower = (action.targetApp ?? "").trim().toLowerCase();
+  const frontAppLower = (context?.frontmostApp ?? "").trim().toLowerCase();
+  const frontBundleLower = (context?.frontmostBundleId ?? "").trim().toLowerCase();
+  const ownerAppLower = (context?.elementUnderPointerOwnerApp ?? "").trim().toLowerCase();
+  const ownerBundleLower = (context?.elementUnderPointerOwnerBundleId ?? "").trim().toLowerCase();
+  const effectiveApps =
+    action.kind === "open_app" || action.kind === "focus_app"
+      ? [targetAppLower]
+      : [targetAppLower, frontAppLower, frontBundleLower, ownerAppLower, ownerBundleLower];
+
+  const combinedText = [
+    action.label ?? "",
+    action.text ?? "",
+    action.hotkey ?? "",
+    context?.elementUnderPointerTitle ?? "",
+    context?.elementUnderPointerLabel ?? "",
+  ]
+    .join(" ")
+    .trim();
+
+  if (FORBIDDEN_PERSI_STATE_PATTERN.test(combinedText)) {
+    return {
+      decision: "blocked",
+      reason: "Actions targeting Persi live database or secret stores are blocked.",
+    };
+  }
+
+  if (matchesAnyApp(effectiveApps, SELF_APP_PATTERNS)) {
+    return {
+      decision: "blocked",
+      reason: "Actions targeting Persi's own windows or approval controls are blocked.",
+    };
+  }
+
+  if (
+    (action.kind === "open_app" || action.kind === "focus_app") &&
+    action.targetApp !== undefined &&
+    DISALLOWED_APP_PATH_PATTERN.test(action.targetApp)
+  ) {
+    return {
+      decision: "blocked",
+      reason: "App name contains disallowed path characters.",
+    };
+  }
+
+  if (matchesAnyApp(effectiveApps, PROTECTED_APP_PATTERNS)) {
+    return {
+      decision: "confirm_physical_click",
+      reason: `Protected system or credential app (${context?.elementUnderPointerOwnerApp || context?.frontmostApp || action.targetApp || "protected"}) requires physical click approval.`,
+      voiceApprovalAllowed: false,
+    };
+  }
+
+  if (matchesAnyApp(effectiveApps, TERMINAL_APP_PATTERNS)) {
+    return {
+      decision: "confirm_physical_click",
+      reason: "Terminal and shell apps require physical click approval.",
+      voiceApprovalAllowed: false,
+    };
+  }
+
+  if (IRREVERSIBLE_KINDS.has(action.kind) || action.irreversibleHint === true) {
+    return {
+      decision: "confirm_physical_click",
+      reason: `Irreversible action (${action.kind}) requires physical click approval, never voice-only.`,
+      voiceApprovalAllowed: false,
+    };
+  }
+
+  switch (action.kind) {
+    case "open_app":
+    case "focus_app": {
+      if (!action.targetApp || action.targetApp.trim().length === 0) {
+        return {
+          decision: "confirm_physical_click",
+          reason: "Missing target app name; physical click required.",
+          voiceApprovalAllowed: false,
+        };
+      }
+      return {
+        decision: "harmless_immediate",
+        reason: `Deterministic harmless Mac step (${action.kind}); executes without extra LLM risk check.`,
+      };
+    }
+
+    case "scroll":
+      return {
+        decision: "harmless_immediate",
+        reason: "Deterministic harmless Mac step (scroll); executes without extra LLM risk check.",
+      };
+
+    case "hotkey": {
+      const normalized = normalizeHotkeyChord(action.hotkey ?? "");
+      if (!normalized || !SAFE_NAVIGATION_HOTKEYS.has(normalized)) {
+        return {
+          decision: "confirm_physical_click",
+          reason: `Hotkey (${action.hotkey || "unknown"}) is outside the safe navigation allowlist; physical click required.`,
+          voiceApprovalAllowed: false,
+        };
+      }
+      return {
+        decision: "harmless_immediate",
+        reason: `Allowlisted navigation hotkey (${normalized}).`,
+      };
+    }
+
+    case "type_text": {
+      const text = action.text ?? "";
+      if (/[\r\n]/.test(text)) {
+        return {
+          decision: "confirm_physical_click",
+          reason: "Text containing Return/newline can submit or execute commands; physical click required.",
+          voiceApprovalAllowed: false,
+        };
+      }
+      if (matchesAnyApp(effectiveApps, COMMS_APP_PATTERNS)) {
+        return {
+          decision: "confirm_physical_click",
+          reason: "Typing inside a messaging or mail app requires physical click approval.",
+          voiceApprovalAllowed: false,
+        };
+      }
+      if (RISKY_LABEL_PATTERN.test(text) || RISKY_SHELL_PATTERN.test(text)) {
+        return {
+          decision: "confirm_physical_click",
+          reason: "Text matches a high-impact or shell pattern; physical click required.",
+          voiceApprovalAllowed: false,
+        };
+      }
+      return {
+        decision: "harmless_immediate",
+        reason: "Deterministic harmless Mac step (type_text); no newline or risky pattern.",
+      };
+    }
+
+    case "click": {
+      const declaredLabel = (action.label ?? "").trim();
+      const role = (context?.elementUnderPointerRole ?? "").trim();
+      const rawPointerTitle = (context?.elementUnderPointerTitle ?? "").trim();
+      const rawPointerLabel = (context?.elementUnderPointerLabel ?? "").trim();
+      const cleanPointerTitle =
+        rawPointerTitle.length > 0 && !BARE_AX_ROLE_PATTERN.test(rawPointerTitle)
+          ? rawPointerTitle
+          : rawPointerLabel.length > 0 && !BARE_AX_ROLE_PATTERN.test(rawPointerLabel)
+            ? rawPointerLabel
+            : "";
+
+      if (matchesAnyApp(effectiveApps, COMMS_APP_PATTERNS)) {
+        return {
+          decision: "confirm_physical_click",
+          reason: "Clicking inside a messaging or mail app requires physical click approval.",
+          voiceApprovalAllowed: false,
+        };
+      }
+      if (
+        RISKY_LABEL_PATTERN.test(declaredLabel) ||
+        RISKY_LABEL_PATTERN.test(cleanPointerTitle) ||
+        RISKY_LABEL_PATTERN.test(action.text ?? "")
+      ) {
+        return {
+          decision: "confirm_physical_click",
+          reason: "Control label indicates a high-impact or irreversible step; physical click required.",
+          voiceApprovalAllowed: false,
+        };
+      }
+
+      if (context?.elementUnderPointerChecked === true) {
+        if (role.length === 0 && cleanPointerTitle.length === 0) {
+          return {
+            decision: "confirm_physical_click",
+            reason: "No verified Accessibility control at click coordinates; physical click required.",
+            voiceApprovalAllowed: false,
+          };
+        }
+        if (SAFE_FOCUS_ONLY_ROLES.has(role)) {
+          return {
+            decision: "harmless_immediate",
+            reason: `Allowlisted focus/disclosure control (${role}).`,
+          };
+        }
+        if (isSafeNativeNavClickTarget(context) && SAFE_NAVIGATION_ROLES.has(role) && cleanPointerTitle.length > 0) {
+          return {
+            decision: "harmless_immediate",
+            reason: `Allowlisted native navigation control (${role} "${cleanPointerTitle}").`,
+          };
+        }
+        if (cleanPointerTitle.length > 0 && isSafeAllowlistedClickLabel(cleanPointerTitle)) {
+          return {
+            decision: "harmless_immediate",
+            reason: `Allowlisted harmless button ("${cleanPointerTitle}").`,
+          };
+        }
+        return {
+          decision: "confirm_physical_click",
+          reason: `Click target (${role || "unknown"}${cleanPointerTitle ? ` "${cleanPointerTitle}"` : " (unlabelled)"}) is outside the safe click allowlist; physical click required.`,
+          voiceApprovalAllowed: false,
+        };
+      }
+
+      const effectiveLabel = cleanPointerTitle || declaredLabel;
+      if (effectiveLabel.length === 0 || BARE_AX_ROLE_PATTERN.test(effectiveLabel)) {
+        return {
+          decision: "confirm_physical_click",
+          reason: "Unlabelled or bare-role click target requires physical click approval.",
+          voiceApprovalAllowed: false,
+        };
+      }
+      if (SAFE_FOCUS_ONLY_ROLES.has(role)) {
+        return {
+          decision: "harmless_immediate",
+          reason: `Allowlisted focus/disclosure control (${role}).`,
+        };
+      }
+      if (isSafeNativeNavClickTarget(context) && SAFE_NAVIGATION_ROLES.has(role)) {
+        return {
+          decision: "harmless_immediate",
+          reason: `Allowlisted native navigation control (${role} "${effectiveLabel}").`,
+        };
+      }
+      if (isSafeAllowlistedClickLabel(effectiveLabel)) {
+        return {
+          decision: "harmless_immediate",
+          reason: `Allowlisted harmless click ("${effectiveLabel}").`,
+        };
+      }
+      return {
+        decision: "confirm_physical_click",
+        reason: `Click target ("${effectiveLabel}") is outside the safe click allowlist; physical click required.`,
+        voiceApprovalAllowed: false,
+      };
+    }
+
+    default:
+      return {
+        decision: "confirm_physical_click",
+        reason: `Unallowlisted action kind (${action.kind}) requires physical click approval.`,
+        voiceApprovalAllowed: false,
+      };
+  }
+}
+
+/**
+ * Formats the real action payload for the physical-click approval prompt so a planner-supplied
+ * harmless `label` can never conceal typed shell commands, hotkeys, or real button titles.
+ */
+const UNICODE_INVISIBLE_OR_FORMAT_PATTERN = /^(?:\p{Cf}|\p{Default_Ignorable_Code_Point})$/u;
+
+function escapeJarvis2ApprovalText(value: string): string {
+  let out = "";
+  let prevWasCr = false;
+  for (const ch of value) {
+    const code = ch.codePointAt(0)!;
+    if (ch === "\r") {
+      out += "\\n";
+      prevWasCr = true;
+      continue;
+    }
+    if (ch === "\n") {
+      if (!prevWasCr) {
+        out += "\\n";
+      }
+      prevWasCr = false;
+      continue;
+    }
+    prevWasCr = false;
+    if (ch === "\t") {
+      out += "\\t";
+    } else if (
+      code <= 0x1f ||
+      (code >= 0x7f && code <= 0x9f) ||
+      code === 0x2028 ||
+      code === 0x2029 ||
+      code === 0x2800 ||
+      UNICODE_INVISIBLE_OR_FORMAT_PATTERN.test(ch)
+    ) {
+      out +=
+        code <= 0xffff
+          ? `\\u${code.toString(16).padStart(4, "0")}`
+          : `\\u{${code.toString(16)}}`;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+export function formatJarvis2ApprovalSummary(
+  action: Jarvis2ProposedAction,
+  context?: Jarvis2ActionSafetyContext,
+): string {
+  const realApp = escapeJarvis2ApprovalText(
+    context?.elementUnderPointerOwnerApp?.trim() ||
+      context?.frontmostApp?.trim() ||
+      action.targetApp?.trim() ||
+      "active app",
+  );
+  const plannerNoteRaw = action.label?.trim();
+  const plannerNote = plannerNoteRaw ? escapeJarvis2ApprovalText(plannerNoteRaw) : undefined;
+
+  if (action.kind === "type_text") {
+    const raw = escapeJarvis2ApprovalText(action.text ?? "");
+    const base = `"${raw}" (type in ${realApp})`;
+    return plannerNote && plannerNote !== raw ? `${base} (note: ${plannerNote})` : base;
+  }
+  if (action.kind === "hotkey") {
+    const chord = escapeJarvis2ApprovalText(action.hotkey?.trim() || "(unknown key)");
+    const base = `${chord} (hotkey in ${realApp})`;
+    return plannerNote && plannerNote !== chord ? `${base} (note: ${plannerNote})` : base;
+  }
+  if (action.kind === "click") {
+    const rawTitle = context?.elementUnderPointerTitle?.replace(/^ +| +$/g, "");
+    const realTitle = rawTitle ? escapeJarvis2ApprovalText(rawTitle) : undefined;
+    const realRole = context?.elementUnderPointerRole?.trim();
+    const realTarget =
+      realTitle && realRole
+        ? `"${realTitle}" (${realRole}, click in ${realApp})`
+        : realTitle
+          ? `"${realTitle}" (click in ${realApp})`
+          : realRole
+            ? `${realRole} (unlabelled, click in ${realApp})`
+            : `(unknown element, click in ${realApp})`;
+    return plannerNote && plannerNote !== realTitle
+      ? `${realTarget} (note: ${plannerNote})`
+      : realTarget;
+  }
+  const target = escapeJarvis2ApprovalText(action.targetApp?.trim() || realApp);
+  const extraRaw = action.text?.trim() || action.hotkey?.trim() || plannerNoteRaw || "";
+  const extra = extraRaw ? escapeJarvis2ApprovalText(extraRaw) : "";
+  return extra ? `${action.kind} (${target}): ${extra}` : `${action.kind} (${target})`;
+}
+
+export type Jarvis2InstantCommand =
+  | { readonly kind: "stop"; readonly matched: string }
+  | { readonly kind: "open_app"; readonly appName: string; readonly canonicalApp: string }
+  | { readonly kind: "ignore_filler" }
+  | { readonly kind: "needs_planner"; readonly transcript: string };
+
+const FILLER_PATTERN = /^(uh+|um+|hmm+|er+|ah+|okay|ok|well|like)[.!?, ]*$/i;
+const PURE_STOP_PATTERN =
+  /^(stop|cancel|halt|abort|never\s*mind|stop\s+jarvis|jarvis\s+stop|stop\s+now|wait\s+stop)[.!?, ]*$/i;
+const OPEN_APP_PATTERN =
+  /^(?:please\s+)?(?:open|launch|start|switch\s+to|focus)\s+([a-z0-9][a-z0-9 .+-]{0,48}?)[.!?, ]*$/i;
+
+const MAC_APP_ALIASES: Readonly<Record<string, string>> = {
+  chrome: "Google Chrome",
+  "google chrome": "Google Chrome",
+  safari: "Safari",
+  finder: "Finder",
+  notes: "Notes",
+  calculator: "Calculator",
+  calc: "Calculator",
+  textedit: "TextEdit",
+  "text edit": "TextEdit",
+  keynote: "Keynote",
+  numbers: "Numbers",
+  pages: "Pages",
+  calendar: "Calendar",
+  mail: "Mail",
+  messages: "Messages",
+  spotify: "Spotify",
+  blender: "Blender",
+  garageband: "GarageBand",
+  "garage band": "GarageBand",
+  terminal: "Terminal",
+  slack: "Slack",
+  xcode: "Xcode",
+  preview: "Preview",
+  maps: "Maps",
+  music: "Music",
+};
+
+function resolveCanonicalMacApp(rawName: string): string {
+  const cleaned = rawName.trim().replace(/\s+/g, " ");
+  const alias = MAC_APP_ALIASES[cleaned.toLowerCase()];
+  if (alias !== undefined) return alias;
+  return cleaned
+    .split(" ")
+    .map((word) => (word.length > 0 ? word[0]!.toUpperCase() + word.slice(1) : word))
+    .join(" ");
+}
+
+/**
+ * 0 ms deterministic command router. Runs on partial or final transcripts before calling any
+ * planner model. Avoids misfiring on requests like "stop the music" when idle, and avoids
+ * intercepting multi-clause requests like "open Blender and add a cube" (which need visual planning).
+ */
+export function parseInstantMacCommand(
+  rawTranscript: string,
+  options: { readonly isPartial: boolean; readonly turnActive: boolean },
+): Jarvis2InstantCommand {
+  const transcript = rawTranscript.trim().replace(/\s+/g, " ");
+  if (transcript.length === 0 || FILLER_PATTERN.test(transcript)) {
+    return { kind: "ignore_filler" };
+  }
+
+  // Act on a partial stop only while a turn is running; when idle, wait for the final transcript
+  // so requests starting with "Cancel..." or "Stop..." do not prematurely end the session.
+  if (options.isPartial) {
+    if (options.turnActive && PURE_STOP_PATTERN.test(transcript)) {
+      return { kind: "stop", matched: transcript };
+    }
+    return { kind: "ignore_filler" };
+  }
+
+  if (PURE_STOP_PATTERN.test(transcript)) {
+    return { kind: "stop", matched: transcript };
+  }
+
+  // Multi-step requests ("Open Blender and add a cube") go to the visual planner.
+  if (
+    /\b(and|then|to|with|in|for|add|click|type|search|play|create|make|find)\b/i.test(
+      transcript.replace(/^switch\s+to\s+/i, ""),
+    )
+  ) {
+    return { kind: "needs_planner", transcript };
+  }
+
+  const openMatch = OPEN_APP_PATTERN.exec(transcript);
+  if (openMatch !== null) {
+    const rawApp = openMatch[1]?.trim() ?? "";
+    if (
+      rawApp.length > 0 &&
+      rawApp.split(" ").length <= 4 &&
+      !DISALLOWED_APP_PATH_PATTERN.test(rawApp)
+    ) {
+      return {
+        kind: "open_app",
+        appName: rawApp,
+        canonicalApp: resolveCanonicalMacApp(rawApp),
+      };
+    }
+  }
+
+  // "stop the music" while idle is a user task, not an emergency halt.
+  if (!options.turnActive && /^stop\s+/i.test(transcript)) {
+    return { kind: "needs_planner", transcript };
+  }
+
+  return { kind: "needs_planner", transcript };
+}
+
+export type Jarvis2LayoutZoneKind =
+  | "menu_bar"
+  | "toolbar"
+  | "sidebar"
+  | "canvas"
+  | "inspector"
+  | "modal"
+  | "status_bar";
+
+export interface Jarvis2LayoutRegion {
+  readonly zone: Jarvis2LayoutZoneKind;
+  readonly label: string;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface Jarvis2LayoutOrientation {
+  readonly bundleId: string;
+  readonly appName: string;
+  readonly windowTitle: string;
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+  readonly regions: readonly Jarvis2LayoutRegion[];
+  readonly summary: string;
+  readonly capturedAtMs: number;
+}
+
+interface LayoutCacheEntry {
+  readonly orientation: Jarvis2LayoutOrientation;
+  readonly expiresAtMs: number;
+}
+
+/**
+ * Ephemeral session-only cache of unfamiliar macOS app visual layout orientations.
+ * Never persisted to disk; speeds up multi-step turns inside unfamiliar programs (e.g. Blender).
+ */
+export class Jarvis2LayoutCache {
+  private readonly entries = new Map<string, LayoutCacheEntry>();
+  private readonly ttlMs: number;
+  private readonly maxEntries: number;
+
+  constructor(options?: { readonly ttlMs?: number; readonly maxEntries?: number }) {
+    this.ttlMs = options?.ttlMs ?? 120_000;
+    this.maxEntries = options?.maxEntries ?? 24;
+  }
+
+  private keyFor(bundleId: string, windowTitle: string, width: number, height: number): string {
+    const wBucket = Math.round(width / 64) * 64;
+    const hBucket = Math.round(height / 64) * 64;
+    return `${bundleId.toLowerCase()}::${windowTitle.trim().toLowerCase()}::${wBucket}x${hBucket}`;
+  }
+
+  get(
+    bundleId: string,
+    windowTitle: string,
+    width: number,
+    height: number,
+    nowMs: number,
+  ): Jarvis2LayoutOrientation | null {
+    const key = this.keyFor(bundleId, windowTitle, width, height);
+    const entry = this.entries.get(key);
+    if (entry === undefined) return null;
+    if (nowMs >= entry.expiresAtMs) {
+      this.entries.delete(key);
+      return null;
+    }
+    return entry.orientation;
+  }
+
+  put(orientation: Jarvis2LayoutOrientation, nowMs: number): void {
+    const key = this.keyFor(
+      orientation.bundleId,
+      orientation.windowTitle,
+      orientation.viewportWidth,
+      orientation.viewportHeight,
+    );
+    if (this.entries.size >= this.maxEntries && !this.entries.has(key)) {
+      const oldestKey = this.entries.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.entries.delete(oldestKey);
+      }
+    }
+    this.entries.set(key, {
+      orientation,
+      expiresAtMs: nowMs + this.ttlMs,
+    });
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+}
+
+const Jarvis2NativeRequestSchema = Schema.Union([
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("ping") }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("capabilities") }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("permissions") }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("resolve_app"), appName: Schema.String }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("open_app"), appName: Schema.String }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("focus_app"), appName: Schema.String }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("screen_fingerprint") }),
+  Schema.Struct({
+    id: Schema.String,
+    op: Schema.Literal("capture_look"),
+    includeAx: Schema.Boolean,
+    includeScreenshot: Schema.optional(Schema.Boolean),
+  }),
+  Schema.Struct({
+    id: Schema.String,
+    op: Schema.Literal("element_at_point"),
+    x: Schema.Number,
+    y: Schema.Number,
+  }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("click"), x: Schema.Number, y: Schema.Number }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("type_text"), text: Schema.String }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("hotkey"), hotkey: Schema.String }),
+  Schema.Struct({
+    id: Schema.String,
+    op: Schema.Literal("scroll"),
+    deltaX: Schema.Number,
+    deltaY: Schema.Number,
+  }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("start_listening") }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("stop_listening") }),
+  Schema.Struct({
+    id: Schema.String,
+    op: Schema.Literal("speak"),
+    text: Schema.String,
+    voiceName: Schema.NullOr(Schema.String),
+  }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("stop_speaking") }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("start_takeover_monitor") }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("stop_takeover_monitor") }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("show_hud"), statusText: Schema.String }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("hide_hud") }),
+  Schema.Struct({
+    id: Schema.String,
+    op: Schema.Literal("show_approval"),
+    approvalId: Schema.String,
+    summary: Schema.String,
+    reason: Schema.String,
+  }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("hide_approval") }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("cancel_turn") }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("halt") }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("shutdown") }),
+]);
+export type Jarvis2NativeRequest = typeof Jarvis2NativeRequestSchema.Type;
+
+const Jarvis2TakeoverReasonSchema = Schema.Literals([
+  "esc_double_tap",
+  "mouse_move",
+  "stop_button",
+]);
+export type Jarvis2TakeoverReason = typeof Jarvis2TakeoverReasonSchema.Type;
+
+const Jarvis2PermissionSnapshotSchema = Schema.Struct({
+  accessibility: Schema.String,
+  screenRecording: Schema.String,
+  microphone: Schema.String,
+  speechRecognition: Schema.String,
+});
+export type Jarvis2PermissionSnapshot = typeof Jarvis2PermissionSnapshotSchema.Type;
+
+const Jarvis2NativeClassifiedZoneSchema = Schema.Struct({
+  zone: Schema.Literals([
+    "menu_bar",
+    "toolbar",
+    "sidebar",
+    "canvas",
+    "inspector",
+    "modal",
+    "status_bar",
+  ]),
+  label: Schema.String,
+  frame: Schema.Struct({
+    x: Schema.Number,
+    y: Schema.Number,
+    width: Schema.Number,
+    height: Schema.Number,
+  }),
+});
+
+const Jarvis2NativeLookPayloadSchema = Schema.Struct({
+  bundleId: Schema.String,
+  appName: Schema.String,
+  windowTitle: Schema.String,
+  viewportWidth: Schema.Number,
+  viewportHeight: Schema.Number,
+  displayOriginX: Schema.optional(Schema.Number),
+  displayOriginY: Schema.optional(Schema.Number),
+  imageWidth: Schema.optional(Schema.Number),
+  imageHeight: Schema.optional(Schema.Number),
+  screenHash: Schema.String,
+  axSummary: Schema.String,
+  layoutSummary: Schema.String,
+  zones: Schema.Array(Jarvis2NativeClassifiedZoneSchema),
+  screenshotBase64: Schema.optional(Schema.NullOr(Schema.String)),
+  captureMs: Schema.Number,
+});
+export type Jarvis2NativeLookPayload = typeof Jarvis2NativeLookPayloadSchema.Type;
+
+const Jarvis2NativeElementInfoSchema = Schema.Struct({
+  role: Schema.optional(Schema.NullOr(Schema.String)),
+  title: Schema.optional(Schema.NullOr(Schema.String)),
+  ownerAppName: Schema.optional(Schema.NullOr(Schema.String)),
+  ownerBundleId: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type Jarvis2NativeElementInfo = typeof Jarvis2NativeElementInfoSchema.Type;
+
+export const Jarvis2NativeEventSchema = Schema.Union([
+  Schema.Struct({
+    event: Schema.Literal("response"),
+    id: Schema.String,
+    ok: Schema.Boolean,
+    detail: Schema.String,
+    look: Schema.optional(Schema.NullOr(Jarvis2NativeLookPayloadSchema)),
+    permissions: Schema.optional(Schema.NullOr(Jarvis2PermissionSnapshotSchema)),
+    element: Schema.optional(Schema.NullOr(Jarvis2NativeElementInfoSchema)),
+  }),
+  Schema.Struct({
+    event: Schema.Literal("takeover"),
+    reason: Jarvis2TakeoverReasonSchema,
+    atMs: Schema.optional(Schema.Number),
+  }),
+  Schema.Struct({
+    event: Schema.Literal("transcript"),
+    text: Schema.String,
+    isFinal: Schema.Boolean,
+    engine: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    event: Schema.Literal("speech_done"),
+    interrupted: Schema.Boolean,
+  }),
+  Schema.Struct({
+    event: Schema.Literal("approval_response"),
+    approvalId: Schema.String,
+    approved: Schema.Boolean,
+  }),
+  Schema.Struct({
+    event: Schema.Literal("mic_state"),
+    listening: Schema.Boolean,
+    reason: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
+]);
+export type Jarvis2NativeEvent = typeof Jarvis2NativeEventSchema.Type;
+
+const VALID_ACTION_KINDS = new Set<Jarvis2ActionKind>([
+  "open_app",
+  "focus_app",
+  "look",
+  "click",
+  "type_text",
+  "hotkey",
+  "scroll",
+  "overlay_annotate",
+  "send_message",
+  "delete_file",
+  "purchase_or_pay",
+  "submit_auth",
+  "change_system_setting",
+  "run_shell",
+]);
+
+export interface Jarvis2ParsedPlannerOutput {
+  readonly replyText: string;
+  readonly actions: readonly Jarvis2ProposedAction[];
+}
+
+/**
+ * Safely parses JSON planner replies from any model provider (Codex, OpenAI API, OpenRouter,
+ * Anthropic API, or local Ollama/MLX). Never executes arbitrary fields; unknown action kinds
+ * are dropped.
+ */
+export function parseJarvis2PlannerJson(rawText: string): Jarvis2ParsedPlannerOutput {
+  const trimmed = rawText.trim();
+  if (trimmed.length === 0) return { replyText: "", actions: [] };
+  const fenceMatch = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
+  const candidate = (fenceMatch?.[1] ?? trimmed).trim();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(candidate);
+  } catch {
+    return { replyText: trimmed.slice(0, 300), actions: [] };
+  }
+  if (typeof parsed !== "object" || parsed === null) {
+    return { replyText: "", actions: [] };
+  }
+  const obj = parsed as Record<string, unknown>;
+  const replyText = typeof obj.replyText === "string" ? obj.replyText.trim().slice(0, 400) : "";
+  const rawActions = Array.isArray(obj.actions) ? obj.actions : [];
+  const actions: Jarvis2ProposedAction[] = [];
+  for (let i = 0; i < rawActions.length && actions.length < 12; i++) {
+    const item = rawActions[i];
+    if (typeof item !== "object" || item === null) continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.kind !== "string" || !VALID_ACTION_KINDS.has(rec.kind as Jarvis2ActionKind)) {
+      continue;
+    }
+    const action: Jarvis2ProposedAction = {
+      id: typeof rec.id === "string" && rec.id.trim().length > 0 ? rec.id.trim() : `step-${i + 1}`,
+      kind: rec.kind as Jarvis2ActionKind,
+      ...(typeof rec.targetApp === "string" ? { targetApp: rec.targetApp } : {}),
+      ...(typeof rec.label === "string" ? { label: rec.label } : {}),
+      ...(typeof rec.text === "string" ? { text: rec.text } : {}),
+      ...(typeof rec.hotkey === "string" ? { hotkey: rec.hotkey } : {}),
+      ...(typeof rec.x === "number" && Number.isFinite(rec.x) ? { x: rec.x } : {}),
+      ...(typeof rec.y === "number" && Number.isFinite(rec.y) ? { y: rec.y } : {}),
+      ...(typeof rec.deltaX === "number" && Number.isFinite(rec.deltaX) ? { deltaX: rec.deltaX } : {}),
+      ...(typeof rec.deltaY === "number" && Number.isFinite(rec.deltaY) ? { deltaY: rec.deltaY } : {}),
+      ...(typeof rec.irreversibleHint === "boolean"
+        ? { irreversibleHint: rec.irreversibleHint }
+        : {}),
+    };
+    actions.push(action);
+  }
+  return { replyText, actions };
+}

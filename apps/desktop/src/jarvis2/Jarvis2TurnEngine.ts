@@ -1,0 +1,749 @@
+/**
+ * From-scratch Jarvis 2 desktop turn engine.
+ *
+ * - Single-flight turn execution with per-turn AbortController: pressing Stop or triggering a
+ *   takeover aborts in-flight planner calls and never lets a stopped turn revive or interleave.
+ * - Owned control-gate leases (`acquireLease`): a leftover turn from a stopped session can never
+ *   release a newer session's lock.
+ * - 0 ms instant Mac app-open / stop routing before any vision model round-trip (honoring the
+ *   selected `textParser` and `speakReplies` config).
+ * - Hybrid single-shot capture + AX + ephemeral unfamiliar-app visual layout orientation cache.
+ * - Mid-turn screen-change guard: re-checks the active screen fingerprint before every planned
+ *   action, verifies target app after switches, treats null fingerprint as changed, and uses
+ *   `cancelTurn` (keeping the HUD and takeover monitor active) on `cancelled_screen_changed`.
+ * - Deterministic safety gate using the REAL OS foreground app + AX element under pointer +
+ *   screenshot-to-display coordinate conversion; stops batch on the first failed step.
+ */
+import type { Jarvis2TextParserId } from "@specweave-studio/shared/jarvis2/protocol";
+import {
+  Jarvis2LayoutCache,
+  classifyJarvis2Action,
+  formatJarvis2ApprovalSummary,
+  parseInstantMacCommand,
+  type Jarvis2ActionSafetyContext,
+  type Jarvis2LayoutOrientation,
+  type Jarvis2NativeElementInfo,
+  type Jarvis2ProposedAction,
+  type Jarvis2TakeoverReason,
+} from "@specweave-studio/shared/jarvis2/safetyAndCommands";
+import type {
+  Jarvis2PlatformAdapter,
+  Jarvis2ScreenFingerprint,
+  Jarvis2ScreenLook,
+} from "./Jarvis2HelperPipe.ts";
+import type { Jarvis2VoiceCoordinator } from "./Jarvis2VoiceCoordinator.ts";
+
+export interface Jarvis2ControlLease {
+  readonly requester: "legacy" | "jarvis2";
+  release(): void;
+}
+
+export interface Jarvis2ControlLock {
+  acquire(requester: "legacy" | "jarvis2"): boolean;
+  release(requester: "legacy" | "jarvis2"): void;
+  acquireLease?(requester: "legacy" | "jarvis2"): Jarvis2ControlLease | null;
+  readonly currentOwner: "none" | "legacy" | "jarvis2";
+}
+
+export class Jarvis2EngineLock implements Jarvis2ControlLock {
+  private owner: "none" | "legacy" | "jarvis2" = "none";
+  private generation = 0;
+
+  acquire(requester: "legacy" | "jarvis2"): boolean {
+    if (this.owner !== "none" && this.owner !== requester) return false;
+    this.owner = requester;
+    this.generation++;
+    return true;
+  }
+
+  release(requester: "legacy" | "jarvis2"): void {
+    if (this.owner === requester) {
+      this.owner = "none";
+      this.generation++;
+    }
+  }
+
+  acquireLease(requester: "legacy" | "jarvis2"): Jarvis2ControlLease | null {
+    if (this.owner !== "none") return null;
+    this.owner = requester;
+    const token = ++this.generation;
+    let released = false;
+    return {
+      requester,
+      release: () => {
+        if (released) return;
+        released = true;
+        if (this.owner === requester && this.generation === token) {
+          this.owner = "none";
+          this.generation++;
+        }
+      },
+    };
+  }
+
+  get currentOwner(): "none" | "legacy" | "jarvis2" {
+    return this.owner;
+  }
+}
+
+export interface Jarvis2PhysicalApprovalResult {
+  readonly approved: boolean;
+  readonly method: "physical_click" | "voice" | "timeout" | "cancelled";
+}
+
+export interface Jarvis2TurnPlan {
+  readonly replyText: string;
+  readonly actions: readonly Jarvis2ProposedAction[];
+  readonly discoveredLayout?: Jarvis2LayoutOrientation | undefined;
+  readonly planError?: string | undefined;
+}
+
+export interface Jarvis2TurnOutcome {
+  readonly status:
+    | "completed_instant"
+    | "completed_planned"
+    | "ignored"
+    | "busy"
+    | "halted_takeover"
+    | "blocked_lock"
+    | "denied_approval"
+    | "action_failed"
+    | "planner_error"
+    | "cancelled_screen_changed";
+  readonly executedActionIds: readonly string[];
+  readonly usedLayoutCache: boolean;
+  readonly replyText: string;
+  readonly takeoverReason?: Jarvis2TakeoverReason;
+  readonly timingMs: {
+    readonly captureMs: number;
+    readonly plannerMs: number;
+    readonly totalMs: number;
+  };
+}
+
+function baseScreenHashOf(hash: string | undefined): string {
+  if (!hash) return "";
+  return hash.split("-")[0] ?? "";
+}
+
+function hasUnexpectedScreenChange(
+  baseline: {
+    readonly bundleId: string;
+    readonly windowTitle: string;
+    readonly fullHash: string;
+    readonly baseHash: string;
+  },
+  current: Jarvis2ScreenFingerprint,
+): boolean {
+  if (
+    baseline.bundleId !== "" &&
+    baseline.bundleId !== "unknown" &&
+    current.bundleId !== "" &&
+    current.bundleId !== baseline.bundleId
+  ) {
+    return true;
+  }
+  if (
+    baseline.windowTitle !== "" &&
+    current.windowTitle !== "" &&
+    current.windowTitle !== baseline.windowTitle
+  ) {
+    return true;
+  }
+  const currentBase = baseScreenHashOf(current.screenHash);
+  if (baseline.baseHash !== "" && currentBase !== "" && currentBase !== baseline.baseHash) {
+    return true;
+  }
+  // If both hashes contain an extended visual digest (`base-img`), compare them directly too.
+  if (
+    baseline.fullHash.includes("-") &&
+    current.screenHash.includes("-") &&
+    baseline.fullHash !== current.screenHash
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function matchesExpectedApp(
+  expectedApp: string,
+  actualAppName: string,
+  actualBundleId: string,
+): boolean {
+  const expected = expectedApp.trim().toLowerCase();
+  if (!expected) return true;
+  const app = actualAppName.trim().toLowerCase();
+  const bundle = actualBundleId.trim().toLowerCase();
+  if (app === expected || app.includes(expected) || expected.includes(app)) return true;
+  if (bundle.includes(expected.replace(/\s+/g, ""))) return true;
+  return false;
+}
+
+export function scaleClickActionToDisplayPoints(
+  action: Jarvis2ProposedAction,
+  look: Pick<
+    Jarvis2ScreenLook,
+    "viewportWidth" | "viewportHeight" | "displayOriginX" | "displayOriginY" | "imageWidth" | "imageHeight"
+  >,
+): Jarvis2ProposedAction {
+  if (action.kind !== "click" || action.x === undefined || action.y === undefined) {
+    return action;
+  }
+  const originX = look.displayOriginX ?? 0;
+  const originY = look.displayOriginY ?? 0;
+  const hasScale =
+    look.imageWidth !== undefined &&
+    look.imageHeight !== undefined &&
+    look.imageWidth > 0 &&
+    look.imageHeight > 0 &&
+    look.viewportWidth > 0 &&
+    look.viewportHeight > 0;
+  if (!hasScale) {
+    return {
+      ...action,
+      x: originX + action.x,
+      y: originY + action.y,
+    };
+  }
+  const scaledX = originX + (action.x * look.viewportWidth) / look.imageWidth!;
+  const scaledY = originY + (action.y * look.viewportHeight) / look.imageHeight!;
+  return {
+    ...action,
+    x: Math.round(scaledX * 10) / 10,
+    y: Math.round(scaledY * 10) / 10,
+  };
+}
+
+export class Jarvis2TurnEngine {
+  private readonly adapter: Jarvis2PlatformAdapter;
+  private readonly voice: Jarvis2VoiceCoordinator;
+  private readonly lock: Jarvis2ControlLock;
+  private readonly sessionOwnedLock: boolean;
+  private readonly textParser: Jarvis2TextParserId;
+  private readonly speakReplies: boolean;
+  private readonly layoutCache: Jarvis2LayoutCache;
+  private readonly nowMs: () => number;
+  private readonly onSessionStop: ((reason: Jarvis2TakeoverReason) => Promise<void> | void) | undefined;
+  private readonly requestPlan: (input: {
+    readonly transcript: string;
+    readonly look: Jarvis2ScreenLook;
+    readonly cachedLayout: Jarvis2LayoutOrientation | null;
+    readonly signal: AbortSignal;
+  }) => Promise<Jarvis2TurnPlan>;
+  private readonly awaitPhysicalApproval: (
+    action: Jarvis2ProposedAction,
+    reason: string,
+    signal: AbortSignal,
+    summary?: string,
+  ) => Promise<Jarvis2PhysicalApprovalResult>;
+
+  private activeTurnController: AbortController | null = null;
+  private sessionHalted = false;
+  private haltedReason: Jarvis2TakeoverReason | null = null;
+
+  constructor(options: {
+    readonly adapter: Jarvis2PlatformAdapter;
+    readonly voice: Jarvis2VoiceCoordinator;
+    readonly lock: Jarvis2ControlLock;
+    /** When true, the caller owns the session lease on `lock` and the engine never releases it. */
+    readonly sessionOwnedLock?: boolean;
+    readonly textParser?: Jarvis2TextParserId;
+    readonly speakReplies?: boolean;
+    readonly layoutCache?: Jarvis2LayoutCache;
+    readonly nowMs: () => number;
+    readonly onSessionStop?: (reason: Jarvis2TakeoverReason) => Promise<void> | void;
+    readonly requestPlan: (input: {
+      readonly transcript: string;
+      readonly look: Jarvis2ScreenLook;
+      readonly cachedLayout: Jarvis2LayoutOrientation | null;
+      readonly signal: AbortSignal;
+    }) => Promise<Jarvis2TurnPlan>;
+    readonly awaitPhysicalApproval: (
+      action: Jarvis2ProposedAction,
+      reason: string,
+      signal: AbortSignal,
+      summary?: string,
+    ) => Promise<Jarvis2PhysicalApprovalResult>;
+  }) {
+    this.adapter = options.adapter;
+    this.voice = options.voice;
+    this.lock = options.lock;
+    this.sessionOwnedLock = options.sessionOwnedLock ?? false;
+    this.textParser = options.textParser ?? "instant-deterministic";
+    this.speakReplies = options.speakReplies ?? true;
+    this.layoutCache = options.layoutCache ?? new Jarvis2LayoutCache();
+    this.nowMs = options.nowMs;
+    this.onSessionStop = options.onSessionStop;
+    this.requestPlan = options.requestPlan;
+    this.awaitPhysicalApproval = options.awaitPhysicalApproval;
+  }
+
+  get isStopped(): boolean {
+    return this.sessionHalted;
+  }
+
+  private async maybeSpeak(text: string, signal?: AbortSignal): Promise<void> {
+    if (!this.speakReplies || text.trim().length === 0 || signal?.aborted || this.sessionHalted) {
+      return;
+    }
+    await this.voice.speakReply(text, signal);
+  }
+
+  async triggerTakeover(reason: Jarvis2TakeoverReason): Promise<void> {
+    this.sessionHalted = true;
+    this.haltedReason = reason;
+    const ctrl = this.activeTurnController;
+    this.activeTurnController = null;
+    ctrl?.abort(reason);
+    try {
+      await this.adapter.haltExecution();
+    } catch {
+      // Best-effort native halt.
+    }
+    try {
+      await this.voice.handleTakeover(reason);
+    } catch {
+      // Best-effort voice stop.
+    }
+    try {
+      await this.onSessionStop?.(reason);
+    } catch {
+      // ignore
+    }
+  }
+
+  async handleUtterance(
+    rawTranscript: string,
+    options?: { readonly isPartial?: boolean },
+  ): Promise<Jarvis2TurnOutcome> {
+    const startMs = this.nowMs();
+    const isPartial = options?.isPartial ?? false;
+    const instant = parseInstantMacCommand(rawTranscript, {
+      isPartial,
+      turnActive: this.activeTurnController !== null,
+    });
+
+    if (instant.kind === "ignore_filler") {
+      return {
+        status: "ignored",
+        executedActionIds: [],
+        usedLayoutCache: false,
+        replyText: "",
+        timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
+      };
+    }
+
+    if (instant.kind === "stop") {
+      await this.triggerTakeover("stop_button");
+      return {
+        status: "halted_takeover",
+        executedActionIds: [],
+        usedLayoutCache: false,
+        replyText: "Stopped.",
+        takeoverReason: "stop_button",
+        timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
+      };
+    }
+
+    if (this.sessionHalted) {
+      return {
+        status: "halted_takeover",
+        executedActionIds: [],
+        usedLayoutCache: false,
+        replyText: "Session is stopped.",
+        takeoverReason: this.haltedReason ?? "stop_button",
+        timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
+      };
+    }
+
+    if (this.activeTurnController !== null) {
+      return {
+        status: "busy",
+        executedActionIds: [],
+        usedLayoutCache: false,
+        replyText: "Another Jarvis 2 turn is already running.",
+        timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
+      };
+    }
+
+    let turnLease: Jarvis2ControlLease | null = null;
+    let legacyLockAcquired = false;
+    if (this.sessionOwnedLock) {
+      if (this.lock.currentOwner !== "jarvis2") {
+        return {
+          status: "blocked_lock",
+          executedActionIds: [],
+          usedLayoutCache: false,
+          replyText: "Another Jarvis session holds control.",
+          timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
+        };
+      }
+    } else if (this.lock.acquireLease !== undefined) {
+      turnLease = this.lock.acquireLease("jarvis2");
+      if (turnLease === null) {
+        return {
+          status: "blocked_lock",
+          executedActionIds: [],
+          usedLayoutCache: false,
+          replyText: "Another Jarvis session holds control.",
+          timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
+        };
+      }
+    } else {
+      if (!this.lock.acquire("jarvis2")) {
+        return {
+          status: "blocked_lock",
+          executedActionIds: [],
+          usedLayoutCache: false,
+          replyText: "Another Jarvis session holds control.",
+          timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
+        };
+      }
+      legacyLockAcquired = true;
+    }
+
+    const turnController = new AbortController();
+    this.activeTurnController = turnController;
+    const isAborted = () => turnController.signal.aborted || this.sessionHalted;
+
+    const haltedOutcome = (
+      executedActionIds: readonly string[],
+      usedLayoutCache: boolean,
+      captureMs: number,
+      plannerMs: number,
+    ): Jarvis2TurnOutcome => ({
+      status: "halted_takeover",
+      executedActionIds,
+      usedLayoutCache,
+      replyText: "",
+      takeoverReason: this.haltedReason ?? "stop_button",
+      timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+    });
+
+    try {
+      if (instant.kind === "open_app" && this.textParser !== "planner-direct") {
+        const instantVerdict = classifyJarvis2Action({
+          id: `instant-open-${instant.canonicalApp}`,
+          kind: "open_app",
+          targetApp: instant.canonicalApp,
+        });
+        if (instantVerdict.decision === "blocked") {
+          return {
+            status: "denied_approval",
+            executedActionIds: [],
+            usedLayoutCache: false,
+            replyText: instantVerdict.reason,
+            timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
+          };
+        }
+        if (instantVerdict.decision === "confirm_physical_click") {
+          const openAction: Jarvis2ProposedAction = {
+            id: `instant-open-${instant.canonicalApp}`,
+            kind: "open_app",
+            targetApp: instant.canonicalApp,
+          };
+          const decision = await this.awaitPhysicalApproval(
+            openAction,
+            instantVerdict.reason,
+            turnController.signal,
+            formatJarvis2ApprovalSummary(openAction),
+          );
+          if (isAborted()) return haltedOutcome([], false, 0, 0);
+          if (!decision.approved || decision.method !== "physical_click") {
+            return {
+              status: "denied_approval",
+              executedActionIds: [],
+              usedLayoutCache: false,
+              replyText: "Action paused; physical click approval was not granted.",
+              timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
+            };
+          }
+        }
+        const opened = await this.adapter.openApp(instant.canonicalApp);
+        if (isAborted()) return haltedOutcome([], false, 0, 0);
+        const reply = opened.ok
+          ? `Opened ${instant.canonicalApp}.`
+          : `Could not open ${instant.canonicalApp}: ${opened.detail}`;
+        await this.maybeSpeak(reply, turnController.signal);
+        return {
+          status: opened.ok ? "completed_instant" : "action_failed",
+          executedActionIds: opened.ok ? [`instant-open-${instant.canonicalApp}`] : [],
+          usedLayoutCache: false,
+          replyText: reply,
+          timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
+        };
+      }
+
+      const transcriptForPlanner =
+        instant.kind === "needs_planner" ? instant.transcript : rawTranscript.trim();
+
+      const captureStart = this.nowMs();
+      const look = await this.adapter.captureLook(true);
+      const captureMs = this.nowMs() - captureStart;
+
+      if (isAborted()) {
+        return haltedOutcome([], false, captureMs, 0);
+      }
+
+      const cachedLayout =
+        look.layoutOrientation ??
+        this.layoutCache.get(
+          look.bundleId,
+          look.windowTitle,
+          look.viewportWidth,
+          look.viewportHeight,
+          this.nowMs(),
+        );
+      const usedLayoutCache = cachedLayout !== null;
+
+      const plannerStart = this.nowMs();
+      let plan: Jarvis2TurnPlan;
+      try {
+        plan = await this.requestPlan({
+          transcript: transcriptForPlanner,
+          look,
+          cachedLayout,
+          signal: turnController.signal,
+        });
+      } catch (err) {
+        if (isAborted()) {
+          return haltedOutcome([], usedLayoutCache, captureMs, this.nowMs() - plannerStart);
+        }
+        throw err;
+      }
+      const plannerMs = this.nowMs() - plannerStart;
+
+      if (isAborted()) {
+        return haltedOutcome([], usedLayoutCache, captureMs, plannerMs);
+      }
+
+      if (plan.planError !== undefined && plan.planError.length > 0 && plan.actions.length === 0) {
+        const errReply = plan.replyText || plan.planError;
+        await this.maybeSpeak(errReply, turnController.signal);
+        if (isAborted()) {
+          return haltedOutcome([], usedLayoutCache, captureMs, plannerMs);
+        }
+        return {
+          status: "planner_error",
+          executedActionIds: [],
+          usedLayoutCache,
+          replyText: errReply,
+          timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+        };
+      }
+
+      if (plan.discoveredLayout !== undefined) {
+        this.layoutCache.put(plan.discoveredLayout, this.nowMs());
+      }
+
+      let baseline = {
+        bundleId: look.bundleId,
+        appName: look.appName,
+        windowTitle: look.windowTitle,
+        fullHash: look.screenHash ?? "",
+        baseHash: baseScreenHashOf(look.screenHash),
+      };
+      let expectedSwitchedApp: string | null = null;
+      const executedActionIds: string[] = [];
+
+      const cancelForScreenChange = async (msg: string): Promise<Jarvis2TurnOutcome> => {
+        if (this.adapter.cancelTurn !== undefined) {
+          await this.adapter.cancelTurn();
+        }
+        if (!isAborted()) {
+          await this.maybeSpeak(msg, turnController.signal);
+        }
+        return {
+          status: "cancelled_screen_changed",
+          executedActionIds,
+          usedLayoutCache,
+          replyText: msg,
+          timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+        };
+      };
+
+      for (const rawAction of plan.actions) {
+        if (isAborted()) {
+          return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+        }
+
+        const action = scaleClickActionToDisplayPoints(rawAction, look);
+
+        // Screen-change cancellation invariant: unless the previous action intentionally switched
+        // to `expectedSwitchedApp`, abort immediately if the foreground screen changed or became
+        // unreadable.
+        if (this.adapter.screenFingerprint !== undefined) {
+          const current = await this.adapter.screenFingerprint();
+          if (isAborted()) {
+            return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+          }
+          if (current === null) {
+            return await cancelForScreenChange(
+              "Cancelled remaining actions because screen state could not be verified.",
+            );
+          }
+          if (expectedSwitchedApp !== null) {
+            if (!matchesExpectedApp(expectedSwitchedApp, current.appName, current.bundleId)) {
+              return await cancelForScreenChange(
+                `Cancelled remaining actions because foreground app (${current.appName}) did not match ${expectedSwitchedApp}.`,
+              );
+            }
+            baseline = {
+              bundleId: current.bundleId,
+              appName: current.appName,
+              windowTitle: current.windowTitle,
+              fullHash: current.screenHash,
+              baseHash: baseScreenHashOf(current.screenHash),
+            };
+            expectedSwitchedApp = null;
+          } else if (hasUnexpectedScreenChange(baseline, current)) {
+            return await cancelForScreenChange(
+              "Cancelled remaining actions because the screen changed.",
+            );
+          }
+        }
+
+        let elementUnderPointerChecked = false;
+        let elementInfo: Jarvis2NativeElementInfo | null = null;
+        if (
+          action.kind === "click" &&
+          action.x !== undefined &&
+          action.y !== undefined &&
+          this.adapter.elementAtPoint !== undefined
+        ) {
+          elementUnderPointerChecked = true;
+          elementInfo = await this.adapter.elementAtPoint(action.x, action.y);
+          if (isAborted()) {
+            return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+          }
+        }
+
+        const safetyContext: Jarvis2ActionSafetyContext = {
+          frontmostApp: baseline.appName,
+          frontmostBundleId: baseline.bundleId,
+          ...(elementUnderPointerChecked ? { elementUnderPointerChecked: true } : {}),
+          ...(elementInfo?.role ? { elementUnderPointerRole: elementInfo.role } : {}),
+          ...(elementInfo?.title ? { elementUnderPointerTitle: elementInfo.title } : {}),
+          ...(elementInfo?.ownerAppName
+            ? { elementUnderPointerOwnerApp: elementInfo.ownerAppName }
+            : {}),
+          ...(elementInfo?.ownerBundleId
+            ? { elementUnderPointerOwnerBundleId: elementInfo.ownerBundleId }
+            : {}),
+        };
+
+        const verdict = classifyJarvis2Action(action, safetyContext);
+        if (verdict.decision === "blocked") {
+          return {
+            status: "denied_approval",
+            executedActionIds,
+            usedLayoutCache,
+            replyText: verdict.reason,
+            timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+          };
+        }
+
+        if (verdict.decision === "confirm_physical_click") {
+          const approvalSummary = formatJarvis2ApprovalSummary(action, safetyContext);
+          const decision = await this.awaitPhysicalApproval(
+            action,
+            verdict.reason,
+            turnController.signal,
+            approvalSummary,
+          );
+          if (isAborted()) {
+            return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+          }
+          // Strict invariant: voice-only approval is never accepted for irreversible steps.
+          if (!decision.approved || decision.method !== "physical_click") {
+            return {
+              status: "denied_approval",
+              executedActionIds,
+              usedLayoutCache,
+              replyText: "Action paused; physical click approval was not granted.",
+              timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+            };
+          }
+          // Re-verify the target window did not change while waiting for physical-click approval.
+          if (this.adapter.screenFingerprint !== undefined) {
+            const afterApproval = await this.adapter.screenFingerprint();
+            if (isAborted()) {
+              return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+            }
+            if (afterApproval === null || hasUnexpectedScreenChange(baseline, afterApproval)) {
+              return await cancelForScreenChange(
+                "Cancelled approved action because the screen changed.",
+              );
+            }
+          }
+        }
+
+        if (isAborted()) {
+          return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+        }
+
+        const receipt = await this.adapter.executeAction(action);
+        if (isAborted()) {
+          return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+        }
+        if (!receipt.ok) {
+          const failMsg = `Stopped because ${action.kind} failed: ${receipt.detail}`;
+          await this.maybeSpeak(failMsg, turnController.signal);
+          return {
+            status: "action_failed",
+            executedActionIds,
+            usedLayoutCache,
+            replyText: failMsg,
+            timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+          };
+        }
+        executedActionIds.push(action.id);
+        if ((action.kind === "open_app" || action.kind === "focus_app") && action.targetApp) {
+          expectedSwitchedApp = action.targetApp;
+        } else if (this.adapter.screenFingerprint !== undefined) {
+          // Refresh baseline after our own step when still in the same app so an intentional
+          // window-title change caused by this step does not cancel the remaining plan steps.
+          const postFp = await this.adapter.screenFingerprint();
+          if (isAborted()) {
+            return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+          }
+          if (
+            postFp !== null &&
+            (baseline.bundleId === "" ||
+              baseline.bundleId === "unknown" ||
+              postFp.bundleId === baseline.bundleId)
+          ) {
+            baseline = {
+              bundleId: postFp.bundleId,
+              appName: postFp.appName,
+              windowTitle: postFp.windowTitle,
+              fullHash: postFp.screenHash,
+              baseHash: baseScreenHashOf(postFp.screenHash),
+            };
+          }
+        }
+      }
+
+      if (isAborted()) {
+        return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+      }
+
+      await this.maybeSpeak(plan.replyText, turnController.signal);
+      return {
+        status: "completed_planned",
+        executedActionIds,
+        usedLayoutCache,
+        replyText: plan.replyText,
+        timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+      };
+    } finally {
+      if (this.activeTurnController === turnController) {
+        this.activeTurnController = null;
+      }
+      turnLease?.release();
+      if (legacyLockAcquired) {
+        this.lock.release("jarvis2");
+      }
+    }
+  }
+}
