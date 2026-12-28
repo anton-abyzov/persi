@@ -718,11 +718,23 @@ export type Jarvis2InstantCommand =
   /** "find Persi": report where the installed Persi app is, without opening it. */
   | { readonly kind: "find_persi"; readonly appName: string }
   | { readonly kind: "ignore_filler" }
-  | { readonly kind: "needs_planner"; readonly transcript: string };
+  | { readonly kind: "needs_planner"; readonly transcript: string }
+  /**
+   * "stop, I meant X": stop what is running, then treat `correction` as a new request. The
+   * correction is parsed again from scratch, so it meets every instant, planner and safety rule.
+   */
+  | { readonly kind: "stop_and_correct"; readonly matched: string; readonly correction: string }
+  /**
+   * One deterministic step (scroll, focus_app, hotkey, type_text) for the turn engine. It is a
+   * proposal only: the engine classifies it with the real frontmost app before it runs.
+   */
+  | { readonly kind: "instant_action"; readonly action: Jarvis2ProposedAction }
+  /** "repeat that": the engine repeats its last harmless instant step, if recent enough. */
+  | { readonly kind: "repeat_last"; readonly matched: string };
 
 const FILLER_PATTERN = /^(uh+|um+|hmm+|er+|ah+|okay|ok|well|like)[.!?, ]*$/i;
 const PURE_STOP_PATTERN =
-  /^(stop|cancel|halt|abort|never\s*mind|stop\s+jarvis|jarvis\s+stop|stop\s+now|wait\s+stop)[.!?, ]*$/i;
+  /^(stop|cancel|halt|abort|never\s*mind|stop\s+jarvis|jarvis\s+stop|stop\s+now|wait\s+stop|wait|hold\s+on|that['’]?s\s+enough|that\s+is\s+enough)[.!?, ]*$/i;
 const OPEN_APP_PATTERN =
   /^(?:please\s+)?(?:open|launch|start|switch\s+to|focus)\s+([a-z0-9][a-z0-9 .+-]{0,48}?)[.!?, ]*$/i;
 
@@ -784,6 +796,229 @@ function resolveCanonicalMacApp(rawName: string): string {
     .join(" ");
 }
 
+/** One wheel notch in helper pixel units. In macOS wheel units a positive deltaY scrolls up. */
+export const JARVIS2_INSTANT_NOTCH_PX = 120;
+export const JARVIS2_INSTANT_DEFAULT_NOTCHES = 3;
+export const JARVIS2_INSTANT_MAX_NOTCHES = 30;
+/** "scroll to the top": one wheel event large enough to reach either end of most pages. */
+export const JARVIS2_INSTANT_EDGE_SCROLL_PX = 6000;
+/** "type ...": longer dictation goes to the planner instead of the 0 ms path. */
+export const JARVIS2_INSTANT_MAX_TYPE_CHARS = 200;
+/** "repeat that" only repeats a harmless instant step executed within this window. */
+export const JARVIS2_INSTANT_REPEAT_WINDOW_MS = 60_000;
+
+/** "stop, I meant Safari", "never mind, I meant open Notes". */
+const STOP_CORRECTION_PATTERN =
+  /^(stop|cancel|halt|abort|never\s*mind|wait|hold\s+on|no)[.!?,;:\s\u2013\u2014-]+i\s+meant\s+(?:to\s+say\s+)?(.+)$/i;
+
+const REPEAT_PATTERN =
+  /^(?:please\s+)?(?:repeat(?:\s+that|\s+it)?|again|do\s+(?:that|it)\s+again|once\s+more|one\s+more\s+time)[.!?, ]*$/i;
+
+/** A second clause anywhere means a multi-step request for the planner. */
+const INSTANT_COMPOUND_PATTERN = /[,;]|\b(?:and|then|after|afterwards|also|before)\b/i;
+
+const NUMBER_WORDS: Readonly<Record<string, number>> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+};
+
+const SCROLL_NOTCH_PATTERN =
+  /^(?:please\s+)?scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten)(?:\s+(?:times|notches|steps|lines|clicks))?|\s+(a\s+little(?:\s+bit)?|a\s+bit|a\s+lot|more))?$/i;
+const SCROLL_EDGE_PATTERN =
+  /^(?:please\s+)?(?:scroll|go|jump)\s+(?:all\s+the\s+way\s+)?(?:up\s+|down\s+|back\s+)?to\s+(?:the\s+)?(?:very\s+)?(top|bottom|end|beginning|start)(?:\s+of\s+(?:the\s+|this\s+)?page)?$/i;
+
+const BROWSER_SHORTCUTS: ReadonlyArray<{ readonly pattern: RegExp; readonly hotkey: string }> = [
+  { pattern: /^(?:go\s+)?back(?:\s+(?:a|one)\s+page)?$/i, hotkey: "cmd+[" },
+  { pattern: /^(?:go\s+)?forward(?:\s+(?:a|one)\s+page)?$/i, hotkey: "cmd+]" },
+  { pattern: /^(?:reload|refresh)(?:\s+(?:the\s+|this\s+)?page)?$/i, hotkey: "cmd+r" },
+  { pattern: /^(?:open\s+)?(?:a\s+)?new\s+tab$/i, hotkey: "cmd+t" },
+  { pattern: /^close\s+(?:the\s+|this\s+)?tab$/i, hotkey: "cmd+w" },
+  { pattern: /^close\s+(?:the\s+|this\s+)?window$/i, hotkey: "cmd+shift+w" },
+  { pattern: /^zoom\s+in$/i, hotkey: "cmd+=" },
+  { pattern: /^zoom\s+out$/i, hotkey: "cmd+-" },
+];
+
+const SPOKEN_MODIFIERS: Readonly<Record<string, string>> = {
+  command: "cmd",
+  cmd: "cmd",
+  control: "ctrl",
+  ctrl: "ctrl",
+  option: "alt",
+  opt: "alt",
+  alt: "alt",
+  shift: "shift",
+};
+
+const SPOKEN_KEYS: Readonly<Record<string, string>> = {
+  escape: "escape",
+  esc: "escape",
+  tab: "tab",
+  enter: "return",
+  return: "return",
+  space: "space",
+  spacebar: "space",
+  delete: "delete",
+  backspace: "delete",
+  up: "up",
+  down: "down",
+  left: "left",
+  right: "right",
+  pageup: "pageup",
+  pagedown: "pagedown",
+  home: "home",
+  end: "end",
+  equals: "=",
+  minus: "-",
+  "=": "=",
+  "-": "-",
+  "[": "[",
+  "]": "]",
+};
+
+/**
+ * Spoken key combo ("command shift T", "cmd+L", "page down") to one chord, or null when the words
+ * are not exactly some modifiers plus one known key ("press the send button").
+ */
+function spokenKeyComboToChord(spoken: string): string | null {
+  const words = spoken
+    .toLowerCase()
+    .replace(/\b(left|right)\s+bracket\b/g, (_m, side: string) => (side === "left" ? "[" : "]"))
+    .replace(/\bpage\s+(up|down)\b/g, "page$1")
+    .replace(/\b(up|down|left|right)\s+arrow\b/g, "$1")
+    .replace(/\barrow\s+(up|down|left|right)\b/g, "$1")
+    .replace(/\bthe\s+(?=\S+\s+key$)/, "")
+    .replace(/\s+key$/, "")
+    .split(/[\s+]+/)
+    .filter(Boolean);
+  const mods: string[] = [];
+  let key: string | null = null;
+  for (const [index, word] of words.entries()) {
+    if (word === "plus" && index < words.length - 1) continue;
+    const mod = SPOKEN_MODIFIERS[word];
+    if (mod !== undefined && key === null) {
+      mods.push(mod);
+      continue;
+    }
+    const named =
+      word === "plus"
+        ? "="
+        : (SPOKEN_KEYS[word] ??
+          (/^[a-z0-9]$/.test(word) || /^f(?:[1-9]|1[0-2])$/.test(word) ? word : undefined));
+    // Exactly one key after the modifiers; anything else is not a key combo.
+    if (named === undefined || key !== null) return null;
+    key = named;
+  }
+  if (key === null) return null;
+  return normalizeHotkeyChord([...mods, key].join("+"));
+}
+
+function instantActionId(kind: string, detail: string): string {
+  return `instant-${kind}-${detail.replace(/[^a-z0-9]+/gi, "_").slice(0, 40)}`;
+}
+
+/**
+ * Single-step deterministic commands beyond app opening. Returns null when the words are not one
+ * of these, so the caller falls through to the planner rules. The result is only a proposal:
+ * the turn engine classifies it with the real frontmost app before anything runs.
+ */
+function parseInstantSingleStep(transcript: string): Jarvis2InstantCommand | null {
+  const typed = /^(?:please\s+)?type\s+(?:out\s+)?(.+)$/i.exec(transcript);
+  if (typed !== null) {
+    const raw = (typed[1] ?? "").replace(/[.!?]+$/, "").trim();
+    const text = raw.replace(/^["“']([\s\S]*)["”']$/, "$1");
+    if (
+      text.length === 0 ||
+      text.length > JARVIS2_INSTANT_MAX_TYPE_CHARS ||
+      INSTANT_COMPOUND_PATTERN.test(text)
+    ) {
+      return null;
+    }
+    return {
+      kind: "instant_action",
+      action: { id: instantActionId("type", "text"), kind: "type_text", text },
+    };
+  }
+
+  const words = transcript.replace(/[.!?]+$/, "").trim();
+  if (INSTANT_COMPOUND_PATTERN.test(words)) return null;
+
+  const notch = SCROLL_NOTCH_PATTERN.exec(words);
+  if (notch !== null) {
+    const amount = (notch[3] ?? "").toLowerCase().replace(/\s+/g, " ");
+    const countWord = (notch[2] ?? "").toLowerCase();
+    const notches =
+      countWord.length > 0
+        ? (NUMBER_WORDS[countWord] ?? Number(countWord))
+        : amount === "a lot"
+          ? 8
+          : amount.startsWith("a little") || amount === "a bit"
+            ? 1
+            : JARVIS2_INSTANT_DEFAULT_NOTCHES;
+    if (!Number.isInteger(notches) || notches < 1 || notches > JARVIS2_INSTANT_MAX_NOTCHES) {
+      return null;
+    }
+    const down = (notch[1] ?? "").toLowerCase() === "down";
+    return {
+      kind: "instant_action",
+      action: {
+        id: instantActionId("scroll", `${down ? "down" : "up"}_${notches}`),
+        kind: "scroll",
+        deltaX: 0,
+        deltaY: (down ? -1 : 1) * notches * JARVIS2_INSTANT_NOTCH_PX,
+      },
+    };
+  }
+
+  const edge = SCROLL_EDGE_PATTERN.exec(words);
+  if (edge !== null) {
+    const toTop = /^(?:top|beginning|start)$/i.test(edge[1] ?? "");
+    return {
+      kind: "instant_action",
+      action: {
+        id: instantActionId("scroll", toTop ? "top" : "bottom"),
+        kind: "scroll",
+        deltaX: 0,
+        deltaY: toTop ? JARVIS2_INSTANT_EDGE_SCROLL_PX : -JARVIS2_INSTANT_EDGE_SCROLL_PX,
+      },
+    };
+  }
+
+  const bare = words.replace(/^please\s+/i, "");
+  for (const shortcut of BROWSER_SHORTCUTS) {
+    if (shortcut.pattern.test(bare)) {
+      return {
+        kind: "instant_action",
+        action: {
+          id: instantActionId("hotkey", shortcut.hotkey),
+          kind: "hotkey",
+          hotkey: shortcut.hotkey,
+          label: bare.toLowerCase(),
+        },
+      };
+    }
+  }
+
+  const press = /^(?:please\s+)?(?:press|hit)\s+(.+)$/i.exec(words);
+  if (press !== null) {
+    const chord = spokenKeyComboToChord(press[1] ?? "");
+    if (chord === null) return null;
+    return {
+      kind: "instant_action",
+      action: { id: instantActionId("hotkey", chord), kind: "hotkey", hotkey: chord },
+    };
+  }
+
+  return null;
+}
+
 /**
  * 0 ms deterministic command router. Runs on partial or final transcripts before calling any
  * planner model. Avoids misfiring on requests like "stop the music" when idle, and avoids
@@ -811,12 +1046,37 @@ export function parseInstantMacCommand(
     return { kind: "stop", matched: transcript };
   }
 
+  // "stop, I meant X": stop, then X is a new request. A correction that only stops is a stop.
+  const correction = STOP_CORRECTION_PATTERN.exec(transcript);
+  if (correction !== null) {
+    const rest = (correction[2] ?? "").trim();
+    const again = parseInstantMacCommand(rest, options);
+    if (
+      rest.length === 0 ||
+      again.kind === "stop" ||
+      again.kind === "stop_and_correct" ||
+      again.kind === "ignore_filler"
+    ) {
+      return { kind: "stop", matched: transcript };
+    }
+    return { kind: "stop_and_correct", matched: transcript, correction: rest };
+  }
+
+  if (REPEAT_PATTERN.test(transcript)) {
+    return { kind: "repeat_last", matched: transcript };
+  }
+
   // "find Persi" only reports where it is installed. Anything more ("find Persi and open its
   // settings") is not the Persi app's bare name and goes to the planner, which may not act in Persi.
   const findMatch = FIND_APP_PATTERN.exec(transcript);
   if (findMatch !== null && isJarvis2PersiAppName(findMatch[1] ?? "")) {
     return { kind: "find_persi", appName: (findMatch[1] ?? "").trim() };
   }
+
+  // Scroll, browser shortcuts, "press <keys>" and "type <text>": one step, no planner. A second
+  // clause ("scroll down and click send") never matches here and goes to the planner below.
+  const singleStep = parseInstantSingleStep(transcript);
+  if (singleStep !== null) return singleStep;
 
   // Multi-step requests ("Open Blender and add a cube") go to the visual planner.
   if (
@@ -837,6 +1097,18 @@ export function parseInstantMacCommand(
     ) {
       if (isJarvis2PersiAppName(rawApp)) {
         return { kind: "open_persi", appName: rawApp };
+      }
+      // "switch to Safari" brings a running app forward; it is a focus step, not a launch.
+      if (/^(?:please\s+)?(?:switch\s+to|focus)\s/i.test(transcript)) {
+        const canonicalApp = resolveCanonicalMacApp(rawApp);
+        return {
+          kind: "instant_action",
+          action: {
+            id: instantActionId("focus", canonicalApp),
+            kind: "focus_app",
+            targetApp: canonicalApp,
+          },
+        };
       }
       return {
         kind: "open_app",
