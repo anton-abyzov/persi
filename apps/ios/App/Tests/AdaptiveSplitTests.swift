@@ -2,6 +2,7 @@ import XCTest
 import SwiftUI
 import SWCFeatures
 import SWCSync
+import Weave
 
 /// The real root view on fixture data, resized through the Duo's folded,
 /// unfolded portrait and unfolded landscape geometry. Hinge poses themselves
@@ -9,6 +10,10 @@ import SWCSync
 /// iPad in both orientations and the Split View and window widths below the
 /// sidebar.
 nonisolated final class AdaptiveSplitTests: XCTestCase {
+  /// Where the composer's text starts when the chat has the whole width: the
+  /// screen's gutter, the capsule's padding, Attach and the gap after it.
+  private static let fullWidthComposerX = WeaveSpacing.gutter + WeaveSpacing.s2 + WeaveSize.innerControl + WeaveSpacing.s2
+
   @MainActor func testFoldAndUnfoldKeepTheChatDraftAndSwitchNavigation() throws {
     // Folded, unfolded portrait, unfolded landscape (regular and compact
     // classes), narrow Split View, folded.
@@ -87,7 +92,7 @@ nonisolated final class AdaptiveSplitTests: XCTestCase {
         let frame = current.convert(current.bounds, to: host.view)
         return expanded
           ? sidebar != nil && frame.minX >= sidebar!.maxX - 1
-          : sidebar == nil && frame.minX < 60
+          : sidebar == nil && abs(frame.minX - Self.fullWidthComposerX) < 1
       }, "Navigation at \(context) should be \(expanded ? "a sidebar beside the chat" : "the modal drawer"): composer \(current.convert(current.bounds, to: host.view)), lists \(debugLists(in: host.view))")
       let frame = current.convert(current.bounds, to: host.view)
       XCTAssertLessThanOrEqual(frame.maxX, size.width + 1, context)

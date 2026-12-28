@@ -145,8 +145,21 @@ private struct AppScreens: View {
       }
       .environment(\.headerTopPadding, insets.hasStatusRail ? WeaveSize.statusRailHeaderTop : headerTopPadding)
       .background { KeyboardInsetReader { keyboardInset = $0 } }
+      .background { settingsShortcut }
       .ignoresSafeArea()
     }
+  }
+
+  /// Command+comma for the whole app. It is mounted here once, because the
+  /// column may hold the list, a coordinator or nothing. Clear rather than
+  /// `hidden()`, so the button stays live for the keyboard. It never replaces
+  /// a sheet that is already open, which may hold unsaved edits.
+  private var settingsShortcut: some View {
+    Button("Settings") { if router.sheet == nil { router.sheet = .globalSettings } }
+      .keyboardShortcut(",")
+      .opacity(0)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
   }
 
   private var currentAppearance: AppearancePreference { router.appearanceOverride ?? model.appearance }

@@ -1,3 +1,6 @@
+#if canImport(AppKit)
+import AppKit
+#endif
 import SwiftUI
 import SWCSync
 import Testing
@@ -16,7 +19,7 @@ struct ComposerShortcutTests {
 
   #if canImport(AppKit)
   /// Two composers side by side, each with a draft, in a window that takes keys.
-  @Test func commandReturnSendsOnlyTheFocusedDraft() async throws {
+  @Test(.enabled(if: KeyWindow.canShow)) func commandReturnSendsOnlyTheFocusedDraft() async throws {
     let drafts = Drafts()
     let window = KeyWindow.showing(TwoComposers(drafts: drafts))
     defer { window.close() }
@@ -55,8 +58,7 @@ struct ColumnShortcutTests {
 
   /// Runs `body` with the column shown, and puts the saved choices back.
   /// Nothing here awaits, so no other test sees them changed.
-  private func withRouter(coordinatorBeside: Bool, _ body: (AppRouter) throws -> Void) rethrows {
-    let router = AppRouter()
+  private func withRouter(_ router: AppRouter = AppRouter(), coordinatorBeside: Bool, _ body: (AppRouter) throws -> Void) rethrows {
     let saved = (router.showsCoordinatorBeside, router.isSidebarCollapsed, router.isDetailCollapsed)
     defer {
       router.showsCoordinatorBeside = saved.0
@@ -69,7 +71,7 @@ struct ColumnShortcutTests {
     try body(router)
   }
 
-  @Test(arguments: [true, false])
+  @Test(.enabled(if: KeyWindow.canShow), arguments: [true, false])
   func controlCommandSHidesTheColumnAndBringsItBack(coordinatorBeside: Bool) throws {
     let model = model()
     try withRouter(coordinatorBeside: coordinatorBeside) { router in
@@ -86,9 +88,27 @@ struct ColumnShortcutTests {
     }
   }
 
-  /// The list is not on screen while a thread sits beside its coordinator, so
-  /// a Settings shortcut on the list would work only some of the time.
-  @Test func theListAloneClaimsNoSettingsShortcut() throws {
+  /// Settings opens from the whole app, whatever the column holds.
+  @Test(.enabled(if: KeyWindow.canShow), arguments: [true, false], [true, false])
+  func commandCommaOpensSettings(coordinatorBeside: Bool, columnHidden: Bool) throws {
+    let model = model()
+    let router = AppBootstrap.router(for: model)
+    defer { AppBootstrap.release(model) }
+    try withRouter(router, coordinatorBeside: coordinatorBeside) { router in
+      router.isSidebarCollapsed = columnHidden
+      #expect((router.besideCoordinator(in: model) != nil) == coordinatorBeside)
+      let app = KeyWindow.showing(RootView(model: model))
+      defer { app.close() }
+      #expect(router.sheet == nil)
+      try app.press(",", keyCode: 43, .command)
+      #expect(router.sheet == .globalSettings)
+      router.sheet = nil
+    }
+  }
+
+  /// The list also shows as the threads pane beside a coordinator, so a second
+  /// Settings shortcut on it would compete with the app's own.
+  @Test(.enabled(if: KeyWindow.canShow)) func theListAddsNoSecondSettingsShortcut() throws {
     let model = model()
     try withRouter(coordinatorBeside: false) { router in
       let list = KeyWindow.showing(SidebarView().environment(model).environment(router))
@@ -109,6 +129,10 @@ struct ColumnShortcutTests {
 private final class KeyWindow: NSWindow {
   override var isKeyWindow: Bool { true }
   override var canBecomeKey: Bool { true }
+
+  /// False with no window server to talk to (a login over SSH, a background
+  /// job), where these tests skip instead of failing.
+  nonisolated static var canShow: Bool { CGSessionCopyCurrentDictionary() != nil }
 
   static func showing(_ content: some View) -> KeyWindow {
     let window = KeyWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)

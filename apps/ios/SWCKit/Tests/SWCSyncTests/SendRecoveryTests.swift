@@ -122,11 +122,11 @@ import SWCWire
     var isFinished = false
   }
 
-  func send(_ h: Harness, to target: ChatTarget? = nil) -> Outcome {
+  func send(_ h: Harness, images: [OutgoingImage] = [], to target: ChatTarget? = nil) -> Outcome {
     let outcome = Outcome()
     let target = target ?? h.project
     Task {
-      do { try await h.engine.send("Hello", to: target) } catch { outcome.error = error }
+      do { try await h.engine.send("Hello", images: images, to: target) } catch { outcome.error = error }
       outcome.isFinished = true
     }
     return outcome
@@ -372,10 +372,10 @@ import SWCWire
   // MARK: - A lost answer
 
   /// The message reached the machine; the connection went before the answer came.
-  func loseAnswer(_ h: Harness, to target: ChatTarget? = nil) async throws -> Outcome {
+  func loseAnswer(_ h: Harness, images: [OutgoingImage] = [], to target: ChatTarget? = nil) async throws -> Outcome {
     h.machine.loseAnswer(to: "projects.coordinatorSend")
     let sent = h.sent.count
-    let outcome = send(h, to: target)
+    let outcome = send(h, images: images, to: target)
     try #require(await until { h.sent.count == sent + 1 })
     try await drop(h, .down)
     return outcome
@@ -438,6 +438,96 @@ import SWCWire
     #expect(await until { h.model.machine(env)?.status == .connected })
     try await h.engine.send("Something else", to: h.project)
     #expect(Set(h.sent.map { $0["commandId"]?.stringValue }).count == 2)
+    #expect(h.engine.unconfirmedSends.isEmpty)
+  }
+
+  /// A message that may have been sent, with the machine back.
+  func unconfirmed(_ h: Harness, images: [OutgoingImage] = []) async throws {
+    let outcome = try await loseAnswer(h, images: images)
+    await waitOut(h, outcome)
+    #expect(outcome.error as? SendFailure == .mayHaveBeenSent)
+    h.network.mode = .up
+    h.engine.reconnect(machineId: env)
+    try #require(await until { h.model.machine(env)?.status == .connected && h.engine.machines[env]?.isOnline == true })
+  }
+
+  /// The machine tells the photo messages of one command apart by their attachment ids.
+  @Test func aRepeatedPhotoMessageKeepsItsUploads() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    let photo = try PhotoAttachmentTests().image()
+    try await unconfirmed(h, images: [photo, photo])
+    try await h.engine.send("Hello", images: [photo, photo], to: h.project)
+    #expect(h.network.uploadAttempts == 2)
+    #expect(h.machine.payloads("attachments.createUploadUrl").count == 2)
+    #expect(h.sent.count == 2)
+    #expect(h.sent.first?["commandId"]?.stringValue != nil)
+    #expect(h.sent.first?["commandId"] == h.sent.last?["commandId"])
+    guard case let .array(attachments)? = h.sent.last?["attachments"] else {
+      Issue.record("No attachments")
+      return
+    }
+    #expect(attachments.map { $0["id"]?.stringValue } == ["pending-1", "pending-2"])
+    #expect(h.sent.first?["attachments"] == h.sent.last?["attachments"])
+
+    // That one was answered, so the next is a new message with its own uploads.
+    try await h.engine.send("Hello", images: [photo, photo], to: h.project)
+    #expect(h.network.uploadAttempts == 4)
+    #expect(h.sent.last?["commandId"] != h.sent.first?["commandId"])
+  }
+
+  /// With photos the machine puts a fingerprint after the command id.
+  @Test func aPhotoMessageAlreadyInTheChatIsNotRepeated() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    h.engine.open(h.model.session(for: h.project))
+    let thread = h.model.session(for: h.thread)
+    h.engine.open(thread)
+    let photo = try PhotoAttachmentTests().image()
+    try await unconfirmed(h, images: [photo])
+    #expect(await until { h.engine.controllers[h.thread]?.projection?.messages.isEmpty == false })
+    let command = try #require(h.sent.first?["commandId"]?.stringValue)
+    var projection = try #require(h.engine.controllers[h.thread]?.projection)
+    var message = try #require(projection.messages.first { $0.role == .user })
+    message.id = "coordinator-send:proj_1:\(command):0f3a"
+    projection.messages.append(message)
+    let controller = try #require(h.engine.controllers[h.project])
+    controller.projection = projection
+    try await h.engine.send("Hello", images: [photo], to: h.project)
+    #expect(h.sent.count == 2)
+    #expect(h.sent.last?["commandId"]?.stringValue != command)
+    #expect(h.network.uploadAttempts == 2)
+  }
+
+  /// The machine reports the project paused or running again.
+  func setPaused(_ h: Harness, _ paused: Bool) async throws {
+    let entry = try #require(h.engine.machines[env])
+    let shellId = try #require(h.machine.requests("orchestration.subscribeShell").last?["id"]?.intValue)
+    let socket = try #require(h.connector.connections.values.last)
+    let sequence = try #require(entry.snapshot?.snapshotSequence) + 1
+    let project = FixtureJSON.project.replacingOccurrences(of: #""paused": false"#, with: #""paused": \#(paused)"#)
+    socket.push(FakeMachine.chunk(shellId, #"{"kind":"project.updated","sequence":\#(sequence),"project":\#(project)}"#))
+    try #require(await until { entry.project("proj_1")?.isPaused == paused })
+  }
+
+  @Test func aRepeatBlockedByAPausedProjectKeepsItsIds() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    try await unconfirmed(h)
+    let lostAt = try #require(h.engine.unconfirmedSends[h.project]?.at)
+    try await setPaused(h, true)
+    h.clock.advance(.seconds(5))
+    let reason = SyncError.sendBlocked("This project is paused. Resume it to send messages.")
+    await #expect(throws: reason) { try await h.engine.send("Hello", to: h.project) }
+    // Another message that never left changes nothing either.
+    await #expect(throws: reason) { try await h.engine.send("Something else", to: h.project) }
+    #expect(h.engine.unconfirmedSends[h.project]?.at == lostAt)
+    #expect(h.sent.count == 1)
+
+    try await setPaused(h, false)
+    try await h.engine.send("Hello", to: h.project)
+    #expect(h.sent.count == 2)
+    #expect(Set(h.sent.map { $0["commandId"]?.stringValue }).count == 1)
     #expect(h.engine.unconfirmedSends.isEmpty)
   }
 

@@ -625,9 +625,11 @@ extension LiveEngine {
     let sendId = UUID()
     let aloud = utterance != nil || spoken != nil
     let patience = SendPatience(startedAt: options.now(), isBrief: aloud)
+    let unconfirmed = unconfirmedSends[target]
     let repeated = aloud ? nil : takeUnconfirmed(target, words: words, images: images, modelSelection: modelSelection)
     patience.mayHaveArrived = repeated != nil
-    let ids = repeated ?? Self.sendIds(utterance: utterance)
+    patience.attachments = repeated?.attachments
+    let ids = repeated?.ids ?? Self.sendIds(utterance: utterance)
     let sendingSession = controller?.session ?? model?.cachedSession(for: target)
     sendingSession?.suggestion.begin(sendId)
 
@@ -682,9 +684,14 @@ extension LiveEngine {
     } catch {
       sendingSession?.suggestion.finish(sendId, accepted: false)
       var error = SyncError.wrap(error)
-      if patience.mayHaveArrived, !Self.settlesSend(error) {
+      if case SyncError.sendBlocked = error {
+        // Stopped here, before anything went out: an earlier message is as unconfirmed as it was.
+        unconfirmedSends[target] = unconfirmed
+      } else if patience.mayHaveArrived, !Self.settlesSend(error) {
         error = SendFailure.mayHaveBeenSent
-        if !aloud { unconfirmedSends[target] = UnconfirmedSend(words: words, images: images.map(\.id), modelSelection: modelSelection, ids: ids, at: options.now()) }
+        if !aloud {
+          unconfirmedSends[target] = UnconfirmedSend(words: words, images: images.map(\.id), attachments: patience.attachments ?? [], modelSelection: modelSelection, ids: ids, at: options.now())
+        }
       }
       controllers[target]?.session.lastError = error.localizedDescription
       throw error
@@ -712,10 +719,15 @@ extension LiveEngine {
   /// Stages each image on the machine. A send claims the pending IDs into its thread;
   /// abandoned uploads expire on the machine. A photo whose upload is cut off
   /// starts over with a new ticket, on the next socket; the ones before it keep
-  /// their IDs. Nothing is sent until every photo is there.
+  /// their IDs. Nothing is sent until every photo is there. A repeat of an
+  /// unconfirmed send has its photos on the machine already and keeps their
+  /// IDs: the machine takes the same command with other IDs for another message.
   func upload(_ images: [OutgoingImage], to entry: MachineEntry, patience: SendPatience? = nil) async throws -> [ChatAttachment] {
+    if let staged = patience?.attachments { return staged }
     do {
-      return try await stage(images, to: entry, patience: patience)
+      let staged = try await stage(images, to: entry, patience: patience)
+      patience?.attachments = staged
+      return staged
     } catch let error as TransportError where Self.isLostConnection(error) {
       // Nothing was sent, so this is only about the connection and goes with it.
       noteOffline(error, on: entry)
@@ -933,6 +945,8 @@ extension LiveEngine {
     var waited = Duration.zero
     /// The message went out and no answer came back: it may be on the machine.
     var mayHaveArrived = false
+    /// The photos as the machine staged them, once all are there.
+    var attachments: [ChatAttachment]?
 
     init(startedAt: ContinuousClock.Instant, isBrief: Bool) {
       self.startedAt = startedAt
@@ -945,22 +959,26 @@ extension LiveEngine {
     let words: String
     /// The photos' own ids, not their bytes.
     let images: [String]
+    /// The same photos as the machine staged them.
+    let attachments: [ChatAttachment]
     let modelSelection: ModelSelection?
     let ids: (command: String, message: String)
     let at: ContinuousClock.Instant
   }
 
-  /// The ids of this chat's unconfirmed message when `words` and the rest are
+  /// This chat's unconfirmed message when `words` and the rest are
   /// that same message, sent again soon and not in the chat yet. Any other
   /// send ends the wait for a repeat.
-  private func takeUnconfirmed(_ target: ChatTarget, words: String, images: [OutgoingImage], modelSelection: ModelSelection?) -> (command: String, message: String)? {
+  private func takeUnconfirmed(_ target: ChatTarget, words: String, images: [OutgoingImage], modelSelection: ModelSelection?) -> UnconfirmedSend? {
     guard let earlier = unconfirmedSends.removeValue(forKey: target),
           earlier.words == words, earlier.images == images.map(\.id), earlier.modelSelection == modelSelection,
           options.now() - earlier.at < options.sendAgeLimit else { return nil }
-    // A coordinator's message id ends in the command id.
+    // A coordinator's message id ends in the command id, or with photos has
+    // it before a fingerprint of the message.
     let received = controllers[target]?.projection.map(TranscriptMapper.receivedUserMessages) ?? []
-    guard !received.contains(where: { $0.messageId == earlier.ids.message || $0.messageId.hasSuffix(earlier.ids.command) }) else { return nil }
-    return earlier.ids
+    let command = earlier.ids.command
+    guard !received.contains(where: { $0.messageId == earlier.ids.message || $0.messageId.hasSuffix(command) || $0.messageId.contains(":\(command):") }) else { return nil }
+    return earlier
   }
 
   /// Hands a message to the machine. A call that got no answer may have run
@@ -980,7 +998,7 @@ extension LiveEngine {
   /// ids: the machine answered. A refused or missing connection does not.
   private static func settlesSend(_ error: Error) -> Bool {
     switch error {
-    case SyncError.server, SyncError.unreadableAnswer, SyncError.sendBlocked: true
+    case SyncError.server, SyncError.unreadableAnswer: true
     default: false
     }
   }

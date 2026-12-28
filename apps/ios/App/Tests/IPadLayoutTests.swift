@@ -115,6 +115,11 @@ nonisolated final class IPadLayoutTests: XCTestCase {
       host.view.layoutIfNeeded()
       // Past the push, the column's slide and the scroll indicators.
       RunLoop.current.run(until: Date().addingTimeInterval(2))
+      // A simulator that reports a hardware keyboard focuses the composer as a
+      // chat opens and still shows the software keyboard, which lifts the
+      // composer into the part of the render that is read.
+      window.endEditing(true)
+      RunLoop.current.run(until: Date().addingTimeInterval(1))
       let image = render(host.view)
       let attachment = XCTAttachment(image: image)
       attachment.name = context

@@ -80,7 +80,7 @@ jobs:
 
       - name: Layout, thread, Markdown and transcript tests
         working-directory: apps/ios/SWCKit
-        run: swift test --filter "LayoutClassTests|ChatKindTests|ConnectTests|ConnectEngineTests|PhoneRemoval|NotificationReconcileTests|DeliveredNotificationsTests|ThreadListCasesTests|ThreadStatusCasesTests|CanonicalStatusTests|NeedsYouCountTests|ResolvedAndCountsTests|ShellSummariesTests|SidebarSelectionTests|ComposerFocusPolicyTests|OverviewSpeechTests|FleetRowTests|WatchBridgeTests|ActivityTests|LogicTests|ModelChoicesTests|ThreadIdentityTests|WatchWireTests|ComposerDraftTests|LastOpenedTests|MarkdownMediaTests|TranscriptWindowTests|PromptSuggestionSyncTests|chatSessionPromptSuggestion|SignInRecoveryTests|SendRecoveryTests|ConnectionRecoveryTests|IPadLayoutRulesTests|DeviceKindCopyTests|DeviceKindVoiceCopyTests|ConnectPhonesTests|MachineHTTPTests|MachineConnectionTests|RpcSocketTests"
+        run: swift test --filter "LayoutClassTests|ChatKindTests|ConnectTests|ConnectEngineTests|PhoneRemoval|NotificationReconcileTests|DeliveredNotificationsTests|ThreadListCasesTests|ThreadStatusCasesTests|CanonicalStatusTests|NeedsYouCountTests|ResolvedAndCountsTests|ShellSummariesTests|SidebarSelectionTests|ComposerFocusPolicyTests|OverviewSpeechTests|FleetRowTests|WatchBridgeTests|ActivityTests|LogicTests|ModelChoicesTests|ThreadIdentityTests|WatchWireTests|ComposerDraftTests|LastOpenedTests|MarkdownMediaTests|TranscriptWindowTests|PromptSuggestionSyncTests|chatSessionPromptSuggestion|SignInRecoveryTests|SendRecoveryTests|ConnectionRecoveryTests|IPadLayoutRulesTests|DeviceKindCopyTests|DeviceKindVoiceCopyTests|ConnectPhonesTests|MachineHTTPTests|MachineConnectionTests|RpcSocketTests|KeyboardShortcutTests|ComposerShortcutTests|ColumnShortcutTests"
 
       - name: Layout tests at every phone width
         id: layout
@@ -115,7 +115,8 @@ jobs:
           xcodebuild -project SpecWithCode.xcodeproj -scheme SpecWithCode \
             -destination "platform=iOS Simulator,id=$udid" -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO -only-testing:SpecWithCodeTests/AdaptiveSplitTests -only-testing:SpecWithCodeTests/RotationSettleTests \
-            -only-testing:SpecWithCodeTests/IPadLayoutTests test 2>&1 \
+            -only-testing:SpecWithCodeTests/IPadLayoutTests -only-testing:SpecWithCodeTests/AideThreadHangTests \
+            -only-testing:SpecWithCodeTests/PhoneWidthLayoutTests/testCoordinatorReceiptsAtPhoneWidth test 2>&1 \
             | tee test-ipad.log | grep -E "layout |error:|Test Case|failed|passed" | tail -120
 
       # Evidence, not a gate: the layout tests above decide the result. It ran into its
