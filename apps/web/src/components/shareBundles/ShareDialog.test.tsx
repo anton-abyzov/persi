@@ -819,7 +819,11 @@ it("freezes one reviewed bundle and grants its exact root hash", async () => {
   });
 });
 it("restores the selection after the only page is left out", async () => {
-  const page = { kind: "html-render", threadId: ThreadId.make("thread"), attachmentId: "page" } as const;
+  const page = {
+    kind: "html-render",
+    threadId: ThreadId.make("thread"),
+    attachmentId: "page",
+  } as const;
   calls.preview.mockResolvedValue(
     success({
       ...data,
