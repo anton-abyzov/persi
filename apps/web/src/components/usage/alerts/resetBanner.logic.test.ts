@@ -62,9 +62,13 @@ describe("reset banner", () => {
     expect(resetPlan(rows, { usedPercent: 8, resetsAt: weeklyDec3 }, { now, ...zone })).toBe(
       "Weekly is only 8% used, so a reset now gives back little. Use reset 1 once you run low, before 5:44 PM EST tomorrow.",
     );
-    expect(resetPlan(rows, null, { now, ...zone })).toBe(
-      "Use one reset when you run low, the one that expires first, before 5:44 PM EST tomorrow.",
-    );
+  });
+
+  it("gives no advice without a weekly reading, and keeps the facts", () => {
+    const unread = model({ weekly: null });
+    expect(unread.plan).toBeNull();
+    expect(unread.rows).toEqual(model().rows);
+    expect(unread.confirm.limit).toBe("Your limits refill to 100% right away.");
   });
 
   it("handles one reset and nothing banked after it", () => {
@@ -90,7 +94,11 @@ describe("reset banner", () => {
     const sunNight = Date.parse("2026-03-09T03:30:00.000Z"); // Sun 11:30 PM EDT
     const monEarly = Date.parse("2026-03-09T04:15:00.000Z"); // Mon 12:15 AM EDT
     const plan = (at: number) =>
-      resetPlan([{ ordinal: 1, expiresAt: at }], null, { now: sat, ...zone });
+      resetPlan(
+        [{ ordinal: 1, expiresAt: at }],
+        { usedPercent: 61, resetsAt: null },
+        { now: sat, ...zone },
+      );
     expect(plan(sunNight)).toContain("before 11:30 PM EDT tomorrow");
     expect(plan(monEarly)).toContain("before 12:15 AM EDT on Mon, Mar 9");
   });

@@ -95,7 +95,7 @@ export function ResetExpiryBannerView({
         ))}
       </ol>
       {model.laterNote ? <p className="text-muted-foreground">{model.laterNote}</p> : null}
-      <p data-testid="reset-expiry-plan">{model.plan}</p>
+      {model.plan ? <p data-testid="reset-expiry-plan">{model.plan}</p> : null}
       <p className="text-xs text-muted-foreground">
         Use reset always asks first. A reset is used without asking only if a limit rule is set to
         redeem resets.

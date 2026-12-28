@@ -23,7 +23,9 @@ afterEach(() => {
 });
 
 const now = Date.parse("2026-11-30T18:19:00.000Z");
-const model = (at: number) =>
+type Weekly = Parameters<typeof resetBannerModel>[0]["weekly"];
+const weeklyRead: Weekly = { usedPercent: 61, resetsAt: Date.parse("2026-12-03T15:19:00.000Z") };
+const model = (at: number, weekly: Weekly = weeklyRead) =>
   resetBannerModel({
     expiring: [
       { id: "c1", expiresAt: "2026-11-30T20:15:00.000Z" },
@@ -31,9 +33,42 @@ const model = (at: number) =>
     ],
     available: 4,
     laterExpiresAt: Date.parse("2026-12-12T22:38:00.000Z"),
-    weekly: { usedPercent: 61, resetsAt: Date.parse("2026-12-03T15:19:00.000Z") },
+    weekly,
     clock: { now: at, timeZone: "America/New_York", locale: "en-US" },
   });
+
+it("shows no advice line without a weekly reading, and still offers the reset", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers({ now, toFake: ["Date"] });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const render = (weekly: Weekly) =>
+    act(async () =>
+      root.render(
+        <ResetExpiryBanner
+          environmentId={EnvironmentId.make("studio-host")}
+          input={{ instanceId: ProviderInstanceId.make("codex"), creditId: "c1" }}
+          label="Codex Pro"
+          now={now}
+          model={(at) => model(at, weekly)}
+        />,
+      ),
+    );
+  try {
+    await render(weeklyRead);
+    expect(host.querySelector('[data-testid="reset-expiry-plan"]')?.textContent).toContain(
+      "Suggested: use reset 1",
+    );
+    await render(null);
+    expect(host.querySelector('[data-testid="reset-expiry-plan"]')).toBeNull();
+    expect(host.textContent).not.toContain("when you run low");
+    expect(host.querySelectorAll('[data-testid="reset-expiry-row"]')).toHaveLength(2);
+    expect(host.querySelectorAll('[data-testid="reset-expiry-use"]')).toHaveLength(1);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+  }
+});
 
 it("offers one reset, confirms what it spends, and spends only that reset", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
