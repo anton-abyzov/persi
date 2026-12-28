@@ -693,14 +693,14 @@ describe("Jarvis2DesktopService IPC trust, helper path and start gates", () => {
         const harness = yield* bootService("grant", { refuseSpeak: true });
         const started = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: false });
         expect(started).toMatchObject({ ok: true });
-        // @effect-diagnostics-next-line globalDate:off -- Measures wall time for the no-stall check.
+        // @effect-diagnostics-next-line globalDateInEffect:off -- Measures wall time for the no-stall check.
         const t0 = Date.now();
         const turn = yield* harness.call(IpcChannels.JARVIS2_RUN_TURN_CHANNEL, {
           transcript: "Open Notes",
         });
         expect(turn.ok).toBe(true);
         expect(harness.sentOps).toContain("speak");
-        // @effect-diagnostics-next-line globalDate:off -- Measures wall time for the no-stall check.
+        // @effect-diagnostics-next-line globalDateInEffect:off -- Measures wall time for the no-stall check.
         expect(Date.now() - t0).toBeLessThan(2_000);
       }),
     ),
