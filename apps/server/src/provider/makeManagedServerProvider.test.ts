@@ -693,7 +693,7 @@ describe("makeManagedServerProvider", () => {
       Effect.gen(function* () {
         const checkCalls = yield* Ref.make(0);
         const initialCheckDone = yield* Deferred.make<void>();
-        yield* makeManagedServerProvider<TestSettings>({
+        const provider = yield* makeManagedServerProvider<TestSettings>({
           resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
           getSettings: Effect.succeed({ enabled: true }),
           streamSettings: Stream.empty,
@@ -715,6 +715,9 @@ describe("makeManagedServerProvider", () => {
         yield* Effect.yieldNow;
 
         assert.strictEqual(yield* Ref.get(checkCalls), 1);
+        // A direct refresh needs no window: due reset reminders rely on it (1558).
+        yield* provider.refresh;
+        assert.strictEqual(yield* Ref.get(checkCalls), 2);
       }),
     ).pipe(Effect.provide(Layer.mergeAll(layerNeverRunTest, TestClock.layer()))),
   );

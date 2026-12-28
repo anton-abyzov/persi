@@ -22,13 +22,14 @@ import {
   fullResetReminderText,
   fullResetWeekly,
 } from "@specweave-studio/shared/fullResetReminders";
-import { limitAccountKey } from "@specweave-studio/shared/usageLimits";
+import { creditsReadAt, limitAccountKey } from "@specweave-studio/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -62,59 +63,81 @@ const safeLabel = (provider: ServerProvider) => {
   return provider.driver.charAt(0).toUpperCase() + provider.driver.slice(1);
 };
 
+interface AccountReading {
+  readonly accountKey: string;
+  readonly provider: ServerProvider;
+  /** When the reset balance was read: a turn's usage update carries it over unread. */
+  readonly readAt: number;
+  /** The enabled rows that can read this account again, in list order. */
+  readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
+}
+
+/** Each account's newest reset balance, so an older row never speaks over it. */
+function accountReadings(providers: ReadonlyArray<ServerProvider>): AccountReading[] {
+  const readings = new Map<string, AccountReading>();
+  for (const provider of providers) {
+    const limits = provider.usageLimits;
+    if (!limits?.resetCredits || limits.unavailable) continue;
+    const accountKey = limitAccountKey(provider.driver, provider.auth.email, limits);
+    if (accountKey === null) continue;
+    const parsed = Date.parse(creditsReadAt(limits));
+    const readAt = Number.isFinite(parsed) ? parsed : -Infinity;
+    const known = readings.get(accountKey);
+    const instanceIds = [
+      ...(known?.instanceIds ?? []),
+      ...(provider.enabled ? [provider.instanceId] : []),
+    ];
+    readings.set(
+      accountKey,
+      known && known.readAt >= readAt
+        ? { ...known, instanceIds }
+        : { accountKey, provider, readAt, instanceIds },
+    );
+  }
+  return [...readings.values()];
+}
+
+const isFresh = (reading: AccountReading, now: number) =>
+  now - reading.readAt <= FULL_RESET_READING_MAX_AGE_MS;
+
 /**
- * The reminders due now that were not sent yet, one per account, credit and
- * stage, never naming the account's email.
+ * The reminders due now, one per account, credit and stage, never naming the
+ * account's email. An account whose reset balance is too old says nothing.
  */
 export function planFullResetReminders(
   providers: ReadonlyArray<ServerProvider>,
   now: number,
   timeZone?: string,
-  maxAgeMs: number = FULL_RESET_READING_MAX_AGE_MS,
 ): PlannedFullResetReminder[] {
-  const planned = new Map<string, PlannedFullResetReminder>();
-  for (const provider of providers) {
-    const limits = provider.usageLimits;
-    if (!limits?.resetCredits || limits.unavailable) continue;
-    const checkedAt = Date.parse(limits.checkedAt);
-    if (!(now - checkedAt <= maxAgeMs)) continue;
-    const accountKey = limitAccountKey(provider.driver, provider.auth.email, limits);
-    if (accountKey === null) continue;
-    const weekly = fullResetWeekly(limits.windows, now);
-    for (const reminder of dueFullResetReminders(limits.resetCredits, now)) {
-      const key = fullResetReminderKey(accountKey, reminder);
-      if (planned.has(key)) continue;
-      const text = fullResetReminderText(reminder, weekly, {
-        label: safeLabel(provider),
-        ...(timeZone ? { timeZone } : {}),
-      });
-      planned.set(key, { key, ...text });
-    }
-  }
-  return [...planned.values()];
+  return accountReadings(providers)
+    .filter((reading) => isFresh(reading, now))
+    .flatMap(({ accountKey, provider }) => {
+      const weekly = fullResetWeekly(provider.usageLimits?.windows, now);
+      return dueFullResetReminders(provider.usageLimits?.resetCredits, now).map((reminder) => ({
+        key: fullResetReminderKey(accountKey, reminder),
+        ...fullResetReminderText(reminder, weekly, {
+          label: safeLabel(provider),
+          ...(timeZone ? { timeZone } : {}),
+        }),
+      }));
+    });
 }
 
 /**
- * The rows whose reading is too old to remind from although it shows a reset
- * due now, each with the keys of those reminders. An account another row has a
- * fresh reading for is left out, and one account is read through one row.
+ * The accounts whose newest reset balance is too old to remind from although
+ * it shows a reset due now: the keys of those reminders and the rows that can
+ * read the account again.
  */
-export function staleFullResetReadings(
-  providers: ReadonlyArray<ServerProvider>,
-  now: number,
-): Array<{ readonly instanceId: ProviderInstanceId; readonly keys: ReadonlyArray<string> }> {
-  const covered = new Set(planFullResetReminders(providers, now).map((reminder) => reminder.key));
-  const stale: Array<{ instanceId: ProviderInstanceId; keys: string[] }> = [];
-  for (const provider of providers) {
-    if (!provider.enabled) continue;
-    const keys = planFullResetReminders([provider], now, undefined, Infinity)
-      .map((reminder) => reminder.key)
-      .filter((key) => !covered.has(key));
-    if (keys.length === 0) continue;
-    for (const key of keys) covered.add(key);
-    stale.push({ instanceId: provider.instanceId, keys });
-  }
-  return stale;
+function staleFullResetReadings(providers: ReadonlyArray<ServerProvider>, now: number) {
+  return accountReadings(providers)
+    .filter((reading) => !isFresh(reading, now))
+    .map(({ accountKey, provider, instanceIds }) => ({
+      instanceIds,
+      keys: dueFullResetReminders(provider.usageLimits?.resetCredits, now).map((reminder) =>
+        fullResetReminderKey(accountKey, reminder),
+      ),
+    }))
+    .filter(({ keys }) => keys.length > 0);
 }
 
 export function decodeSentFile(text: string): Map<string, number> {
@@ -181,76 +204,83 @@ export const make = Effect.gen(function* () {
   // The record and the relay see only a hash: the account key holds an email.
   const reminderId = (key: string) => noticeId(key).pipe(Effect.map((id) => `full-reset-${id}`));
 
-  const readAt = new Map<ProviderInstanceId, number>();
-  /** Reads usage again for rows with an unsent reminder due and a reading too old to send from. */
-  const readStale = (current: ReadonlyArray<ServerProvider>) =>
-    Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
-      let read = false;
-      for (const { instanceId, keys } of staleFullResetReadings(current, now)) {
-        if (now - (readAt.get(instanceId) ?? -Infinity) < RETRY_AFTER_MS) continue;
-        const ids = yield* Effect.forEach(keys, reminderId);
-        if (ids.every((id) => sent.has(id))) continue;
-        readAt.set(instanceId, now);
-        read = true;
-        yield* providers.refreshInstance(instanceId).pipe(
-          Effect.timeoutOption(READ_LIMIT),
-          Effect.catchCause((cause) =>
-            Effect.logWarning("could not read usage for a full-reset reminder", { cause }),
-          ),
-        );
-      }
-      return read ? yield* providers.getProviders : current;
-    });
-
-  const run = (input: ReadonlyArray<ServerProvider>) =>
-    Effect.gen(function* () {
-      const enabled = yield* settings.getSettings.pipe(
-        Effect.map((value) => value.quotaAlertsEnabled),
-        Effect.orElseSucceed(() => true),
+  const triedAt = new Map<ProviderInstanceId, number>();
+  /** Reads usage again for accounts with an unsent reminder due and a balance too old to send from. */
+  const readStale = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    for (const { instanceIds, keys } of staleFullResetReadings(
+      yield* providers.getProviders,
+      now,
+    )) {
+      // A row that just failed or hung lets the account's next row try on the next pass.
+      const instanceId = instanceIds.find(
+        (id) => now - (triedAt.get(id) ?? -Infinity) >= RETRY_AFTER_MS,
       );
-      if (!enabled) return;
-      const current = yield* readStale(input);
-      const now = yield* Clock.currentTimeMillis;
-      let changed = false;
-      for (const reminder of planFullResetReminders(current, now)) {
-        const id = yield* reminderId(reminder.key);
-        if (sent.has(id) || now - (failedAt.get(id) ?? -Infinity) < RETRY_AFTER_MS) continue;
-        const notice: RelayNotice = {
-          noticeId: id,
-          kind: "full_reset_expiry",
-          title: reminder.title,
-          body: reminder.body.slice(0, 240),
-        };
-        const outcome = yield* publisher.publish(notice);
-        // Off (no Connect link, or phone alerts off) costs no request, so the stage stays
-        // open and a phone paired or Connect restored later in the window still gets it.
-        if (outcome === "off") continue;
-        if (outcome === "failed") {
-          failedAt.set(id, now);
-          continue;
-        }
-        failedAt.delete(id);
-        sent.set(id, now);
-        changed = true;
-      }
-      if (changed) yield* save(now);
-    });
-
-  // One pass at a time: a snapshot change and the minute tick never send twice.
-  const lock = yield* Semaphore.make(1);
-  const runSafely = (current: ReadonlyArray<ServerProvider>) =>
-    lock.withPermits(1)(
-      run(current).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("full-reset reminder pass failed", { cause }),
+      if (instanceId === undefined) continue;
+      const ids = yield* Effect.forEach(keys, reminderId);
+      if (ids.every((id) => sent.has(id))) continue;
+      triedAt.set(instanceId, now);
+      yield* providers.refreshInstance(instanceId).pipe(
+        Effect.timeoutOption(READ_LIMIT),
+        Effect.flatMap((answer) =>
+          Option.isNone(answer)
+            ? Effect.logWarning("a usage read for a full-reset reminder did not answer in time", {
+                instanceId,
+              })
+            : Effect.void,
         ),
-      ),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("could not read usage for a full-reset reminder", { cause }),
+        ),
+      );
+    }
+  });
+
+  const run = Effect.gen(function* () {
+    const enabled = yield* settings.getSettings.pipe(
+      Effect.map((value) => value.quotaAlertsEnabled),
+      Effect.orElseSucceed(() => true),
     );
-  const runOnce = providers.getProviders.pipe(Effect.flatMap(runSafely));
+    if (!enabled) return;
+    yield* readStale;
+    const current = yield* providers.getProviders;
+    const now = yield* Clock.currentTimeMillis;
+    let changed = false;
+    for (const reminder of planFullResetReminders(current, now)) {
+      const id = yield* reminderId(reminder.key);
+      if (sent.has(id) || now - (failedAt.get(id) ?? -Infinity) < RETRY_AFTER_MS) continue;
+      const notice: RelayNotice = {
+        noticeId: id,
+        kind: "full_reset_expiry",
+        title: reminder.title,
+        body: reminder.body.slice(0, 240),
+      };
+      const outcome = yield* publisher.publish(notice);
+      // Off (no Connect link, or phone alerts off) costs no request, so the stage stays
+      // open and a phone paired or Connect restored later in the window still gets it.
+      if (outcome === "off") continue;
+      if (outcome === "failed") {
+        failedAt.set(id, now);
+        continue;
+      }
+      failedAt.delete(id);
+      sent.set(id, now);
+      changed = true;
+    }
+    if (changed) yield* save(now);
+  });
+
+  // One pass at a time: a snapshot change and the minute tick never send twice. Each pass
+  // reads the providers after its wait, so it never sends from a list that has moved on.
+  const lock = yield* Semaphore.make(1);
+  const runOnce = lock.withPermits(1)(
+    run.pipe(
+      Effect.catchCause((cause) => Effect.logWarning("full-reset reminder pass failed", { cause })),
+    ),
+  );
 
   yield* providers.streamChanges.pipe(
-    Stream.runForEach(runSafely),
+    Stream.runForEach(() => runOnce),
     Effect.ignoreCause({ log: true }),
     Effect.forkScoped,
   );

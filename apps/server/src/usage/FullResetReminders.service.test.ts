@@ -8,6 +8,7 @@ import {
 import type { RelayNotice } from "@specweave-studio/contracts/relay";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -44,6 +45,23 @@ const codex = (checkedAt: number, expiresAt: number, id = "codex"): ServerProvid
     },
   },
 });
+
+/** The same account after its reset was used. */
+const used = (checkedAt: number, id = "codex"): ServerProvider => ({
+  ...codex(checkedAt, NOW, id),
+  usageLimits: {
+    checkedAt: iso(checkedAt),
+    windows: [],
+    resetCredits: { availableCount: 0, fullResetExpiries: [] },
+  },
+});
+
+/** Lets the worker's own first pass reach its usage read. */
+const untilRead = (state: { readonly reads: ReadonlyArray<string> }) =>
+  Effect.gen(function* () {
+    for (let turn = 0; turn < 1_000 && state.reads.length === 0; turn += 1) yield* Effect.yieldNow;
+    expect(state.reads).toHaveLength(1);
+  });
 
 /** A machine nobody has a window open on: readings change only when the worker asks. */
 const machine = (options: {
@@ -121,15 +139,7 @@ describe("FullResetReminders with no window open (1558 AC-03)", () => {
       yield* TestClock.setTime(NOW);
       const { state, start } = machine({
         providers: [codex(NOW - 7 * HOUR, NOW + 20 * HOUR)],
-        read: (provider) =>
-          Effect.succeed({
-            ...provider,
-            usageLimits: {
-              checkedAt: iso(NOW),
-              windows: [],
-              resetCredits: { availableCount: 0, fullResetExpiries: [] },
-            },
-          }),
+        read: () => Effect.succeed(used(NOW)),
       });
       const service = yield* start(yield* tempDir);
       yield* service.runOnce;
@@ -154,7 +164,7 @@ describe("FullResetReminders with no window open (1558 AC-03)", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("a read that never answers does not stop later passes", () =>
+  it.effect("a read that never answers ends its pass, and a later pass sends", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       const { state, start } = machine({
@@ -162,12 +172,77 @@ describe("FullResetReminders with no window open (1558 AC-03)", () => {
         read: () => Effect.never,
       });
       const service = yield* start(yield* tempDir);
-      for (let turn = 0; turn < 1_000 && state.reads.length === 0; turn += 1)
-        yield* Effect.yieldNow;
-      expect(state.reads).toHaveLength(1);
-      state.providers = [codex(NOW, NOW + 20 * HOUR)];
+      yield* untilRead(state);
       yield* TestClock.adjust("2 minutes");
       yield* service.runOnce;
+      expect(state.published).toEqual([]);
+      state.providers = [codex(NOW, NOW + 20 * HOUR)];
+      yield* service.runOnce;
+      expect(state.published).toHaveLength(1);
+      expect(state.reads).toHaveLength(1);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reads again when a turn moved the usage time but carried an old reset balance", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const turn = codex(NOW, NOW + 20 * HOUR);
+      const { state, start } = machine({
+        providers: [
+          {
+            ...turn,
+            usageLimits: { ...turn.usageLimits!, resetCreditsObservedAt: iso(NOW - 7 * HOUR) },
+          },
+        ],
+        read: () => Effect.succeed(used(NOW)),
+      });
+      const service = yield* start(yield* tempDir);
+      yield* service.runOnce;
+      expect(state.reads).toEqual(["codex"]);
+      expect(state.published).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("a pass that waited sends from the current list, not the one it queued with", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const other = (provider: ServerProvider): ServerProvider => ({
+        ...provider,
+        auth: { status: "authenticated", email: "other@example.com" },
+      });
+      const slow = codex(NOW - 7 * HOUR, NOW + 20 * HOUR);
+      const { state, start } = machine({
+        providers: [slow, other(codex(NOW, NOW + 20 * HOUR, "codex-2"))],
+        read: () => Effect.never,
+      });
+      const service = yield* start(yield* tempDir);
+      yield* untilRead(state);
+      const waiting = yield* Effect.forkChild(service.runOnce);
+      for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+      state.providers = [slow, other(used(NOW, "codex-2"))];
+      yield* TestClock.adjust("1 minute");
+      yield* Fiber.join(waiting);
+      expect(state.published).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("tries the account's next row when the first cannot read", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const { state, start } = machine({
+        providers: [
+          codex(NOW - 7 * HOUR, NOW + 20 * HOUR),
+          codex(NOW - 7 * HOUR, NOW + 20 * HOUR, "codex-2"),
+        ],
+        read: (provider) =>
+          Effect.succeed(
+            provider.instanceId === "codex-2" ? codex(NOW, NOW + 20 * HOUR, "codex-2") : provider,
+          ),
+      });
+      const service = yield* start(yield* tempDir);
+      yield* service.runOnce;
+      yield* service.runOnce;
+      expect(state.reads).toEqual(["codex", "codex-2"]);
       expect(state.published).toHaveLength(1);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
@@ -181,12 +256,16 @@ describe("FullResetReminders with no window open (1558 AC-03)", () => {
         { providers: [codex(stale, NOW + 20 * HOUR)], alerts: false },
         { providers: [{ ...codex(stale, NOW + 20 * HOUR), enabled: false }] },
         { providers: [codex(stale, NOW + 20 * HOUR), codex(NOW, NOW + 20 * HOUR, "codex-2")] },
+        // The account's newer row already shows the reset was used.
+        { providers: [codex(stale, NOW + 20 * HOUR), used(NOW, "codex-2")], silent: true },
+        { providers: [codex(NOW - HOUR, NOW + 20 * HOUR), used(NOW, "codex-2")], silent: true },
       ];
       for (const options of cases) {
         const { state, start } = machine(options);
         const service = yield* start(yield* tempDir);
         yield* service.runOnce;
         expect(state.reads).toEqual([]);
+        if ("silent" in options) expect(state.published).toEqual([]);
       }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
