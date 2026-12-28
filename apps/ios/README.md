@@ -33,6 +33,15 @@ When Persi is linked across machines, the same button in Persi's chat lists them
 
 Persi's bell and sparkles icons draw as the Persi mark. `node scripts/brand/persi-glyph.mjs` writes its geometry to `SWCKit/Sources/Weave/Components/PersiMarkGeometry.swift`; `--check` fails when that file is out of step.
 
+## Save or share a picture
+
+Touch and hold a picture in a reply and choose **Save to Photos** or **Share…**. Opening the picture shows the same two actions as buttons at the top, and so does a photo on one of your own messages.
+
+- The picture is fetched again from its machine at full size and saved as it is, so a GIF stays animated. A picture over 64 MB is refused.
+- The first save asks for permission to add to Photos. Persi never reads your library. If you answered no, the app offers **Open Settings**.
+- An SVG has **Share** only, since Photos holds no vector files.
+- Share sends the picture itself as a file. The temporary copy is removed when the share sheet closes.
+
 ## Requirements
 
 - Xcode 26.3 or later, with the iOS 26 simulator runtime
