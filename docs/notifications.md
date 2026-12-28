@@ -10,6 +10,14 @@ Clicking a thread notification opens its original environment, project and threa
 
 Browser permission is refreshed when settings regain focus and when supported permission-change events arrive. Denied permission requires changing browser/site settings. Native OS permission is managed in system settings; Electron's delivery callback cannot establish that a banner was visible or a person saw it. Focus modes may suppress banners. Send test reports a submission result, not physical receipt.
 
+## Which computer shows a thread alert
+
+The alert follows the thread’s owner. For a remote worker, that’s the computer whose coordinator launched it. Otherwise it’s the thread’s own computer.
+
+The owner needs a connected desktop window or web page on that computer. A foreground window counts even if it’s been left open without input. A background window counts when someone used the keyboard or pointer in any app within the last 120 seconds. Locking or suspending the computer overrides both. After Persi’s computer-use tools send input, only a foreground window counts for 120 seconds.
+
+While the owner is in use, other computers hold back the toast, system alert and sound. They check once more after 122 seconds. If the owner has gone idle and the same run still needs attention, the usual delivery rules apply. They also apply when the owner can’t be reached, takes longer than 1.5 seconds to answer or runs an older version. An alert that names another computer uses its colour on the card.
+
 ## Per-project levels
 
 Each project's row menu in the sidebar has a Notifications item with four levels. The level is saved on the project on every machine that has it, so desktop alerts, browser alerts and phone pushes all follow it; the device settings above still decide whether a device alerts at all.
