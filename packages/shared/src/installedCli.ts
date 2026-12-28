@@ -21,6 +21,12 @@ const isOurPackage = (directory: string): boolean => {
 };
 
 /**
+ * What our launchers contain. The desktop app's AppImage and Windows launchers only start the app's
+ * own shim, so they carry its marker instead (apps/desktop/src/cli/commandLineTool.ts).
+ */
+const LAUNCHER_TEXT = /STUDIO_CLI_NAME|specweave-studio|specwithcode-desktop-(?:launcher|shim) /;
+
+/**
  * Whether `file` runs our CLI. Another program can own the name `persi`, and the installers
  * leave it alone, so a name on PATH is not enough.
  */
@@ -34,7 +40,7 @@ const runsOurCli = (file: string): boolean => {
     if (base === "bin.mjs") return isOurPackage(NodePath.dirname(real));
     if (base === "specweave-studio" || base === "specweave-studio.exe") return true;
     if (info.size > MAX_LAUNCHER_BYTES) return false;
-    return /STUDIO_CLI_NAME|specweave-studio/.test(NodeFS.readFileSync(real, "utf8"));
+    return LAUNCHER_TEXT.test(NodeFS.readFileSync(real, "utf8"));
   } catch {
     return false;
   }
