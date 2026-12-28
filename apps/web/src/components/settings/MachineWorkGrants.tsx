@@ -564,7 +564,7 @@ export function MachineWorkGrantRow({
                 <Hint
                   label={
                     grant.messageThreads
-                      ? tx("Can message all threads")
+                      ? tx("Can message this machine's threads")
                       : tx("Can message only its own threads")
                   }
                   hint={workGrantMessagesNote(grant, tx)}

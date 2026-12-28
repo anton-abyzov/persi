@@ -114,7 +114,7 @@ const hereLabelOf = (labels: ReadonlyMap<string, string>) =>
     ),
   );
 
-const hereOf = (work: WorkGrantContext) => work.hereLabel ?? "this machine";
+export const hereOf = (work: WorkGrantContext) => work.hereLabel ?? "this machine";
 
 /**
  * The grant the caller acts under here, if any: a worker-grant client's own,
@@ -302,15 +302,19 @@ export const assertCoordinatorEpoch = Effect.fn("mcp.assertCoordinatorEpoch")(fu
  * `message` access (a send or an interrupt) also reaches this machine's own
  * threads when the owner turned that on for the grant. It covers only calls the
  * other machine makes itself, never work it started here, and never this
- * machine's coordinator thread. Every other change stays refused.
+ * machine's coordinator thread or a thread a third machine started. Every other
+ * change stays refused. The result says when only that choice let the call
+ * through, so a send can keep what is the owner's: open cards and a held queue.
  */
+export type ThreadWriteGround = "own" | "messages";
 export type ThreadWriteAccess = "change" | "message";
 export const assertThreadWritable = Effect.fn("mcp.assertThreadWritable")(function* (
   work: WorkGrantContext | undefined,
   thread: Pick<OrchestrationV2ThreadShell, "id" | "projectId" | "lineage">,
   access: ThreadWriteAccess = "change",
 ) {
-  if (work === undefined) return;
+  const own: ThreadWriteGround = "own";
+  if (work === undefined) return own;
   yield* refuseRevoked(work);
   const project = yield* findProject(thread.projectId);
   // A thread whose project this machine cannot read is not one the grant may change.
@@ -323,22 +327,15 @@ export const assertThreadWritable = Effect.fn("mcp.assertThreadWritable")(functi
   // Work that must stay on this machine steers only threads held to the same limit: any
   // other thread it wrote to would carry its task on without it.
   const singleHop = work.origin?.singleHop === true;
-  if (!singleHop && work.grant.legacy === true && !linked) return;
+  if (!singleHop && work.grant.legacy === true && !linked) return own;
   if (
     !singleHop &&
     linked &&
     settings?.coordinatorBinding !== undefined &&
     settings.coordinatorBinding.state !== "active"
   )
-    return;
+    return own;
   const isCoordinator = isProjectCoordinatorThreadId(thread.id, project);
-  if (
-    access === "message" &&
-    work.grant.messageThreads === true &&
-    work.origin === undefined &&
-    !isCoordinator
-  )
-    return;
   const owner = isCoordinator
     ? undefined
     : yield* WorkGrants.WorkGrants.pipe(
@@ -349,19 +346,20 @@ export const assertThreadWritable = Effect.fn("mcp.assertThreadWritable")(functi
     owner?.coordinatorEnvironmentId === work.grant.coordinatorEnvironmentId &&
     (!singleHop || owner.singleHop === true)
   )
-    return;
+    return own;
   if (singleHop)
     return yield* new OrchestratorMcpFailure({
       code: "outside_grant_scope",
       message: `This worker stays on ${hereOf(work)} and steers only the threads it started here, so it may read this thread but not send to, interrupt or change it.`,
     });
+  // Only what this machine started itself: a third machine's work here is not its to give.
+  const messageable =
+    access === "message" && work.origin === undefined && !isCoordinator && owner === undefined;
+  if (messageable && work.grant.messageThreads === true)
+    return "messages" satisfies ThreadWriteGround;
   // Said only where turning it on would let this same call through.
   const hint =
-    access === "message" &&
-    work.grant.messageThreads === false &&
-    work.grant.owner === "self" &&
-    work.origin === undefined &&
-    !isCoordinator
+    messageable && work.grant.messageThreads === false && work.grant.owner === "self"
       ? ` ${messageThreadsHint(hereOf(work))}`
       : "";
   return yield* new OrchestratorMcpFailure({
@@ -377,6 +375,20 @@ export const assertThreadWritable = Effect.fn("mcp.assertThreadWritable")(functi
 /** Where the user lets another machine's agents message this machine's own threads. */
 export const messageThreadsHint = (here: string) =>
   `Only the user can allow it: on ${here}, turn on Messages in Settings > Machines > Who can run work here.`;
+
+/** Another machine may message this thread, but its cards are for the people here to answer. */
+export const refuseAnsweringOwnersCards = (here: string) =>
+  new OrchestratorMcpFailure({
+    code: "outside_grant_scope",
+    message: `Nothing was sent. This thread is ${here}'s own work, so its open questions are answered on ${here}. Send the message without answersRequestIds; the questions stay open.`,
+  });
+
+/** ...and a queue held there is continued there. */
+export const refuseReleasingHeldQueue = (here: string) =>
+  new OrchestratorMcpFailure({
+    code: "outside_grant_scope",
+    message: `Nothing was sent. This thread is ${here}'s own work and its queue is held, for example by Stop; a message would run what waits in it. It has to be continued on ${here} first.`,
+  });
 
 /**
  * Sending to a thread runs it on its own sign-in, which must be one the grant

@@ -388,7 +388,7 @@ export function workGrantMessagesNote(
   const machine = grant.machineLabel;
   return grant.messageThreads
     ? tx(
-        "On: agents on {machine} may message and stop any thread on this machine, in the projects and with the sign-ins it may use, except this machine's coordinator. A thread that gets a message keeps its own access level, and Stop for {machine} does not end it.",
+        "On: agents on {machine} may message and stop threads this machine started itself, in the projects and with the sign-ins it may use, except this machine's coordinator. They cannot answer a thread's open questions or run messages held in its queue. A thread that gets a message keeps its own access level, and Stop for {machine} does not end it.",
         { machine },
       )
     : tx(

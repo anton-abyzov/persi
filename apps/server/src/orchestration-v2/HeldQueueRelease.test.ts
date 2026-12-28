@@ -13,9 +13,11 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import { contextCompactCommand, contextRetryCommand } from "./ContextOverflowRecoveryWorker.ts";
+import { HeldQueueGuard } from "./HeldQueueGuard.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import type { ProviderAdapterV2Shape } from "./ProviderAdapter.ts";
@@ -262,6 +264,46 @@ it.effect("tells a sender whether its message joined a held queue or released on
     });
     assert.equal(sent.delivery, "started");
     assert.equal(sent.releasedHeldRuns, 2);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a guarded send never continues a held queue, and goes through once someone did", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const threadId = ThreadId.make("thread:held-guard");
+    yield* createThread(threadId);
+    yield* send(threadId, "brief", "start_immediately", "user");
+    yield* send(threadId, "handoff 1", "queue_after_active");
+    yield* stop(threadId);
+    const refused = yield* Ref.make(false);
+    const guarded = (mode: "auto" | "queue") =>
+      threads
+        .sendToThread({
+          projectId,
+          commandId: CommandId.make("command:held-guard"),
+          threadId,
+          messageId: MessageId.make("message:held-guard"),
+          text: "From another machine",
+          attachments: [],
+          mode,
+          createdBy: "agent",
+          creationSource: "mcp",
+        })
+        .pipe(Effect.provideService(HeldQueueGuard, { refused }));
+
+    for (const mode of ["auto", "queue"] as const) {
+      yield* Ref.set(refused, false);
+      yield* guarded(mode).pipe(Effect.flip);
+      assert.isTrue(yield* Ref.get(refused));
+      assert.deepEqual(yield* runs(threadId), ["interrupted", "queued:held"]);
+    }
+
+    // Nothing was recorded for the refused id, so the same send works after the owner continues.
+    yield* send(threadId, "go on", "start_immediately", "user");
+    yield* Ref.set(refused, false);
+    yield* guarded("queue");
+    assert.isFalse(yield* Ref.get(refused));
+    assert.lengthOf(yield* runs(threadId), 4);
   }).pipe(Effect.provide(layerTest)),
 );
 

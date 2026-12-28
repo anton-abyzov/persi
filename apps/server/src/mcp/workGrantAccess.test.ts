@@ -338,6 +338,27 @@ describe("messages to this machine's own threads (2087)", () => {
     }),
   );
 
+  it.effect(
+    "leaves a third machine's thread alone, and says when the choice let a call through",
+    () =>
+      Effect.gen(function* () {
+        const on = granted({ messageThreads: true });
+        const third = { "from-m1": EnvironmentId.make("env-m1"), "from-m4": M4 };
+        for (const messageThreads of [true, false]) {
+          const work = granted({ messageThreads });
+          const failure = refusal(
+            yield* check(active, "from-m1", third, work, undefined, [], "message"),
+          );
+          // Turning Messages on would not let it through, so nobody is sent to the switch.
+          expect(failure).not.toContain("turn on Messages");
+        }
+        expect(yield* send(active, "started-here", on)).toEqual(Exit.succeed("messages"));
+        expect(yield* check(active, "from-m4", third, on, undefined, [], "message")).toEqual(
+          Exit.succeed("own"),
+        );
+      }),
+  );
+
   it.effect("does not outlast a revoke or a coordinator takeover", () =>
     Effect.gen(function* () {
       const revoked = granted({ messageThreads: true, revoked: true });

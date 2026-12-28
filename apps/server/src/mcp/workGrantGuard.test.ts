@@ -15,6 +15,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import type * as Toolkit from "effect/ai/Toolkit";
 
@@ -23,6 +24,7 @@ import * as ServerConfig from "../config.ts";
 import * as RemoteWorkers from "../fleet/RemoteWorkers.ts";
 import * as WorkGrants from "../fleet/WorkGrants.ts";
 import { workerClientName } from "../fleet/workerGrantMint.ts";
+import { HeldQueueGuard } from "../orchestration-v2/HeldQueueGuard.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -58,6 +60,8 @@ import { ThreadToolkit } from "./toolkits/thread/tools.ts";
  * only projects linked to M4MAX.
  */
 const HERE = EnvironmentId.make("env-m3");
+/** A message the mocked send treats as aimed at a thread whose queue is held. */
+const HELD = "Please run what waits here.";
 const M4 = EnvironmentId.make("env-m4");
 const codex = ProviderInstanceId.make("codex");
 const linkedProject = ProjectId.make("linked");
@@ -156,7 +160,19 @@ const setup = (prefix: string, options: { readonly projections?: boolean } = {})
           ) as never,
       }),
       Layer.mock(OrchestratorMcpService.OrchestratorMcpService)({
-        sendToThread: (_scope, input) => reach(`message:${input.threadId}`) as never,
+        sendToThread: (_scope, input) =>
+          Effect.gen(function* () {
+            const guard = yield* HeldQueueGuard;
+            if (guard === undefined || input.message !== HELD)
+              return yield* reach(
+                `message:${input.threadId}${guard === undefined ? "" : ":guarded"}`,
+              );
+            yield* Ref.set(guard.refused, true);
+            return yield* new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: "wrapped",
+            });
+          }) as never,
         interruptThread: (_scope, input) => reach(`interrupt:${input.threadId}`) as never,
       }),
       Layer.mock(Orchestrator.OrchestratorV2)({
@@ -339,7 +355,31 @@ describe("2087: messages to this machine's own threads", () => {
       yield* world.call("orchestrator", "studio_thread_interrupt", world.fromM4, {
         threadId: linkedLocal,
       });
-      expect(world.reached).toEqual([`message:${linkedLocal}`, `interrupt:${linkedLocal}`]);
+      expect(world.reached).toEqual([`message:${linkedLocal}:guarded`, `interrupt:${linkedLocal}`]);
+
+      // The owner's open cards and a queue the owner held stay the owner's.
+      const answering = yield* world.call("orchestrator", "studio_thread_send", world.fromM4, {
+        threadId: linkedLocal,
+        ...send,
+        answersRequestIds: ["request-1"],
+      });
+      refused(answering, "send that closes a card");
+      expect(String(answering.message)).toContain("without answersRequestIds");
+      const held = yield* world.call("orchestrator", "studio_thread_send", world.fromM4, {
+        threadId: linkedLocal,
+        message: HELD,
+      });
+      refused(held, "send into a held queue");
+      expect(String(held.message)).toContain("its queue is held");
+      expect(world.reached).toHaveLength(2);
+
+      // Its own thread here takes both, as before.
+      yield* world.call("orchestrator", "studio_thread_send", world.fromM4, {
+        threadId: linkedOwned,
+        message: HELD,
+        answersRequestIds: ["request-1"],
+      });
+      expect(world.reached.splice(2)).toEqual([`message:${linkedOwned}`]);
 
       // Outside the grant's projects it stays refused, and so does every other change.
       refused(
@@ -353,6 +393,7 @@ describe("2087: messages to this machine's own threads", () => {
         ["studio_thread_organize", { action: "archive" }],
         ["studio_queue_resume", {}],
         ["studio_thread_configure", { modelSelection: selection(codex) }],
+        ["studio_pending_request_respond", { requestId: "request-1", answers: {} }],
       ] as const)
         refused(
           yield* world.call("thread", tool, world.fromM4, { threadId: linkedLocal, ...params }),

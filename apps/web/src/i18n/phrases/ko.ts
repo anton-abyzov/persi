@@ -4747,10 +4747,10 @@ export const ko: PhraseCatalog = {
   "Let another of your machines run work here": "내 다른 컴퓨터가 여기서 작업을 실행하도록 허용",
   "Let {machine} message this machine's threads":
     "{machine}이(가) 이 컴퓨터의 스레드에 메시지를 보내도록 허용",
-  "Can message all threads": "모든 스레드에 메시지 가능",
+  "Can message this machine's threads": "이 컴퓨터의 스레드에 메시지 가능",
   "Can message only its own threads": "자신의 스레드에만 메시지 가능",
-  "On: agents on {machine} may message and stop any thread on this machine, in the projects and with the sign-ins it may use, except this machine's coordinator. A thread that gets a message keeps its own access level, and Stop for {machine} does not end it.":
-    "켜짐: {machine}의 에이전트는 허용된 프로젝트와 로그인 범위에서 이 컴퓨터의 코디네이터를 제외한 모든 스레드에 메시지를 보내고 중지할 수 있습니다. 메시지를 받은 스레드는 자체 액세스 수준을 유지하며, {machine}을(를) 중지해도 종료되지 않습니다.",
+  "On: agents on {machine} may message and stop threads this machine started itself, in the projects and with the sign-ins it may use, except this machine's coordinator. They cannot answer a thread's open questions or run messages held in its queue. A thread that gets a message keeps its own access level, and Stop for {machine} does not end it.":
+    "켜짐: {machine}의 에이전트는 허용된 프로젝트와 로그인 범위에서 이 컴퓨터가 직접 시작한 스레드(코디네이터 제외)에 메시지를 보내고 중지할 수 있습니다. 스레드의 열린 질문에 답하거나 대기열에 보류된 메시지를 실행할 수는 없습니다. 메시지를 받은 스레드는 자체 액세스 수준을 유지하며, {machine}을(를) 중지해도 종료되지 않습니다.",
   "Off: agents on {machine} can read threads on this machine, but can message or stop only the ones they started here.":
     "꺼짐: {machine}의 에이전트는 이 컴퓨터의 스레드를 읽을 수 있지만, 여기서 직접 시작한 스레드에만 메시지를 보내거나 중지할 수 있습니다.",
   "Let {machine} manage scheduled routines": "{machine}이(가) 예약된 루틴을 관리하도록 허용",
