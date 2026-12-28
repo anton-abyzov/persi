@@ -370,6 +370,37 @@ describe("Jarvis2PreviewCard", () => {
     expect(permissions.mock.calls.length).toBeGreaterThan(permCallsBefore);
   });
 
+  it("says the spend cap covers planner calls only and cloud voice output is billed separately", async () => {
+    const { bridge } = makeMockBridge(true);
+    bridge.getConfig = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        config: {
+          ...JARVIS2_DEFAULT_CONFIG,
+          previewEnabled: true,
+          modelProvider: "openai-api" as const,
+          voiceOutput: "openai-tts" as const,
+        },
+        keys: {},
+        consentValid: true,
+        recipients: ["OpenAI API"],
+      },
+    })) as DesktopJarvis2Bridge["getConfig"];
+    await act(async () => {
+      root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
+    });
+
+    const text = container.textContent ?? "";
+    expect(text).toContain("Monthly Spend Cap");
+    expect(text).toContain("This cap covers per-token planner calls only.");
+    expect(text).toContain(
+      "Cloud voice output (OpenAI TTS or ElevenLabs) is off by default and is not counted toward the monthly spend cap",
+    );
+    expect(text).toContain("its provider bills you separately per character.");
+    // The old copy read as if every per-token call were capped.
+    expect(text).not.toContain("Per-token planner calls are off until you set a cap above $0. Persi refuses");
+  });
+
   it("ignores Enter in the command input while Start with Mic is pending and surfaces helper crash errors", async () => {
     let resolveStart: ((val: { readonly ok: false; readonly error: string }) => void) | null = null;
     const runTurn = vi.fn(async () => ({ ok: true as const, value: {} }));

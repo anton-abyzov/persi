@@ -17,6 +17,7 @@ import {
   JARVIS2_MODEL_CATALOG,
   JARVIS2_SPEECH_INPUT_CATALOG,
   JARVIS2_TEXT_PARSER_CATALOG,
+  JARVIS2_CLOUD_VOICE_BILLING_NOTE,
   JARVIS2_VOICE_OUTPUT_CATALOG,
   type Jarvis2CapabilityState,
   type Jarvis2Config,
@@ -533,7 +534,7 @@ export function Jarvis2PreviewCard({
           {selectedModelDesc.billing === "api_key" ? (
             <SettingsRow
               title="Monthly Spend Cap"
-              description={`Per-token planner calls are off until you set a cap above $0. Persi refuses a call before sending it when its worst case at the model's list rates would pass this cap, and refuses models with no listed price. This month (estimate): $${(spend?.usd ?? 0).toFixed(2)} over ${spend?.calls ?? 0} calls. The ChatGPT plan and local models are not metered.`}
+              description={`This cap covers per-token planner calls only. They are off until you set a cap above $0. Persi Jarvis refuses a planner call before sending it when its worst case at the model's list rates would pass this cap, and refuses models with no listed price. This month (estimate): $${(spend?.usd ?? 0).toFixed(2)} over ${spend?.calls ?? 0} planner calls. The ChatGPT plan and local models are not metered. ${JARVIS2_CLOUD_VOICE_BILLING_NOTE}`}
               control={
                 <div className="flex items-center gap-1.5">
                   <Input
