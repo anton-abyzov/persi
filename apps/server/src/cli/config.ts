@@ -22,6 +22,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import { Argument, Flag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
+import { currentCliName } from "./cliName.ts";
 import { isExtraAccountHome } from "../accountHome.ts";
 import { readBootstrapEnvelope } from "../bootstrap.ts";
 import * as ServerConfig from "../config.ts";
@@ -324,7 +325,7 @@ const recordStoredPortTaken = (
     if (heldBy !== null) {
       const holder = heldBy.length > 0 ? `uid ${heldBy.join(", uid ")}` : "another process";
       yield* Effect.logError(
-        `The stored port ${String(storedPort)} is held by ${holder}. This instance runs on the temporary port ${String(port)} and stays reachable through Connect; \`specweave-studio service status\` shows it.`,
+        `The stored port ${String(storedPort)} is held by ${holder}. This instance runs on the temporary port ${String(port)} and stays reachable through Connect; \`${currentCliName()} service status\` shows it.`,
       );
     }
     yield* updatePortOwnershipReport(baseDir, {

@@ -216,6 +216,7 @@ enum ThreadAttention {
     "payment:",
     "cloud-delete:",
     "project-route:",
+    "mod-approve:",
   ]
 
   /// Same person-only question card prefixes as `isPersonOnlyQuestionCard` in contracts.

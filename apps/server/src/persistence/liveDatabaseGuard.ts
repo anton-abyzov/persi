@@ -53,6 +53,7 @@ import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+import { currentCliName } from "../cli/cliName.ts";
 
 export const LIVE_DATABASE_SUFFIXES = ["", "-wal", "-shm", "-journal"] as const;
 // The files SQLite keeps open while in WAL mode: the ones whose locks matter.
@@ -287,7 +288,7 @@ export class LiveDatabaseFileAccessError extends Error {
     super(
       `EACCES: ${operation} refused for '${path}': it is the live Persi database. ` +
         "Opening it outside SQLite drops the service's SQLite locks. " +
-        "Use `specweave-studio db snapshot` or `specweave-studio db query` instead.",
+        `Use \`${currentCliName()} db snapshot\` or \`${currentCliName()} db query\` instead.`,
     );
     this.name = "LiveDatabaseFileAccessError";
     this.syscall = operation;
@@ -319,7 +320,7 @@ const keepOpen = (operation: string, path: string, fd: number, handle?: object):
     `${operation} refused for '${path}' (descriptor ${fd}): it is the live Persi database. ` +
       "Closing it would drop the service's SQLite locks, so the descriptor stays open, and every " +
       "path opened through node:fs is now checked by file identity. " +
-      "Use `specweave-studio db snapshot` or `specweave-studio db query` instead.",
+      `Use \`${currentCliName()} db snapshot\` or \`${currentCliName()} db query\` instead.`,
   );
   report(error.message, error.stack);
 };

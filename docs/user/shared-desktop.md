@@ -110,7 +110,9 @@ you.
 ![Home Mac in the list of machines, with the View screen button](../images/shared-desktop/view-screen.webp)
 
 1. Open **Settings > Machines** and press **View screen** on the computer's card. In the desktop app
-   the screen opens in its own window. In a browser it opens over the page.
+   the screen opens in its own window. In a browser it opens over the page. If the button says
+   **Screen is off** or **Can't view yet**, pressing it opens the card at the line that says what is
+   missing, not the screen.
 2. Press **Request control** when you want to click or type.
 3. If the computer is locked, type its login password in the **Locked** panel. Persi passes it to
    the system and does not save it.
@@ -123,9 +125,9 @@ you.
 On a slow connection, turn on **Low bandwidth** in the viewer. **Picture details** shows how the
 picture arrives. If the computer has several displays, the viewer has a button for each one.
 
-If a computer's screen is not set up yet, its card can show **Ask … to set up**. It sends a notice
-to that computer, at most once in 10 minutes, and turns nothing on. A person there still has to do
-it.
+If a computer's screen is not set up yet, its open card can show **Remind me on …**. It leaves a
+reminder in Persi on that computer, at most once in 10 minutes, and turns nothing on. A person
+there still has to do it. The card then says whether the reminder is waiting or was seen.
 
 ### Use a Mac's shortcuts and Spaces
 

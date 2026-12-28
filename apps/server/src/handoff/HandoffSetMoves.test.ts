@@ -274,6 +274,47 @@ describe("a thread in a worktree set", () => {
     }),
   );
 
+  it.effect.each([
+    ["the project's repository leads the set", false, true],
+    ["a nested repository leads it", true, true],
+    ["a nested repository leads it, in a checkpoint from an older version", true, false],
+  ] as const)("is not copied in part once its folder was removed: %s", ([, nested, marked]) =>
+    Effect.gen(function* () {
+      const rig = yield* makeRig(temporary);
+      const [a, b] = rig.machines as [RigMachine, RigMachine];
+      const { folder } = withSet(rig, t1);
+      rig.addThread(a, t2);
+      const manifest = worktreeSetManifestPath(folder, NodePath);
+      if (nested) {
+        const list = JSON.parse(NodeFS.readFileSync(manifest, "utf8"));
+        NodeFS.writeFileSync(
+          manifest,
+          JSON.stringify({ ...list, members: list.members.toReversed() }),
+        );
+      }
+      yield* a.moves.preflight({ destinationEnvironmentId: b.environmentId, threadIds: [t1, t2] });
+      const record = a.document.threads[t1]!;
+      expect(record.checkpoint).toMatchObject({ worktreeSet: true });
+      const { worktreeSet: _, ...unmarked } = record.checkpoint!;
+      a.document = {
+        ...a.document,
+        threads: {
+          ...a.document.threads,
+          [t2]: { ...a.document.threads[t2]!, replicas: [] },
+          [t1]: { ...record, replicas: [], checkpoint: marked ? record.checkpoint : unmarked },
+        },
+      };
+      NodeFS.rmSync(folder, { recursive: true, force: true });
+      NodeFS.rmSync(manifest);
+      rig.network.calls.length = 0;
+
+      yield* a.moves.replicate;
+
+      // The thread in one repository was copied; of the set, not one repository.
+      expect(replicated(rig, b).map((frame) => frame.sourceThreadId)).toEqual([t2]);
+    }),
+  );
+
   it.effect("leaves nothing behind when a member cannot be built at the takeover", () =>
     Effect.gen(function* () {
       const rig = yield* makeRig(temporary);
@@ -1096,7 +1137,10 @@ describe("the members of a set, each measured on its own", () => {
       JSON.stringify({ version: 1, members: [{ repository: at.lib, relativePath: LIB }] }),
     );
     // No member is the folder itself: the thread's checkpoint is written in the first one.
-    expect(await checkpointFolder(at.folder)).toBe(NodePath.join(at.folder, LIB));
+    expect(await checkpointFolder(at.folder)).toEqual({
+      path: NodePath.join(at.folder, LIB),
+      inSet: true,
+    });
   });
 
   describe("built on the other machine", () => {

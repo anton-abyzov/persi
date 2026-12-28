@@ -1,4 +1,4 @@
-# Persi for iPhone: architecture
+# Persi for iPhone and iPad: architecture
 
 A native SwiftUI client that controls Persi on your machines: Persi, project
 coordinators, threads and the essential settings. It talks to the servers machines
@@ -7,7 +7,7 @@ managed tunnel) or a direct pairing.
 
 ## Decisions
 
-- Swift 6 with complete concurrency checking, SwiftUI, iOS 26 minimum, iPhone first.
+- Swift 6 with complete concurrency checking, SwiftUI, iOS 26 minimum. One Universal target for iPhone and iPad; layout follows the window width, never the device idiom.
 - XcodeGen (`project.yml`) for the app shell; everything else is one local Swift package,
   `SWCKit`, so the protocol and sync layers test with `swift test` on macOS.
 - One third-party dependency, the Clerk iOS SDK (`ClerkKit`), in the app target only, for
@@ -186,4 +186,4 @@ text follows Dynamic Type.
 ## Not in v1
 
 Live Activities, opening a thread from a notification, attachments, terminal and diffs,
-iPad layout, SSH routes.
+multiple windows on iPad, SSH routes.

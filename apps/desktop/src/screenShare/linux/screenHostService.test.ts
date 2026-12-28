@@ -46,6 +46,8 @@ describe("the Linux screen service (2018)", () => {
       enabled: true,
       supported: true,
       busy: false,
+      // 2081: it answers an ask to set up, with "cannot": it has no window for a reminder.
+      answersAsks: true,
       readiness: { platform: "linux", screenRecording: true, controlList: "", control: null },
     });
     h.broker.tell({ t: "displays", displays: [], reason: "no_display" });

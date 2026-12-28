@@ -243,6 +243,8 @@ export class ScreenHostService {
         platform: "linux",
         ...(screen.noDisplay() ? { reason: "no_display" } : {}),
       }),
+      // 2081 D-06: this service has no window to keep a reminder in, and says so.
+      onSetupRequest: () => "cannot",
     });
     this.running = { store, sessions, host, screen, control, questions, programs };
     this.turnOn();

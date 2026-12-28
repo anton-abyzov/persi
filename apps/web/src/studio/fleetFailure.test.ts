@@ -10,7 +10,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
 
-import { accountJoinFailureMessage, fleetAddFailureMessage } from "./fleet";
+import {
+  accountJoinFailureMessage,
+  allowWorkersFailureMessage,
+  fleetAddFailureMessage,
+} from "./fleet";
 
 const failureOf = async (error: Error): Promise<Cause.Cause<unknown>> => {
   const exit = await Effect.runPromiseExit(
@@ -34,6 +38,18 @@ describe("fleetAddFailureMessage", () => {
   it("falls back only when the server said nothing", async () => {
     const cause = await failureOf(new TypeError("network down"));
     expect(fleetAddFailureMessage(cause)).toBe("Could not add this machine. Refresh, then retry.");
+  });
+});
+
+describe("allowWorkersFailureMessage", () => {
+  it("keeps the server's words, such as how long to wait, and falls back without any", async () => {
+    const message = "Wait a minute before allowing workers on this machine again.";
+    const refused = await failureOf(new EnvironmentHttpBadRequestError({ message }));
+    expect(allowWorkersFailureMessage(refused)).toBe(message);
+    const silent = await failureOf(new TypeError("network down"));
+    expect(allowWorkersFailureMessage(silent)).toBe(
+      "Could not allow workers on this machine. Refresh, then retry.",
+    );
   });
 });
 

@@ -110,6 +110,39 @@ enum RelayFixture {
     #expect(session.refreshes == [false, true])
   }
 
+  /// The session is fine but the account does not let this device in, or
+  /// something in front of the relay answered. Neither is a sign-out, and
+  /// neither tells the person to sign in.
+  @Test(arguments: [
+    (#"{"_tag":"RelayAuthInvalidError","code":"auth_invalid","reason":"not_authorized","traceId":"t"}"#, "auth_invalid", "not_authorized"),
+    ("", nil, nil),
+    (#"{"code":"other","reason":"invalid_bearer"}"#, "other", "invalid_bearer"),
+  ] as [(String, String?, String?)]) func anyOther401IsRetriedNotASignOut(body: String, code: String?, reason: String?) async {
+    let expected = ConnectError.relay(status: 401, code: code, reason: reason)
+    let exchange = FakeHTTP { request in
+      request.url?.path == "/v1/client/dpop-token" ? (401, body) : (200, RelayFixture.connect)
+    }
+    await #expect(throws: expected) { try await client(exchange, session: FakeSession(["stale", "fresh"])).connect("env-1", deviceId: "device-1") }
+    await #expect(throws: expected) { try await client(FakeHTTP { _ in (401, body) }, session: FakeSession(["stale", "fresh"])).environments() }
+    #expect(!expected.isPermanent)
+    #expect(!expected.localizedDescription.localizedCaseInsensitiveContains("sign in"))
+  }
+
+  @Test(arguments: ["invalid_bearer", "missing_bearer"]) func aRefusedSessionStillMeansSignedOut(reason: String) async {
+    let body = #"{"code":"auth_invalid","reason":"\#(reason)"}"#
+    let fake = FakeHTTP { _ in (401, body) }
+    await #expect(throws: ConnectError.signedOut) { try await client(fake, session: FakeSession(["stale", "fresh"])).environments() }
+    await #expect(throws: ConnectError.signedOut) { try await client(fake, session: FakeSession(["stale", "fresh"])).connect("env-1", deviceId: "device-1") }
+    #expect(ConnectError.relay(status: 401, code: "auth_invalid", reason: reason).localizedDescription == "Your sign-in expired. Sign in again.")
+  }
+
+  @Test func aSessionWithoutATokenIsAFailedLookup() throws {
+    #expect(try ConnectSessionToken.checked("jwt", holdsSession: true) == "jwt")
+    #expect(try ConnectSessionToken.checked(nil, holdsSession: false) == nil)
+    #expect(throws: ConnectError.self) { try ConnectSessionToken.checked(nil, holdsSession: true) }
+    #expect(throws: ConnectError.self) { try ConnectSessionToken.checked("", holdsSession: true) }
+  }
+
   @Test func aProofRefusedBearerCallIsNotASignOut() async {
     let session = FakeSession(["stale", "fresh"])
     let fake = FakeHTTP { _ in (401, RelayFixture.authInvalid) }
@@ -308,14 +341,14 @@ enum RelayFixture {
   let keys = FixedKeyStore()
   let tunnel = URL(string: "https://env-1.tunnels.example.com")!
 
-  func setup(machine: @escaping FakeHTTP.Handler) -> (ConnectAuthorizer, relay: FakeHTTP, machine: FakeHTTP, store: InMemoryCredentialStore) {
+  func setup(device: DeviceKind = .phone, machine: @escaping FakeHTTP.Handler) -> (ConnectAuthorizer, relay: FakeHTTP, machine: FakeHTTP, store: InMemoryCredentialStore) {
     let relayHTTP = FakeHTTP { request in
       request.url?.path == "/v1/client/dpop-token" ? (200, RelayFixture.token) : (200, RelayFixture.connect)
     }
     let machineHTTP = FakeHTTP(machine)
     let store = InMemoryCredentialStore()
     let relay = RelayClient(config: RelayFixture.config, session: FakeSession(), keys: keys, transport: relayHTTP)
-    let authorizer = ConnectAuthorizer(relay: relay, credentials: store, http: MachineHTTP(transport: machineHTTP), deviceId: "device-1", clientLabel: "Anton's iPhone")
+    let authorizer = ConnectAuthorizer(relay: relay, credentials: store, http: MachineHTTP(transport: machineHTTP, device: device), deviceId: "device-1", clientLabel: "Anton's iPhone")
     return (authorizer, relayHTTP, machineHTTP, store)
   }
 
@@ -323,6 +356,17 @@ enum RelayFixture {
     let route = try #require(ConnectAuthorizer.route(for: ConnectEndpoint(httpBaseUrl: "https://env-1.tunnels.example.com", wsBaseUrl: "wss://env-1.tunnels.example.com")))
     #expect(route.httpBase == tunnel)
     #expect(route.issuer == ConnectAuthorizer.issuer)
+  }
+
+  @Test func anIPadRedeemsTheCredentialAsATablet() async throws {
+    let (authorizer, _, machine, _) = setup(device: .tablet) { _ in (200, Captured.token) }
+    let route = try #require(ConnectAuthorizer.route(for: ConnectEndpoint(httpBaseUrl: tunnel.absoluteString, wsBaseUrl: "wss://env-1.tunnels.example.com")))
+    _ = try await authorizer.credential(for: "env-1", at: route, refresh: false)
+    let redeem = try #require(machine.requests.first)
+    let form = RelayFixture.form(redeem)
+    #expect(form["client_device_type"] == "tablet")
+    #expect(form["client_os"] == "iOS")
+    #expect(redeem.value(forHTTPHeaderField: "DPoP") != nil, "An iPad proves its key like any other device")
   }
 
   @Test func redeemsTheCredentialWithTheMachineAndCachesTheSession() async throws {

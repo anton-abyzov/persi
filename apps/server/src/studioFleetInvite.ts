@@ -23,6 +23,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
+import { currentCliName } from "./cli/cliName.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import {
   FLEET_INVITE_SCOPES,
@@ -278,7 +279,7 @@ export function fleetInviteProblem(error: FleetInviteFailure): {
     case "ConnectUnreachable": {
       const head =
         error._tag === "ConnectNotLinked"
-          ? "This machine is not linked to Persi. Link it in Settings > Machines > Persi remote access (or run `specwithcode connect` in a terminal), then try again."
+          ? `This machine is not linked to Persi. Link it in Settings > Machines > Persi remote access (or run \`${currentCliName()} connect\` in a terminal), then try again.`
           : "This machine's Persi address does not answer right now. Check that Persi shows it as linked in Settings > Machines, then try again.";
       const tailscale =
         error.tailscale === undefined
@@ -323,7 +324,7 @@ export function fleetInviteProblem(error: FleetInviteFailure): {
     case "ServePortOccupiedError":
       return {
         reason: "port_occupied",
-        message: `HTTPS port ${String(error.servePort)} on this machine's Tailscale name is already used by another app, and the app will not replace it. Choose another port under Tailscale HTTPS in Settings > Machines, or run \`specwithcode fleet invite --coordinator '<main-machine-environment-id>' --tailscale-serve-port 8443\` in a terminal. Replace <main-machine-environment-id> with the environment ID from Settings > Machines on your main machine. This explicitly approves that machine to manage access here.`,
+        message: `HTTPS port ${String(error.servePort)} on this machine's Tailscale name is already used by another app, and the app will not replace it. Choose another port under Tailscale HTTPS in Settings > Machines, or run \`${currentCliName()} fleet invite --coordinator '<main-machine-environment-id>' --tailscale-serve-port 8443\` in a terminal. Replace <main-machine-environment-id> with the environment ID from Settings > Machines on your main machine. This explicitly approves that machine to manage access here.`,
       };
     case "TailscaleServeFailedError":
       return {

@@ -51,15 +51,15 @@ extension TransportError: LocalizedError {
     case .invalidAddress:
       "That computer address is not valid."
     case .unreachable:
-      "The computer could not be reached. Check that it is awake and on the same network or tailnet."
+      "The computer could not be reached. Check that it is awake and Persi is running on it. Persi keeps trying."
     case .timedOut:
       "The computer took too long to answer."
     case .closed:
       "The connection to the computer closed."
     case .needsRepair:
-      "This computer no longer accepts the app's sign-in. Pair it again."
+      "This computer no longer accepts the app's sign-in. Connect it again."
     case .pairingCodeRejected:
-      "That pairing code expired or was already used. Create a new one on your computer."
+      "That QR code or link expired or was already used. Show a new one on your computer."
     case let .appTooOld(descriptor):
       "\(descriptor.label) runs a newer Persi. Update the app to connect."
     case let .serverTooOld(descriptor):

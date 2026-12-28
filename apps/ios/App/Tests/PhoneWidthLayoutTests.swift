@@ -36,9 +36,15 @@ nonisolated final class PhoneWidthLayoutTests: XCTestCase {
       window.rootViewController = nil
       previous?.makeKey()
     }
+    // At the phone's width before the rows are replaced: on an iPad the window
+    // starts wide, and the resize would reopen the chat with its fixture rows.
+    let size = CGSize(width: 393, height: 852)
+    host.view.frame = CGRect(origin: .zero, size: size)
+    host.view.layoutIfNeeded()
     router.open(target)
     let session = model.session(for: target)
     XCTAssertTrue(waitFor { session.isLoaded })
+    RunLoop.current.run(until: Date().addingTimeInterval(0.8))
     let link = "[Thread and Board status alignment](studio://thread/00000000-0000-4000-8000-000000000001/mcp%3Atest)"
     session.rows = [
       TranscriptRow(id: "ask", kind: .user(text: "Any updates on the board?")),
@@ -51,9 +57,6 @@ nonisolated final class PhoneWidthLayoutTests: XCTestCase {
       model.chooseTimelineDetail(detail, scope: .everyThread, in: target)
       let rows = TranscriptFolding.rows(session.rows, detail: model.timelineDetail(for: target), isRunning: false, coordinator: true)
       XCTAssertEqual(rows.map(\.id), detail == .concise ? ["ask", "reply", "request"] : ["ask", "one", "two", "reply", "request"])
-      let size = CGSize(width: 393, height: 852)
-      host.view.frame = CGRect(origin: .zero, size: size)
-      host.view.layoutIfNeeded()
       RunLoop.current.run(until: Date().addingTimeInterval(0.8))
       XCTAssertLessThanOrEqual(host.sizeThatFits(in: size).width, size.width + 0.5)
       save(host.view, "coordinator-receipts-\(detail.rawValue)")

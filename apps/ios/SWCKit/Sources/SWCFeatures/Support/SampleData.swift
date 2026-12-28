@@ -45,7 +45,7 @@ struct SampleDataBar: View {
       }
       .buttonStyle(PressableStyle())
       .accessibilityLabel("Exit sample data")
-      .accessibilityHint("Goes back to pairing a machine")
+      .accessibilityHint("Goes back to connecting your computer")
     }
     .foregroundStyle(Color.weave.irisStrong)
     .padding(.leading, WeaveSpacing.gutter)

@@ -135,7 +135,7 @@ enum ThreadLinkError: LocalizedError, Equatable {
   var errorDescription: String? {
     switch self {
     case .deleted: "This thread was deleted."
-    case .unpairedMachine: "This thread belongs to a machine that is not paired with this phone."
+    case .unpairedMachine: "This thread belongs to a computer that is not connected to this \(DeviceKind.current.generic)."
     case .stillLoading: "This thread may be on a machine that has not loaded yet. Try again once that machine connects."
     // The server drops deleted threads from its lists, so a deleted one lands here too.
     case .missing: "This thread is not available on this machine. It may have been deleted. Otherwise open its project and refresh the connection, or open the link on its original machine."

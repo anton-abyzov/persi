@@ -206,7 +206,12 @@ const FLEET_CONFIG_FILE = "studio-fleet.json";
  * the LaunchAgent runs `launch.sh`, and the installer and updater read
  * `installation.json`. Writes only.
  */
-const HOME_LEVEL_WRITE_DENIED_FILES = new Set(["launch.sh", "installation.json"]);
+const HOME_LEVEL_WRITE_DENIED_FILES = new Set([
+  "launch.sh",
+  "installation.json",
+  // Where work for another machine may be sent (`fleetWorkFallback.ts`).
+  "studio-fleet-fallback.json",
+]);
 
 /** The release store and update agent under an app home (`~/.specwithcode/install`). Writes only. */
 const INSTALL_DIRECTORY = "install";

@@ -140,6 +140,17 @@ points instead. It runs in
 the Persi app on a Mac with macOS 14 or later, and it is off until you turn
 it on.
 
+### New and classic Persi Jarvis
+
+On a Mac, **Settings > Persi Jarvis** shows **Persi Jarvis (new)** first. It is
+on by default and does nothing until you start it. It asks you to approve who
+receives screen or audio data before its first cloud turn. Your earlier
+settings stay below under **Classic Persi Jarvis**. To go back, switch on **Use
+classic Persi Jarvis**. That turns the new Persi Jarvis off and leaves the
+classic settings exactly as they were. Switch it off again to return. Only one
+of the two controls your Mac at a time. On Windows and Linux the page is
+unchanged.
+
 ### Try your voice first
 
 On your Mac, click the Persi Jarvis speech bubble to the right of your account at the
@@ -537,7 +548,7 @@ With a session running, switch to an app other than Persi. Try one request at a 
 - **“Put Safari and Notes side by side”** places Safari on the left and Notes on the right. Open one resizable window in each app on the same display and bring one to the front first.
 - **“Find the Search button”** points to a uniquely named visible control. It does not press the button. A descriptive search may use your model.
 
-Persi Jarvis finds an app or a folder by its name on this Mac, with no model, and never opens Spotlight to look for it. If two apps or folders fit, it asks once, such as “I found Visual Studio Code and Visual Studio Code - Insiders. Which one?”. Answer “the second one” or say the name. If only close names fit, it says so and names them. If no name is even close, your model looks for it in the window in front, such as a tab or a file, but never in a terminal. “The browser” or “my code editor” opens the one in front or the one running, and asks if several fit. If an app is missing but has a website, such as Slack, it opens the site and says so. Apart from a file of the project in front, it opens folders only, and never opens a folder in a terminal. Project and folder names stay on this Mac. When the model asks to open an app that is not here, it is told the closest app names on this Mac.
+Persi Jarvis finds every installed app that Spotlight lists, and a folder, by its name on this Mac, with no model. “Search Spotlight for Notes and open it” and “Open Notes from Launchpad” open Notes the same way, and “Open Spotlight” opens the search field. Persi, a terminal, System Settings and password managers open too, but only when you ask for the app yourself: Persi Jarvis brings it forward and stops there. It never clicks or types in it. Ask for one such app at a time. If two apps or folders fit, it asks once, such as “I found Visual Studio Code and Visual Studio Code - Insiders. Which one?”. Answer “the second one” or say the name. If only close names fit, it says so and names them. If no name is even close, your model looks for it in the window in front, such as a tab or a file, but never in a terminal. “The browser” or “my code editor” opens the one in front or the one running, and asks if several fit. If an app is missing but has a website, such as Slack, it opens the site and says so. Apart from a file of the project in front, it opens folders only, and never opens a folder in a terminal. Project and folder names stay on this Mac. When the model asks to open an app that is not here, it is told the closest app names on this Mac.
 
 Persi Jarvis matches these direct requests on this Mac. You can also name the app in front, as in “Maximize VS Code”. To resize another app, it opens that app first. Persi Jarvis never clicks a window's buttons or double clicks a title bar to do this. It reads the size back before it reports done, and a window that cannot change size gets a plain answer. A split checks both windows before moving either, then checks both sizes. If you interrupt a move or an app needs more space, the layout may be partly changed. Check the windows before asking again. Persi Jarvis never acts in Persi itself.
 With Persi in front, **“Make this window bigger”** looks for a window you recently used.

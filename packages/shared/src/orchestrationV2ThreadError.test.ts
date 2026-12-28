@@ -16,6 +16,11 @@ import {
   LOCAL_STORAGE_FAILURE_MESSAGE,
   PREVIOUS_TURN_ACTIVE_FAILURE_CODE,
   PREVIOUS_TURN_ACTIVE_FAILURE_MESSAGE,
+  SAFEGUARD_REFUSAL_FAILURE_CODE,
+  SAFEGUARD_REFUSAL_MESSAGE,
+  isContinuableProviderFailure,
+  isSafeguardRefusalFailure,
+  isSafeguardRefusalMessage,
   isWorkspaceMissingFailureCode,
   resumableRunId,
   providerFailureDisplayMessage,
@@ -258,5 +263,41 @@ describe("providerFailureDisplayTitle", () => {
           'Project folder /projects/release-notes is a link to /Volumes/Example Drive/release-notes, and the drive "Example Drive" is not connected.',
       }),
     ).toBe("Project folder is missing");
+  });
+});
+
+describe("safeguard refusal", () => {
+  const refusal = {
+    class: "provider_error",
+    code: SAFEGUARD_REFUSAL_FAILURE_CODE,
+    message: SAFEGUARD_REFUSAL_MESSAGE,
+  } as const;
+
+  it("is read from the code, or from the text where no code travels", () => {
+    expect(isSafeguardRefusalFailure(refusal)).toBe(true);
+    expect(isSafeguardRefusalFailure({ code: null, message: SAFEGUARD_REFUSAL_MESSAGE })).toBe(
+      true,
+    );
+    expect(isSafeguardRefusalMessage(`  ${SAFEGUARD_REFUSAL_MESSAGE}\n`)).toBe(true);
+    expect(isSafeguardRefusalMessage("Claude gave up after repeated API errors.")).toBe(false);
+    expect(isSafeguardRefusalMessage(null)).toBe(false);
+    expect(
+      isSafeguardRefusalFailure({ code: "api_error", message: "Claude API server error." }),
+    ).toBe(false);
+  });
+
+  it("cannot be continued in the session that holds the declined turn", () => {
+    expect(isContinuableProviderFailure(refusal)).toBe(false);
+    expect(
+      isContinuableProviderFailure({
+        class: "provider_error",
+        code: "api_error",
+        message: "Claude gave up after repeated API errors.",
+      }),
+    ).toBe(true);
+  });
+
+  it("is titled as a declined message, not a provider error", () => {
+    expect(providerFailureDisplayTitle(refusal)).toBe("Message declined");
   });
 });

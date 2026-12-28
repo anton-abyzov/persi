@@ -240,4 +240,19 @@ export const shareBundlesDe = {
   "Anthropic key": "Anthropic-Schlüssel",
   "OpenAI key": "OpenAI-Schlüssel",
   "Could not share these files. Try again.": "Teilen fehlgeschlagen. Versuche es erneut.",
+  "Settings access on this machine is required to create links.":
+    "Zum Erstellen von Links ist auf diesem Rechner Zugriff auf die Einstellungen nötig.",
+  "Web links is off on this machine. Choose a link to turn it on.":
+    "Weblinks sind auf diesem Rechner aus. Wähle einen Link, um sie zu aktivieren.",
+  "This machine is not linked to Connect. Links are served through Connect.":
+    "Dieser Rechner ist nicht mit Connect verknüpft. Links laufen über Connect.",
+  "They open the link in a browser and choose Open in Persi to keep a copy. In Persi they can also paste it under Settings > Integrations > Sharing > Receive from a link.":
+    "Die Person öffnet den Link im Browser und wählt „Open in Persi“, um eine Kopie zu behalten. In Persi kann sie ihn auch unter Einstellungen > Integrationen > Freigabe > Über einen Link empfangen einfügen.",
+  "This makes a private link and a passcode. Send them to the person separately. Anyone with both can open it. Sending to a named Persi account is not available yet.":
+    "Dabei entstehen ein privater Link und ein Zugangscode. Sende beides getrennt an die Person. Wer beides hat, kann die Freigabe öffnen. Das Senden an ein bestimmtes Persi-Konto ist noch nicht verfügbar.",
+  "Open Machines settings": "Rechner-Einstellungen öffnen",
+  "Restore selection": "Auswahl wiederherstellen",
+  "Undo the last change": "Letzte Änderung rückgängig machen",
+  "Turning Web links on also resumes paused links on this machine.":
+    "Wenn du Weblinks aktivierst, funktionieren auch pausierte Links auf diesem Rechner wieder.",
 };

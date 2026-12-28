@@ -24,8 +24,8 @@ WATCH_DATA="build/DerivedData-watch"
 PHONE_DATA="build/DerivedData"
 WATCH_BUNDLE="com.specwithcode.ios.dev.watchkitapp"
 PHONE_BUNDLE="com.specwithcode.ios.dev"
-WATCH_APP="$WATCH_DATA/Build/Products/Debug-watchsimulator/SpecWithCodeWatch.app"
-PHONE_APP="$PHONE_DATA/Build/Products/Debug-iphonesimulator/SpecWithCode.app"
+WATCH_APP="$WATCH_DATA/Build/Products/Debug-watchsimulator/PersiWatch.app"
+PHONE_APP="$PHONE_DATA/Build/Products/Debug-iphonesimulator/Persi.app"
 
 udid() { xcrun simctl list devices available | grep -F " $1 (" | head -1 | grep -oE '[0-9A-F]{8}-[0-9A-F-]{27}' || true; }
 
@@ -75,7 +75,7 @@ roundtrip() {
     -derivedDataPath "$PHONE_DATA" -skipPackagePluginValidation build >"$PHONE_DATA.log" 2>&1 || { grep -E "error:|BUILD FAILED" "$PHONE_DATA.log" >&2; echo "iPhone build failed: $PHONE_DATA.log" >&2; exit 1; }
   boot "$phone"; boot "$watch"
   xcrun simctl install "$phone" "$PHONE_APP"
-  xcrun simctl install "$watch" "$PHONE_APP/Watch/SpecWithCodeWatch.app"
+  xcrun simctl install "$watch" "$PHONE_APP/Watch/PersiWatch.app"
   mkdir -p "$OUT/roundtrip"
   rm -f "$OUT/roundtrip/roundtrip.json"
   xcrun simctl terminate "$phone" "$PHONE_BUNDLE" >/dev/null 2>&1 || true

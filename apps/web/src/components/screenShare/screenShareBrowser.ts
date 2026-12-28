@@ -3,6 +3,7 @@
  * machine's server, this device's key, the machine keys saved here, the clock.
  */
 import {
+  SCREEN_SHARE_ASK_SETUP_ACK_MS,
   SCREEN_SHARE_ASK_SETUP_PATH,
   SCREEN_SHARE_READINESS_PATH,
   SCREEN_SHARE_VIEW_PATH,
@@ -46,7 +47,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { environmentSession, readPreparedConnection } from "../../state/session";
 import type { ScreenViewerDeps, ScreenViewerSocket } from "./screenShareClient";
-import type { MachineReadinessAnswer } from "./screenShareReadiness.logic";
+import type { AskSetupAnswer, MachineReadinessAnswer } from "./screenShareReadiness.logic";
 import { screenShareMachineKeyStorageKey } from "./screenViewer.logic";
 import {
   announceViewerMachine,
@@ -187,6 +188,7 @@ const requestMachine = async (
   path: string,
   body: unknown,
   signal?: AbortSignal,
+  timeoutMs: number = VIEWER_VOUCH_TIMEOUT_MS,
 ): Promise<MachineAnswer> => {
   const prepared =
     signal === undefined
@@ -211,7 +213,7 @@ const requestMachine = async (
           group: "connectDevices",
           method: "POST",
           url: (base) => (requestUrl = environmentEndpointUrl(base, path)),
-          timeoutMs: VIEWER_VOUCH_TIMEOUT_MS,
+          timeoutMs,
           request: ({ headers }) =>
             Effect.gen(function* () {
               const client = yield* HttpClient.HttpClient;
@@ -233,16 +235,6 @@ const requestMachine = async (
     { reportFailure: false, reportDefect: false, ...(signal && { signal }) },
   );
   return result._tag === "Failure" ? { status: "unreachable" } : result.value;
-};
-
-/** The answer's body when it was 200, else null: an older machine has no such path. */
-const postToMachine = async (
-  environmentId: EnvironmentId,
-  path: string,
-  body: unknown,
-): Promise<unknown> => {
-  const answer = await requestMachine(environmentId, path, body);
-  return answer.status === 200 ? answer.body : null;
 };
 
 /**
@@ -354,8 +346,26 @@ export const readMachineReadiness = async (
   return Option.getOrElse(decodeReadiness(answer.body), () => "old" as const);
 };
 
-/** Asks the person at another machine to finish setting it up (1519): a notice there, nothing more. */
+/** 2081: that machine waits `SCREEN_SHARE_ASK_SETUP_ACK_MS` for its app, so the ask waits longer. */
+const ASK_SETUP_TIMEOUT_MS = SCREEN_SHARE_ASK_SETUP_ACK_MS + 7_000;
+
+/**
+ * Asks the person at another machine to finish setting it up (1519): a reminder there, nothing
+ * more. 2081: `refused` when this device is not on its approved list, `unreachable` when no
+ * readable answer came. Null when this window has no connection to it, so nothing was sent.
+ */
 export const askMachineToSetUp = async (
   environmentId: EnvironmentId,
-): Promise<ScreenShareAskSetupResult | null> =>
-  Option.getOrNull(decodeAsk(await postToMachine(environmentId, SCREEN_SHARE_ASK_SETUP_PATH, {})));
+): Promise<AskSetupAnswer | null> => {
+  if (readPreparedConnection(environmentId) === null) return null;
+  const answer = await requestMachine(
+    environmentId,
+    SCREEN_SHARE_ASK_SETUP_PATH,
+    {},
+    undefined,
+    ASK_SETUP_TIMEOUT_MS,
+  );
+  if (answer.status === 401 || answer.status === 403) return "refused";
+  if (answer.status !== 200) return "unreachable";
+  return Option.getOrElse(decodeAsk(answer.body), () => "unreachable" as const);
+};

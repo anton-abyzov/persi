@@ -27,7 +27,8 @@ final class OfflineRecoveryUITests: SWCUITestCase {
     launch(fixture: "offline-recovery")
     let title = text(startingWith: "MacBook Pro M1Max")
     assertWithinPhone(title)
-    assertWithinPhone(button("Menu"))
+    if !showsSidebar { assertWithinPhone(button("Menu")) }
+    XCTAssertLessThanOrEqual(title.frame.width, 421, "The recovery text must stay a readable width")
     let connect = button("Persi")
     waitForHittable(connect)
     tap(connect)
@@ -52,8 +53,8 @@ final class OfflineRecoveryUITests: SWCUITestCase {
     waitForGone(disconnect, "Disconnect must pause the connection")
     scrollTo(app.buttons["machine.pair-again"])
     tap(app.buttons["machine.pair-again"])
-    waitForHittable(field("Pairing link"))
-    attachScreenshot("Pair again reachable while disconnected")
+    waitForHittable(field("Connection link"))
+    attachScreenshot("Connect again reachable while disconnected")
   }
 
   func testDisconnectAndReconnectPreserveDraft() throws {
@@ -90,7 +91,7 @@ final class OfflineRecoveryUITests: SWCUITestCase {
       "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
     app.launch()
     assertWithinPhone(text(startingWith: "MacBook Pro M1Max"))
-    assertWithinPhone(button("Menu"))
+    if !showsSidebar { assertWithinPhone(button("Menu")) }
     let options = app.buttons["chat.connection-options"]
     waitForHittable(options)
     assertWithinPhone(options)

@@ -257,7 +257,7 @@ extension PhoneHandoffTests {
   }
 
   @Test func personalDraftKeepsItsPhotosAndNeverReplacesEdits() throws {
-    let image = OutgoingImage(id: "original", name: "photo.jpg", data: Data([1, 2]), preview: Data([1]))
+    let image = OutgoingMedia(id: "original", name: "photo.jpg", data: Data([1, 2]), preview: Data([1]))
     let saved = try PersonalConversationDraft(text: " Unsent\n", photos: [image], preparingPhotos: false)
     let empty = try PersonalConversationDraft(text: "", photos: [], preparingPhotos: false)
     let edited = try PersonalConversationDraft(text: "Later", photos: [], preparingPhotos: false)
@@ -305,7 +305,7 @@ extension PhoneHandoffTests {
   }
 
   @Test func personalDraftPreservesRemoteLinksAndPastedPhotos() throws {
-    let image = OutgoingImage(id: "pasted", name: "trip.jpg", data: Data([1, 2]), preview: Data([1]))
+    let image = OutgoingMedia(id: "pasted", name: "trip.jpg", data: Data([1, 2]), preview: Data([1]))
     let empty = try PersonalConversationDraft(text: "", photos: [], preparingPhotos: false)
     for text in [
       "How about 12/14/2026? A/B and 24/7, or use `/compact`.",

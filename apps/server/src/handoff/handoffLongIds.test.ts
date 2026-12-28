@@ -134,6 +134,27 @@ describe("a thread started by another thread", () => {
   });
 });
 
+describe("a check the other machine did not pass or refuse", () => {
+  it.effect.each([
+    ["lose-request", "unreachable"],
+    ["garble-answer", "failed"],
+  ] as const)("says it did not answer only when it did not: %s", ([verdict, code]) =>
+    Effect.gen(function* () {
+      const rig = yield* makeRig(temporary);
+      const [a, b] = rig.machines as [RigMachine, RigMachine];
+      rig.addThread(a, worker as ThreadId);
+      rig.network.rule = (call) => (call.path === "preflight" ? verdict : undefined);
+      const error = yield* a.moves
+        .preflight({
+          destinationEnvironmentId: b.environmentId,
+          threadIds: [worker as ThreadId],
+        })
+        .pipe(Effect.flip);
+      expect(error.code).toBe(code);
+    }),
+  );
+});
+
 describe("a thread whose worktree is gone", () => {
   const git = (cwd: string, ...args: Array<string>) =>
     NodeChildProcess.execFileSync("git", ["-C", cwd, ...args], { stdio: "ignore" });
@@ -177,6 +198,54 @@ describe("a thread whose worktree is gone", () => {
       // What failed waits for its retry instead of failing again on every tick.
       yield* a.moves.replicate;
       expect(rig.callsOf("negotiate")).toHaveLength(tried);
+    }),
+  );
+
+  it.effect.each([
+    ["the thread still names the folder", true, false],
+    ["the thread no longer names the folder", false, false],
+    ["a folder that is no checkout was left there", true, true],
+  ] as const)("reads the nested repository it belonged to: %s", ([, named, leftover]) =>
+    Effect.gen(function* () {
+      const rig = yield* makeRig(temporary);
+      const [a, b] = rig.machines as [RigMachine, RigMachine];
+      const base = NodePath.dirname(a.root);
+      const nested = NodePath.join("repositories", "team", "app");
+      for (const machine of [a, b]) {
+        const umbrella = NodePath.join(base, `${machine.label}-umbrella`);
+        const app = NodePath.join(umbrella, nested);
+        NodeFS.mkdirSync(NodePath.dirname(app), { recursive: true });
+        git(base, "init", "-q", "-b", "main", umbrella);
+        git(base, "clone", "-q", a.root, app);
+        for (const repository of [umbrella, app]) {
+          git(repository, "config", "maintenance.auto", "false");
+          git(repository, "config", "gc.auto", "0");
+        }
+        machine.projectRoot = umbrella;
+      }
+      const folder = NodePath.join(base, "lost");
+      git(NodePath.join(a.projectRoot!, nested), "worktree", "add", "-q", "-b", "lost", folder);
+      rig.addThread(a, lost);
+      const thread = a.threads.get(lost)!;
+      thread.worktreePath = folder;
+      NodeFS.writeFileSync(NodePath.join(folder, "app.ts"), "export const a = 2;\n");
+      rig.network.rule = () => "lose-request";
+      yield* a.moves
+        .preflight({ destinationEnvironmentId: b.environmentId, threadIds: [lost] })
+        .pipe(Effect.exit);
+      yield* rig.restart(a);
+      rig.network.rule = null;
+      NodeFS.rmSync(folder, { recursive: true, force: true });
+      if (leftover) NodeFS.mkdirSync(folder);
+      if (!named) thread.worktreePath = null;
+
+      yield* a.moves.replicate;
+      const [replica] = Object.values(b.document.incoming);
+      expect(replica?.sourceThreadId).toBe(lost);
+      const commit = a.document.threads[lost]!.checkpoint!.commit;
+      // It landed in the same nested repository there, not in the umbrella's.
+      git(NodePath.join(b.projectRoot!, nested), "cat-file", "-e", commit);
+      expect(() => git(b.projectRoot!, "cat-file", "-e", commit)).toThrow();
     }),
   );
 

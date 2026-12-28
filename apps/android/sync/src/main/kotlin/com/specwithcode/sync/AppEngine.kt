@@ -27,7 +27,7 @@ interface AppEngine {
 
     suspend fun pair(link: String): MachineSummary = pair(link, expectedEnvironmentId = null)
 
-    /** "Pair again" on a known machine: a link to another machine fails before its one-time code is spent. */
+    /** "Connect again" on a known machine: a link to another machine fails before its one-time code is spent. */
     suspend fun pair(link: String, expectedEnvironmentId: String?): MachineSummary
 
     fun removeMachine(id: String)

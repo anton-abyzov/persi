@@ -185,6 +185,14 @@ const OFFERED: readonly Preset[] = LIVE_AGENT_VISION_MODELS.filter((p) => !p.ret
 const PLAN = "codex-plan";
 /** How long a first setup waits for the plan check before it shows the model page. */
 const PLAN_SETUP_WAIT_MS = 5_000;
+/** How long "Getting ready…" waits for the macOS microphone check to start before offering a retry. */
+export const VOICE_CHECK_START_TIMEOUT_MS = 15_000;
+/** Windows may load the local speech model for up to 20 s before emitting listening. */
+export const VOICE_CHECK_WINDOWS_START_TIMEOUT_MS = 25_000;
+/** ElevenLabs sample synthesis runs before onReady and desktop allows 32 s for it. */
+export const VOICE_CHECK_ELEVENLABS_PREPARE_TIMEOUT_MS = 40_000;
+/** Maximum wait while cancelling a voice check whose helper stopped answering. */
+export const VOICE_CHECK_STOP_TIMEOUT_MS = 5_000;
 const OPENAI_KEYS_URL = "https://platform.openai.com/api-keys";
 const FIRST_SHORTCUTS = ["Control+Alt+H", "Control+Alt+K", "Control+Alt+J"];
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -543,6 +551,12 @@ export function HandsSteps({
   const practiceTask = useRef<Promise<void> | null>(null);
   const [practicing, setPracticing] = useState(false);
   const practiceTicket = useRef(0);
+  const practiceStartControl = useRef<{
+    clearTimer: () => void;
+    abort: () => void;
+    micRequested: () => boolean;
+  } | null>(null);
+  const cancelStopTimeout = useRef<(() => void) | null>(null);
   // The task holding the lock, set with it: a Try the mic click during a passive read waits for it.
   const holder = useRef<{ kind: "working" | "recheck"; done: Promise<void> } | null>(null);
   // A voice check that is waiting for that read and has not opened the microphone.
@@ -778,7 +792,9 @@ export function HandsSteps({
   // Keep a known screen owner in the same retry row as a failed access check.
   const screenBlocker =
     typeof probe !== "string" &&
-    ["live_control_on", "project_call_on", "computer_action_on"].includes(probe.error)
+    ["live_control_on", "project_call_on", "computer_action_on", "jarvis2_on"].includes(
+      probe.error,
+    )
       ? liveAgentErrorText(probe.error, tx, platform)
       : undefined;
   // A queued read may finish on another page. Access and review have their own retry messages.
@@ -991,6 +1007,10 @@ export function HandsSteps({
     return () => {
       active.current = false;
       practiceTicket.current++;
+      practiceStartControl.current?.clearTimer();
+      practiceStartControl.current = null;
+      cancelStopTimeout.current?.();
+      cancelStopTimeout.current = null;
     };
   }, [bridge]);
   useEffect(() => {
@@ -1148,8 +1168,11 @@ export function HandsSteps({
     // A check still waiting for a read has opened nothing: cancel it without taking the lock.
     if (waitingForRead.current && practiceTask.current) {
       const task = practiceTask.current;
+      const control = practiceStartControl.current;
       waitingForRead.current = false;
       const ticket = ++practiceTicket.current;
+      control?.clearTimer();
+      control?.abort();
       setPhase("stopping");
       setSaid("");
       await task;
@@ -1167,14 +1190,36 @@ export function HandsSteps({
     // Reserve a single continuation synchronously, before React updates the footer.
     lock.current = true;
     setActivity("working");
+    const control = practiceStartControl.current;
     const ticket = ++practiceTicket.current;
+    control?.clearTimer();
     voicePractice.stop();
     setPhase("stopping");
     setSaid("");
     setPlaying(false);
+    let stopTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearStop = () => {
+      if (stopTimer !== null) {
+        clearTimeout(stopTimer);
+        stopTimer = null;
+      }
+    };
+    if (control && !control.micRequested()) {
+      // No native voice check is open yet (e.g. hung permissions read): settle immediately.
+      control.abort();
+    } else if (control) {
+      // Wait for helper teardown so we do not claim the mic is off early, but bound a hung helper.
+      stopTimer = setTimeout(() => {
+        stopTimer = null;
+        control.abort();
+      }, VOICE_CHECK_STOP_TIMEOUT_MS);
+      cancelStopTimeout.current = clearStop;
+    }
     try {
       await task;
     } finally {
+      clearStop();
+      if (cancelStopTimeout.current === clearStop) cancelStopTimeout.current = null;
       lock.current = false;
       if (active.current) {
         if (practiceTicket.current === ticket) setPhase(null);
@@ -1318,16 +1363,58 @@ export function HandsSteps({
     if (lock.current && (action !== "voiceCheck" || read?.kind !== "recheck")) return;
     const ticket = ++practiceTicket.current;
     const current = () => active.current && practiceTicket.current === ticket;
+    const listenTimeoutMs = onWindows
+      ? VOICE_CHECK_WINDOWS_START_TIMEOUT_MS
+      : VOICE_CHECK_START_TIMEOUT_MS;
+    const prepareTimeoutMs =
+      action === "elevenLabsCheck" ? VOICE_CHECK_ELEVENLABS_PREPARE_TIMEOUT_MS : listenTimeoutMs;
+    let timeoutTicket: number | null = null;
+    let micRequested = false;
+    let started = false;
+    let startTimer: ReturnType<typeof setTimeout> | null = null;
+    let rejectStart: (() => void) | null = null;
+    const startAborted = new Promise<never>((_, reject) => {
+      rejectStart = () => reject(new Error("voice-check-start-aborted"));
+    });
+    // Prevent an unhandled rejection if an abort fires between awaits.
+    void startAborted.catch(() => undefined);
+    const clearStartTimer = () => {
+      if (startTimer !== null) {
+        clearTimeout(startTimer);
+        startTimer = null;
+      }
+    };
+    const armStartTimer = (ms: number) => {
+      clearStartTimer();
+      startTimer = setTimeout(() => {
+        startTimer = null;
+        if (!current()) return;
+        timeoutTicket = ++practiceTicket.current;
+        waitingForRead.current = false;
+        voicePractice.stop();
+        rejectStart?.();
+      }, ms);
+    };
+    const raceStart = <T,>(pending: Promise<T>): Promise<T> =>
+      Promise.race([pending, startAborted]);
+    const startControl = {
+      clearTimer: clearStartTimer,
+      abort: () => rejectStart?.(),
+      micRequested: () => micRequested,
+    };
+    practiceStartControl.current = startControl;
     setPracticing(true);
     setError("");
     setPhase("preparing");
     setSaid("");
     level.current = 0;
+    armStartTimer(VOICE_CHECK_START_TIMEOUT_MS);
     async function listen() {
       if (page === "welcome") {
-        const fresh = await bridge.permissions();
+        const fresh = await raceStart(bridge.permissions());
         if (!current()) return;
         if (!fresh.ok) {
+          clearStartTimer();
           fail(fresh.error);
           setPhase(null);
           return;
@@ -1337,6 +1424,7 @@ export function HandsSteps({
           fresh.value.permissions.microphone !== "granted" ||
           !voiceGrantMet(fresh.value.permissions.speech)
         ) {
+          clearStartTimer();
           // The try ends on its own result, with the rows that fix it below.
           setPhase("noPermission");
           setShowVoiceAccess(true);
@@ -1348,42 +1436,60 @@ export function HandsSteps({
       let failed = false;
       // Sound reached the helper: the level moved or words began to arrive.
       let sound = false;
-      const result = await voicePractice.start(action, () => {}, {
-        mode: reply ? "reply" : "silent",
-        onSignal: (signal) => {
-          if (!current()) return;
-          if (typeof signal === "number") {
-            level.current = signal / 100;
-            if (signal >= 15) sound = true;
-            return;
-          }
-          const words = practiceSaid(signal);
-          if (words !== null) {
-            // Only shown. Nothing here reads the words to decide anything.
-            if (!heard) setSaid(words);
-            return;
-          }
-          const next = practicePhase(signal);
-          if (next === null) return;
-          if (next === "playbackFailed") {
-            failed = true;
-            setPlaying(false);
-            setError(tx("I heard you, but couldn’t play the reply. Check your audio output."));
-            return;
-          }
-          if (heard) return;
-          const outcome = hearingOutcome(next);
-          heard = outcome === "words";
-          if (heard && reply) setPlaying(true);
-          if (next === "recognizing") sound = true;
-          // An ending without words keeps its own text: it is never restated as "no words".
-          if (outcome !== null && !heard) {
-            failed = true;
-            setSaid("");
-          }
-          setPhase(next);
-        },
-      });
+      micRequested = true;
+      armStartTimer(prepareTimeoutMs);
+      const result = await raceStart(
+        voicePractice.start(
+          action,
+          () => {
+            if (!current() || started) return;
+            // The helper is ready (and any ElevenLabs sample finished): start the mic-start budget.
+            armStartTimer(listenTimeoutMs);
+          },
+          {
+            mode: reply ? "reply" : "silent",
+            onSignal: (signal) => {
+              if (!current()) return;
+              if (typeof signal === "number") {
+                level.current = signal / 100;
+                if (signal >= 15) sound = true;
+                return;
+              }
+              const words = practiceSaid(signal);
+              if (words !== null) {
+                // Only shown. Nothing here reads the words to decide anything.
+                if (!heard) setSaid(words);
+                return;
+              }
+              const next = practicePhase(signal);
+              if (next === null) return;
+              if (next === "playbackFailed") {
+                failed = true;
+                setPlaying(false);
+                setError(tx("I heard you, but couldn’t play the reply. Check your audio output."));
+                return;
+              }
+              // The microphone started listening or ended with an outcome: stop waiting to start.
+              started = true;
+              clearStartTimer();
+              if (heard) return;
+              const outcome = hearingOutcome(next);
+              heard = outcome === "words";
+              if (heard && reply) setPlaying(true);
+              if (next === "recognizing") sound = true;
+              // An ending without words keeps its own text: it is never restated as "no words".
+              if (outcome !== null && !heard) {
+                failed = true;
+                setSaid("");
+              }
+              if (next === "noPermission") setShowVoiceAccess(true);
+              setPhase(next);
+            },
+          },
+        ),
+      );
+      micRequested = false;
+      clearStartTimer();
       if (!current() || !result) return;
       if (!result.ok) {
         setSaid("");
@@ -1391,7 +1497,9 @@ export function HandsSteps({
           // Still checking while macOS is read again: never the resting screen in between, and
           // never "Listening…" once the microphone is off.
           setPhase("preparing");
-          const latest = await bridge.permissions();
+          armStartTimer(VOICE_CHECK_START_TIMEOUT_MS);
+          const latest = await raceStart(bridge.permissions());
+          clearStartTimer();
           if (!current()) return;
           if (latest.ok) {
             recordReport(latest.value);
@@ -1433,14 +1541,19 @@ export function HandsSteps({
     async function begin() {
       if (read) {
         waitingForRead.current = true;
-        await read.done;
+        await raceStart(read.done);
         if (!current()) return;
         waitingForRead.current = false;
       }
       await listen();
     }
-    practiceTask.current = begin()
+    const task = begin()
       .catch(() => {
+        if (timeoutTicket !== null && active.current && practiceTicket.current === timeoutTicket) {
+          setPhase("startTimeout");
+          setSaid("");
+          return;
+        }
         if (current()) {
           setPhase(null);
           setSaid("");
@@ -1448,7 +1561,10 @@ export function HandsSteps({
         }
       })
       .finally(() => {
-        practiceTask.current = null;
+        micRequested = false;
+        clearStartTimer();
+        if (practiceStartControl.current === startControl) practiceStartControl.current = null;
+        if (practiceTask.current === task) practiceTask.current = null;
         waitingForRead.current = false;
         // A try that ended with nothing to show says so, and Try again works.
         if (current())
@@ -1457,12 +1573,13 @@ export function HandsSteps({
               ? "unavailable"
               : now,
           );
-        if (active.current) {
+        if (active.current && practiceTask.current === null) {
           setPlaying(false);
           setPracticing(false);
           if (recheckQueued.current) recheckSoon();
         }
       });
+    practiceTask.current = task;
   }
   /** A saved model goes on to access, or back to the summary when it was opened from there. */
   async function afterSave(next: Setup | undefined) {
@@ -1887,7 +2004,7 @@ export function HandsSteps({
       phase,
       page: page === "sample" ? "sample" : "welcome",
       playing,
-      needsAccess: (showVoiceAccess || voiceRowsKept) && !voiceReady,
+      needsAccess: (page === "sample" ? !!report : showVoiceAccess || voiceRowsKept) && !voiceReady,
       localSpeech: localSpeechFlag && choosesLocalSpeech(config ?? null),
       speechBackupOnly,
       keys: config?.shortcut ? keysOf(config.shortcut) : "",

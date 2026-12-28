@@ -3,8 +3,7 @@ import {
   createEnvironmentRpcCommand,
 } from "@specweave-studio/client-runtime/state/runtime";
 import { connectionAtomRuntime } from "../../connection/runtime";
-import { serverEnvironment } from "../../state/server";
-import { Switch } from "../ui/switch";
+import { WebLinksSetting } from "./WebLinksSetting";
 import { LinkReceipts, LinkActions, useLinkEnvironment } from "./LinkGrantDialog";
 import { ReceiveLinkDialog } from "./ReceiveLinkDialog";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
@@ -548,62 +547,6 @@ function useExpiryClock(grants: readonly ShareGrant[] | undefined) {
   }, [grants, now]);
   return now;
 }
-export function WebLinksSetting({
-  environmentId,
-  enabled,
-  disabled,
-}: {
-  environmentId: EnvironmentId;
-  enabled: boolean;
-  disabled: boolean;
-}) {
-  const tx = useTx();
-  const description = useId();
-  const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-  const [saving, setSaving] = useState(false),
-    [failed, setFailed] = useState(false);
-  const busy = useRef(false);
-  async function toggle(value: boolean) {
-    if (disabled || busy.current || value === enabled) return;
-    busy.current = true;
-    setSaving(true);
-    setFailed(false);
-    try {
-      const saved = unwrap(
-        await update({ environmentId, input: { patch: { shareWebLinks: value } } }),
-      );
-      if (saved.shareWebLinks !== value) setFailed(true);
-    } catch {
-      setFailed(true);
-    } finally {
-      busy.current = false;
-      setSaving(false);
-    }
-  }
-  return (
-    <div className="flex items-center justify-between gap-6 rounded-xl border bg-card p-4 text-sm">
-      <div className="space-y-1">
-        <h3 className="font-medium">{tx("Web links")}</h3>
-        <p id={description} className="text-muted-foreground">
-          {tx("Share bundles through Connect. Turning this off stops all links on this machine.")}
-        </p>
-        {failed && (
-          <p role="alert" className="text-destructive-foreground">
-            {tx("Could not save Web links.")}
-          </p>
-        )}
-      </div>
-      <Switch
-        aria-label={tx("Web links")}
-        aria-describedby={description}
-        checked={enabled}
-        disabled={disabled || saving}
-        onCheckedChange={(v) => void toggle(v)}
-      />
-    </div>
-  );
-}
-
 function Activity({
   titles,
   channels,

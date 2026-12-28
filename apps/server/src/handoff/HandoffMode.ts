@@ -552,9 +552,9 @@ export const make = Effect.gen(function* () {
         return yield* new HandoffModeError({ code: "invalid", message: NO_FOLDER_HERE });
       }
       // A thread in a worktree set is checkpointed in the set's first member.
-      const cwd =
+      const { path: cwd, inSet } =
         shell.worktreePath === null
-          ? projectRoot
+          ? { path: projectRoot, inSet: false }
           : yield* Effect.promise(() => checkpointFolder(shell.worktreePath!));
       const written = yield* Effect.tryPromise({
         try: () => writeCheckpoint({ cwd, threadId }),
@@ -707,6 +707,7 @@ export const make = Effect.gen(function* () {
           workspaceRoot: written.root,
           branch: written.branch,
         },
+        ...(inSet ? { worktreeSet: true } : {}),
       };
       yield* updateThread(threadId, shell.projectId, (current) => ({
         ...current,

@@ -64,6 +64,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { attachmentPathLine } from "../AttachmentPrompt.ts";
 import * as ServerConfig from "../../config.ts";
 import { mcpToolPresentation } from "../../provider/McpToolPresentation.ts";
 import { fullAccessAskRefusal } from "../../mcp/fullAccessAskGuard.ts";
@@ -463,7 +464,10 @@ export function makePiAdapterV2(
         cwd,
         env: launch.env,
       }).pipe(
-        Effect.provideService(CurrentProviderProcessOwner, { threadId: input.threadId }),
+        Effect.provideService(CurrentProviderProcessOwner, {
+          threadId: input.threadId,
+          providerInstanceId: options.instanceId,
+        }),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, options.spawner),
         Effect.mapError(
           (cause) =>
@@ -2290,7 +2294,7 @@ export function makePiAdapterV2(
               mimeType: attachment.mimeType,
             });
           } else {
-            extraLines.push(`[Attachment saved at ${path}]`);
+            extraLines.push(attachmentPathLine(attachment, path));
           }
         }
         const message =
@@ -2857,6 +2861,7 @@ export function makePiAdapterV2(
                 }).pipe(
                   Effect.provideService(CurrentProviderProcessOwner, {
                     threadId: forkInput.targetThreadId,
+                    providerInstanceId: options.instanceId,
                   }),
                 );
                 yield* Stream.fromQueue(forkConnection.events).pipe(

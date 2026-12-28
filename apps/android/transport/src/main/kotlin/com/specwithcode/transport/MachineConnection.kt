@@ -183,7 +183,7 @@ class MachineConnection(
         }
     }
 
-    /** Tries again now, also after "Pair again" or "Update needed". Closes a live socket first. */
+    /** Tries again now, also after "Connect again" or "Update needed". Closes a live socket first. */
     fun reconnect() = synchronized(lock) {
         failures = 0
         cachedTicket = null

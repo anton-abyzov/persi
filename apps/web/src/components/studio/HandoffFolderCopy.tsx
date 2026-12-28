@@ -127,6 +127,7 @@ export function HandoffFolderCopy({
   preferredMachine = null,
   machineRequested = false,
   addOnly = false,
+  uncheckedCopiesNotice = null,
   defaultMode,
   onChoicesChange,
   canMove,
@@ -152,6 +153,8 @@ export function HandoffFolderCopy({
   /** True when the dialog was opened for that machine (Move coordinator to X): a draft keeps it. */
   readonly machineRequested?: boolean;
   readonly addOnly?: boolean; // Add: an unfinished copy saved for another machine stays unopened.
+  /** Warning shown on Setup when the destination lacks copy-discovery support (AC-08). */
+  readonly uncheckedCopiesNotice?: string | null;
   /** Move or copy, as the dialog was opened; it wins over a draft, a resumed copy keeps its own. */
   readonly defaultMode?: FolderCopyMode;
   /** The live choices and stage, so the dialog can title itself and remember the machine. */
@@ -1295,6 +1298,14 @@ export function HandoffFolderCopy({
           {stage === "setup" && cancelledFor && (
             <p role="status" className="text-sm" data-slot="copy-cancelled">
               Copy cancelled. Nothing on {cancelledFor} changed.
+            </p>
+          )}
+          {stage === "setup" && uncheckedCopiesNotice && (
+            <p
+              className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning-foreground"
+              data-slot="discovery-unsupported-notice"
+            >
+              {uncheckedCopiesNotice}
             </p>
           )}
           <HandoffCopyStepPanels

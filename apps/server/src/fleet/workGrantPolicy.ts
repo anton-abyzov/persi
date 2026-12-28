@@ -52,6 +52,11 @@ export interface EffectiveWorkGrant {
   /** Whether its coordinator may manage scheduled routines in the grant's projects. */
   readonly routines: boolean;
   /**
+   * Whether its coordinator may message and stop threads this machine started
+   * itself. Absent reads as off.
+   */
+  readonly messageThreads?: boolean;
+  /**
    * `own` while the coordinator also holds a management pairing here and the
    * grant is the owner's: its work then acts on routines as the owner would.
    * Absent reads as `team`.

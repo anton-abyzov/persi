@@ -206,8 +206,33 @@ export class TextGeneration extends Context.Service<
     readonly generatePromptSuggestion?: (
       input: PromptSuggestionGenerationInput,
     ) => Effect.Effect<PromptSuggestionGenerationResult, TextGenerationError>;
+
+    /**
+     * Draft rules for a repository instruction file from a prompt that holds
+     * the sampled files as data. Optional: a provider without it cannot draft.
+     */
+    readonly generateInstructionRules?: (
+      input: InstructionRulesGenerationInput,
+    ) => Effect.Effect<InstructionRulesGenerationResult, TextGenerationError>;
   }
 >()("specweave-studio/textGeneration/TextGeneration") {}
+
+export interface InstructionRulesGenerationInput {
+  /** An empty folder: the call needs nothing from the project's checkout. */
+  readonly cwd: string;
+  /** The project folder the sample came from: team rules and capacity are checked for it. */
+  readonly projectRoot: string;
+  readonly prompt: string;
+  readonly modelSelection: ModelSelection;
+}
+
+export interface InstructionRulesGenerationResult {
+  readonly rules: ReadonlyArray<{
+    readonly quote: string;
+    readonly source: string;
+    readonly text: string;
+  }>;
+}
 
 type TextGenerationOp =
   | "generateSkill"
@@ -217,7 +242,8 @@ type TextGenerationOp =
   | "generateBranchName"
   | "generateThreadTitle"
   | "generateHandoffNote"
-  | "generatePromptSuggestion";
+  | "generatePromptSuggestion"
+  | "generateInstructionRules";
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -375,6 +401,22 @@ export const make = Effect.gen(function* () {
                 }),
               )
             : textGeneration.generatePromptSuggestion(input),
+        ),
+      ),
+    generateInstructionRules: (input) =>
+      admittedInstance("generateInstructionRules", {
+        modelSelection: input.modelSelection,
+        cwd: input.projectRoot,
+      }).pipe(
+        Effect.flatMap((textGeneration) =>
+          textGeneration.generateInstructionRules === undefined
+            ? Effect.fail(
+                new TextGenerationError({
+                  operation: "generateInstructionRules",
+                  detail: "This provider cannot draft instruction files.",
+                }),
+              )
+            : textGeneration.generateInstructionRules(input),
         ),
       ),
   });

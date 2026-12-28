@@ -62,9 +62,21 @@ public final class VoiceSettings {
   nonisolated static let liveVoiceKey = "swc.voice.liveVoice"
   nonisolated static let scribeKey = "swc.voice.scribe"
 
-  public static let consentLine = "GPT-Live sends what you say to OpenAI, on your own OpenAI key saved on your computer. Built-in keeps speech on this iPhone when your language allows."
+  public static var consentLine: String { consentLine(on: .current) }
+  public static func consentLine(on kind: DeviceKind) -> String {
+    "GPT-Live sends what you say to OpenAI, on your own OpenAI key saved on your computer. Built-in keeps speech on this \(kind.noun) when your language allows."
+  }
   public static let lockedSubtitle = "Anyone who can use Persi from your Lock Screen or paired Watch can ask about your work and request actions. Your usual approvals still require a tap."
+  /// An iPad pairs with no Watch, so its line leaves the Watch out.
+  static let lockedSubtitleOnTablet = "Anyone who can use Persi from your Lock Screen can ask about your work and request actions. Your usual approvals still require a tap."
   public static let watchPauseLine = "If your iPhone pauses a conversation in the background, start it again on your Apple Watch."
+  /// What the "Talk while locked" switch says under its title.
+  public static func lockedLines(on kind: DeviceKind = .current) -> [String] {
+    switch kind {
+    case .phone: [lockedSubtitle, watchPauseLine]
+    case .tablet: [lockedSubtitleOnTablet]
+    }
+  }
   public static let noSpend = "Shown once your computer counts it"
   public static let scribeLine = "Built-in sends what you say to ElevenLabs once you stop talking, on the ElevenLabs account saved on your computer."
   public static let scribeMissingLine = "Add an ElevenLabs key in Persi's voice settings on your computer to use it."

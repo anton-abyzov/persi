@@ -66,6 +66,10 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import type { AdvisorRoute } from "@specweave-studio/shared/advisor";
 import { parseCliArgs } from "@specweave-studio/shared/cliArgs";
+import {
+  SAFEGUARD_REFUSAL_FAILURE_CODE,
+  SAFEGUARD_REFUSAL_MESSAGE,
+} from "@specweave-studio/shared/orchestrationV2ThreadError";
 import { isApiCreditExhaustedMessage } from "@specweave-studio/shared/providerFallback";
 import { HostProcessEnvironment } from "@specweave-studio/shared/hostProcess";
 import { applyClaudePromptEffortPrefix } from "@specweave-studio/shared/model";
@@ -953,7 +957,12 @@ export const layerQueryRunner: Layer.Layer<
                   owned = spawnOwnedProcess(spawnOptions);
                   try {
                     if (!supervisionClosed) {
-                      runSupervision(superviseProviderProcess(owned.child.pid));
+                      runSupervision(
+                        superviseProviderProcess(owned.child.pid, {
+                          threadId: input.threadId,
+                          providerInstanceId: input.instanceId ?? CLAUDE_DEFAULT_INSTANCE_ID,
+                        }),
+                      );
                     }
                   } catch {
                     // The CLI runs at normal priority.
@@ -1000,10 +1009,11 @@ export const layerQueryRunner: Layer.Layer<
                   if (result.found > 0) {
                     yield* Effect.logInfo("orchestration-v2.claude-process-tree-ended", log);
                   }
+                  yield* closeSupervision;
                   return;
                 }
                 yield* Effect.logWarning("orchestration-v2.claude-process-tree-unconfirmed", log);
-                // Tried again in the background, holding the folder change meanwhile.
+                // Tried again in the background, holding the folder change and durable ledger meanwhile.
                 yield* Effect.promise(() => retryTreeEnd(tree)).pipe(
                   Effect.flatMap((last) => {
                     const confirmed = last !== null && last.survivors === 0 && !last.unknown;
@@ -1026,12 +1036,11 @@ export const layerQueryRunner: Layer.Layer<
                           held: true,
                         });
                   }),
-                  Effect.ensuring(Effect.sync(release)),
+                  Effect.ensuring(Effect.sync(release).pipe(Effect.andThen(closeSupervision))),
                   Effect.forkDetach,
                 );
               }),
             );
-            yield* closeSupervision;
           });
         });
         // prepareTurn may open the process before any active turn exists.
@@ -3865,6 +3874,8 @@ interface ActiveClaudeTurnContext {
   readonly rejectedRateLimitTypes: Set<string>;
   readonly rateLimitResetTimes: Map<string, string | null>;
   latestAssistantRateLimited: boolean;
+  /** The latest top-level assistant frame ended with stop_reason "refusal". */
+  latestAssistantRefused: boolean;
   /** The reset the CLI's own limit message names, for a stop no event dated. */
   assistantLimitResetAt: string | null;
   readonly subagentsByTaskId: Map<string, ActiveClaudeSubagent>;
@@ -7301,6 +7312,11 @@ export function makeClaudeAdapterV2(
             context.nativeMessageCursor = message.uuid;
             if (message.parent_tool_use_id === null) {
               context.latestAssistantRateLimited = message.error === "rate_limit";
+              // A later frame that is no refusal means the turn went on (a
+              // fallback model answered), so only the latest frame counts. The
+              // `model_refusal_no_fallback` notice is not read: it does not say
+              // whether the main turn or a subagent was declined.
+              context.latestAssistantRefused = message.message.stop_reason === "refusal";
               if (message.error === "rate_limit") {
                 const text = message.message.content
                   .flatMap((block) => (block.type === "text" ? [block.text] : []))
@@ -8094,16 +8110,32 @@ export function makeClaudeAdapterV2(
                 : [...knownResets, context.assistantLimitResetAt].reduce((latest, time) =>
                     time > latest ? time : latest,
                   );
+            // The model's safeguards declined the message. The CLI reports it
+            // as an API error after its retries; it is neither transient nor
+            // the provider failing, and the declined turn stays in the
+            // session, so it gets its own code and nothing resends it.
+            const refused = !interrupted && context.latestAssistantRefused;
             const resultFailure = interrupted
               ? null
-              : providerFailureFromResult(message, failureHint, usageLimited);
+              : refused
+                ? makeProviderFailure({
+                    message: SAFEGUARD_REFUSAL_MESSAGE,
+                    code: SAFEGUARD_REFUSAL_FAILURE_CODE,
+                    class: "provider_error",
+                    retryable: false,
+                  })
+                : providerFailureFromResult(message, failureHint, usageLimited);
             const terminalFailure =
               resultFailure?.class === "usage_limit"
                 ? { ...resultFailure, resetAt }
                 : resultFailure;
             yield* finalizeActiveTurn({
               context,
-              status: interrupted ? "interrupted" : terminalStatusFromResult(message, failureHint),
+              status: interrupted
+                ? "interrupted"
+                : refused
+                  ? "failed"
+                  : terminalStatusFromResult(message, failureHint),
               completedAt,
               result: message,
               ...(terminalFailure === null ? {} : { failure: terminalFailure }),
@@ -9574,6 +9606,7 @@ export function makeClaudeAdapterV2(
               rejectedRateLimitTypes: new Set(),
               rateLimitResetTimes: new Map(),
               latestAssistantRateLimited: false,
+              latestAssistantRefused: false,
               assistantLimitResetAt: null,
               subagentsByTaskId: new Map(),
               subagentsByToolUseId: new Map(),

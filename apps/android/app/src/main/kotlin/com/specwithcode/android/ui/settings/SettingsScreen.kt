@@ -73,7 +73,7 @@ data class SettingsUi(
     val machines: List<MachineSummary>,
     val versionName: String,
     val versionCode: Int,
-    /** Persi is set up in this build and this is not sample data: rows say "Add a device or machine". */
+    /** Persi is set up in this build and this is not sample data: adding a computer opens "Add a computer or phone". */
     val connectConfigured: Boolean = false,
     /** "Pixel 9 · Android 15", for About's This phone row. */
     val thisPhone: String? = null,
@@ -84,7 +84,7 @@ internal fun aboutFooter(connectConfigured: Boolean): String = if (connectConfig
     "Persi signs you in and finds your computers. Your threads travel over an encrypted connection to your computer, " +
         "which passes your messages to the AI tools you set up on it."
 } else {
-    "Your phone talks straight to the machines you pair. They pass your messages to the AI tools you set up on them."
+    "Your phone talks straight to the computers you connect. They pass your messages to the AI tools you set up on them."
 }
 
 /** "Google Pixel 9 · Android 15": the maker and model, without the maker twice, and the Android version. */
@@ -111,7 +111,7 @@ fun SettingsScreen(
     onLicenses: () -> Unit,
     /** Opens one machine's page. */
     onOpenMachine: (String) -> Unit = {},
-    /** The Machines card's last row: "Add a device or machine" with Persi, else "Pair a machine". */
+    /** The Machines card's last row: "Add another computer", or "Connect a computer" when there is none. */
     onAddMachine: () -> Unit = onMachines,
     /** Cards after Machines: machine defaults and team rules. */
     machineCards: @Composable () -> Unit = {},
@@ -153,7 +153,7 @@ fun SettingsScreen(
                     MachineListRow(machine, machine.statusLabel(now), "settings.machine.${machine.id}") { onOpenMachine(machine.id) }
                     HorizontalDivider(color = Weave.colors.line, modifier = Modifier.padding(start = 56.dp))
                 }
-                AddMachineRow(addMachineTitle(ui.connectConfigured), Icons.Filled.Add, "settings.machines", onAddMachine)
+                AddMachineRow(addMachineTitle(ui.machines.isNotEmpty()), Icons.Filled.Add, "settings.machines", onAddMachine)
             }
             machineCards()
             GroupedCard(title = "Appearance") {
@@ -281,7 +281,7 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { leavingSample = false },
             title = { Text("Leave sample data?") },
-            text = { Text("You go back to your own computers, or to the start to sign in or pair one.") },
+            text = { Text("You go back to your own computers, or to the start to sign in or connect one.") },
             confirmButton = {
                 // Leaves sample data only: a Persi account stays signed in.
                 TextButton(onClick = { leavingSample = false; onSampleData(false) }, modifier = Modifier.testTag("settings.sampleData.leave.confirm")) {

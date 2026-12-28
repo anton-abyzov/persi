@@ -174,7 +174,7 @@ class MachinesAndProjectsUiTest {
         // Inside the connecting grace, offline only means "no socket yet": no recovery notice.
         assertNull(base.copy(status = MachineStatus.Offline, isSettling = true).notice())
         val expiring = base.copy(tokenDaysLeft = 2).notice()!!
-        assertEquals("Pair again soon", expiring.title)
+        assertEquals("Connect again soon", expiring.title)
         assertTrue(expiring.pairAgain)
         assertEquals("Connection needs attention", base.copy(status = MachineStatus.NeedsRepair).notice()?.title)
         assertEquals("Turned off by team rules", base.copy(status = MachineStatus.Offline, teamRulesRefusal = "Phones are off.").notice()?.title)
@@ -187,7 +187,7 @@ class MachinesAndProjectsUiTest {
         val steps = AddDeviceCopy.steps(AddDeviceKind.Phone, "me@example.com")
         assertEquals(3, steps.size)
         assertEquals("Sign in as me@example.com.", steps[1])
-        assertEquals("https://specwithcode.com/download", AddDeviceCopy.url(AddDeviceKind.Computer))
+        assertEquals("https://persi.dev/download", AddDeviceCopy.url(AddDeviceKind.Computer))
     }
 
     @Test fun orchestratorChoicesKeepOneEntryPerFolder() {

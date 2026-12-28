@@ -45,6 +45,8 @@ function worker(
     readonly descriptor?: unknown;
     /** Whether the machine runs the previous release right now, read at each call. */
     readonly previousRelease?: (() => boolean) | undefined;
+    /** It answers every peer call in a form this version cannot read. */
+    readonly garbled?: boolean | undefined;
   },
 ) {
   const sent: Sent[] = [];
@@ -117,6 +119,7 @@ function worker(
       return Response.json(PreviousRelease.unknownPath.body, {
         status: PreviousRelease.unknownPath.status,
       });
+    if (options.garbled === true) return Response.json({ reply: "from another version" });
     if (url.pathname.endsWith("replicate")) return Response.json({ sequence: 1 });
     return Response.json({ machineLabel: "M1", continued: [] });
   }) as typeof fetch;
@@ -130,6 +133,7 @@ const withPeers = <A, E>(
     readonly refuse?: boolean;
     readonly descriptor?: unknown;
     readonly previousRelease?: () => boolean;
+    readonly garbled?: boolean;
   },
   body: (
     peers: HandoffPeers["Service"],
@@ -145,6 +149,7 @@ const withPeers = <A, E>(
       refuse: input.refuse,
       descriptor: input.descriptor,
       previousRelease: input.previousRelease,
+      garbled: input.garbled,
     });
     const rejected: string[] = [];
     const layer = handoffPeersLayer.pipe(
@@ -578,6 +583,21 @@ describe("handoff peers over Persi", () => {
           expect(Result.isFailure(result) && result.failure.code).toBe("unreachable");
           // Continue here reads a local failure as "could not ask", never as silence.
           expect(Result.isFailure(result) && result.failure.local).toBeUndefined();
+        }),
+    ),
+  );
+
+  it.effect("marks an answer it cannot read as an answer, still in doubt", () =>
+    withPeers(
+      {
+        grant: (jkt) => studioToken({ sid: "grant", jkt }),
+        offline: new Set([ORIGIN]),
+        garbled: true,
+      },
+      (peers) =>
+        Effect.gen(function* () {
+          const error = yield* Effect.flip(peers.heartbeat(machine.environmentId, heartbeat));
+          expect(error).toMatchObject({ code: "unreachable", uncertain: true, answered: true });
         }),
     ),
   );

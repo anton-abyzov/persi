@@ -2,10 +2,14 @@ import type {
   DesktopArtifactAppPowerEvent,
   DesktopAccountsState,
   DesktopBridge,
+  DesktopJarvis2Bridge,
+  DesktopJarvis2Event,
+  DesktopJarvis2Result,
   DesktopLiveAgentBridge,
   DesktopLiveAgentResult,
   ScreenCaptureKeyMessage,
   ScreenShareEndViews,
+  ScreenSharePendingAsk,
   DesktopConnectSignInState,
   DesktopPreviewPointerEvent,
   DesktopPreviewRecordingInputEvent,
@@ -187,6 +191,21 @@ function takeThreadNotificationOpen() {
 ipcRenderer.on(IpcChannels.THREAD_NOTIFICATION_OPEN_CHANNEL, takeThreadNotificationOpen);
 takeThreadNotificationOpen();
 
+/** One Jarvis 2 call; anything but a well-formed answer reads as unavailable. */
+async function jarvis2Call(channel: string, payload?: unknown): Promise<DesktopJarvis2Result> {
+  try {
+    const result: unknown = await ipcRenderer.invoke(channel, payload);
+    if (typeof result === "object" && result !== null && "ok" in result) {
+      if (result.ok === true && "value" in result) return { ok: true, value: result.value };
+      if (result.ok === false && "error" in result && typeof result.error === "string")
+        return { ok: false, error: result.error };
+    }
+  } catch {
+    // The main process refused the sender or the call failed.
+  }
+  return { ok: false, error: "unavailable" };
+}
+
 /** One Ask Persi call; anything but a well-formed answer reads as unavailable. */
 async function liveAgentCall(channel: string, payload?: unknown): Promise<DesktopLiveAgentResult> {
   try {
@@ -274,12 +293,60 @@ contextBridge.exposeInMainWorld("desktopBridge", {
               ipcRenderer.removeListener(IpcChannels.SCREEN_SHARE_CAPTURE_EVENT, receive);
             };
           },
+          // 2081: only a Mac's app keeps a reminder of an ask to set up.
+          pendingAsk: () => ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_PENDING_ASK_CHANNEL),
+          onPendingAsk: (listener) => {
+            const receive = (
+              _event: Electron.IpcRendererEvent,
+              ask: ScreenSharePendingAsk | null,
+            ) => listener(ask);
+            ipcRenderer.on(IpcChannels.SCREEN_SHARE_PENDING_ASK_EVENT, receive);
+            return () => {
+              ipcRenderer.removeListener(IpcChannels.SCREEN_SHARE_PENDING_ASK_EVENT, receive);
+            };
+          },
+          askShown: (id) => ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_ASK_SHOWN_CHANNEL, id),
+          answerAsk: (answer) =>
+            ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_ANSWER_ASK_CHANNEL, answer),
         }
       : {}),
     keysToMachine: (on) => ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_KEYS_TO_MACHINE_CHANNEL, on),
   },
   openAtLogin: (action) => ipcRenderer.invoke(IpcChannels.OPEN_AT_LOGIN_CHANNEL, action),
   commandLineTool: (action) => ipcRenderer.invoke(IpcChannels.COMMAND_LINE_TOOL_CHANNEL, action),
+  // Jarvis 2 optional Mac preview (2069): off by default, macOS only, separate from Ask Persi.
+  ...(clientPlatform === "darwin"
+    ? {
+        jarvis2: {
+          status: () => jarvis2Call(IpcChannels.JARVIS2_STATUS_CHANNEL),
+          getConfig: () => jarvis2Call(IpcChannels.JARVIS2_GET_CONFIG_CHANNEL),
+          saveConfig: (patch) => jarvis2Call(IpcChannels.JARVIS2_SAVE_CONFIG_CHANNEL, patch),
+          setKey: (slot, apiKey) =>
+            jarvis2Call(IpcChannels.JARVIS2_SET_KEY_CHANNEL, { slot, apiKey }),
+          capabilities: () => jarvis2Call(IpcChannels.JARVIS2_CAPABILITIES_CHANNEL),
+          permissions: () => jarvis2Call(IpcChannels.JARVIS2_PERMISSIONS_CHANNEL),
+          openPermissionSettings: (pane) =>
+            jarvis2Call(IpcChannels.JARVIS2_OPEN_PERMISSION_SETTINGS_CHANNEL, { pane }),
+          start: (options) => jarvis2Call(IpcChannels.JARVIS2_START_CHANNEL, options),
+          stop: () => jarvis2Call(IpcChannels.JARVIS2_STOP_CHANNEL),
+          runTurn: (transcript) => jarvis2Call(IpcChannels.JARVIS2_RUN_TURN_CHANNEL, { transcript }),
+          approveAction: (approvalId, approved) =>
+            jarvis2Call(IpcChannels.JARVIS2_APPROVE_ACTION_CHANNEL, { approvalId, approved }),
+          onEvent: (listener) => {
+            const channel = IpcChannels.JARVIS2_EVENT_CHANNEL;
+            const receive = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+              if (typeof payload === "object" && payload !== null && "kind" in payload) {
+                listener(payload as DesktopJarvis2Event);
+              }
+            };
+            ipcRenderer.on(channel, receive);
+            return () => {
+              ipcRenderer.removeListener(channel, receive);
+            };
+          },
+        } satisfies DesktopJarvis2Bridge,
+      }
+    : {}),
   // Ask Persi settings: the main process asks this computer's server; no key reaches this page.
   ...(liveAgentHere
     ? {

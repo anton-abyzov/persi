@@ -65,6 +65,7 @@ import {
   fetchFeedText,
   isReachable,
   parseGoogleCloudIncidents,
+  parsePersiStatus,
   parseStatuspageSummary,
   parseXaiStatusRss,
   type FeedReading,
@@ -124,6 +125,7 @@ const FEED_PARSERS: Record<FeedId, (raw: string | null, now: number) => FeedRead
     (name) => GITHUB_COMPONENTS.test(name) || PROVIDERS.copilot.components!.test(name),
   ),
   tailscale: statuspageFeed("tailscale", () => true),
+  persi: parsePersiStatus,
   google: (raw, now) =>
     parseGoogleCloudIncidents(raw, {
       serviceId: "google",
@@ -202,6 +204,7 @@ export const make = Effect.gen(function* () {
           providerInstanceId: thread.providerInstanceId,
           status: thread.status,
           lastErrorClass: thread.lastErrorClass ?? null,
+          lastError: thread.lastError ?? null,
           updatedAtMs: millis(thread.updatedAt),
         })),
       ),

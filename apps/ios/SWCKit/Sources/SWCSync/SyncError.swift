@@ -6,6 +6,8 @@ import SWCWire
 public enum SyncError: Error, Sendable, Hashable {
   case unknownMachine
   case machineOffline(label: String)
+  /// The person paused this machine here; nothing reaches it until they reconnect it.
+  case machineDisconnected(label: String)
   case noMachineConnected
   /// A paired machine is offline or has not listed its projects yet.
   case machinesNotLoaded
@@ -50,9 +52,11 @@ extension SyncError: LocalizedError {
   public var errorDescription: String? {
     switch self {
     case .unknownMachine:
-      "That computer is no longer paired."
+      "That computer is no longer connected."
     case let .machineOffline(label):
       "\(label.isEmpty ? "That computer" : label) is offline. Try again when it reconnects."
+    case let .machineDisconnected(label):
+      "\(label.isEmpty ? "That computer" : label) is disconnected on this \(DeviceKind.current.generic). Reconnect it, then try again."
     case .noMachineConnected:
       "No computer is connected. Open Persi on one of your computers and try again."
     case .machinesNotLoaded:

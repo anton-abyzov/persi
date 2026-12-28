@@ -44,6 +44,36 @@ describe("provider attachment prompts", () => {
     );
   });
 
+  it("keeps a video's path line at the input limit and drops captured-window context", () => {
+    const video = ChatFileAttachment.make({
+      id: ChatAttachmentId.make("file-video"),
+      type: "file",
+      name: "clip.mov",
+      mimeType: "video/quicktime",
+      sizeBytes: 12_900_000,
+    });
+    const captured = ChatImageAttachment.make({
+      ...image,
+      source: {
+        kind: "snap-shot",
+        capturedAt: "2026-08-24T11:00:00.000Z",
+        appName: "Editor",
+        windowTitle: "main.ts",
+      },
+    });
+    const text = "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
+
+    assert.equal(
+      providerMessageTextWithAttachmentPaths({
+        text,
+        attachments: [video, captured],
+        attachmentsDir,
+      }).slice(text.length),
+      `\n\n[Attached video "clip.mov" (video/quicktime, 12.3 MB) is saved at: ${saved("file-video.mov")}]` +
+        `\n\n[Attached image "diagram.png" is saved at: ${saved("file-image.png")}]`,
+    );
+  });
+
   it("frames captured-window context as escaped untrusted JSON", () => {
     const captured = ChatImageAttachment.make({
       ...image,

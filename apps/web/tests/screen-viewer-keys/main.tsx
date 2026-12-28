@@ -13,6 +13,7 @@ import {
   type ScreenViewerEvent,
   type ScreenViewerModel,
 } from "../../src/components/screenShare/screenViewer.logic";
+import { StatesPage } from "./states";
 import "./fixture.css";
 
 const params = new URLSearchParams(location.search);
@@ -110,4 +111,9 @@ function Page() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<Page />);
+// 2074: ?scene=… shows the viewer without a picture, at the window's own height.
+const scene = params.get("scene");
+if (scene !== null) document.body.style.cssText += "height:100dvh;overflow:hidden;";
+createRoot(document.getElementById("root")!).render(
+  scene === null ? <Page /> : <StatesPage scene={scene} />,
+);

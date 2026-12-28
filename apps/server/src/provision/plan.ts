@@ -5,6 +5,7 @@ import type {
   ProvisionItemStatus,
 } from "@specweave-studio/contracts";
 
+import { currentCliName } from "../cli/cliName.ts";
 import { ChecksumMismatchError } from "./host.ts";
 import {
   CLAUDE_VERSION,
@@ -36,7 +37,9 @@ export const SOURCES: Record<ProvisionItemId, string> = {
   tailscale:
     "Tailscale's signed package repository (pinned key file SHA-256); on macOS its Developer ID package",
   server: "this release's GitHub assets, checked against SHA256SUMS (never npm)",
-  service: "specwithcode service install",
+  get service() {
+    return `${currentCliName()} service install`;
+  },
   "service-path": "the PATH the service's server reads at start",
   linger: "loginctl enable-linger",
   "legacy-names": "the specweave-studio command and service names",
@@ -98,7 +101,7 @@ export function versioned(
         : `The ${id} command was not installed by provisioning, so it is left alone.`,
       path && /\/(homebrew|Cellar|linuxbrew)\//u.test(path)
         ? `brew upgrade ${id}`
-        : `Update ${id} to ${wanted} or later where it was installed${path ? ` (${path})` : ""}, or remove it and run specwithcode provision again.`,
+        : `Update ${id} to ${wanted} or later where it was installed${path ? ` (${path})` : ""}, or remove it and run ${currentCliName()} provision again.`,
     );
   return item(
     id,
@@ -306,7 +309,7 @@ export function planItems(ctx: Ctx, p: Probes): ProvisionItem[] {
         p.server.found,
         "user-action",
         "Remote provisioning never replaces the running server.",
-        "specwithcode update",
+        `${currentCliName()} update`,
       ),
     );
   else if (p.server.found !== null && (p.service.active || p.service.managerError !== undefined))
@@ -317,7 +320,7 @@ export function planItems(ctx: Ctx, p: Probes): ProvisionItem[] {
         p.server.found,
         "user-action",
         "The running service is older; update it from the app so running threads are not interrupted.",
-        "specwithcode update",
+        `${currentCliName()} update`,
       ),
     );
   else
@@ -356,7 +359,7 @@ export function planItems(ctx: Ctx, p: Probes): ProvisionItem[] {
         p.service.version,
         "user-action",
         "This server runs without its background service.",
-        "specwithcode service install",
+        `${currentCliName()} service install`,
       ),
     );
   else
@@ -405,7 +408,9 @@ export function planItems(ctx: Ctx, p: Probes): ProvisionItem[] {
         manager
           ? "The server reads your login shell's PATH at start; add their folders there."
           : "The launch agent's PATH is written when the service is installed.",
-        manager ? "Add the missing folders to PATH in ~/.zprofile" : "specwithcode service install",
+        manager
+          ? "Add the missing folders to PATH in ~/.zprofile"
+          : `${currentCliName()} service install`,
       ),
     );
   else
@@ -506,7 +511,7 @@ export function failItem(before: ProvisionItem, error: unknown): ProvisionItem {
     ...before,
     status: "failed",
     detail: error instanceof ChecksumMismatchError ? message : message.slice(0, 1900),
-    command: "specwithcode provision --resume",
+    command: `${currentCliName()} provision --resume`,
   };
 }
 

@@ -2,6 +2,7 @@
 import type { ProvisionItem } from "@specweave-studio/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { currentCliName } from "../cli/cliName.ts";
 import type { ExecResult, ProvisionHost } from "./host.ts";
 import { ChecksumMismatchError } from "./host.ts";
 import { formatReadback } from "./format.ts";
@@ -92,6 +93,10 @@ function fakeHost(platform: "linux" | "darwin" = "linux"): Fake {
       files.has(path) ||
       links.has(path) ||
       [...files.keys()].some((entry) => entry.startsWith(`${path}/`)),
+    fileSize: async (path) => {
+      const file = files.get(resolve(path));
+      return file === undefined ? null : Buffer.byteLength(file.text, "utf8");
+    },
     isExecutable: async (path) => isExec(path),
     readLink: async (path) => links.get(path) ?? null,
     realPath: async (path) => resolve(path),
@@ -321,7 +326,7 @@ describe("runProvision", () => {
     const failed = await runProvision(host, options());
     const gh = byId(failed.items, "gh");
     expect(gh.status).toBe("failed");
-    expect(gh.command).toBe("specwithcode provision --resume");
+    expect(gh.command).toBe(`${currentCliName()} provision --resume`);
     expect(failed.ok).toBe(false);
     expect(failed.summary).toMatch(/^Failed: gh\./u);
     expect(JSON.parse(host.files.get(`${SW}/provision/state.json`)!.text).finished).toBe(false);
@@ -470,7 +475,7 @@ describe("runProvision", () => {
     const readback = await runProvision(provisionedLinux(), options());
     const join = readback.userSteps.find((step) => step.id === "join")!;
     expect(join.command).toBe(
-      "specwithcode fleet invite --coordinator '<main-machine-environment-id>'",
+      `${currentCliName()} fleet invite --coordinator '<main-machine-environment-id>'`,
     );
     expect(join.title).toContain("Settings > Machines on your main machine");
     expect(join.title).toContain("Replace <main-machine-environment-id>");

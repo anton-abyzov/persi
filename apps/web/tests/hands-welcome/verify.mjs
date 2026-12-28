@@ -398,13 +398,11 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
       [
         "Welcome to Persi Jarvis",
         "Try the mic",
-        "Try saying",
-        "“Can you hear me?”",
         // Why the check comes first: what turning it on adds, in 1-2 lines.
         "Adds Control + Option + H to click and type in any app.",
         "The mic stays off until you press it.",
       ],
-      ["Hello Persi", "You said"],
+      ["Hello Persi", "You said", "Try saying", "“Can you hear me?”"],
     );
     const hidden = await page.evaluate(
       () => getComputedStyle(document.querySelector("aside [data-chevron]")).opacity,
@@ -418,7 +416,14 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
     await still("01a-listening");
     // The words arrive under their own label while the person still speaks.
     const arriving = await dialog.innerText();
-    for (const want of ["Listening…", "Cancel voice check", "You said", "“Hello"])
+    for (const want of [
+      "Listening…",
+      "Cancel voice check",
+      "Try saying",
+      "“Can you hear me?”",
+      "You said",
+      "“Hello",
+    ])
       if (!arriving.includes(want)) failures.push(`listening ${pass} ${width}: missing "${want}"`);
     await spoken;
     await page.waitForTimeout(reduced ? 60 : 420);
@@ -442,14 +447,12 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
         // What was recognized, apart from the suggested phrase.
         "You said",
         "“Hello Persi”",
-        "Try saying",
-        "“Can you hear me?”",
         "Your words stayed on this Mac and nothing was run",
         "The microphone is off again. Later, press Control + Option + H in any app to talk or type.",
         "Heard you",
         "Try again",
       ],
-      ["I can hear you"],
+      ["I can hear you", "Try saying"],
     );
     // Every other way the check can end has its own title, reason and a way to try again.
     for (const [name, signal, expect] of [
@@ -499,8 +502,8 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
       }, signal);
       await shot(
         name,
-        [...expect, "Try again", "Try saying"],
-        ["You said", "half a wor", "Hello Persi", "can hear you"],
+        [...expect, "Try again"],
+        ["You said", "half a wor", "Hello Persi", "can hear you", "Try saying"],
       );
     }
     await page.keyboard.press("Escape");
@@ -761,13 +764,16 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
 
     // A first setup: no key yet.
     await open("fresh", "&plan=signed_out");
-    await shot("01-welcome", [
-      "Welcome to Persi Jarvis",
-      "Try the mic",
-      "Try saying",
-      "Adds Control + Option + H to click and type in any app.",
-      "The mic stays off until you press it.",
-    ]);
+    await shot(
+      "01-welcome",
+      [
+        "Welcome to Persi Jarvis",
+        "Try the mic",
+        "Adds Control + Option + H to click and type in any app.",
+        "The mic stays off until you press it.",
+      ],
+      ["Try saying"],
+    );
     const introMetrics = await dialog
       .getByText("Adds Control + Option + H to click and type in any app.")
       .evaluate((el) => {

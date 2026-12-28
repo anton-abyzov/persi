@@ -275,7 +275,7 @@ public final class FixtureEngine: AppEngine {
         model.machines[i].approvalReachable = model.machines[i].id != FixtureSample.travel
         unreachable.insert(model.machines[i].id)
       }
-      model.thisPhoneName = "iPhone 16 Pro"
+      model.thisPhoneName = DeviceKind.current == .tablet ? "iPad Pro 11-inch (M5)" : "iPhone 16 Pro"
       model.thisPhoneShortID = "7KQ2"
     }
     if scenario == .offlineRecovery || scenario == .offlineStartup {
@@ -351,6 +351,30 @@ public final class FixtureEngine: AppEngine {
     model?.connect?.user = nil
   }
 
+  /// First run: the account's computers appear on the first look after
+  /// signing in, one ready and one waiting for its approval code. With
+  /// `-SWCLaterComputer` a third one appears on the next look.
+  public func connectRefresh() async {
+    guard scenario == .connectWelcome, let model, model.connect?.isSignedIn == true,
+      !ProcessInfo.processInfo.arguments.contains("-SWCNoComputers") else { return }
+    guard model.machines.isEmpty else {
+      if ProcessInfo.processInfo.arguments.contains("-SWCLaterComputer"), model.machine(FixtureSample.travel) == nil,
+        let later = FixtureSample.machines.first(where: { $0.id == FixtureSample.travel }) {
+        model.machines.append(later)
+        unreachable.insert(later.id)
+        recompute()
+      }
+      return
+    }
+    model.machines = FixtureSample.machines.filter { $0.id != FixtureSample.travel }
+    for i in model.machines.indices where model.machines[i].id != FixtureSample.studio {
+      model.machines[i].status = .offline
+      model.machines[i].deviceApprovalCode = "6X9SF6"
+      unreachable.insert(model.machines[i].id)
+    }
+    recompute()
+  }
+
   public func connectPhones() async throws -> [ConnectPhone] {
     guard model?.connect?.isSignedIn == true else { return [] }
     await pause(latency)
@@ -375,7 +399,7 @@ public final class FixtureEngine: AppEngine {
     let trimmed = link.trimmingCharacters(in: .whitespacesAndNewlines)
     await pause(latency)
     guard !trimmed.isEmpty, !trimmed.lowercased().contains("bad") else {
-      throw FixtureFailure("This pairing link didn't work. It may have expired or been used already. Create a new one in Persi on your computer and try again.")
+      throw FixtureFailure("This QR code or link didn't work. It may have expired or been used already. Show a new one in Persi on your computer and try again.")
     }
     guard let model else { throw FixtureFailure("Persi isn't ready yet. Try again in a moment.") }
     let url = URL(string: trimmed)
@@ -383,7 +407,7 @@ public final class FixtureEngine: AppEngine {
     let address = host.map { h in "\(url?.scheme ?? "https")://\(h)\(url?.port.map { ":\($0)" } ?? "")" }
     if let expectedEnvironmentId, address == nil || model.machines.first(where: { $0.address == address })?.id != expectedEnvironmentId {
       let label = model.machine(expectedEnvironmentId)?.label ?? "this machine"
-      throw FixtureFailure("This pairing link is for a different machine. Create one in Persi on \(label) and try again.")
+      throw FixtureFailure("This QR code or link is for a different computer. Show one in Persi on \(label) and try again.")
     }
     if let address, let index = model.machines.firstIndex(where: { $0.address == address }) {
       model.machines[index].status = .connected
@@ -474,7 +498,7 @@ public final class FixtureEngine: AppEngine {
     openSessions[session.id] = nil
   }
 
-  public func send(_ text: String, images: [OutgoingImage], modelSelection: ModelSelection?, to target: ChatTarget) async throws {
+  public func send(_ text: String, images: [OutgoingMedia], modelSelection: ModelSelection?, to target: ChatTarget) async throws {
     if case let .thread(ref) = target, let modelSelection {
       updateThread(ref) { thread in
         thread.modelSelection = modelSelection
@@ -513,7 +537,7 @@ public final class FixtureEngine: AppEngine {
     if losesSendAnswers { throw FixtureFailure("The machine did not answer in time.") }
   }
 
-  public func send(_ text: String, images: [OutgoingImage], to target: ChatTarget) async throws {
+  public func send(_ text: String, images: [OutgoingMedia], to target: ChatTarget) async throws {
     guard let model else { throw FixtureFailure("Persi isn't ready yet. Try again in a moment.") }
     if case let .thread(ref) = target, continuedThreads[ref] != nil { throw FixtureFailure(LiveEngine.handedOffReason) }
     let machine = model.machine(target.environmentId)
@@ -1219,7 +1243,7 @@ enum FixtureSample {
 
   static func phones(now: Date) -> [ConnectPhone] {
     [
-      ConnectPhone(id: "phone-this", label: "Anton's iPhone", model: "iPhone 17 Pro", appVersion: "0.2.0", lastSeen: now, isThisPhone: true),
+      ConnectPhone(id: "phone-this", label: DeviceKind.current == .tablet ? "Studio iPad" : "Anton's iPhone", model: DeviceKind.current == .tablet ? "iPad Pro 11-inch (M5)" : "iPhone 17 Pro", appVersion: "0.2.0", lastSeen: now, isThisPhone: true),
       ConnectPhone(id: "phone-old", label: "Old iPhone", model: "iPhone 13 mini", appVersion: "0.1.1", lastSeen: now.addingTimeInterval(-9 * 86_400)),
       ConnectPhone(id: "phone-work", label: "Work iPhone", model: "iPhone 16", appVersion: "0.2.0", lastSeen: now.addingTimeInterval(-2 * 3600)),
     ]
@@ -1363,7 +1387,7 @@ enum FixtureSample {
       - *Offline mode for saved recipes* on Build box
 
       **Heads up**
-      - The pairing for Build box expires in 3 days.
+      - The connection to Build box expires in 3 days.
       - Travel laptop has been offline since yesterday.
       """, streaming: false),
     .user(text: "Remind me to check the release after lunch."),

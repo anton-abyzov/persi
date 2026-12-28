@@ -533,46 +533,85 @@ export async function probeCredentialHelper(
     : { status: "unknown", helper: null, usesGh: false };
 }
 
+/**
+ * Whether Claude is signed in, without reading `.credentials.json` or calling
+ * the OS Keychain. Keeps the `ANTHROPIC_API_KEY` and `apiKeyHelper` branches
+ * unchanged; otherwise asks `claude auth status` (exit code) when the binary
+ * is present and can run, returning `null` if the status command times out or
+ * is killed (exit 128), and falling back to the credentials file's size only
+ * when no binary is present or spawning it fails (exit 127).
+ *
+ * Note: on an empty home, `claude auth status` itself may initialize Claude's
+ * first-run `.claude` / `.claude.json` files.
+ */
+export async function probeClaudeSignedIn(
+  host: ProvisionHost,
+  claudePath: string | null,
+  searchPath: string,
+): Promise<boolean | null> {
+  if (host.env.ANTHROPIC_API_KEY) return true;
+  const settings = (await host.readText(join(host.home, ".claude/settings.json"))) ?? "";
+  if (/"apiKeyHelper"/u.test(settings)) return true;
+  if (claudePath) {
+    const status = await host.exec(claudePath, ["auth", "status"], {
+      timeoutMs: 15_000,
+      env: { DISABLE_AUTOUPDATER: "1", NO_COLOR: "1", PATH: searchPath },
+    });
+    if (status.code === 0) return true;
+    // 128 means the CLI timed out or was killed by a signal: it never answered,
+    // so report unknown (`null`) rather than falsely signed out.
+    if (status.code === 128) return null;
+    if (status.code !== 127) return false;
+  }
+  const size = await host.fileSize(join(host.home, ".claude/.credentials.json"));
+  return size !== null && size > 0;
+}
+
+/**
+ * Whether Codex is signed in, without reading `auth.json`. Asks `codex login
+ * status` (exit code) when the binary is present and can run, returning `null`
+ * if the status command times out or is killed (exit 128), and falling back to
+ * `auth.json`'s size only when no binary is present or spawning it fails (exit 127).
+ */
+export async function probeCodexSignedIn(
+  host: ProvisionHost,
+  codexPath: string | null,
+  searchPath: string,
+): Promise<boolean | null> {
+  if (codexPath) {
+    const status = await host.exec(codexPath, ["login", "status"], {
+      timeoutMs: 15_000,
+      env: { DISABLE_AUTOUPDATER: "1", NO_COLOR: "1", PATH: searchPath },
+    });
+    if (status.code === 0) return true;
+    if (status.code === 128) return null;
+    if (status.code !== 127) return false;
+  }
+  const codexHome = host.env.CODEX_HOME ?? join(host.home, ".codex");
+  const size = await host.fileSize(join(codexHome, "auth.json"));
+  return size !== null && size > 0;
+}
+
 export async function probeProviders(
   ctx: Ctx,
   paths: { claude: string | null; codex: string | null; gh: string | null },
   searchPath: string,
 ): Promise<ProvisionProvider[]> {
   const { host } = ctx;
-  const claudeSignedIn = async () => {
-    if (host.env.ANTHROPIC_API_KEY) return true;
-    const credentials = await host.readText(join(host.home, ".claude/.credentials.json"));
-    if (credentials && credentials.trim().length > 0) return true;
-    const settings = (await host.readText(join(host.home, ".claude/settings.json"))) ?? "";
-    if (/"apiKeyHelper"/u.test(settings)) return true;
-    if (ctx.target.platform === "darwin") {
-      // Presence of the keychain item only; -w (the secret) is never asked for.
-      const item = await host.exec(
-        "security",
-        ["find-generic-password", "-s", "Claude Code-credentials"],
-        { timeoutMs: 5000 },
-      );
-      return item.code === 0;
-    }
-    return false;
-  };
-  const codexHome = host.env.CODEX_HOME ?? join(host.home, ".codex");
   return [
     {
       id: "claude",
       found: paths.claude !== null,
       version: await versionOf(host, paths.claude, undefined, searchPath),
       path: paths.claude,
-      signedIn: paths.claude ? await claudeSignedIn() : null,
+      signedIn: paths.claude ? await probeClaudeSignedIn(host, paths.claude, searchPath) : null,
     },
     {
       id: "codex",
       found: paths.codex !== null,
       version: await versionOf(host, paths.codex, undefined, searchPath),
       path: paths.codex,
-      signedIn: paths.codex
-        ? ((await host.readText(join(codexHome, "auth.json")))?.trim().length ?? 0) > 0
-        : null,
+      signedIn: paths.codex ? await probeCodexSignedIn(host, paths.codex, searchPath) : null,
     },
     {
       id: "gh",

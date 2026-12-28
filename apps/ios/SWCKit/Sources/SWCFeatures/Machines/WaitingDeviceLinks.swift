@@ -1,5 +1,6 @@
 import SwiftUI
 import SWCSync
+import Weave
 
 /// Keep the refresh deadline across navigation and foreground transitions.
 struct WaitingDeviceLinks: View {
@@ -33,6 +34,7 @@ struct WaitingDeviceLinks: View {
             rows(machines)
           }
         }
+        .readableWidth()
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
         .padding(.horizontal, 12)
         .padding(.vertical, 4)

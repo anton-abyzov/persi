@@ -36,16 +36,16 @@ import com.specwithcode.sync.MachineSummary
 import com.specwithcode.sync.statusLabel
 import java.time.Instant
 
-/** The line under a machine's name: platform, version and how long its pairing lasts. */
+/** The line under a machine's name: platform, version and how long its direct connection lasts. */
 internal fun MachineSummary.detailLine(): String = buildList {
     platform?.let(::add)
     serverVersion?.let { add("v$it") }
     if (viaConnect || connectedViaConnect) add("Persi")
     when {
         viaConnect -> Unit
-        tokenDaysLeft != null && tokenDaysLeft!! <= 0 -> add("Pairing expired")
-        tokenDaysLeft == 1 -> add("Pairing ends within a day")
-        tokenDaysLeft != null -> add("Pairing ends in $tokenDaysLeft days")
+        tokenDaysLeft != null && tokenDaysLeft!! <= 0 -> add("Direct connection expired")
+        tokenDaysLeft == 1 -> add("Direct connection ends within a day")
+        tokenDaysLeft != null -> add("Direct connection ends in $tokenDaysLeft days")
     }
 }.joinToString(" · ")
 
@@ -59,18 +59,18 @@ internal fun MachineSummary.listSubtitle(now: Instant = Instant.now()): String =
 internal data class MachinesEmptyCopy(val message: String, val action: String)
 
 internal fun machinesEmptyCopy(connectConfigured: Boolean, signedIn: Boolean): MachinesEmptyCopy = when {
-    !connectConfigured -> MachinesEmptyCopy("Open Persi on your computer and pair this phone.", "Pair a machine")
+    !connectConfigured -> MachinesEmptyCopy("Open Persi on your computer, then connect to it here with its QR code or connection link.", "Connect a computer")
     !signedIn -> MachinesEmptyCopy(
-        "Sign in to Persi in Settings with the same account as on your computer, and it appears here. Or pair it with a link or QR code.",
-        "Pair with a link or QR code",
+        "Sign in to Persi in Settings with the same account as on your computer, and it appears here. Or connect with its QR code or connection link.",
+        "Connect with a QR code or link",
     )
     else -> MachinesEmptyCopy(
-        "Turn on Persi remote access on your computer with this account, and it appears here. Or pair it with a link or QR code.",
-        "Pair with a link or QR code",
+        "Turn on Persi remote access on your computer with this account, and it appears here. Or connect with its QR code or connection link.",
+        "Connect with a QR code or link",
     )
 }
 
-/** Every paired machine, plus adding one. */
+/** Every connected machine, plus adding one. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MachinesScreen(
@@ -78,7 +78,7 @@ fun MachinesScreen(
     onBack: () -> Unit,
     onPair: (MachineSummary?) -> Unit,
     onOpen: (MachineSummary) -> Unit = {},
-    /** Set when Persi is available: opens "Add a device or machine". */
+    /** Set when Persi is available: opens "Add a computer or phone". */
     onAddDevice: (() -> Unit)? = null,
     signedIn: Boolean = false,
 ) {
@@ -119,7 +119,7 @@ fun MachinesScreen(
                             HorizontalDivider(color = Weave.colors.line, modifier = Modifier.padding(start = 56.dp))
                         }
                         AddMachineRow(
-                            addMachineTitle(connectConfigured),
+                            addMachineTitle(hasMachines = true),
                             Icons.Filled.Add,
                             if (connectConfigured) "machines.addDevice" else "machines.pair",
                         ) { onAddDevice?.invoke() ?: onPair(null) }

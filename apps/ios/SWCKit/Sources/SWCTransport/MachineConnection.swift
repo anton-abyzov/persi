@@ -63,6 +63,9 @@ public actor MachineConnection {
     /// A connection that lasts at least this long resets the backoff when it
     /// drops; a shorter one counts as a failure.
     public var stableConnection: Duration
+    /// The network can change several times in a moment. An attempt that failed
+    /// across a change starts again at once at most this often.
+    public var pathRetryInterval: Duration
     public var socket: RpcSocket.Configuration
     /// A cached ticket is reused until this close to its expiry.
     public var ticketReuseMargin: TimeInterval
@@ -77,6 +80,7 @@ public actor MachineConnection {
       backoff: Backoff = Backoff(maximum: .seconds(300)),
       approvalRetry: Duration = .seconds(4),
       stableConnection: Duration = .seconds(10),
+      pathRetryInterval: Duration = .seconds(5),
       socket: RpcSocket.Configuration = RpcSocket.Configuration(),
       ticketReuseMargin: TimeInterval = 30,
       clientParameters: [(String, String)] = MachineConnection.defaultClientParameters,
@@ -88,6 +92,7 @@ public actor MachineConnection {
       self.backoff = backoff
       self.approvalRetry = approvalRetry
       self.stableConnection = stableConnection
+      self.pathRetryInterval = pathRetryInterval
       self.socket = socket
       self.ticketReuseMargin = ticketReuseMargin
       self.clientParameters = clientParameters
@@ -97,12 +102,16 @@ public actor MachineConnection {
     }
   }
 
-  public static let defaultClientParameters: [(String, String)] = [
-    ("clientSurface", "mobile"),
-    ("clientOs", "iOS"),
-    ("clientDeviceType", "phone"),
-    ("connectionMethod", "direct"),
-  ]
+  public static let defaultClientParameters: [(String, String)] = clientParameters(for: .current)
+
+  public static func clientParameters(for device: DeviceKind) -> [(String, String)] {
+    [
+      ("clientSurface", "mobile"),
+      ("clientOs", "iOS"),
+      ("clientDeviceType", device.socketDeviceType),
+      ("connectionMethod", "direct"),
+    ]
+  }
 
   static let log = Logger(subsystem: "com.specwithcode.ios", category: "connection")
 
@@ -124,6 +133,12 @@ public actor MachineConnection {
   private var failures = 0
   private var everConnected = false
   private var backingOff = false
+  /// The network path changed while the attempt in flight was running.
+  private var pathChangedDuringAttempt = false
+  /// The network path changed while the current socket was open, so its close
+  /// may be the change's doing and not a flapping server's.
+  private var pathChangedOnSocket = false
+  private var lastPathRetry: Date?
   /// The last ticket and the issuer of the token that bought it; a ticket
   /// only goes back to routes of the same issuer.
   private var cachedTicket: (issuer: String, ticket: WebSocketTicket)?
@@ -224,11 +239,53 @@ public actor MachineConnection {
     restart()
   }
 
-  /// The network path changed: skip the rest of the backoff.
+  /// The network path changed. A wait between attempts ends now. An attempt in
+  /// flight goes on, and if it fails the next one starts at once, since it may
+  /// have been dialing over the old network. A live socket is only checked:
+  /// it closes when it does not answer, never because the path changed. If it
+  /// does close, the next attempt starts at once.
   public func networkChanged() {
-    guard active, socket == nil, backingOff || loop == nil, status.state != .needsRepair, status.state != .unsupported else { return }
+    guard active, record.enabled else { return }
+    if let socket {
+      pathChangedOnSocket = true
+      Task { await socket.probeNow() }
+      return
+    }
+    guard backingOff || loop == nil else {
+      pathChangedDuringAttempt = true
+      return
+    }
+    skipBackoff()
+  }
+
+  /// Ends a wait between attempts. Leaves a live socket and an attempt in
+  /// flight alone, and a machine that needs the person: a rejected pairing, a
+  /// removed device or an old version. A machine stopped on "signed out" may
+  /// try again, because the attempt asks for the sign-in anew.
+  public func skipBackoff() {
+    guard active, socket == nil, backingOff || loop == nil, status.state != .unsupported else { return }
+    guard status.state != .needsRepair || status.lastError == .connect(.signedOut) else { return }
     failures = 0
     restart()
+  }
+
+  /// A sign-in is there again: a machine stopped on "signed out" tries once
+  /// more. Any other machine, one already trying included, is left alone.
+  public func signInRestored() {
+    guard loop == nil, status.state == .needsRepair, status.lastError == .connect(.signedOut) else { return }
+    reconnect()
+  }
+
+  /// The relay says the machine is online. One that stopped tries again from
+  /// scratch; one that is dialing keeps its attempt. A device removed from the
+  /// account stays out until it signs in again.
+  public func machineIsOnline() {
+    if case let .connect(error)? = status.lastError, error.isDeviceRemoved { return }
+    if loop == nil, status.state == .needsRepair || status.state == .unsupported {
+      reconnect()
+    } else {
+      skipBackoff()
+    }
   }
 
   /// New routes or the enabled flag from the registry. Takes effect on the next attempt.
@@ -308,6 +365,13 @@ public actor MachineConnection {
   public func uploadSigned(_ body: Data, contentType: String, relativeURL: String) async throws -> Data {
     guard status.state == .connected, let route = status.route else { throw TransportError.unreachable("Offline") }
     return try await http.uploadSigned(body, contentType: contentType, relativeURL: relativeURL, at: route.httpBase)
+  }
+
+  /// Streams a file to a signed URL this machine issued, on the route in use.
+  @discardableResult
+  public func uploadSigned(file: URL, sizeBytes: Int, contentType: String, relativeURL: String) async throws -> Data {
+    guard status.state == .connected, let route = status.route else { throw TransportError.unreachable("Offline") }
+    return try await http.uploadSigned(file: file, sizeBytes: sizeBytes, contentType: contentType, relativeURL: relativeURL, at: route.httpBase)
   }
 
   /// A fresh ticket for the device hub, bought on the route in use with that
@@ -392,6 +456,8 @@ public actor MachineConnection {
     loop?.cancel()
     loop = nil
     backingOff = false
+    pathChangedDuringAttempt = false
+    pathChangedOnSocket = false
     if let socket {
       self.socket = nil
       Task { await socket.close() }
@@ -414,6 +480,10 @@ public actor MachineConnection {
       var attempt = status
       attempt.state = attemptState()
       attempt.retryAt = nil
+      // A new attempt asks for the sign-in again, so the last refusal is not
+      // news. Other errors stay: an approval code is shown across attempts.
+      if attempt.lastError == .connect(.signedOut) { attempt.lastError = nil }
+      pathChangedDuringAttempt = false
       setStatus(attempt)
       do {
         let (socket, route, descriptor, credential) = try await establish(gen)
@@ -423,6 +493,10 @@ public actor MachineConnection {
         }
         everConnected = true
         self.socket = socket
+        // The path changed as this attempt finished: the socket may be bound to the old network.
+        pathChangedOnSocket = pathChangedDuringAttempt
+        pathChangedDuringAttempt = false
+        if pathChangedOnSocket { Task { await socket.probeNow() } }
         let connectedAt = configuration.now()
         setStatus(Status(state: .connected, route: route, descriptor: descriptor, tokenDaysLeft: credential.daysLeft(now: configuration.now())))
         for observer in socketObservers.values { observer.yield(socket) }
@@ -432,6 +506,12 @@ public actor MachineConnection {
         self.socket = nil
         // The reason can quote the failing URL, which carries the ticket.
         Self.log.notice("Socket to \(self.environmentId, privacy: .public) closed: \(String(describing: reason), privacy: .private)")
+        if pathChangedOnSocket {
+          // It was on the old network: earlier failures don't count.
+          pathChangedOnSocket = false
+          failures = 0
+          if takePathRetry() { continue }
+        }
         if configuration.now().timeIntervalSince(connectedAt) >= configuration.stableConnection.timeInterval {
           failures = 0
         } else {
@@ -454,11 +534,27 @@ public actor MachineConnection {
           halt(.unsupported, error: failure)
           return
         default:
+          if pathChangedDuringAttempt {
+            // What failed was on the old network: earlier failures don't count.
+            failures = 0
+            if takePathRetry() { continue }
+          }
           failures += 1
           do { try await backOff(gen, error: failure) } catch { return }
         }
       }
     }
+  }
+
+  /// Whether an attempt may start again at once because the path changed.
+  private func takePathRetry() -> Bool {
+    let now = configuration.now()
+    if let lastPathRetry {
+      let since = now.timeIntervalSince(lastPathRetry)
+      if since >= 0, since < configuration.pathRetryInterval.timeInterval { return false }
+    }
+    lastPathRetry = now
+    return true
   }
 
   private func backOff(_ gen: Int, error: TransportError) async throws {

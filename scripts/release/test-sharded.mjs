@@ -4,7 +4,7 @@
 //
 //   node scripts/release/test-sharded.mjs --shards 3 --out DIR [--changed SHA] [-- FILTER...]
 //   node scripts/release/test-sharded.mjs --shards 6 --run 1,2 --out DIR [--changed SHA]
-//   node scripts/release/test-sharded.mjs --merge DIR...
+//   node scripts/release/test-sharded.mjs [--expect-total N] --merge DIR...
 //   pnpm run test:server:sharded -- --shards 3 --out DIR [-- FILTER...]
 //
 // Each shard runs `vp test run --shard i/N` in apps/server with its own TMPDIR, CI=1,
@@ -21,6 +21,7 @@
 // --run I,J       run only these of the --shards (up to 24), for a suite split across CI jobs;
 //                 shards.json is then partial, and only --merge of every job's DIR judges the
 //                 no-file and changed-test-file checks
+// --expect-total N  with --merge: require every summary to agree on total N (1..24)
 // --merge DIR...  read each DIR/shards.json (one per job), print the combined table and verdict
 // -- FILTER...    extra vitest arguments, for example test file filters
 //
@@ -45,6 +46,7 @@ export function parseArgs(argv) {
     filters: [],
   };
   let run;
+  let expectTotal;
   // pnpm run passes the `--` of `pnpm run test:server:sharded -- <options>` through; a
   // leading one is that, not the start of the vitest filters.
   for (let i = argv[0] === "--" ? 1 : 0; i < argv.length; i += 1) {
@@ -63,6 +65,7 @@ export function parseArgs(argv) {
     else if (arg === "--changed") options.changed = value();
     else if (arg === "--timeout-minutes") options.timeoutMinutes = Number(value());
     else if (arg === "--run") run = value();
+    else if (arg === "--expect-total") expectTotal = Number(value());
     else if (arg === "--merge") {
       options.merge = argv.slice(i + 1);
       break;
@@ -71,9 +74,16 @@ export function parseArgs(argv) {
     else throw new Error(`Unknown option ${arg}`);
   }
   if (options.help) return options;
+  if (expectTotal !== undefined) {
+    if (options.merge === undefined) throw new Error("--expect-total requires --merge");
+    if (!Number.isInteger(expectTotal) || expectTotal < 1 || expectTotal > 24)
+      throw new Error("--expect-total must be an integer from 1 to 24");
+  }
   if (options.merge !== undefined) {
     if (options.merge.length === 0) throw new Error("--merge needs at least one DIR");
-    return { merge: options.merge };
+    return expectTotal !== undefined
+      ? { merge: options.merge, expectTotal }
+      : { merge: options.merge };
   }
   const most = run === undefined ? 6 : 24;
   if (!Number.isInteger(options.shards) || options.shards < 1 || options.shards > most)
@@ -136,7 +146,7 @@ export function verdict(shards, { changed, changedTestFiles = [], partial = fals
   return { ok: true, reason: files === 0 ? "no test file is affected by the changes" : "passed" };
 }
 
-// At most this many shards run at once. The CI path gives each of its 9 runners 2 shards;
+// At most this many shards run at once. The CI path gives each of its 12 runners 2 shards;
 // running more concurrently (the single-runner server-only path gets all 6) stacks
 // 6 vitest processes x VITEST_MAX_WORKERS on a 4-vCPU runner and blows wall-clock
 // perf budgets (ProjectionStore.slowQueries p95 went 50ms -> ~100ms, failing every run).
@@ -159,29 +169,62 @@ export async function inWaves(items, width, work) {
 }
 
 /** One verdict for a suite split across jobs: every job's shards.json, each from --run. */
-export function mergeSummaries(summaries) {
+export function mergeSummaries(summaries, { expectTotal } = {}) {
   const shards = summaries
     .flatMap((summary) => summary.shards ?? [])
     .toSorted((a, b) => a.index - b.index);
-  const total = summaries[0]?.total ?? shards.length;
-  const missing = Array.from({ length: total }, (_, i) => i + 1).filter(
-    (index) => !shards.some((shard) => shard.index === index),
-  );
   const changed = summaries[0]?.changed ?? undefined;
   const changedTestFiles = summaries[0]?.changedTestFiles ?? [];
-  const result =
-    missing.length > 0
-      ? { ok: false, reason: `no result for shard ${missing.join(", ")}` }
-      : verdict(shards, { changed: changed ?? undefined, changedTestFiles });
-  return {
+  const failedFiles = shards.flatMap((shard) => shard.failedFiles ?? []);
+  const build = (total, result) => ({
     shards,
     total,
     changed: changed ?? null,
     changedTestFiles,
     ok: result.ok,
     reason: result.reason,
-    failedFiles: shards.flatMap((shard) => shard.failedFiles ?? []),
-  };
+    failedFiles,
+  });
+
+  if (summaries.length === 0)
+    return build(0, { ok: false, reason: "no shard summaries provided" });
+
+  const totals = summaries.map((summary) => summary?.total);
+  if (totals.some((value) => !Number.isInteger(value) || value < 1))
+    return build(0, { ok: false, reason: `invalid shard total in summaries: ${totals.join(", ")}` });
+
+  const uniqueTotals = [...new Set(totals)];
+  if (uniqueTotals.length > 1)
+    return build(uniqueTotals[0], {
+      ok: false,
+      reason: `inconsistent shard totals: ${uniqueTotals.join(", ")}`,
+    });
+
+  const total = uniqueTotals[0];
+  if (expectTotal !== undefined && total !== expectTotal)
+    return build(total, { ok: false, reason: `expected ${expectTotal} shards, got total ${total}` });
+
+  const outOfRange = shards
+    .filter((shard) => !Number.isInteger(shard.index) || shard.index < 1 || shard.index > total)
+    .map((shard) => shard.index);
+  if (outOfRange.length > 0)
+    return build(total, { ok: false, reason: `shard index out of range: ${outOfRange.join(", ")}` });
+
+  const counts = new Map();
+  for (const shard of shards) counts.set(shard.index, (counts.get(shard.index) ?? 0) + 1);
+  const duplicates = [...counts.entries()]
+    .filter(([, count]) => count > 1)
+    .map(([index]) => index);
+  if (duplicates.length > 0)
+    return build(total, { ok: false, reason: `duplicate result for shard ${duplicates.join(", ")}` });
+
+  const missing = Array.from({ length: total }, (_, i) => i + 1).filter(
+    (index) => !counts.has(index),
+  );
+  if (missing.length > 0)
+    return build(total, { ok: false, reason: `no result for shard ${missing.join(", ")}` });
+
+  return build(total, verdict(shards, { changed: changed ?? undefined, changedTestFiles }));
 }
 
 function printTable(shards) {
@@ -324,7 +367,7 @@ async function main() {
       if (!NodeFS.existsSync(file)) throw new Error(`${file} is missing; did that job run?`);
       return JSON.parse(NodeFS.readFileSync(file, "utf8"));
     });
-    const merged = mergeSummaries(summaries);
+    const merged = mergeSummaries(summaries, { expectTotal: options.expectTotal });
     printTable(merged.shards);
     for (const file of merged.failedFiles) console.log(`failed: ${file}`);
     console.log(`Server shards: ${merged.reason}`);

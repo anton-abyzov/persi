@@ -1108,7 +1108,7 @@ describe("RemoteWorkers", () => {
       expect(missing.code).toBe("machine_not_authorized");
       // A relayed error keeps the step on the machine it is done on: this one, not the target.
       const step =
-        "On Machine A, open Settings > Machines, expand Machine B’s card and choose Set up… for work from Machine A to Machine B. In Connection details, choose Allow under “Most access for agents from Machine A”. This requires Manage access.";
+        "On Machine A, open Settings > Machines, expand Machine B’s card and choose Set up… for work from Machine A to Machine B. In Set up and repair, choose Allow under “Most access for agents from Machine A”. This requires Manage access.";
       expect(missing.message).toContain(`Workers are not allowed on Machine B yet. ${step}`);
       expect(missing.message).not.toContain("this machine");
       const personal = launchInput({ machine: { ...M1, label: "Machine B" } });

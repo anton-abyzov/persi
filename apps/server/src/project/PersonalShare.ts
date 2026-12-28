@@ -35,6 +35,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 
+import { currentCliName } from "../cli/cliName.ts";
 import * as CloudLink from "../cloud/CloudLink.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as FleetTargets from "../fleet/FleetTargets.ts";
@@ -48,8 +49,8 @@ import { PersonalContinuation, type OwnerCheck } from "./personalContinuationAcc
 import * as ProjectService from "./ProjectService.ts";
 
 /** Said when the switch is turned on on a machine that is not linked to Connect. */
-export const PERSONAL_SHARE_NOT_CONNECTED_MESSAGE =
-  "This machine is not linked to Persi, so it cannot use your Persi. Link it in Settings > Machines > Persi remote access (or run `specwithcode connect` in a terminal), then turn Persi on.";
+export const personalShareNotConnectedMessage = () =>
+  `This machine is not linked to Persi, so it cannot use your Persi. Link it in Settings > Machines > Persi remote access (or run \`${currentCliName()} connect\` in a terminal), then turn Persi on.`;
 
 /** Said when the switch is turned on while Settings keeps the assistant off. */
 export const PERSONAL_SHARE_ASSISTANT_OFF_MESSAGE =
@@ -117,8 +118,10 @@ export const noSeriesPointMessage = (older: ReadonlyArray<{ readonly id: string 
     .map((point) => point.id)
     .join(", ");
   const more =
-    older.length > OLDER_COPIES_NAMED ? ", and more that `specwithcode percy status` lists" : "";
-  return `This machine has no copy of Persi saved before its current link, so nothing was changed. Older copies are on this machine: ${named}${more}. Run \`specwithcode percy undo --restore-point <id>\` to go back to one of them.`;
+    older.length > OLDER_COPIES_NAMED
+      ? `, and more that \`${currentCliName()} percy status\` lists`
+      : "";
+  return `This machine has no copy of Persi saved before its current link, so nothing was changed. Older copies are on this machine: ${named}${more}. Run \`${currentCliName()} percy undo --restore-point <id>\` to go back to one of them.`;
 };
 
 const refuse = (code: PersonalLinkError["code"], message: string, detail?: string) =>
@@ -346,7 +349,7 @@ const make = Effect.gen(function* () {
         if (input.enabled) {
           // Refused before anything is made or stored, so a refusal changes nothing.
           if ((yield* readCloudUserId) === null)
-            return yield* refuse("not_connected", PERSONAL_SHARE_NOT_CONNECTED_MESSAGE);
+            return yield* refuse("not_connected", personalShareNotConnectedMessage());
           if (!current.aideEnabled)
             return yield* refuse("assistant_off", PERSONAL_SHARE_ASSISTANT_OFF_MESSAGE);
           yield* ensureAssistant;

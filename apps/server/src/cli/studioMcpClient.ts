@@ -29,6 +29,7 @@ import * as Stream from "effect/Stream";
 import { Flag, GlobalFlag } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 
+import { crossMachineCliName, currentCliName } from "./cliName.ts";
 import { writeFileStringAtomically } from "../atomicWrite.ts";
 import { isConnectionRefused, responsePayloads } from "../mcp/AcpMcpStdioBridge.ts";
 import { baseDirFlag, resolveCliAuthConfig } from "./config.ts";
@@ -430,8 +431,7 @@ export const resolveStudioMcpTarget = Effect.fn("cli.studioMcp.resolveTarget")(f
     if (Option.isNone(token)) {
       return yield* new StudioMcpError({
         kind: "usage",
-        reason:
-          "--url needs a token: pass --token or set SPECWITHCODE_MCP_TOKEN. Mint one on that machine with `specweave-studio auth mcp-token create --label <name>`.",
+        reason: `--url needs a token: pass --token or set SPECWITHCODE_MCP_TOKEN. Mint one on that machine with \`${crossMachineCliName(currentCliName())} auth mcp-token create --label <name>\`.`,
       });
     }
     return {
@@ -449,8 +449,7 @@ export const resolveStudioMcpTarget = Effect.fn("cli.studioMcp.resolveTarget")(f
   if (Option.isNone(live)) {
     return yield* new StudioMcpError({
       kind: "not_running",
-      reason:
-        "Persi is not running on this machine. Open the app or run `specweave-studio start`, then try again. For another machine pass --url and --token.",
+      reason: `Persi is not running on this machine. Open the app or run \`${currentCliName()} start\`, then try again. For another machine pass --url and --token.`,
     });
   }
   const origin = live.value.state.origin;

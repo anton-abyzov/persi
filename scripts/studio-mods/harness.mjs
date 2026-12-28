@@ -106,8 +106,32 @@ export async function startPrivateApp({ prepare, initScript } = {}) {
   let browser;
   const close = async () => {
     await browser?.close().catch(() => {});
-    child?.kill("SIGTERM");
-    NodeFS.rmSync(home, { recursive: true, force: true });
+    // The server's own children still write under the home while it stops: wait
+    // for it, then let the removal try again. A home that will not go must not
+    // hide the check that failed.
+    if (child && child.exitCode === null) {
+      const stopped = new Promise((resolve) => child.once("exit", resolve));
+      const within = (ms) => {
+        let timer;
+        return Promise.race([
+          stopped.then(() => true),
+          new Promise((resolve) => {
+            timer = setTimeout(() => resolve(false), ms);
+          }),
+        ]).finally(() => clearTimeout(timer));
+      };
+      child.kill("SIGTERM");
+      // A server that ignores the request is ended, so it never keeps its port.
+      if (!(await within(5000))) {
+        child.kill("SIGKILL");
+        await within(2000);
+      }
+    }
+    try {
+      NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+    } catch (error) {
+      console.error(`Could not remove ${home}: ${error?.message ?? error}`);
+    }
   };
   try {
     await prepare?.({ home, modsDir, run });
@@ -211,4 +235,77 @@ export async function approveListedMods(page, names) {
     await dialog.getByRole("button", { name: "Approve", exact: true }).click();
     await page.locator(`#mod-${name}`).getByText("Running").waitFor({ timeout: 15000 });
   }
+}
+
+/** Polls `read()` until it answers `{ ok: true, value }`; `seen` is what the timeout reports. */
+export async function until(what, read, timeoutMs = 60_000) {
+  const end = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < end) {
+    last = await read();
+    if (last.ok) return last.value;
+    await new Promise((done) => setTimeout(done, 250));
+  }
+  throw new Error(
+    `${what}: not reached in ${timeoutMs} ms (${JSON.stringify(last?.seen ?? null).slice(0, 600)})`,
+  );
+}
+
+/** Signs in with a credential and returns the session a raw call is made as. */
+export async function sessionFor(origin, credential) {
+  const signIn = await fetch(origin + "/api/auth/browser-session", {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ credential }),
+  });
+  NodeAssert.equal(signIn.status, 200);
+  return {
+    origin,
+    cookie: signIn.headers
+      .getSetCookie()
+      .map((value) => value.split(";")[0])
+      .join("; "),
+  };
+}
+
+/**
+ * One RPC over the app's WebSocket as `session`, with no browser in between.
+ * Answers the call's exit, a `Success` or a `Failure`, so a refusal can be read.
+ */
+export async function rpcExit(session, tag, payload = {}) {
+  const ticket = await fetch(session.origin + "/api/auth/websocket-ticket", {
+    method: "POST",
+    headers: { Origin: session.origin, Cookie: session.cookie },
+  });
+  NodeAssert.equal(ticket.status, 200);
+  const url = new URL(session.origin);
+  url.protocol = "ws:";
+  url.pathname = "/ws";
+  url.searchParams.set("wsTicket", (await ticket.json()).ticket);
+  url.searchParams.set("orchestrationProtocol", "2");
+  return new Promise((done, reject) => {
+    const socket = new WebSocket(url);
+    const fail = (reason) => {
+      clearTimeout(timer);
+      reject(new Error(`${tag}: ${reason}`));
+    };
+    const timer = setTimeout(() => {
+      socket.close();
+      fail("timed out");
+    }, 30000);
+    socket.addEventListener("open", () =>
+      socket.send(JSON.stringify({ _tag: "Request", id: "1", tag, payload, headers: [] })),
+    );
+    socket.addEventListener("error", () => fail("transport failed"));
+    // After the answer this does nothing: the call is already settled.
+    socket.addEventListener("close", () => fail("closed before it answered"));
+    socket.addEventListener("message", (event) => {
+      for (const item of [JSON.parse(event.data)].flat()) {
+        if (item._tag !== "Exit" || String(item.requestId) !== "1") continue;
+        clearTimeout(timer);
+        socket.close();
+        done(item.exit);
+      }
+    });
+  });
 }

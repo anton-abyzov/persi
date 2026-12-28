@@ -22,6 +22,7 @@ struct ColumnHeader<Actions: View, ModeTrailing: View>: View {
           WeaveIconButton("sidebar.left", label: "Hide sidebar") {
             router.isSidebarCollapsed = true
           }
+          .keyboardShortcut("s", modifiers: [.control, .command])
           .accessibilityIdentifier("sidebar.collapse")
         }
         title
@@ -129,6 +130,8 @@ struct PaneSwitch: View {
       choice(.column, symbol: "rectangle.lefthalf.inset.filled", label: "Coordinator only")
       choice(.both, symbol: "rectangle.split.2x1", label: "Coordinator and \(detail.lowercased())")
       choice(.detail, symbol: "rectangle.righthalf.inset.filled", label: "\(detail) only")
+        // Hides the column, as "Hide sidebar" does over the list.
+        .keyboardShortcut("s", modifiers: [.control, .command])
     }
     .padding(.horizontal, 2)
     .weaveGlass(in: Capsule(), interactive: true)
@@ -190,7 +193,9 @@ struct ColumnActions: View {
       action("magnifyingglass", label: "Search projects and threads") {
         withAnimation(reduceMotion ? nil : .snappy) { router.isDrawerSearching = true }
       }
+      .keyboardShortcut("f")
       action("plus", label: "New chat") { router.startNewChat(in: model) }
+        .keyboardShortcut("n")
         .disabled(model.machines.isEmpty)
     }
     .padding(.horizontal, 2)

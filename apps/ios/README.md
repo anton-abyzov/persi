@@ -1,6 +1,6 @@
-# Persi for iPhone
+# Persi for iPhone and iPad
 
-A native SwiftUI app for controlling Persi on your own machines from your phone. You can talk to Persi, follow project coordinators and threads, answer approvals and change a few settings. It talks to the server each machine already runs (orchestration protocol 2). It reaches that server in one of two ways: through Persi, where you sign in with the same account as on the Mac and it works from anywhere, or through a direct pairing with a link or QR code.
+A native SwiftUI app for controlling Persi on your own machines from your iPhone or iPad. One Universal build: on iPad it fills the screen in every orientation and in resizable windows, with the project list beside the chat from 744 points of width. You can talk to Persi, follow project coordinators and threads, answer approvals and change a few settings. It talks to the server each machine already runs (orchestration protocol 2). It reaches that server in one of two ways: through Persi, where you sign in with the same account as on the Mac and it works from anywhere, or through a direct pairing with a link or QR code.
 
 The design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). In short, `App/` contains only the `@main` entry point, its scene-phase and device-name glue, assets, the privacy manifest and the shell's unit tests (`App/Tests`). Everything else lives in the local Swift package `SWCKit`:
 
@@ -32,6 +32,15 @@ When Persi is linked across machines, the same button in Persi's chat lists them
 - An assistant that is not linked to other machines has no machine list.
 
 Persi's bell and sparkles icons draw as the Persi mark. `node scripts/brand/persi-glyph.mjs` writes its geometry to `SWCKit/Sources/Weave/Components/PersiMarkGeometry.swift`; `--check` fails when that file is out of step.
+
+## Save or share a picture
+
+Touch and hold a picture in a reply and choose **Save to Photos** or **Share…**. Opening the picture shows the same two actions as buttons at the top, and so does a photo on one of your own messages.
+
+- The picture is fetched again from its machine at full size and saved as it is, so a GIF stays animated. A picture over 64 MB is refused.
+- The first save asks for permission to add to Photos. Persi never reads your library. If you answered no, the app offers **Open Settings**.
+- An SVG has **Share** only, since Photos holds no vector files.
+- Share sends the picture itself as a file. The temporary copy is removed when the share sheet closes.
 
 ## Requirements
 
@@ -67,12 +76,12 @@ GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=all m
 ## Run in the simulator
 
 1. Run `make project`, then open `SpecWithCode.xcodeproj`.
-2. Choose the `SpecWithCode` scheme and an iPhone simulator, then run.
+2. Choose the `SpecWithCode` scheme and an iPhone or iPad simulator, then run.
 
 You can also run it from the command line once a simulator is booted:
 
 ```sh
-xcrun simctl install booted build/DerivedData/Build/Products/Debug-iphonesimulator/SpecWithCode.app
+xcrun simctl install booted build/DerivedData/Build/Products/Debug-iphonesimulator/Persi.app
 xcrun simctl launch booted com.specwithcode.ios.dev
 ```
 
@@ -99,15 +108,15 @@ bash Tools/sim.sh logs 10                        # the app's log from the last 1
 make sim-stop
 ```
 
-Each test run writes `build/sim-first/<time>/` with the result bundle, `summary.json`, the test log and every screenshot the tests attach. Set `SIM_NAME` to give a worktree its own simulator so parallel runs don't collide.
+Each test run writes `build/sim-first/<time>/` with the result bundle, `summary.json`, the test log and every screenshot the tests attach. Set `SIM_NAME` to give a worktree its own simulator so parallel runs don't collide. For an iPad set both the name and the type, because an existing simulator is reused by name: `SIM_NAME="SWC iPad" SIM_DEVICE_TYPE=com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB make sim-smoke`. When the selected Xcode has no runtime for the installed simulators, point `DEVELOPER_DIR` at a side-by-side Xcode instead of switching the shared toolchain.
 
-What the simulator covers: every screen on fixture data, long chats and scrolling (`long` fixture), links, deep links, background and foreground, drafts, machine outages (`m4-blip`, `minis-blip`), and pairing UI. SWCKit's wire, transport and sync logic runs in `make test-core` on macOS. Keep a physical iPhone for what a simulator can't prove: push notification delivery, Sign in with Apple and signing, the real network path from the phone (cellular, Tailscale or the Connect relay), the Secure Enclave key, and a final acceptance pass on a release build. Ask before such a run and say which of these it proves.
+What the simulator covers: every screen on fixture data, long chats and scrolling (`long` fixture), links, deep links, background and foreground, drafts, machine outages (`m4-blip`, `minis-blip`), and pairing UI. SWCKit's wire, transport and sync logic runs in `make test-core` on macOS. Keep a physical iPhone or iPad for what a simulator can't prove: push notification delivery, Sign in with Apple and signing, the real network path from the phone (cellular, Tailscale or the Connect relay), the Secure Enclave key, and a final acceptance pass on a release build. Ask before such a run and say which of these it proves.
 
 ## Apple Watch app
 
 The watch app (`Watch/`, complication in `WatchWidgets/`) talks to Persi or a project coordinator and answers approvals. It holds no sign-in: every command goes over WatchConnectivity to the iPhone app, where `WatchBridge` (`SWCKit/Sources/SWCSync`) runs it with the phone's own session. What both sides share is the `SWCWatchCore` module.
 
-Every `make testflight` build embeds the watch app and its complication using `project-watch.yml`. Plain `make project` generates an iPhone-only project. Use `make project WATCH=1` for local watch development.
+Every `make testflight` build embeds the watch app and its complication using `project-watch.yml`. Plain `make project` generates the project without the watch app. Use `make project WATCH=1` for local watch development.
 
 ```sh
 make watch-build       # generate with the watch app and build it for the watch simulator
@@ -194,18 +203,18 @@ In a build signed with `Config/Connect.entitlements`, the app asks for notificat
 
 Each install keeps its own device id, so the store build and the dev build on one phone are two registrations. So that the desktop can show them as one phone, each install also sends `phoneIdentity` when it registers: a SHA-256 hash of a random seed kept in the Keychain (service `com.specwithcode.ios.phone`, account `phone-seed-v1`) in the App Group `group.com.specwithcode.ios`, readable after first unlock on this device only and never synced. The seed never leaves the phone, and the relay uses the hint only to group rows in Your phones, never for push, removal or sign-in. A dev build groups with the store build only when it is signed with `STUDIO_CODE_SIGN_ENTITLEMENTS=Config/Connect.entitlements` under the same team as the store build. A build without that entitlement (the default, the simulator, `Tools/device.sh` without the variable, or `Config/CarPlay.entitlements`) cannot read the App Group, sends no hint and shows as its own phone.
 
-## Pair with a link or QR code (advanced)
+## Connect with a QR code or connection link
 
-Direct pairing works without an account and without Connect. On the welcome screen it is "Pair with a link or QR code"; once you are signed in it is under Machines.
+This works without an account and without Connect. On the welcome screen, tap Connect your computers, then Scan QR code. Later, use Settings > Machines > Add another computer.
 
-1. On your computer, open Persi, go to Settings > Machines and choose Pair a phone. It shows a QR code for the address the phone can reach: with Network access on, its address on your Wi-Fi, or, if you use Tailscale, the machine's Tailscale HTTPS name (the phone needs the Tailscale app). If no address is offered, turn on Network access or Tailscale HTTPS first. A pairing link works once and expires after 5 minutes.
-2. On the phone, tap Pair a machine. Then either scan the QR code, or paste the pairing link (it looks like `https://host:port/pair#token=…`) and tap Connect.
+1. On your computer, open Persi, go to Settings > Machines, press Add a device or machine, choose A phone, then Show QR code. It shows a QR code for the address the phone can reach: with Network access on, its address on your Wi-Fi, or, if you use Tailscale, the machine's Tailscale HTTPS name (the phone needs the Tailscale app). If no address is offered, turn on Network access or Tailscale HTTPS first. The QR code and its connection link work once and expire after 5 minutes.
+2. On the phone, scan the QR code, or paste the connection link (it looks like `https://host:port/pair#token=…`) and tap Connect.
 
-The phone must be able to reach the machine on your local network, at a public address or over Tailscale. To reach it from anywhere without any of these, sign in with Persi instead. Before it uses the pairing code, the app checks that the machine speaks orchestration protocol 2. It then exchanges the code for a 30-day token and stores the token in the Keychain. There is no refresh: when the token expires, pair again. Removing a machine in the app deletes its token from the phone but does not tell the machine; revoke the phone under Settings > Machines > Authorized clients on the computer to end its access sooner.
+The phone must be able to reach the machine on your local network, at a public address or over Tailscale. To reach it from anywhere without any of these, sign in with Persi instead. Before it uses the one-time code, the app checks that the machine speaks orchestration protocol 2. It then exchanges the code for a 30-day token and stores the token in the Keychain. There is no refresh: when the token expires, connect again. Removing a machine in the app deletes its token from the phone but does not tell the machine; revoke the phone under Settings > Machines > Authorized clients on the computer to end its access sooner.
 
 The computer lists each paired phone by the name the phone sends when it pairs. The app sends the name stored under the `deviceLabel` user default when one is set (for example by a field bound to `@AppStorage("deviceLabel")`; the app reads it at launch), and otherwise the system device name. iOS only gives apps the name the user gave the phone when they hold the `com.apple.developer.device-information.user-assigned-device-name` entitlement; without it the system name is just "iPhone". The app does not request that entitlement yet, because automatic signing fails while the provisioning profile lacks it. Once Apple grants it, add `App/SpecWithCode.entitlements` with that key set to `true` and set `CODE_SIGN_ENTITLEMENTS: App/SpecWithCode.entitlements` under `targets.SpecWithCode.settings.base` in `project.yml`. A new name only applies to pairings made after it; the server cannot rename an existing pairing.
 
-A link can also start pairing: `specwithcode://pair?link=<URL-encoded pairing link>` opens the pair screen with the link already filled in. `specwithcode://thread/<environmentId>/<threadId>` opens a thread.
+A link can also start this: `specwithcode://pair?link=<URL-encoded connection link>` opens the connect screen with the link already filled in. `specwithcode://thread/<environmentId>/<threadId>` opens a thread.
 
 ## App Store
 
@@ -227,7 +236,7 @@ Open **Connection options** in a loading or unavailable chat, or **Menu > Machin
 - **Persi** is the primary path. Sign in with the same account on the phone and computer, with Connect enabled in the computer’s Settings > Machines. This control stays available during an outage.
 - **Reconnect** retries Connect first when configured. Saved local/Tailscale pairings are fallback routes if Connect fails. Neither route can reach a powered-off computer.
 - **Disconnect** pauses automatic connection attempts on this phone, including after relaunch or an account refresh. Pairing credentials, saved conversations and drafts remain. Use **Reconnect** in the machine details to resume.
-- **Pair again** accepts a fresh link or QR code from that computer’s Settings > Machines > Pair a phone. Do this for an expired/revoked pairing or to add a direct route; an ordinary outage does not invalidate pairing. Connect-only machines can add a direct pairing here too.
+- **Connect again** accepts a fresh QR code or connection link from that computer’s Settings > Machines > Add a device or machine > A phone > Show QR code. Do this for an expired/revoked pairing or to add a direct route; an ordinary outage does not invalidate pairing. Connect-only machines can add a direct pairing here too.
 - **Remove machine** is separate: it forgets the direct pairing on this phone. It does not stop the desktop app or revoke access on the server.
 
 Start with Connect, the phone’s internet, the computer’s power state, and whether Persi is running. Only when using a fallback, check Tailscale on both devices or the same Wi-Fi for a local address. A Connect sign-in problem offers account settings; version incompatibility asks for an update.

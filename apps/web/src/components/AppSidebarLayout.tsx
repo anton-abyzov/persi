@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import {
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useState,
   useSyncExternalStore,
@@ -33,6 +34,7 @@ import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../termina
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { cn, isMacPlatform } from "../lib/utils";
 import { LIVE_AGENT_NAME } from "@specweave-studio/shared/liveAgent/names";
+import { parseJarvis2NavigateMenuAction } from "@specweave-studio/shared/jarvis2/persiKnowledge";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { HANDS_WELCOME, liveAgentErrorText, showHandsWelcome } from "./settings/liveAgentBridge";
 
@@ -53,6 +55,7 @@ const ThreadSidebar = lazy(() => import("./Sidebar"));
 import { DeferredViewerOverlayHost } from "./DeferredViewerOverlayHost";
 import { ViewerOverlayRouteGuard } from "./ViewerOverlayRouteGuard";
 import { LowDiskSpaceBanner } from "./LowDiskSpaceBanner";
+import { ScreenShareReminder } from "./screenShare/ScreenShareReminder";
 import { NextNeedsYouShortcut } from "./NextNeedsYouShortcut";
 import StudioSidebar from "./studio/shell/StudioSidebar";
 import { UnreachableHostsProvider } from "../studio/unreachableHosts";
@@ -82,6 +85,10 @@ import {
 } from "./ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { parseQuickAskOpenAction } from "./quickAsk/quickAsk.logic";
+import {
+  JARVIS2_TYPE_REQUEST_ACTION,
+  Jarvis2TypedRequestHost,
+} from "./settings/Jarvis2TypedRequestDialog";
 const HandsWelcome = lazy(() => import("./settings/HandsWelcome"));
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
@@ -331,6 +338,7 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
   }, [isMacosDesktop]);
 
   const [handsOpen, setHandsOpen] = useState(false);
+  const [jarvis2TypedOpen, setJarvis2TypedOpen] = useState(false);
   useEffect(() => {
     // A session's own words stay until closed: what they report (a missing key) lasts. The same
     // words again replace the ones on screen.
@@ -389,6 +397,9 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
     window.addEventListener(HANDS_WELCOME, welcome);
     return () => window.removeEventListener(HANDS_WELCOME, welcome);
   }, []);
+  const openScreenShareSettings = useCallback(() => {
+    void navigate({ to: "/settings/machines", hash: "screen-sharing" });
+  }, [navigate]);
   const thisMac = usePrimaryEnvironment()?.environmentId ?? null;
   const openFeedback = useOpenFeedback();
   useEffect(() => {
@@ -411,9 +422,18 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
       if (action === "open-live-agent-settings") {
         showHandsWelcome(undefined, { resume: true });
       }
+      // "Type a request to Persi Jarvis" (Jarvis 2): a small panel over the app.
+      if (action === JARVIS2_TYPE_REQUEST_ACTION) {
+        setJarvis2TypedOpen(true);
+      }
       // A setup notice from screen sharing (1519): its section, on this machine's page.
       if (action === "open-screen-share-settings") {
-        void navigate({ to: "/settings/machines", hash: "screen-sharing" });
+        openScreenShareSettings();
+      }
+      // Persi Jarvis 2 opens a page by allowlisted id only; any other id is ignored.
+      const jarvis2Destination = parseJarvis2NavigateMenuAction(action);
+      if (jarvis2Destination) {
+        void navigate({ to: jarvis2Destination.path as never });
       }
       // "Open in Persi" from the quick pop-up (1678): its conversation, here.
       const quickAsk = parseQuickAskOpenAction(action);
@@ -429,7 +449,7 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
     return () => {
       unsubscribe?.();
     };
-  }, [navigate, openFeedback, pathname, thisMac]);
+  }, [navigate, openFeedback, openScreenShareSettings, pathname, thisMac]);
 
   return (
     <UnreachableHostsProvider>
@@ -445,6 +465,10 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
               <HandsWelcome onClose={() => setHandsOpen(false)} />
             </Suspense>
           )}
+          <Jarvis2TypedRequestHost
+            open={jarvis2TypedOpen}
+            onClose={() => setJarvis2TypedOpen(false)}
+          />
           <SidebarBrandWidthProbe onWidthChange={setBrandWidth} />
           <ProjectProjectionRetention />
           <Sidebar
@@ -479,7 +503,16 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
           </Sidebar>
           {children}
           <SidebarControl />
-          <LowDiskSpaceBanner />
+          {/* One lane for the shell's notices: the disk notice pins itself to this same place, so
+              here it joins the flow and never lies over the reminder. */}
+          <div className="pointer-events-none fixed inset-x-0 top-[calc(var(--workspace-controls-top,0px)+var(--workspace-topbar-height,2.5rem)+0.5rem)] z-40 mx-auto flex w-[min(30rem,calc(100%-2rem))] flex-col gap-2 [&>[data-low-disk-space-banner]]:static [&>[data-low-disk-space-banner]]:w-full">
+            <ScreenShareReminder
+              // Settings and Usage open as a sheet over the shell, and so does the welcome.
+              covered={handsOpen || /^\/(settings|usage)(\/|$)/.test(pathname)}
+              onOpenSettings={openScreenShareSettings}
+            />
+            <LowDiskSpaceBanner />
+          </div>
           <FolderCopyWatchers />
           <DeferredViewerOverlayHost />
           <ViewerOverlayRouteGuard />

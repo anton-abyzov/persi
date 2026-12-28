@@ -52,7 +52,7 @@ struct OrchestratorSwitcher: View {
         }
         ForEach(missing, id: \.self) { id in
           let machine = model.machine(id)
-          Button(machine?.displayName ?? "Unpaired machine · \(id.prefix(6))") {
+          Button(machine?.displayName ?? "Unknown computer · \(id.prefix(6))") {
             navigate(.connection(id))
           }
           .disabled(machine == nil)
@@ -60,7 +60,7 @@ struct OrchestratorSwitcher: View {
         if members.count > 1 {
           let automatic = "Automatic · \(project.machineLabel)"
           let saved = members.first { $0.ref == preferred }.map { Self.title($0, among: members) }
-          CoordinatorMenu(title: persi ? Self.persiDefaultTitle : "Default on this phone", value: saved ?? automatic) {
+          CoordinatorMenu(title: persi ? Self.persiDefaultTitle : "Default on this \(DeviceKind.current.generic)", value: saved ?? automatic) {
             Button { navigate(.automatic) } label: {
               if preferred == nil { Label(automatic, systemImage: "checkmark") }
               else { Text(automatic) }
@@ -116,7 +116,7 @@ struct OrchestratorSwitcher: View {
 
   static let persiLead = "New chats start here"
   static let persiDefaultTitle = "New chats start on"
-  static let persiFooter = "Persi is the same on each machine. Tap a machine to use it from this phone. If it is offline, Persi answers from another machine and returns to yours when it is back. Automatic keeps one machine while it is reachable and accepts messages."
+  static let persiFooter = "Persi is the same on each machine. Tap a machine to use it from this \(DeviceKind.current.generic). If it is offline, Persi answers from another machine and returns to yours when it is back. Automatic keeps one machine while it is reachable and accepts messages."
 
   /// One entry per folder on each machine: same-folder copies on one machine
   /// would otherwise list that machine twice, while separate checkouts of the

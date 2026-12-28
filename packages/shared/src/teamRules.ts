@@ -31,6 +31,8 @@ import {
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import { cliNameForText } from "./cliNames.ts";
+
 /** No file, valid rules, or a broken file holding every agent turn. */
 export type TeamRulesState =
   | { readonly status: "none" }
@@ -582,7 +584,7 @@ export function teamRulesHoldRefusal(state: TeamRulesState): TeamRulesRefusal | 
       "hold",
       `Agents are paused in this repository because its team rules file has an error${
         owner === undefined ? "" : `, set by ${owner}`
-      }. Run specweave-studio rules check --repository . to see it.`,
+      }. Run ${cliNameForText()} rules check --repository . to see it.`,
     );
   }
   if (state.holdScope === "zone") {
@@ -597,7 +599,7 @@ export function teamRulesHoldRefusal(state: TeamRulesState): TeamRulesRefusal | 
     "hold",
     `Agents are paused because the team rules file has an error${
       owner === undefined ? "" : `, set by ${owner}`
-    }. Run specweave-studio rules check to see it.`,
+    }. Run ${cliNameForText()} rules check to see it.`,
   );
 }
 
@@ -899,7 +901,7 @@ function teamRulesPairingHoldRefusal(state: TeamRulesState): TeamRulesRefusal | 
   return refusal(
     state,
     "hold",
-    "The team rules file has an error, so nothing new can connect until it is fixed. Run specweave-studio rules check to see it.",
+    `The team rules file has an error, so nothing new can connect until it is fixed. Run ${cliNameForText()} rules check to see it.`,
   );
 }
 

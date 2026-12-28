@@ -10,6 +10,7 @@
 @import "./components/studio/shell/voice.css";
 @import "./components/studio/shell/threadCards.css";
 @import "./components/studio/shell/handoff.css";
+@import "./components/studio/shell/orbit.css";
 @import "./components/office/office.css";
 @import "./components/documents/documents.css";
 @import "./components/onboarding/setupMotion.css";
@@ -828,6 +829,18 @@ code {
   transition:
     opacity 150ms ease,
     transform 150ms ease;
+}
+
+/* The screen viewer with no picture (2074): a display that is off. Static, tokens only.
+   The ground is the picture area's own; this only draws the display on it. */
+.screen-stage-display {
+  position: absolute;
+  inset: 0.75rem;
+  border: 1px solid color-mix(in oklab, var(--border) 82%, transparent);
+  border-radius: var(--radius-xl);
+  background: color-mix(in oklab, var(--background) 55%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 5%, transparent);
+  pointer-events: none;
 }
 
 .viewer-overlay-crumb-btn {

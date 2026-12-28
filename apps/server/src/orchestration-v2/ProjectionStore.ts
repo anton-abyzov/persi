@@ -1,3 +1,9 @@
+import {
+  turnHandoffSelection,
+  type HandoffHeader,
+  type HandoffReference,
+} from "./turnStartHandoffs.ts";
+import { projectContextHandoffForWire } from "./WireProjection.ts";
 import { withReadSnapshot } from "@specweave-studio/shared/nodeSqliteClient";
 import { summarizeLifecycleReceipt } from "@specweave-studio/shared/threadLifecycleEvidence";
 import {
@@ -401,6 +407,7 @@ export interface ProjectionRecordFilter {
   readonly messageIds?: ReadonlyArray<MessageId>;
   readonly messageRunIds?: ReadonlyArray<RunId>;
   readonly turnItemRunIds?: ReadonlyArray<RunId | null>;
+  readonly contextHandoffIds?: ReadonlyArray<HandoffReference["id"]>;
   readonly runIds?: ReadonlyArray<RunId>;
   readonly turnItemTypes?: ReadonlyArray<OrchestrationV2TurnItem["type"]>;
   readonly turnItemStatuses?: ReadonlyArray<OrchestrationV2TurnItem["status"]>;
@@ -565,6 +572,7 @@ export interface ProjectionStoreV2Shape {
   readonly getTurnStartContext: (
     threadId: ThreadId,
     runId: RunId,
+    options?: { readonly skipHandoffs: boolean },
   ) => Effect.Effect<
     Pick<
       OrchestrationV2ThreadProjection,
@@ -581,9 +589,13 @@ export interface ProjectionStoreV2Shape {
       | "contextHandoffs"
       | "contextTransfers"
       | "turnItems"
-    > & { readonly hasConversation: boolean },
+    > & {
+      readonly hasConversation: boolean;
+      readonly otherHandoffs?: readonly HandoffReference[];
+    },
     ProjectionStoreV2Error
   >;
+  /** Handoff view only. Dynamic tools contribute receipt references, never their input/output. */
   readonly getTurnStartHistory: (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
@@ -3632,6 +3644,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           ? sql`AND ${column} = ${ids[0]!}`
           : sql`AND ${column} IN (SELECT value FROM json_each(${encodeIdList(ids)}))`;
 
+    // Match projectContextHandoffForWire before SQLite materializes text in V8.
+    // Ready handoffs include the history and delivery IDs of past sessions.
+    const wireHandoff = sql`json_set(json_remove(payload_json, '$.history', '$.delivery'), '$.summaryText', '')`;
+    const handoffRows = (threadId: ThreadId, ids?: readonly string[]) =>
+      sql<PayloadRow>`
+        SELECT payload_json FROM orchestration_v2_projection_context_handoffs
+        WHERE thread_id = ${threadId}
+          ${recordIds(sql`context_handoff_id`, ids)}
+        ORDER BY rowid ASC
+      `;
+
     const readCanonicalProjection = (
       threadId: ThreadId,
       window?: {
@@ -3645,6 +3668,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       },
       fields?: ReadonlyArray<ProjectionRecordField>,
       filter?: ProjectionRecordFilter,
+      wire = false,
     ) =>
       Effect.gen(function* () {
         const threadRows = yield* sql<PayloadRow>`
@@ -4243,12 +4267,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           fields !== undefined && !fields.includes("contextHandoffs")
             ? Effect.succeed([])
             : window === undefined
-              ? sql<PayloadRow>`
-                SELECT payload_json FROM orchestration_v2_projection_context_handoffs
-                WHERE thread_id = ${threadId} ORDER BY rowid ASC
-              `
+              ? wire
+                ? sql<PayloadRow>`
+                    SELECT ${wireHandoff} AS payload_json FROM orchestration_v2_projection_context_handoffs
+                    WHERE thread_id = ${threadId} ORDER BY rowid ASC
+                  `
+                : handoffRows(threadId, filter?.contextHandoffIds)
               : sql<PayloadRow>`
-                SELECT payload_json FROM orchestration_v2_projection_context_handoffs AS handoff
+                SELECT ${wireHandoff} AS payload_json FROM orchestration_v2_projection_context_handoffs AS handoff
                 WHERE handoff.thread_id = ${threadId}
                   AND (
                     handoff.status IN ('pending', 'ready')
@@ -4368,6 +4394,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           | { readonly threadId: ThreadId; readonly itemId: TurnItemId }
           | undefined;
       },
+      wire = false,
     ): Effect.Effect<OrchestrationV2ThreadProjection, ProjectionStoreV2Error> =>
       Effect.gen(function* () {
         const localWindow =
@@ -4375,7 +4402,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           (window?.historyAnchor !== undefined && window.historyAnchor.threadId !== threadId)
             ? { ...window, rowLimit: 0, anchorItemId: undefined }
             : window;
-        const projection = yield* readCanonicalProjection(threadId, localWindow);
+        const projection = yield* readCanonicalProjection(
+          threadId,
+          localWindow,
+          undefined,
+          undefined,
+          wire,
+        );
         const forkedFrom = projection.thread.forkedFrom;
         if (forkedFrom?.type !== "run" || seenThreadIds.has(forkedFrom.threadId)) {
           return withLocalVisibleTurnItems(projection);
@@ -4496,6 +4529,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           forkedFrom.threadId,
           new Set([...seenThreadIds, threadId]),
           sourceWindow,
+          wire,
         );
         return {
           ...projection,
@@ -5373,7 +5407,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       " \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
 
     // Startup needs execution metadata, not the transcript or inherited fork history.
-    const getTurnStartContext: ProjectionStoreV2Shape["getTurnStartContext"] = (threadId, runId) =>
+    const getTurnStartContext: ProjectionStoreV2Shape["getTurnStartContext"] = (
+      threadId,
+      runId,
+      options,
+    ) =>
       withReadSnapshot(
         sql,
         Effect.gen(function* () {
@@ -5406,10 +5444,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
               WHERE thread_id = ${threadId} AND scope_id IN ${sql.in(nodes.flatMap((node) => (node.checkpointScopeId === null ? [] : [node.checkpointScopeId])))} ORDER BY ordinal_within_parent ASC, scope_id ASC
             `.pipe(Effect.flatMap(decodeRows(decodeCheckpointScopePayload, threadId)));
-          const contextHandoffs = yield* sql<PayloadRow>`
-              SELECT payload_json FROM orchestration_v2_projection_context_handoffs
-              WHERE thread_id = ${threadId} ORDER BY rowid ASC
-            `.pipe(Effect.flatMap(decodeRows(decodeContextHandoffPayload, threadId)));
           const contextTransfers = yield* sql<PayloadRow>`
               SELECT payload_json FROM orchestration_v2_projection_context_transfers
               WHERE source_thread_id = ${threadId} OR target_thread_id = ${threadId} ORDER BY rowid ASC
@@ -5434,6 +5468,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 OR (role = 'user' AND lower(trim(json_extract(payload_json, '$.text'), ${javascriptTrimWhitespace})) = '/compact')
               ) ORDER BY created_at ASC, message_id ASC
             `.pipe(Effect.flatMap(decodeRows(decodeMessagePayload, threadId)));
+          // Do the small index read and the body lookup in this same snapshot.
+          // Only delivery for the native session we will use can deduplicate items.
+          const headers = options?.skipHandoffs
+            ? []
+            : yield* sql<HandoffHeader>`
+            SELECT context_handoff_id AS id, target_run_id AS "targetRunId", status,
+              to_provider_thread_id AS "toProviderThreadId",
+              json_extract(payload_json, '$.delivery.nativeThreadId') AS "nativeId"
+            FROM orchestration_v2_projection_context_handoffs
+            WHERE thread_id = ${threadId} ORDER BY rowid ASC
+          `;
+          const { ids, otherHandoffs } = turnHandoffSelection(
+            { runs, messages, providerThreads },
+            runId,
+            headers,
+          );
+          const contextHandoffs =
+            ids.length === 0
+              ? []
+              : yield* handoffRows(threadId, ids).pipe(
+                  Effect.flatMap(decodeRows(decodeContextHandoffPayload, threadId)),
+                );
           const conversation = yield* sql<{ present: number }>`
               SELECT EXISTS(
                 SELECT 1 FROM orchestration_v2_projection_messages
@@ -5455,6 +5511,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             messages,
             checkpointScopes,
             contextHandoffs,
+            otherHandoffs,
             contextTransfers,
             turnItems,
           };
@@ -5469,8 +5526,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
 
     const getTurnStartHistory: ProjectionStoreV2Shape["getTurnStartHistory"] = (threadId, runIds) =>
       Effect.gen(function* () {
+        // historicalMessage and handoffBrief only reference a dynamic tool by
+        // identity, name and status. Drop its bodies before SQLite allocates JS
+        // strings for every row. Command text and other evidence are replayed.
         const rows = yield* sql<PayloadRow>`
-          SELECT payload_json FROM orchestration_v2_projection_turn_items
+          SELECT CASE WHEN type = 'dynamic_tool'
+            THEN json_set(payload_json, '$.input', NULL, '$.output', NULL)
+            ELSE payload_json END AS payload_json
+          FROM orchestration_v2_projection_turn_items
           WHERE thread_id = ${threadId}
             AND type IN ('user_message','assistant_message','command_execution','error',
               'run_interrupt_result','file_change','proposed_plan','todo_list','thread_created','subagent',
@@ -6385,7 +6448,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       withReadSnapshot(
         sql,
         Effect.gen(function* () {
-          const projection = yield* getThreadProjection(threadId);
+          const projection = yield* readProjection(threadId, new Set(), undefined, true);
           // Deleting keeps the rows for forks that still read them; a reader gets nothing.
           if (projection.thread.deletedAt !== null) {
             return yield* new ProjectionStoreThreadNotFoundError({ threadId });
@@ -9046,6 +9109,12 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             return yield* new ProjectionStoreThreadNotFoundError({ threadId });
           const selected = {
             ...projection,
+            contextHandoffs:
+              filter?.contextHandoffIds === undefined
+                ? projection.contextHandoffs
+                : projection.contextHandoffs.filter((row) =>
+                    filter.contextHandoffIds!.includes(row.id),
+                  ),
             providerThreads:
               filter?.providerThreadId === undefined
                 ? projection.providerThreads
@@ -9335,42 +9404,61 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
           }
           return projection;
         }),
-      getTurnStartContext: (threadId, runId) =>
+      getTurnStartContext: (threadId, runId, options) =>
         service.getThreadProjection(threadId).pipe(
-          Effect.map((projection) => ({
-            ...projection,
-            hasConversation: projection.messages.some(
-              (message) =>
-                message.role === "user" &&
-                (message.text.trim().toLowerCase() !== "/compact" ||
-                  message.attachments.length > 0),
-            ),
-            turnItems: projection.turnItems.filter((item) => item.runId === runId),
-          })),
+          Effect.map((projection) => {
+            const { ids, otherHandoffs } = turnHandoffSelection(
+              projection,
+              runId,
+              options?.skipHandoffs
+                ? []
+                : projection.contextHandoffs.map((row) => ({
+                    ...row,
+                    nativeId: row.delivery?.nativeThreadId ?? null,
+                  })),
+            );
+            const selected = new Set(ids);
+            return {
+              ...projection,
+              contextHandoffs: projection.contextHandoffs.filter((row) => selected.has(row.id)),
+              otherHandoffs,
+              hasConversation: projection.messages.some(
+                (message) =>
+                  message.role === "user" &&
+                  (message.text.trim().toLowerCase() !== "/compact" ||
+                    message.attachments.length > 0),
+              ),
+              turnItems: projection.turnItems.filter((item) => item.runId === runId),
+            };
+          }),
         ),
       getTurnStartHistory: (threadId, runIds) =>
         service
           .getThreadProjection(threadId)
           .pipe(
             Effect.map((projection) =>
-              projection.turnItems.filter(
-                (item) =>
-                  [
-                    "user_message",
-                    "assistant_message",
-                    "command_execution",
-                    "error",
-                    "run_interrupt_result",
-                    "file_change",
-                    "proposed_plan",
-                    "todo_list",
-                    "thread_created",
-                    "subagent",
-                    "dynamic_tool",
-                    "user_input_request",
-                  ].includes(item.type) &&
-                  (runIds === undefined || (item.runId !== null && runIds.includes(item.runId))),
-              ),
+              projection.turnItems
+                .filter(
+                  (item) =>
+                    [
+                      "user_message",
+                      "assistant_message",
+                      "command_execution",
+                      "error",
+                      "run_interrupt_result",
+                      "file_change",
+                      "proposed_plan",
+                      "todo_list",
+                      "thread_created",
+                      "subagent",
+                      "dynamic_tool",
+                      "user_input_request",
+                    ].includes(item.type) &&
+                    (runIds === undefined || (item.runId !== null && runIds.includes(item.runId))),
+                )
+                .map((item) =>
+                  item.type === "dynamic_tool" ? { ...item, input: null, output: null } : item,
+                ),
             ),
           ),
       getRuntimeRecoveryProjection: (threadId) => service.getThreadProjection(threadId),
@@ -9386,7 +9474,10 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
               Effect.map((snapshotSequence) => ({
                 schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
                 snapshotSequence,
-                projection,
+                projection: {
+                  ...projection,
+                  contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
+                },
               })),
             ),
           ),

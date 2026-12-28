@@ -470,7 +470,7 @@ it.effect("captures the server's identity for a user arm and never binds policy 
           }),
       }),
       Layer.mock(Orchestrator.OrchestratorV2)({
-        getThreadProjection: () => Effect.succeed({ thread: { providerInstanceId: id } } as never),
+        getThreadRecords: () => Effect.succeed({ thread: { providerInstanceId: id } } as never),
         dispatch: (command) =>
           Effect.sync(() => {
             sent.push(command);

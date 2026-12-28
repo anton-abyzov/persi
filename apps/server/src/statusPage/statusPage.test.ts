@@ -1,15 +1,24 @@
 // @effect-diagnostics globalDate:off
 import { rollupStatusLevels, type ServerProvider } from "@specweave-studio/contracts";
+import { SAFEGUARD_REFUSAL_MESSAGE } from "@specweave-studio/shared/orchestrationV2ThreadError";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  FEEDS,
   MACHINE_DORMANT_AFTER_MS,
   buildStatusServices,
   decodeHealthWatch,
+  neededFeeds,
   publicIncidents,
   type StatusInputs,
 } from "./catalog.ts";
-import { parseGoogleCloudIncidents, parseStatuspageSummary, parseXaiStatusRss } from "./feeds.ts";
+import {
+  fetchFeedText,
+  parseGoogleCloudIncidents,
+  parsePersiStatus,
+  parseStatuspageSummary,
+  parseXaiStatusRss,
+} from "./feeds.ts";
 import {
   emptyStatusHistory,
   failingSince,
@@ -285,6 +294,7 @@ describe("status catalog", () => {
       "updates",
       "provider:claude",
       "github",
+      "persi-services",
     ]);
     expect(services[0]).toMatchObject({
       level: "operational",
@@ -313,6 +323,14 @@ describe("status catalog", () => {
             status: "failed",
             lastErrorClass: "provider_error",
             updatedAtMs: NOW - 3 * 60 * 60_000,
+          },
+          // A declined message is no provider error: the count stays at 3.
+          {
+            providerInstanceId: "claudeAgent",
+            status: "failed",
+            lastErrorClass: "provider_error",
+            lastError: SAFEGUARD_REFUSAL_MESSAGE,
+            updatedAtMs: NOW - 5 * 60_000,
           },
         ],
       }),
@@ -521,5 +539,164 @@ describe("status catalog", () => {
     expect(
       buildStatusServices(inputs()).find((entry) => entry.id === "local-service")!.components,
     ).toHaveLength(3);
+  });
+});
+
+describe("Persi services", () => {
+  const persiFile = (
+    levels: Partial<Record<"overall" | "connect" | "signin" | "updates", string>> = {},
+    overrides: Record<string, unknown> = {},
+  ) =>
+    JSON.stringify({
+      schemaVersion: 2,
+      generatedAt: new Date(NOW - 10 * 60_000).toISOString(),
+      staleAfterSeconds: 2700,
+      page: "https://status.persi.dev/",
+      level: levels.overall ?? "operational",
+      futureField: { nested: true },
+      services: [
+        { id: "github", name: "GitHub", group: "dependencies", level: "major_outage" },
+        { id: "updates", name: "Update feeds", level: levels.updates ?? "operational" },
+        { id: "signin", name: "Sign-in", level: levels.signin ?? "operational" },
+        {
+          id: "connect",
+          name: "Connect relay",
+          level: levels.connect ?? "operational",
+          detail: "All 2 checks passing",
+          components: [{ id: "relay", name: "Relay", level: "operational", futureField: 1 }],
+        },
+      ].map((service) => ({ group: "persi", detail: "Checked", ...service })),
+      incidents: [{ id: "probe:connect:1", origin: "probe", level: "major_outage" }],
+      ...overrides,
+    });
+  const persi = (raw: string | null, now = NOW) =>
+    buildStatusServices(inputs({ now, feeds: { persi: parsePersiStatus(raw) } })).find(
+      (service) => service.id === "persi-services",
+    )!;
+
+  it("shows the relay, sign-in and update feeds of a healthy file", () => {
+    const service = persi(persiFile());
+    expect(service).toMatchObject({
+      level: "operational",
+      sourceUrl: "https://status.persi.dev/",
+      tracksIncidents: false,
+    });
+    expect(service.components.map((entry) => [entry.name, entry.level, entry.detail])).toEqual([
+      ["Connect relay", "operational", "All 2 checks passing"],
+      ["Sign-in", "operational", "Checked"],
+      ["Update feeds", "operational", "Checked"],
+    ]);
+  });
+
+  it("takes on a failing service's level and names it", () => {
+    expect(persi(persiFile({ overall: "major_outage", connect: "major_outage" }))).toMatchObject({
+      level: "major_outage",
+      detail: "Connect relay: Outage",
+    });
+    // A row never looks worse than the overall state above it.
+    expect(persi(persiFile({ connect: "degraded" })).level).toBe("degraded");
+    // A Persi service without a row here still counts, through the file's level.
+    expect(persi(persiFile({ overall: "partial_outage" })).level).toBe("partial_outage");
+  });
+
+  it("counts a pending release file as up and says so", () => {
+    const service = persi(persiFile({ updates: "pending" }));
+    expect(service.level).toBe("operational");
+    expect(service.components[2]).toMatchObject({
+      level: "operational",
+      detail: "Pending release: Checked",
+    });
+  });
+
+  it("stops trusting a cached reading once it is out of date", () => {
+    const raw = persiFile();
+    const staleAt = NOW - 10 * 60_000 + 2700 * 1000;
+    expect(persi(raw, staleAt)).toMatchObject({
+      level: "operational",
+      staleAt: new Date(staleAt).toISOString(),
+    });
+    expect(persi(raw, staleAt + 1)).toMatchObject({
+      level: "unknown",
+      detail: "Persi status is out of date",
+      components: [],
+    });
+  });
+
+  it("says the status could not be read when the body is unreadable", () => {
+    for (const raw of [
+      "<html>",
+      "null",
+      "{}",
+      persiFile({}, { services: null }),
+      persiFile({}, { generatedAt: "soon" }),
+      persiFile({}, { staleAfterSeconds: undefined }),
+      persiFile({}, { staleAfterSeconds: 1e300 }),
+      persiFile({}, { staleAfterSeconds: 0 }),
+      persiFile({}, { staleAfterSeconds: -60 }),
+      persiFile({}, { staleAfterSeconds: 2_700_000 }),
+      persiFile({}, { schemaVersion: 3 }),
+      persiFile({}, { schemaVersion: undefined }),
+    ]) {
+      expect(persi(raw)).toMatchObject({
+        level: "unknown",
+        detail: "Could not read Persi status",
+        components: [],
+      });
+    }
+  });
+
+  it("maps unknown levels and missing services to unknown", () => {
+    const odd = persi(persiFile({ overall: "on_fire", signin: "on_fire" }));
+    expect(odd.level).toBe("unknown");
+    expect(odd.components.map((entry) => entry.level)).toEqual([
+      "operational",
+      "unknown",
+      "operational",
+    ]);
+    const empty = persi(persiFile({}, { services: [null, "x", { id: 4 }] }));
+    expect(empty.components.map((entry) => entry.level)).toEqual(["unknown", "unknown", "unknown"]);
+    // The file calls itself operational, but nothing in it backs that up.
+    expect(empty).toMatchObject({
+      level: "unknown",
+      detail: "Connect relay: Not checked · Sign-in: Not checked · Update feeds: Not checked",
+    });
+  });
+
+  it("names an unchecked Persi service that has no row", () => {
+    const file = JSON.parse(persiFile({ overall: "unknown" })) as { services: Array<unknown> };
+    file.services.push({ id: "linux", name: "Linux install", group: "persi", level: "unknown" });
+    const service = persi(JSON.stringify(file));
+    expect(service).toMatchObject({ level: "unknown", detail: "Linux install: Not checked" });
+    expect(service.components.map((entry) => entry.level)).toEqual([
+      "operational",
+      "operational",
+      "operational",
+    ]);
+  });
+
+  it("asks with a plain GET that says nothing about this machine, and survives a failure", async () => {
+    expect(neededFeeds({ providers: [], showTailscale: false })).toContain("persi");
+    const calls: Array<Parameters<typeof globalThis.fetch>> = [];
+    const answer = (response: () => Promise<Response>) =>
+      fetchFeedText(FEEDS.persi.url, (...call) => {
+        calls.push(call);
+        return response();
+      });
+    expect(await answer(async () => new Response(persiFile()))).toBe(persiFile());
+    const [url, init] = calls[0]!;
+    expect(url).toBe("https://status.persi.dev/status.json");
+    expect(Object.keys(init!).toSorted()).toEqual(["headers", "redirect", "signal"]);
+    expect(Object.keys(init!.headers!)).toEqual(["accept"]);
+
+    const offline = await answer(() => Promise.reject(new TypeError("fetch failed")));
+    const failing = await answer(async () => new Response("down", { status: 503 }));
+    const timedOut = await answer(() => Promise.reject(new DOMException("", "TimeoutError")));
+    for (const raw of [offline, failing, timedOut]) {
+      expect(persi(raw)).toMatchObject({
+        level: "unknown",
+        detail: "Could not read Persi status",
+        components: [],
+      });
+    }
   });
 });

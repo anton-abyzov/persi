@@ -12,6 +12,7 @@ import {
 } from "@specweave-studio/shared/hostProcess";
 
 import packageJson from "../../package.json" with { type: "json" };
+import { currentCliName, isStudioCliName, type StudioCliName } from "./cliName.ts";
 
 export type CliRunner = "npx" | "pnpm dlx" | "bunx";
 
@@ -25,7 +26,7 @@ export type CliRunner = "npx" | "pnpm dlx" | "bunx";
  *   bunx     ~/.bun/install/cache/... or $TMPDIR/bunx-<uid>-<spec>/...
  *
  * Global installs and repo checkouts match none of these and return null.
- * Detection is best-effort; callers must fail closed to a plain `specweave-studio` command.
+ * Detection is best-effort; callers must fail closed to a plain command.
  */
 function detectCliRunner(entryPath: string): CliRunner | null {
   const path = entryPath.replaceAll("\\", "/");
@@ -158,32 +159,41 @@ export const resolveServerInstallation = Effect.gen(function* () {
 }).pipe(Effect.orElseSucceed(() => null));
 
 /**
- * The `specweave-studio` package spec to suggest. The literal spec the user typed (e.g.
- * `specweave-studio@nightly`) is resolved away before our process starts, so re-derive it
+ * The package spec to suggest: the package that is running. The literal
+ * spec the user typed (e.g. `persi@nightly`) is resolved away before our process starts, so re-derive it
  * from the running version: nightly builds re-suggest the nightly channel,
  * anything else suggests the bare package.
  */
-function suggestedPackageSpec(version: string): string {
+function suggestedPackageSpec(name: StudioCliName, version: string): string {
   const channel = /^[^-+]+-(nightly|preview)\./.exec(version)?.[1];
-  return channel === undefined ? "specweave-studio" : `specweave-studio@${channel}`;
+  return channel === undefined ? name : `${name}@${channel}`;
 }
 
 /**
- * Render a `specweave-studio <subcommand>` suggestion that matches how this process was
- * launched, so copy/pasting it actually works: `npx specweave-studio connect` suggests
- * `npx specweave-studio serve`, a global install suggests `specweave-studio serve`, and a nightly build
+ * Render a `<cli> <subcommand>` suggestion that matches how this process was
+ * launched, so copy/pasting it actually works: `npx persi connect` suggests
+ * `npx persi serve`, a global install suggests `persi serve`, and a nightly build
  * keeps the `@nightly` tag.
  */
 export function formatCliCommand(input: {
   readonly subcommand: string;
   readonly entryPath: string;
   readonly version: string;
+  readonly cli?: StudioCliName;
 }): string {
+  const cli = input.cli ?? currentCliName();
   const runner = detectCliRunner(input.entryPath);
   if (runner === null) {
-    return `specweave-studio ${input.subcommand}`;
+    return `${cli} ${input.subcommand}`;
   }
-  return `${runner} ${suggestedPackageSpec(input.version)} ${input.subcommand}`;
+  // The package that is running, which need not carry the command's name.
+  // Bun's cache has no node_modules: `.bun/install/cache/<package>@<version>/`.
+  const packaged =
+    /[\\/](?:node_modules|\.bun[\\/]install[\\/]cache)[\\/]([^\\/@]+)(?:@[^\\/]*)?[\\/]/.exec(
+      input.entryPath,
+    )?.[1];
+  const spec = isStudioCliName(packaged) ? packaged : cli;
+  return `${runner} ${suggestedPackageSpec(spec, input.version)} ${input.subcommand}`;
 }
 
 /** `formatCliCommand` against this process's real entry path and version. */
@@ -197,9 +207,9 @@ export const resolveCliCommand = (subcommand: string) =>
   );
 
 /**
- * `specweave-studio <subcommand>` as root, for setup a person runs once on the host. `sudo`
+ * `<cli> <subcommand>` as root, for setup a person runs once on the host. `sudo`
  * resets PATH on most distributions, which drops a user-installed Node (nvm,
- * fnm, a tarball) and with it `npx` or a global `specweave-studio`, so the command carries
+ * fnm, a tarball) and with it `npx` or a global `persi`, so the command carries
  * PATH through unless Node is on root's PATH too.
  */
 export const resolveRootCliCommand = (subcommand: string) =>

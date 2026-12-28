@@ -33,6 +33,10 @@ that machine's own key. If either machine has ever held such a key, first read
 continue. See
 [Add a machine](./add-a-machine.md) for what a main machine does.
 
+To connect your phone after setup, see
+[Connect an iPhone to your computers](./phone.md#connect-an-iphone-to-your-computers). Android works
+the same way.
+
 **Use without an account** skips this stage. You can sign in later from the
 account button.
 
@@ -52,7 +56,7 @@ You can add more computers before continuing:
   computer stays available.
 - **Add a computer** connects directly to a server on your network. Start the
   server with `persi serve --host <address>`, then run `persi pair` and paste
-  the pairing link. If you use Tailscale, you can instead start it with
+  the connection link. If you use Tailscale, you can instead start it with
   `persi serve` and run `persi pair --tailscale`.
 
 This connects computers so you can open and set them up from here. To let a
@@ -188,7 +192,7 @@ projects it found and warns when projects or conversations may be missing.
 Imported projects include Codex and Claude conversations active within the last
 30 days. You can continue those conversations in Persi.
 
-![After the import: both projects are in the sidebar, and shop-web lists its earlier conversations with the model each one used](../images/welcome/imported.webp)
+![After the import: both projects are in the sidebar, and shop-web lists its earlier conversations with their titles and model labels](../images/welcome/imported.webp)
 
 Conversation import is best effort. Persi keeps the first user prompt and the
 newest remaining visible user and assistant messages, with 200 messages total.

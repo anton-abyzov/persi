@@ -2,7 +2,9 @@ import {
   encodeScreenShareHostFrame,
   SCREEN_SHARE_CLOSE_REFUSED,
   SCREEN_SHARE_HOST_PROOF_RENEW_MS,
+  SCREEN_SHARE_ASK_ID_PATTERN,
   type ScreenShareReadiness,
+  type ScreenShareSetupAck,
   type ScreenShareViewerDevice,
 } from "@specweave-studio/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -24,6 +26,7 @@ const DEVICE: ScreenShareViewerDevice = {
 
 function rig(
   target: { url: string; proof: string } | null = { url: "ws://h/host?wsTicket=t", proof: "p1" },
+  answersAsks = true,
 ) {
   const sockets: Array<
     HostSocket & { sent: Array<string | Uint8Array>; closed: boolean; url: string }
@@ -33,10 +36,14 @@ function rig(
   const devices: Array<ScreenShareViewerDevice> = [];
   const links: Array<string> = [];
   const asks: Array<ScreenShareViewerDevice> = [];
+  const askIds: Array<string> = [];
+  /** What was sent when the owner heard "attached", each time. */
+  const attachedAfter: Array<unknown> = [];
   const state = {
     readiness: undefined as ScreenShareReadiness | undefined,
     target,
     nextProof: "p2" as string | null,
+    answer: "queued" as ScreenShareSetupAck | undefined,
     status: { enabled: true, supported: true, busy: false },
   };
   const host = new ScreenShareHost({
@@ -78,7 +85,16 @@ function rig(
     },
     onLink: (link) => void links.push(link),
     readiness: () => state.readiness,
-    onSetupRequest: (device) => void asks.push(device),
+    ...(answersAsks
+      ? {
+          onSetupRequest: (device: ScreenShareViewerDevice, id: string) => {
+            asks.push(device);
+            askIds.push(id);
+            return state.answer;
+          },
+        }
+      : {}),
+    onAttached: () => void attachedAfter.push(texts(sockets.length - 1).at(-1)?.t),
   });
   const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
   /** Runs the one retry timer that is waiting. */
@@ -101,7 +117,22 @@ function rig(
     sockets[0]!.onOpen?.();
     sockets[0]!.onMessage?.(JSON.stringify({ t: "attached" }));
   };
-  return { host, sockets, timers, calls, devices, links, asks, state, turn, fire, texts, attached };
+  return {
+    host,
+    sockets,
+    timers,
+    calls,
+    devices,
+    links,
+    asks,
+    askIds,
+    attachedAfter,
+    state,
+    turn,
+    fire,
+    texts,
+    attached,
+  };
 }
 
 describe("ScreenShareHost", () => {
@@ -118,7 +149,7 @@ describe("ScreenShareHost", () => {
     r.sockets[0]!.onMessage?.(JSON.stringify({ t: "attached" }));
     expect(r.texts()).toEqual([
       { t: "hello", proof: "p1" },
-      { t: "status", status: { enabled: true, supported: true, busy: false } },
+      { t: "status", status: { enabled: true, supported: true, busy: false, answersAsks: true } },
     ]);
     expect(r.links).toEqual(["attached"]);
     expect(r.host.state).toBe("attached");
@@ -335,7 +366,13 @@ describe("ScreenShareHost", () => {
     r.host.publishStatus();
     expect(r.texts().at(-1)).toEqual({
       t: "status",
-      status: { enabled: true, supported: true, busy: false, readiness: r.state.readiness },
+      status: {
+        enabled: true,
+        supported: true,
+        busy: false,
+        readiness: r.state.readiness,
+        answersAsks: true,
+      },
     });
   });
 
@@ -353,5 +390,81 @@ describe("ScreenShareHost", () => {
     expect(r.asks).toEqual([DEVICE]);
     // An ask opens no session.
     expect(r.calls).toEqual([]);
+  });
+
+  it("answers an ask under the server's own id with what became of it (2081)", async () => {
+    const r = rig();
+    await r.attached();
+    const ask = (id?: unknown) =>
+      r.sockets[0]!.onMessage?.(JSON.stringify({ t: "setup_request", device: DEVICE, id }));
+    ask("ask-0001");
+    expect(r.askIds).toEqual(["ask-0001"]);
+    expect(r.texts().at(-1)).toEqual({ t: "setup_ack", id: "ask-0001", state: "queued" });
+    r.state.answer = "cannot";
+    ask("ask-0002");
+    expect(r.texts().at(-1)).toEqual({ t: "setup_ack", id: "ask-0002", state: "cannot" });
+    const sent = r.texts().length;
+    r.state.answer = undefined;
+    ask("ask-0003");
+    expect(r.askIds).toHaveLength(3);
+    expect(r.texts()).toHaveLength(sent);
+  });
+
+  it("names an ask itself when the server did not, and answers nothing then (2081)", async () => {
+    const r = rig();
+    await r.attached();
+    const sent = r.texts().length;
+    for (const id of [undefined, 7, "short", "has spaces in it", "x".repeat(65)])
+      r.sockets[0]!.onMessage?.(JSON.stringify({ t: "setup_request", device: DEVICE, id }));
+    expect(r.asks).toHaveLength(5);
+    expect(new Set(r.askIds).size).toBe(5);
+    for (const id of r.askIds) expect(id).toMatch(SCREEN_SHARE_ASK_ID_PATTERN);
+    expect(r.askIds).not.toContain("has spaces in it");
+    expect(r.texts()).toHaveLength(sent);
+  });
+
+  it("says that it answers asks only when something here does (2081)", async () => {
+    const r = rig(undefined, false);
+    await r.attached();
+    expect(r.texts().at(-1)).toEqual({
+      t: "status",
+      status: { enabled: true, supported: true, busy: false },
+    });
+    r.sockets[0]!.onMessage?.(
+      JSON.stringify({ t: "setup_request", device: DEVICE, id: "ask-0001" }),
+    );
+    expect(r.texts().at(-1)?.t).toBe("status");
+  });
+
+  it("tells what became of an ask only while attached, and says whether it did (2081)", async () => {
+    const r = rig();
+    expect(r.host.ackSetup("ask-0001", "shown")).toBe(false);
+    r.host.start();
+    await r.turn();
+    r.sockets[0]!.onOpen?.();
+    expect(r.host.ackSetup("ask-0001", "shown")).toBe(false);
+    expect(r.texts()).toEqual([{ t: "hello", proof: "p1" }]);
+    r.sockets[0]!.onMessage?.(JSON.stringify({ t: "attached" }));
+    expect(r.host.ackSetup("ask-0001", "shown")).toBe(true);
+    expect(r.texts().at(-1)).toEqual({ t: "setup_ack", id: "ask-0001", state: "shown" });
+    const sent = r.texts().length;
+    r.sockets[0]!.onClose?.(1006, "");
+    expect(r.host.ackSetup("ask-0001", "shown")).toBe(false);
+    expect(r.texts()).toHaveLength(sent);
+  });
+
+  it("tells its owner each time the server took the link, after the status went out (2081)", async () => {
+    const r = rig();
+    await r.attached();
+    expect(r.attachedAfter).toEqual(["status"]);
+    // Said twice on one link counts once.
+    r.sockets[0]!.onMessage?.(JSON.stringify({ t: "attached" }));
+    expect(r.attachedAfter).toEqual(["status"]);
+    r.sockets[0]!.onClose?.(1006, "");
+    await r.fire();
+    r.sockets[1]!.onOpen?.();
+    expect(r.attachedAfter).toEqual(["status"]);
+    r.sockets[1]!.onMessage?.(JSON.stringify({ t: "attached" }));
+    expect(r.attachedAfter).toEqual(["status", "status"]);
   });
 });

@@ -58,6 +58,9 @@ import com.specwithcode.android.app.voice.MemoFiles
 import com.specwithcode.android.app.voice.MemoTranscriber
 import com.specwithcode.android.app.voice.VoiceMemoRecorder
 import com.specwithcode.android.ui.components.GroupedCard
+import com.specwithcode.android.ui.components.ReportsHidden
+import com.specwithcode.android.ui.components.holdsSheet
+import com.specwithcode.android.ui.components.rememberOnce
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
@@ -191,8 +194,12 @@ fun RecordedMemoSheet(
     val hasMicrophone = com.specwithcode.android.app.voice.rememberHasMicrophone()
 
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || !keepsOpen })
+    val close = rememberOnce(sheet, onDismiss)
+    val held = remember { mutableStateOf(false) }
+    val closeUnlessKept = { if (!keepsOpen) close() }
+    ReportsHidden(sheet, held, { keepsOpen }, closeUnlessKept)
     ModalBottomSheet(
-        onDismissRequest = { if (!keepsOpen) onDismiss() },
+        onDismissRequest = closeUnlessKept,
         sheetState = sheet,
         containerColor = Weave.colors.canvas,
         modifier = Modifier.testTag("memo.sheet"),
@@ -200,6 +207,7 @@ fun RecordedMemoSheet(
         Column(
             Modifier
                 .fillMaxWidth()
+                .holdsSheet(held)
                 // Dragging puts the keyboard away; a transcript being edited still keeps the sheet open.
                 .hidesKeyboardOnDrag()
                 .verticalScroll(rememberScrollState())
@@ -209,7 +217,7 @@ fun RecordedMemoSheet(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(RecordedMemo.TITLE, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                TextButton(onClick = onDismiss, modifier = Modifier.testTag("memo.cancel")) { Text("Cancel") }
+                TextButton(onClick = close, modifier = Modifier.testTag("memo.cancel")) { Text("Cancel") }
             }
             when (state.stage) {
                 MemoSheetState.Stage.Working -> Row(
@@ -240,11 +248,11 @@ fun RecordedMemoSheet(
                                 speaker.speak(state.readAloud)
                             }
                             MemoButton(RecordedMemo.SEND_TO_CHAT, "memo.send", enabled = state.canUseWords) {
-                                scope.launch { if (flow.sendRequest()) onDismiss() }
+                                scope.launch { if (flow.sendRequest()) close() }
                             }
                             MemoButton(RecordedMemo.ADD_TO_DRAFT, "memo.addToDraft", enabled = state.canUseWords) {
                                 onAddToDraft(state.words)
-                                onDismiss()
+                                close()
                             }
                         }
                     }

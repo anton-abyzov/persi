@@ -237,7 +237,7 @@ export function ConnectAgentSurface() {
         {oneClick ? null : (
           <div className="space-y-2">
             <label className="text-sm font-medium" htmlFor="connect-agent-pairing-code">
-              Pairing code
+              Connection code
             </label>
             <Input
               id="connect-agent-pairing-code"
@@ -247,7 +247,7 @@ export function ConnectAgentSurface() {
               disabled={pending !== null}
               nativeInput
               onChange={(event) => setPairingCode(event.currentTarget.value)}
-              placeholder="Paste a one-time pairing code"
+              placeholder="Paste a one-time connection code"
               spellCheck={false}
               value={pairingCode}
             />

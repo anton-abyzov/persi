@@ -214,6 +214,7 @@ import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from 
 import { IdAllocatorV2 } from "./IdAllocator.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
+import { hasHeldQueue, HeldQueueGuard } from "./HeldQueueGuard.ts";
 import { currentTeamRules, teamRulesForThread } from "../teamRules/TeamRules.ts";
 import {
   applyToProjection,
@@ -396,6 +397,16 @@ export class OrchestratorThreadAboveModeLimitError extends Schema.TaggedError<Or
   }
 }
 
+/** The thread's queue is held and the sender may not release it (see `HeldQueueGuard`). */
+export class OrchestratorHeldQueueRefusedError extends Schema.TaggedError<OrchestratorHeldQueueRefusedError>()(
+  "OrchestratorHeldQueueRefusedError",
+  { commandId: CommandId, threadId: ThreadId },
+) {
+  override get message(): string {
+    return `Thread ${this.threadId} has held messages in its queue, which this sender may not release.`;
+  }
+}
+
 /** Team rules refuse the command; the message names who set them. */
 export class OrchestratorTeamRulesRefusedError extends Schema.TaggedError<OrchestratorTeamRulesRefusedError>()(
   "OrchestratorTeamRulesRefusedError",
@@ -460,6 +471,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorCommandIdConflictError,
   OrchestratorSubagentThreadReadOnlyError,
   OrchestratorThreadAboveModeLimitError,
+  OrchestratorHeldQueueRefusedError,
   OrchestratorTeamRulesRefusedError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
@@ -14385,6 +14397,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
           }
         }
+      }
+    }
+    // Refused before planning, so the same send can go through once the queue is continued.
+    const heldQueueGuard = yield* HeldQueueGuard;
+    if (heldQueueGuard !== undefined && command.type === "message.dispatch") {
+      const threadId = command.threadId;
+      const { runs } = yield* projectionStore
+        .getThreadRecords(threadId, ["runs"])
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+      if (hasHeldQueue(runs)) {
+        yield* Ref.set(heldQueueGuard.refused, true);
+        return yield* new OrchestratorHeldQueueRefusedError({
+          commandId: command.commandId,
+          threadId,
+        });
       }
     }
     yield* refuseCommandByTeamRules(command);

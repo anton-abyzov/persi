@@ -4,6 +4,7 @@ import {
   teamRulesInstanceHasLaunchValues,
   teamRulesTurnRefusal,
 } from "@specweave-studio/shared/teamRules";
+import { currentCliName } from "../cli/cliName.ts";
 import { currentTeamRules, teamRulesForFolder } from "../teamRules/TeamRules.ts";
 import { isAutomatedProject } from "@specweave-studio/shared/projectOrigin";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
@@ -467,6 +468,7 @@ export const layerFromProjectStore: Layer.Layer<
               globalInstructions: settings.agentInstructions,
               projectInstructions: projectOverrides?.agentInstructions,
             }),
+            currentCliName(),
           ),
           // Adapters add it only for a thread that has the studio-code tools.
           ...(guidance === null ? {} : { advisorGuidance: guidance }),

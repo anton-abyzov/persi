@@ -4,6 +4,7 @@
 import * as LooseFileGrantHttp from "./project/LooseFileGrantHttp.ts";
 import * as LiveSelectionHttp from "./decisions/LiveSelectionHttp.ts";
 import * as LiveAgentHttp from "./liveAgent/LiveAgentHttp.ts";
+import * as Jarvis2Http from "./jarvis2/Jarvis2Http.ts";
 // Slack (1769) for the same reason: imported further down, the checker reports
 // `ProjectActionRequests` and `ProjectService` as unprovided at `runServer`.
 import * as SlackAccountService from "./integrations/slack/SlackAccountService.ts";
@@ -43,7 +44,11 @@ import * as NodeHttp from "node:http";
 
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentHttpApi, type RepositoryIdentity } from "@specweave-studio/contracts";
+import {
+  ATTACHMENT_UPLOAD_URL_TTL_MS,
+  EnvironmentHttpApi,
+  type RepositoryIdentity,
+} from "@specweave-studio/contracts";
 import * as Cause from "effect/Cause";
 import * as Ref from "effect/Ref";
 import * as Duration from "effect/Duration";
@@ -66,6 +71,7 @@ import * as ServerHttp from "./http.ts";
 import { layerApiBodyLimit } from "./httpBodyLimit.ts";
 import { guardHttpResponseWriteErrors, holdEarlyHttpRequests } from "./httpResponseErrorGuard.ts";
 import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
+import { adoptServerCliName } from "./cli/cliName.ts";
 import { fixPath } from "./os-jank.ts";
 import { noteServerPathRead } from "./serverPath.ts";
 import * as ReadinessSweep from "./machineTools/readinessSweep.ts";
@@ -105,6 +111,7 @@ import * as GitHubCredentials from "./sourceControl/GitHubCredentials.ts";
 import * as GitLabCli from "./sourceControl/GitLabCli.ts";
 import * as ForgejoCli from "./sourceControl/ForgejoCli.ts";
 import * as SkillAuthoringService from "./project/SkillAuthoringService.ts";
+import * as ProjectInstructionFileService from "./project/ProjectInstructionFileService.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as ServiceUpdateClosedQuestions from "./serviceUpdate/ServiceUpdateClosedQuestions.ts";
@@ -130,6 +137,8 @@ import * as ProcessRunner from "./processRunner.ts";
 import { startDeveloperToolChecks } from "./device/xcodeBuildSupport.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as ModsWatcher from "./mods/ModsWatcher.ts";
+import * as ProjectMods from "./mods/ProjectMods.ts";
 import * as StudioMods from "./mods/StudioMods.ts";
 import * as ComposerDrafts from "./composerDrafts/ComposerDrafts.ts";
 import * as SnapshotViewHttp from "./artifactSnapshots/SnapshotViewHttp.ts";
@@ -193,6 +202,7 @@ import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
+import * as ProviderProcessLedger from "./process/ProviderProcessLedger.ts";
 import * as ProviderProcessSupervisor from "./process/ProviderProcessSupervisor.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
@@ -331,6 +341,7 @@ import * as ProjectKeepUp from "./fleet/ProjectKeepUp.ts";
 import * as ProjectSync from "./fleet/ProjectSync.ts";
 import * as ProjectSyncExtras from "./fleet/ProjectSyncExtras.ts";
 import * as ProjectSyncRpc from "./fleet/ProjectSyncRpc.ts";
+import * as ProjectCopies from "./project/ProjectCopies.ts";
 import * as DocumentSession from "./documents/DocumentSession.ts";
 import * as DocumentSessionRpc from "./documents/DocumentSessionRpc.ts";
 import * as LinkedMemoryPeers from "./project/LinkedMemoryPeers.ts";
@@ -480,8 +491,18 @@ const layerHttpServer = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     // Requests that arrive before the routes are attached are answered then, not dropped.
+    // Node allows a whole request 5 minutes by default, which cuts off a large
+    // attachment on a slow phone link. A signed upload URL lasts this long, so a
+    // body may take as long. Headers keep their own, shorter limit.
     const createServer = () =>
-      holdEarlyHttpRequests(guardHttpResponseWriteErrors(NodeHttp.createServer()));
+      holdEarlyHttpRequests(
+        guardHttpResponseWriteErrors(
+          NodeHttp.createServer({
+            requestTimeout: ATTACHMENT_UPLOAD_URL_TTL_MS,
+            headersTimeout: 60_000,
+          }),
+        ),
+      );
     return NodeHttpServer.layer(createServer, {
       host: config.host ?? "127.0.0.1",
       port: config.port,
@@ -1229,7 +1250,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.mergeAll(
       Keybindings.layer,
       EnvironmentTheme.layer,
-      StudioMods.layer,
+      StudioMods.layer.pipe(
+        Layer.provideMerge(ModsWatcher.layer),
+        // Connected to the project store in `ws.ts`, which is built above both.
+        Layer.provideMerge(ProjectMods.layer),
+      ),
       UsageLimitSources.layer,
     ),
   ),
@@ -1425,6 +1450,8 @@ const layerMakeRoutes = Layer.mergeAll(
       LiveSelectionHttp.routeLayer.pipe(Layer.provide(layerServerSettings)),
       // Ask Persi (1884): config, session grant, turn stream, decide and hand-off.
       LiveAgentHttp.layer.pipe(Layer.provide(layerServerSettings)),
+      // Jarvis 2 (2069): separate flag-gated routes, 404 when JARVIS_2_ENABLED is off.
+      Jarvis2Http.layer,
     ),
     BrowserExtension.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
@@ -1451,6 +1478,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   Layer.provide(SkillAuthoringService.layer),
+  Layer.provide(ProjectInstructionFileService.layer),
   // Every route that checks a presented credential counts its failures here,
   // so a guess at /mcp and a guess at /api share one budget per client.
   Layer.provide(CredentialFailureLimiter.layer),
@@ -1477,6 +1505,10 @@ const layerMakeRoutes = Layer.mergeAll(
         ),
         Layer.provide(layerServerSettings),
         Layer.provideMerge(BundleStore.layer),
+      ),
+      // Existing-copy discovery and guarded adoption (1543): server-wide handle store and receipts.
+      ProjectCopies.layer.pipe(
+        Layer.provide(Layer.mergeAll(layerSensitivePaths, layerServerEnvironment)),
       ),
       layerMachineResources,
     ),
@@ -1520,6 +1552,8 @@ const layerMakeServer = Layer.unwrap(
     yield* noteServerPathRead;
     // After fixPath, so tools the app installed come after the person's own.
     yield* seedManagedToolPath(config.baseDir);
+    // After fixPath, so the lookup sees the commands the person's own shell finds.
+    yield* Effect.sync(adoptServerCliName);
     // After fixPath, so the shim wraps the git the user's shell finds.
     const hostEnvironment = yield* HostProcessEnvironment;
     const hostPlatform = yield* HostProcessPlatform;
@@ -2044,6 +2078,8 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(FetchHttpClient.layer),
       // Provider runtimes run below the server and are reaped with their sessions.
       Layer.provide(ProviderProcessSupervisor.layer),
+      // Durable ledger of spawned provider processes so startup recovery stops crash survivors.
+      Layer.provide(ProviderProcessLedger.layer),
       // One owner registry for the whole server (1904): agent sessions, terminals, preview
       // browsers and HTML renders register here, and the leaderboard reads it. A spawn site
       // that misses it records into a silent default, so it stays at the bottom of the graph.

@@ -2,7 +2,8 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUrl from "node:url";
 
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { currentCliName } from "../cli/cliName.ts";
 import {
   buildRuntimeInstructions,
   codexShellEnvironmentArgs,
@@ -146,8 +147,8 @@ describe("buildRuntimeInstructions", () => {
   it("sends full suites through the heavy-check gate in the one verification copy", () => {
     const instructions = buildRuntimeInstructions({ harness: "Codex" });
     expect(instructions.match(/<heavy_checks>/g)).toHaveLength(1);
-    expect(instructions).toContain("specweave-studio checks run -- <command>");
-    expect(instructions).toContain("specweave-studio checks copy <repository> --ref <ref>");
+    expect(instructions).toContain(`\`${currentCliName()} checks run -- <command>\``);
+    expect(instructions).toContain(`\`${currentCliName()} checks copy <repository> --ref <ref>\``);
     expect(instructions).toContain("Never clone the repository per thread");
     expect(instructions).toContain("builds in your own checkout with `--lane render`");
     // Every turn carries it.
@@ -398,9 +399,7 @@ describe("advisor guidance", () => {
     const text = buildRuntimeInstructions({ ...base, advisorGuidance: ADVISOR_GUIDANCE });
     expect(text).toContain(`<advisor>\n${ADVISOR_GUIDANCE}\n</advisor>`);
     expect(text.endsWith("</advisor>")).toBe(true);
-    expect(text.indexOf("<advisor>")).toBeGreaterThan(
-      text.indexOf(STUDIO_HEAVY_CHECKS_INSTRUCTIONS),
-    );
+    expect(text.indexOf("<advisor>")).toBeGreaterThan(text.indexOf("<heavy_checks>"));
   });
 
   it("adds nothing when the advisor is off", () => {
@@ -434,6 +433,8 @@ it("names deleting a cloud project or account where an agent asks and where it c
 it("the agent eval reads the same text a Full access Claude thread receives", () => {
   const lib = new URL("../../../../scripts/studio-agent-eval/lib.mjs", import.meta.url);
   const source = NodeUrl.fileURLToPath(new URL("./RuntimeInstructions.ts", import.meta.url));
+  vi.stubEnv("STUDIO_CLI_NAME", "persi");
+  onTestFinished(() => void vi.unstubAllEnvs());
   const fromEval = (decisions: boolean) =>
     NodeChildProcess.execFileSync(
       process.execPath,

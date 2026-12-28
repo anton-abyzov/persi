@@ -288,8 +288,8 @@ export const ja: PhraseCatalog = {
   "Other thread alerts": "そのほかのスレッド通知",
   Overrides: "上書き",
   "Paid API models": "有料 API モデル",
-  "Pair a phone": "スマートフォンをペアリング",
-  "Pair a phone with a private QR code": "プライベート QR コードでスマートフォンをペアリング",
+  "Connect a phone": "スマートフォンを接続",
+  "Connect a phone with a QR code": "QR コードでスマートフォンを接続",
   "Panel animations": "パネルのアニメーション",
   "Pause running work after": "実行中の作業を一時停止するまでの時間",
   Permissions: "権限",
@@ -1357,7 +1357,7 @@ export const ja: PhraseCatalog = {
   "Show less": "表示を減らす",
   "Connect a machine to see its MCP servers.": "マシンを接続すると MCP サーバーを確認できます。",
   "Granted scopes": "付与された権限",
-  "Pairing link scopes": "ペアリングリンクの権限",
+  "Connection link scopes": "接続リンクの権限",
   "Create a new link to share from this client.":
     "このクライアントから共有する新しいリンクを作成します。",
   "No address another machine can open yet. Turn on Persi remote access, Tailscale HTTPS or Network access above for a shareable link, or copy the code and enter it with this machine's address.":
@@ -1366,16 +1366,16 @@ export const ja: PhraseCatalog = {
   "Copy code": "コードをコピー",
   "Show link": "リンクを表示",
   "Show code": "コードを表示",
-  "Hosted app pairing link": "ホスト版アプリのペアリングリンク",
-  "Pairing link": "ペアリングリンク",
+  "Hosted app connection link": "ホスト版アプリの接続リンク",
+  "Connection code": "接続コード",
+  "Connection link": "接続リンク",
   "Clipboard copy is unavailable here. Open or manually copy this hosted app link on the device you want to connect.":
     "ここではクリップボードにコピーできません。接続したいデバイスで、このホスト版アプリのリンクを開くか手動でコピーしてください。",
-  "Clipboard copy is unavailable here. Open or manually copy this full pairing URL on the device you want to connect.":
-    "ここではクリップボードにコピーできません。接続したいデバイスで、この完全なペアリング URL を開くか手動でコピーしてください。",
+  "Clipboard copy is unavailable here. Open or manually copy this full connection link on the device you want to connect.":
+    "ここではクリップボードにコピーできません。接続したいデバイスで、この完全な接続リンクを開くか手動でコピーしてください。",
   "Clipboard copy is unavailable here. Manually copy this code into another client.":
     "ここではクリップボードにコピーできません。このコードを手動で別のクライアントにコピーしてください。",
-  "Pairing link — scan to open on another device":
-    "ペアリングリンク — スキャンして別のデバイスで開く",
+  "QR code to open on another device": "別のデバイスで開くための QR コード",
   "Revoking…": "取り消しています…",
   Revoke: "取り消す",
   "Endpoint the pairing QR code and URL use": "ペアリングの QR コードと URL が使うアドレス",
@@ -1389,14 +1389,14 @@ export const ja: PhraseCatalog = {
   "Revoke {count} unused": "未使用の {count} 件を取り消す",
   "Computer sign-ins paired by link or code with no connection for 24 hours":
     "リンクまたはコードでペアリングされ、24 時間接続のないコンピューターのサインイン",
-  "Revoke {count} computer sign-ins that have had no connection for 24 hours? A computer that was only switched off for a day is among them and will need a new pairing link or code. This app, connected clients, phones, your other machines and their keys are kept.":
-    "24 時間接続のないコンピューターのサインイン {count} 件を取り消しますか？1 日電源を切っていただけのコンピューターも含まれ、新しいペアリングリンクまたはコードが必要になります。このアプリ、接続中のクライアント、スマートフォン、ほかのマシンとそのキーは残ります。",
+  "Revoke {count} computer sign-ins that have had no connection for 24 hours? A computer that was only switched off for a day is among them and will need a new connection link or code. This app, connected clients, phones, your other machines and their keys are kept.":
+    "24 時間接続のないコンピューターのサインイン {count} 件を取り消しますか？1 日電源を切っていただけのコンピューターも含まれ、新しい接続リンクまたはコードが必要になります。このアプリ、接続中のクライアント、スマートフォン、ほかのマシンとそのキーは残ります。",
   "Revoked {count} unused sign-ins": "未使用のサインイン {count} 件を取り消しました",
   "Could not revoke {count} sign-ins": "サインイン {count} 件を取り消せませんでした",
   "Create link": "リンクを作成",
-  "Create pairing link": "ペアリングリンクを作成",
-  "Generate a one-time link that another device can use to pair with this backend as an authorized client.":
-    "別のデバイスが承認済みクライアントとしてこのバックエンドとペアリングするための、1 回限りのリンクを生成します。",
+  "Create connection link": "接続リンクを作成",
+  "Make a one-time link that connects another device to this computer.":
+    "別のデバイスをこのコンピューターに接続する 1 回限りのリンクを作成します。",
   "Client label (optional)": "クライアントのラベル（任意）",
   "e.g. Living room iPad": "例: リビングの iPad",
   "Limit what the paired client can do.": "ペアリングしたクライアントにできることを制限します。",
@@ -1406,7 +1406,7 @@ export const ja: PhraseCatalog = {
   "This client can create or revoke access for other devices.":
     "このクライアントは、他のデバイスのアクセスを作成・取り消しできます。",
   "Creating…": "作成しています…",
-  "No pairing links or client sessions.": "ペアリングリンクもクライアントセッションもありません。",
+  "No connection links or client sessions.": "接続リンクもクライアントセッションもありません。",
   "Setup required": "設定が必要",
   "Set as default": "既定に設定",
   "Reachable at": "接続先",
@@ -1425,8 +1425,8 @@ export const ja: PhraseCatalog = {
   "Remove from this device…": "このデバイスから削除…",
   "Sign in": "サインイン",
   Host: "ホスト",
-  "Paste a full pairing URL here to fill both fields automatically.":
-    "完全なペアリング URL をここに貼り付けると、両方の欄が自動で入力されます。",
+  "Paste a full connection link here to fill in both fields.":
+    "完全な接続リンクをここに貼り付けると、両方の欄が入力されます。",
   "This machine is on your Persi account. This app can open it through Connect too.":
     "このマシンは Persi アカウントに登録されています。このアプリは Connect 経由でも開けます。",
   "Add Persi": "Persi を追加",
@@ -1497,8 +1497,8 @@ export const ja: PhraseCatalog = {
   "HTTPS endpoint": "HTTPS のアドレス",
   "Pending MagicDNS endpoint": "保留中の MagicDNS アドレス",
   Enable: "有効にする",
-  "Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.":
-    "このマシンを、Tailscale 名など別のアドレスで再度ペアリングします。2 台目のマシンとして追加するのではなく、既存のルートに加わります。",
+  "Connect this computer again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second computer.":
+    "Tailscale 名など別のアドレスで、このコンピューターをもう一度接続します。2 台目として追加されず、既存の経路に加わります。",
   value: "値",
   "Choice value": "選択肢の値",
   "Choice label": "選択肢のラベル",
@@ -1954,9 +1954,7 @@ export const ja: PhraseCatalog = {
   "Could not read who can run work here. Refresh to retry.":
     "ここで作業を実行できるユーザーを読み取れませんでした。更新して再試行してください。",
   "Checking who can run work here…": "ここで作業を実行できるユーザーを確認しています…",
-  "Checking your machines…": "マシンを確認しています…",
   "No machines yet.": "マシンはまだありません。",
-  "Advanced connection settings": "接続の詳細設定",
   "also on {value}": "{value} にもあり",
   "also on": "ほかにもあり:",
   "Same account on {value}": "{value} でも同じアカウント",
@@ -2073,21 +2071,22 @@ export const ja: PhraseCatalog = {
   "Turning on…": "オンにしています…",
   "This phone": "このスマートフォン",
   "Remove phone": "スマートフォンを削除",
-  "Pair with a private QR code": "非公開の QR コードでペアリング",
-  "Computer address · no pairing code": "コンピューターのアドレス · ペアリングコードなし",
+  "Show QR code": "QR コードを表示",
+  "Or search for Persi in the App Store or Google Play.":
+    "または App Store か Google Play で Persi を検索します。",
   "Copy computer address": "コンピューターのアドレスをコピー",
-  "This window cannot create pairing codes. Reopen Persi with access to this computer.":
-    "このウィンドウではペアリングコードを作成できません。このコンピューターにアクセスできる状態で Persi を開き直してください。",
-  "Ready to scan. The phone has not confirmed a connection yet.":
-    "スキャンの準備ができました。スマートフォンはまだ接続を確認していません。",
-  "This code expired. Generate a new code when your phone is ready.":
-    "このコードの期限が切れました。スマートフォンの準備ができたら新しいコードを生成してください。",
-  "The computer address changed. Generate a new code for this address.":
-    "コンピューターのアドレスが変わりました。このアドレス用に新しいコードを生成してください。",
+  "This window cannot make a QR code. Reopen Persi with access to this computer.":
+    "このウィンドウでは QR コードを作成できません。このコンピューターへのアクセス権がある状態で Persi を開き直してください。",
+  "Works once, until {time}": "1 回だけ使えます（{time} まで）",
+  "This QR code expired. Show a new one when the phone is ready.":
+    "この QR コードの期限が切れました。スマートフォンの準備ができたら新しいコードを表示してください。",
+  "This computer's address changed. Show a new QR code for it.":
+    "このコンピューターのアドレスが変わりました。新しい QR コードを表示してください。",
   "Set up Tailscale HTTPS": "Tailscale HTTPS を設定",
-  "Copy pairing link": "ペアリングリンクをコピー",
-  "Generate pairing code": "ペアリングコードを生成",
-  "Generate new code": "新しいコードを生成",
+  "Copy connection link": "接続リンクをコピー",
+  "Get Persi on the phone: search for it in the App Store or Google Play.":
+    "スマートフォンに Persi を入れます。App Store または Google Play で検索してください。",
+  "Show a new QR code": "新しい QR コードを表示",
   "This is the entire report. It contains versions, diagnostic counts, and failure categories. Conversation content, raw logs, files, credentials, paths, and identifiers are excluded.":
     "これがレポートのすべてです。バージョン、診断の件数、失敗の分類が含まれます。会話の内容、生のログ、ファイル、認証情報、パス、識別子は除外されます。",
   "Diagnostics report preview": "診断レポートのプレビュー",
@@ -3777,8 +3776,8 @@ export const ja: PhraseCatalog = {
     "Persi のウィンドウが開いているか最小化されている間、接続中のマシンからの通知をこのデバイスに表示します。モバイルアプリは不要です。",
   "Alerts on this device from connected machines while this browser page is open. Closing it stops delivery.":
     "このブラウザページが開いている間、接続中のマシンからの通知をこのデバイスに表示します。閉じると配信が止まります。",
-  "This window cannot create pairing codes. Quit and reopen Persi so it signs in with full access to this computer.":
-    "このウィンドウではペアリングコードを作成できません。Persi を終了して開き直し、このコンピューターへのフルアクセスでサインインさせてください。",
+  "This window cannot make a QR code. Quit and reopen Persi so it signs in with full access to this computer.":
+    "このウィンドウでは QR コードを作成できません。Persi を終了して開き直し、このコンピューターへのフルアクセスでサインインさせてください。",
   "Selected environment: local tracing on; external diagnostic export configured.":
     "選択した環境: ローカルトレースはオン、外部診断エクスポートは設定済みです。",
   "Selected environment: local tracing on; external diagnostic export off.":
@@ -4101,8 +4100,8 @@ export const ja: PhraseCatalog = {
   "Sign-in did not load": "サインインを読み込めませんでした",
   "Connect sign-in did not load, so check this computer's network.":
     "Connect のサインインを読み込めませんでした。このコンピューターのネットワークを確認してください。",
-  "You can add a computer with a pairing link instead.":
-    "代わりにペアリングリンクでコンピューターを追加できます。",
+  "You can add a computer with a connection link instead.":
+    "代わりに接続リンクでコンピューターを追加できます。",
   "Continue without an agent": "エージェントなしで続行",
   "Checking which agents can run…": "実行できるエージェントを確認しています…",
   "No agent is ready yet, so chats will not start. Sign in or install one above.":
@@ -4248,8 +4247,8 @@ export const ja: PhraseCatalog = {
     "下から選んで「許可」を押してください。コピーも貼り付けも不要です。",
   "If this is your first machine, there is nothing to choose: continue.":
     "これが最初のマシンなら、選ぶものはありません。続けてください。",
-  "Your phone: get Persi at specwithcode.com/get and sign in as {account}. This {machine} shows up there by itself.":
-    "スマートフォン: specwithcode.com/get で Persi を入手し、{account} でサインインします。この{machine}は自動的に表示されます。",
+  "Your phone: get Persi from the App Store or Google Play and sign in as {account}. This {machine} shows up there by itself, with every other computer on this account.":
+    "スマートフォン: App Store または Google Play で Persi を入手し、{account} でサインインします。この{machine}は、このアカウントのほかのコンピューターと一緒に自動的に表示されます。",
   "Sign in once. This {machine} then links to your account and lists your other machines by itself.":
     "一度サインインしてください。この{machine}は自動でアカウントにリンクされ、ほかのマシンが表示されます。",
   "Turn on Persi remote access": "Persi のリモートアクセス をオンにする",
@@ -4370,7 +4369,7 @@ export const ja: PhraseCatalog = {
     "同じ操作で {machine} をアカウントにリンクします。VPN、ポートの開放、ターミナルは不要です。",
   "Linked as {account}. Reachable from anywhere, by your account only.":
     "{account} としてリンク済み。どこからでもアクセスでき、使えるのはあなたのアカウントだけです。",
-  "Pair over your own network instead.": "代わりに自分のネットワークでペアリングする。",
+  "Connect with a QR code instead.": "代わりに QR コードで接続してください。",
   "Reachable from anywhere, by its account only.":
     "どこからでもアクセスでき、使えるのはそのアカウントだけです。",
   "Scan this with the phone's camera. It opens the App Store on an iPhone and Google Play on Android. Or search the store for “Persi”.":
@@ -4388,8 +4387,8 @@ export const ja: PhraseCatalog = {
   "iPhone or Android. The store code shows here once this machine is on Persi.":
     "iPhone または Android。このマシンが Persi を使うようになると、ストア用のコードがここに表示されます。",
   "{machine} is on Persi": "{machine} は Persi を使っています",
-  "{machine} shows up on the phone by itself, and the phone shows up here. Nothing to scan or type.":
-    "{machine} は自動でスマートフォンに表示され、スマートフォンもここに表示されます。スキャンも入力も不要です。",
+  "{machine} shows up on the phone by itself, with every other computer signed in to this account. A computer may ask for a short approval code once.":
+    "{machine} は、このアカウントにサインインしているほかのコンピューターと一緒に、自動でスマートフォンに表示されます。コンピューターで短い承認コードを一度だけ求められることがあります。",
   "{machine} shows up there by itself.": "{machine} は自動でそこに表示されます。",
   "Next step": "次のステップ",
   "Open Persi on {machine} to do this.": "これを行うには、{machine} で Persi を開いてください。",
@@ -4408,23 +4407,24 @@ export const ja: PhraseCatalog = {
   "Code that opens the App Store or Google Play": "App Store または Google Play を開くコード",
   "Main machine ID": "メインマシンの ID",
   "This machine’s ID: {code}": "このマシンの ID：{code}",
-  "Copy the computer address below and open it in the phone's browser. If it does not load, check Tailscale on both devices before making a code.":
-    "下のコンピューターのアドレスをコピーして、スマートフォンのブラウザーで開いてください。読み込めない場合は、コードを作る前に両方のデバイスで Tailscale を確認してください。",
-  "For when you cannot use Persi. Your phone must reach this computer directly, on the same network or over Tailscale. Prepare the connection first, then make a one-time code.":
-    "Persi を使えない場合のためのものです。スマートフォンから同じネットワークまたは Tailscale 経由でこのコンピューターに直接接続できる必要があります。先に接続を準備してから、1 回限りのコードを作成してください。",
-  "If scanning fails, check the address in the phone's browser, the VPN connection and the code's expiry. A working address on this computer does not prove your phone can reach it.":
-    "スキャンに失敗する場合は、スマートフォンのブラウザーでのアドレス、VPN 接続、コードの有効期限を確認してください。このコンピューターでアドレスが使えても、スマートフォンから接続できるとは限りません。",
+  "One QR code connects one computer. For another computer, show a QR code there too. Computers linked to this one may join by themselves.":
+    "1 つの QR コードで 1 台のコンピューターに接続します。別のコンピューターは、そのコンピューターでも QR コードを表示してください。このコンピューターとリンク済みのものは自動で加わることがあります。",
+  "No account needed. The phone connects straight to this computer.":
+    "アカウントは不要です。スマートフォンはこのコンピューターに直接接続します。",
+  "Not connecting? Open this address in the phone's browser. If it does not load, the phone cannot reach this computer yet.":
+    "接続できない場合は、このアドレスをスマートフォンのブラウザーで開いてください。読み込まれなければ、スマートフォンはまだこのコンピューターに到達できません。",
   "Install Tailscale on your phone. Sign in to the same Tailscale network as this computer and turn the VPN on.":
     "スマートフォンに Tailscale をインストールします。このコンピューターと同じ Tailscale ネットワークにサインインし、VPN をオンにしてください。",
   "Network access, for a phone on the same Wi-Fi or network.":
     "ネットワークアクセス。同じ Wi-Fi またはネットワークにあるスマートフォン向けです。",
-  "Open Persi on your phone, choose Pair a machine, then Scan QR code.":
-    "スマートフォンで Persi を開き、「マシンをペアリング」、「QR コードをスキャン」の順に選びます。",
-  "Open the computer address in the phone's browser. Once it loads, open Persi and choose Pair a machine, then Scan QR code.":
-    "スマートフォンのブラウザーでコンピューターのアドレスを開きます。読み込めたら Persi を開き、「マシンをペアリング」、「QR コードをスキャン」の順に選びます。",
-  "Pair over your own network": "自分のネットワークでペアリング",
-  "Pairing code for the Persi phone app": "Persi スマートフォンアプリ用のペアリングコード",
-  "Scan with your phone": "スマートフォンでスキャン",
+  "Open Persi. On an iPhone, tap “Connect your computers”, then “Scan QR code”. On Android, tap “Connect with a QR code or link”.":
+    "Persi を開きます。iPhone では「Connect your computers」、続いて「Scan QR code」をタップします。Android では「Connect with a QR code or link」をタップします。",
+  "Already using Persi on this phone? Go to Settings > “Add another computer”.":
+    "このスマートフォンで Persi を使用中の場合は、Settings >「Add another computer」を選びます。",
+  "Connect with a QR code": "QR コードで接続",
+  "QR code for the Persi phone app": "Persi スマートフォンアプリ用の QR コード",
+  "One phone can connect to several computers. Show a QR code on each one.":
+    "1 台のスマートフォンで複数のコンピューターに接続できます。それぞれで QR コードを表示してください。",
   "Show Network access and Tailscale HTTPS": "ネットワークアクセスと Tailscale HTTPS を表示",
   "Tailscale HTTPS, for a phone on your Tailscale network, anywhere.":
     "Tailscale HTTPS。どこにいても、Tailscale ネットワークのスマートフォン向けです。",
@@ -4433,8 +4433,6 @@ export const ja: PhraseCatalog = {
   "Turn on Network access": "ネットワークアクセスをオンにする",
   "Your phone needs an address for this computer. Turn on one of these first:":
     "スマートフォンにはこのコンピューターのアドレスが必要です。先にどちらかをオンにしてください：",
-  "Add a machine, manage its routes and allow or stop workers in {link}. Machines that may run work here are under Who can run work here. To disconnect one, use its card there: Remove machine stops agents here from using it, and Remove under Saved connections stops this app seeing it.":
-    "マシンの追加、ルートの管理、ワーカーの許可と停止は {link} で行えます。ここで作業を実行できるマシンは「ここで作業を実行できるユーザー」にあります。接続を解除するには、そこにあるカードを使います。「マシンを削除」を選ぶと、ここのエージェントがそのマシンを使えなくなり、「保存済みの接続」の「削除」を選ぶと、このアプリからそのマシンが見えなくなります。",
   "Projects and accounts on this machine": "このマシンのプロジェクトとアカウント",
   "Activity for phone notifications": "スマートフォン通知用のアクティビティ",
   "Machine icon": "マシンのアイコン",
@@ -4455,37 +4453,36 @@ export const ja: PhraseCatalog = {
   "Your phone and your other machines reach this machine from anywhere. Turn off and they can no longer reach it this way.":
     "スマートフォンやほかのマシンから、どこからでもこのマシンにアクセスできます。オフにすると、この方法ではアクセスできなくなります。",
   "Current machine": "現在のマシン",
-  "To connect one, open a pairing link from this server’s owner with {value}, or use Add connection with that machine’s own link.":
-    "接続するには、このサーバーの所有者から {value} 付きのペアリングリンクを開くか、そのマシン自身のリンクで「接続を追加」を使ってください。",
-  "Cannot use Connect? Pair over your own network":
-    "Connect を使えない場合は、自分のネットワークでペアリング",
-  "Cannot use Connect? Pair over your own network.":
-    "Connect を使えない場合は、自分のネットワークでペアリングします。",
-  "Scan a one-time code with the Persi app on your phone. It connects to {url}.":
-    "スマートフォンの Persi アプリで 1 回限りのコードをスキャンします。{url} に接続します。",
-  "To pair over your own network, open these settings in the Persi desktop app on this computer and turn on Network access or Tailscale HTTPS.":
-    "自分のネットワークでペアリングするには、このコンピューターの Persi デスクトップアプリでこれらの設定を開き、ネットワークアクセスまたは Tailscale HTTPS をオンにしてください。",
-  "To pair over your own network, your phone needs an address for this computer. Turn on Network access or Tailscale HTTPS first.":
-    "自分のネットワークでペアリングするには、スマートフォンにこのコンピューターのアドレスが必要です。先にネットワークアクセスまたは Tailscale HTTPS をオンにしてください。",
-  "Your phone must be able to open this address. Keep this computer awake and online.":
-    "スマートフォンでこのアドレスを開ける必要があります。このコンピューターをスリープさせず、オンラインのままにしてください。",
-  "Your phone needs the Tailscale app, signed in to the same Tailscale network as this computer.":
-    "スマートフォンには Tailscale アプリが必要です。このコンピューターと同じ Tailscale ネットワークにサインインしてください。",
-  "Your phone needs to be on the same Wi-Fi as this computer. To reach it from anywhere, sign in to Persi instead.":
-    "スマートフォンをこのコンピューターと同じ Wi-Fi に接続する必要があります。どこからでもアクセスするには、代わりに Persi にサインインしてください。",
+  "To connect one, open a connection link from this server’s owner with {value}, or use Add connection with that machine’s own link.":
+    "接続するには、このサーバーの所有者から {value} 付きの接続リンクを開くか、そのマシン自身のリンクで「接続を追加」を使ってください。",
+  "One phone works with all your computers. Every computer signed in to this account shows up on it.":
+    "1 台のスマートフォンですべてのコンピューターを使えます。このアカウントにサインインしているコンピューターがすべて表示されます。",
+  "No account? Connect with a QR code.": "アカウントがない場合は QR コードで接続できます。",
+  "Scan a one-time QR code with Persi on the phone. It connects to {url}.":
+    "スマートフォンの Persi で 1 回限りの QR コードをスキャンします。接続先は {url} です。",
+  "To connect with a QR code, open these settings in the Persi desktop app on this computer and turn on Network access or Tailscale HTTPS.":
+    "QR コードで接続するには、このコンピューターの Persi デスクトップアプリでこれらの設定を開き、ネットワークアクセスまたは Tailscale HTTPS をオンにしてください。",
+  "To connect with a QR code, the phone needs an address for this computer. Turn on Network access or Tailscale HTTPS first.":
+    "QR コードで接続するには、スマートフォンにこのコンピューターのアドレスが必要です。先にネットワークアクセスまたは Tailscale HTTPS をオンにしてください。",
+  "Keep this computer awake and online.":
+    "このコンピューターをスリープさせず、オンラインのままにします。",
+  "This build works without an account. Connect a phone with a QR code.":
+    "このビルドはアカウントなしで使えます。QR コードでスマートフォンを接続してください。",
+  "Connect the phone to the same Wi-Fi as this computer.":
+    "スマートフォンをこのコンピューターと同じ Wi-Fi に接続します。",
   "Add a connection": "接続を追加",
   "Add connection": "接続を追加",
-  "Click “Add connection” to pair another machine, or connect one from Persi.":
-    "「接続を追加」をクリックして別のマシンをペアリングするか、Persi から接続します。",
-  "Click “Add connection” to pair another machine.":
-    "「接続を追加」をクリックして別のマシンをペアリングします。",
+  "Click “Add connection” to connect another computer, or pick one from Persi.":
+    "「接続を追加」をクリックして別のコンピューターを接続するか、Persi から選びます。",
+  "Click “Add connection” to connect another computer.":
+    "「接続を追加」をクリックして別のコンピューターを接続します。",
   "Connect a machine to see its settings and access.":
     "マシンを接続すると、その設定とアクセスを確認できます。",
   "No machine connected": "接続されたマシンはありません",
   "No saved connections": "保存済みの接続はありません",
   "Not encrypted: anyone on the same network can capture the sign-in. Turn off and only this machine can open the app. For remote access, use Persi or Tailscale HTTPS.":
     "暗号化されていません。同じネットワークにいる人なら誰でもサインインを読み取れます。オフにすると、このマシンだけがアプリを開けます。リモートアクセスには Persi または Tailscale HTTPS を使ってください。",
-  "Pair another machine with this app.": "このアプリで別のマシンをペアリングします。",
+  "Connect another computer to this app.": "別のコンピューターをこのアプリに接続します。",
   "Run only the WSL backend. Turn off and the Windows backend runs beside it again. Persi restarts when this changes.":
     "WSL バックエンドだけを実行します。オフにすると、Windows バックエンドが再び並行して実行されます。変更すると Persi が再起動します。",
   "Turn on to reach this machine at an HTTPS address on your tailnet, through Tailscale Serve.":
@@ -4778,7 +4775,6 @@ export const ja: PhraseCatalog = {
     "上のそのマシンのカードで、ここのエージェントがそのマシンで作業を開始する行の「許可」を選んでください。",
   Chosen: "選択済み",
   "Chosen projects": "選択したプロジェクト",
-  "Connection details": "接続の詳細",
   "Connects this app to your machines that answer, so their projects show here. Off: you connect each one yourself. Changes no permissions. This device only.":
     "応答するあなたのマシンにこのアプリを接続し、そのプロジェクトをここに表示します。オフ: 各マシンに自分で接続します。権限は変わりません。このデバイスのみ。",
   "Could not open {label} through Persi. Check that it is online, then choose it again.":
@@ -4791,19 +4787,26 @@ export const ja: PhraseCatalog = {
     "期限切れ: そのマシンでもう一度ワーカーを許可する必要があります",
   Filter: "フィルター",
   "Filter: {label}": "フィルター: {label}",
-  "Its app sees this machine": "そのアプリからこのマシンが見える",
   "Its work may use any sign-in on this machine.":
     "その作業は、このマシンのどのサインインでも使えます。",
   "Its work may use no sign-in here, so every launch is refused.":
     "その作業はここのサインインを使えないため、すべての起動が拒否されます。",
   Lasts: "有効期間",
   "Let another of your machines run work here": "自分の別のマシンにここで作業を実行させる",
+  "Let {machine} message this machine's threads":
+    "{machine} にこのマシンのスレッドへのメッセージ送信を許可",
+  "Can message this machine's threads": "このマシンのスレッドに送信できる",
+  "Can message only its own threads": "自分のスレッドにのみ送信できる",
+  "On: agents on {machine} may message and stop threads this machine started itself, in the projects and with the sign-ins it may use, except this machine's coordinator. They cannot answer a thread's open questions or run messages held in its queue. A thread that gets a message keeps its own access level, and Stop for {machine} does not end it.":
+    "オン: {machine} のエージェントは、許可されたプロジェクトとサインインの範囲で、このマシンが自分で開始したスレッド（コーディネーターを除く）にメッセージを送り、停止できます。スレッドの未回答の質問に答えることや、キューで保留中のメッセージを実行することはできません。メッセージを受け取ったスレッドは自身のアクセスレベルを保ち、{machine} を停止しても終了しません。",
+  "Off: agents on {machine} can read threads on this machine, but can message or stop only the ones they started here.":
+    "オフ: {machine} のエージェントはこのマシンのスレッドを読めますが、メッセージの送信や停止ができるのは、ここで自分が開始したスレッドだけです。",
   "Let {machine} manage scheduled routines": "{machine} に予定されたルーティンの管理を許可",
   Limits: "制限",
   "Linked projects": "リンクされたプロジェクト",
   "Linked to it": "リンク済み",
   "Looking for your other machines…": "ほかのマシンを探しています…",
-  "Make pairing link": "ペアリングリンクを作成",
+  "Make connection link": "接続リンクを作成",
   "Most access for agents from {hereLabel}": "{hereLabel} からのエージェントの最大アクセス",
   "Most its work may do": "その作業の最大アクセス",
   "My machine": "自分のマシン",
@@ -4826,8 +4829,6 @@ export const ja: PhraseCatalog = {
   "No sign-ins on this machine yet. Add one under Settings > Providers.":
     "このマシンにはまだサインインがありません。設定 > プロバイダー で追加してください。",
   "No sign-ins: every launch is refused": "サインインなし: すべての起動が拒否されます",
-  "No. To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "いいえ。{machineLabel} からこのマシンのプロジェクトを開くには、ここで 1 回限りのリンクを作成し、そちらで開いてください。",
   "Not set up yet.": "まだ設定されていません。",
   "Nothing allowed yet: tick a project or pick All projects":
     "まだ何も許可されていません: プロジェクトにチェックを入れるか、「すべてのプロジェクト」を選んでください",
@@ -5208,7 +5209,6 @@ export const ja: PhraseCatalog = {
   "Change…": "変更…",
   "Allow {there} to start work here for": "{there} にここで作業の開始を許可する期間",
   "More for {machine}": "{machine} のその他",
-  "Hide connection details": "接続の詳細を隠す",
   "Let {thereLabel} start work here": "{thereLabel} にここで作業を開始させる",
   "Allow {there} to start work here": "{there} にここで作業の開始を許可",
   "Stop {there} starting work here": "{there} によるここでの作業開始を停止",
@@ -6058,10 +6058,15 @@ export const ja: PhraseCatalog = {
   "{from} can't start work on {to}": "{from} は {to} で作業を開始できません",
   "Allow it on {there} in Settings > Machines": "{there} の 設定 > マシン で許可してください",
   "Set up {here} to start work on {there}": "{here} が {there} で作業を開始できるよう設定",
-  "Change what {here} may do on {there}": "{here} が {there} でできることを変更",
+  "Ends {date}. {here} cannot renew it by itself.":
+    "{date} に終了します。{here} だけでは更新できません。",
+  Extend: "延長",
+  "Extend {here}'s access to {there}": "{here} の {there} へのアクセスを延長",
+  "Connection code made on {there}": "{there} で作成した接続コード",
+  "Code made on {there} for this machine": "{there} でこのマシン用に作成したコード",
   "Only on {machine}": "{machine} のみ",
-  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access {there} allows.":
-    "{there} は {here} で作業を開始できます: {there} のエージェントは {here} のプロジェクトでスレッドを開始できます。停止すると新しい作業はすぐに拒否され、実行中のスレッドは 2 分後に停止します。{here} は {there} で作業を開始できます: {here} のエージェントは {there} が許可するアクセスの範囲で、そこでスレッドを開始できます。",
+  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
+    "{there} は {here} で作業を開始できます: {there} のエージェントは {here} のプロジェクトでスレッドを開始できます。停止すると新しい作業はすぐに拒否され、実行中のスレッドは 2 分後に停止します。{here} は {there} で作業を開始できます: {here} のエージェントは その行で選んだアクセスの範囲で、そこでスレッドを開始できます。アクセスはどちらのマシンでも選べます。",
   "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
     "許可できるのは {machineLabel} だけです。{machineLabel} で 設定 > マシン を開き、{hereLabel} のカードを探してください。「接続」が表示されていれば先に接続し、それから「許可…」を選んでください。",
   "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":
@@ -6198,4 +6203,195 @@ export const ja: PhraseCatalog = {
     "{machine} で「再起動後にスレッドを続行」がオフの間は効果がありません。一時停止したターンが再開しないため、更新は作業がなくなるまで待ちます。設定 > マシン > アップデート でオンにしてください。",
   "Use claude, codex and specweave in Terminal too. Adds one marked block to your shell startup file; turn it off any time in Settings > Machines > Updates.":
     "ターミナルでも claude、codex、specweave を使えます。シェルの起動ファイルに目印付きのブロックを 1 つ追加します。設定 > マシン > アップデート でいつでもオフにできます。",
+  "Add as a separate project": "別のプロジェクトとして追加",
+  "Add or link": "追加またはリンク",
+  "Added on {machine}; linking needs retry": "{machine} に追加しました。リンクの再試行が必要です",
+  "Already on {machine}": "{machine} にすでにあります",
+  "Browse on {machine}": "{machine} 上で参照",
+  "Checked folders": "確認したフォルダ",
+  "Checking {project} on {machine}": "{machine} 上の {project} を確認中",
+  "Choose a folder on {machine}": "{machine} 上のフォルダを選択",
+  "Choose another folder": "別のフォルダを選択",
+  "Could not check {machine}": "{machine} を確認できませんでした",
+  "Existing folders on {machine} could not be checked right now. Nothing was copied or changed.":
+    "{machine} 上の既存フォルダを今確認できませんでした。コピーや変更は行われていません。",
+  "Folder found on {machine}": "{machine} でフォルダが見つかりました",
+  "Folder found · use existing": "フォルダを検出 · 既存を使用",
+  "Link it": "リンクする",
+  "Linked worktree": "リンクされたワークツリー",
+  "Local files and secrets not checked": "ローカルファイルとシークレットは未確認",
+  "Looking for an existing checkout of this repository on {machine}. Nothing is copied or changed.":
+    "{machine} 上でこのリポジトリの既存のチェックアウトを探しています。コピーや変更は行いません。",
+  "No copy found in checked folders": "確認したフォルダにコピーは見つかりませんでした",
+  "Search stopped before checking every folder":
+    "すべてのフォルダーを確認する前に検索を終了しました",
+  "On this project": "このプロジェクトに参加中",
+  "Persi will register this folder and share {title}'s goal, instructions and memory with {machine}, without copying repository files.":
+    "Persi はこのフォルダを登録し、リポジトリのファイルをコピーせずに {title} の目標・指示・メモリを {machine} と共有します。",
+  "Project found · not linked": "プロジェクトを検出 · 未リンク",
+  "Retry link": "リンクを再試行",
+  "Review differences": "差分を確認",
+  "Select the existing folder to register and share {title}'s goal, instructions and memory without copying repository files.":
+    "登録する既存フォルダを選択し、リポジトリのファイルをコピーせずに {title} の目標・指示・メモリを共有します。",
+  "Stopped after checking the folder entry limit.":
+    "フォルダ項目数の上限に達したため停止しました。",
+  "Stopped after checking the time limit.": "制限時間に達したため停止しました。",
+  "Stopped after finding the maximum number of matching folders.":
+    "一致するフォルダの上限数に達したため停止しました。",
+  "Stopped at the maximum folder depth.": "フォルダの最大階層に達したため停止しました。",
+  "Sync…": "同期…",
+  "This folder holds another project": "このフォルダには別のプロジェクトが入っています",
+  "Use existing folder on {machine}": "{machine} の既存フォルダを使用",
+  "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}.":
+    "{destName} は別プロジェクトとして独自のチェックアウトを持ちます。{sourceName} とはリンクされません。",
+  "Choose a different folder to clone into": "クローン先の別のフォルダーを選択してください",
+  "Could not check {machine} for existing copies. Update Persi on {machine} to check before cloning.":
+    "{machine} 上の既存コピーを確認できませんでした。クローン前に確認するには {machine} の Persi を更新してください。",
+  "Checked in {ms} ms": "{ms} ms で確認完了",
+  "Stopped after {ms} ms": "{ms} ms 後に停止",
+  "{machine} is not connected. Connect it, then try again.":
+    "{machine} はオフラインまたは切断されています。接続してから再試行してください。",
+  "Update Persi on {machine} to check for existing folders.":
+    "既存のフォルダーを確認するには {machine} の Persi を更新してください。",
+  "This window does not have permission to inspect folders on {machine}.":
+    "このウィンドウには {machine} のフォルダーを確認する権限がありません。",
+  "Could not check {machine} for existing copies.":
+    "{machine} 上の既存コピーを確認できませんでした。",
+  "Choose which machine to add {title} to.": "{title} を追加するマシンを選択してください。",
+  "Compare and apply on {destName}": "{destName} で比較して適用",
+  "{targetFolder} on {destName} is already linked. Review what comes over from {sourceName}; nothing there is overwritten without your choice.":
+    "{destName} の {targetFolder} はすでにリンクされています。{sourceName} から反映される内容を確認してください。選択せずに上書きされることはありません。",
+  "Applied changes to {folder} on {target}.": "{target} の {folder} に変更を適用しました。",
+  "Comparing files on {machine}": "{machine} のファイルを比較中",
+  "Scanning {project} to compare local files with {machine}. Nothing is copied or changed.":
+    "{machine} とローカルファイルを比較するため {project} をスキャンしています。コピーや変更は行われません。",
+  "Copy the whole folder": "フォルダー全体をコピー",
+  "Folder found": "フォルダーが見つかりました",
+  "Folders found": "複数のフォルダーが見つかりました",
+  "Automatic copy matching is not available for this remote":
+    "このリモートでは自動コピー照合を利用できません",
+  "This folder changed since it was checked.": "確認後にそのフォルダーが変更されました。",
+  "That folder now belongs to a different repository.":
+    "そのフォルダーは現在別のリポジトリに属しています。",
+  "The folder check expired. Check again before linking.":
+    "フォルダー確認の有効期限が切れました。リンク前にもう一度確認してください。",
+  "That folder is no longer on {machine}.": "そのフォルダーは {machine} 上にもうありません。",
+  "That folder is already registered on {machine}.":
+    "そのフォルダーは {machine} にすでに登録されています。",
+  "That folder cannot be used from here.": "そのフォルダーはここからは使用できません。",
+  "Could not register that folder on {machine}.":
+    "{machine} にそのフォルダーを登録できませんでした。",
+  "Connect first": "先に接続してください",
+  "Permission required": "権限が必要です",
+  "Existing copies on {machine} have not been checked yet.":
+    "{machine} 上の既存のコピーはまだ確認されていません。",
+  "Screen sharing:": "画面共有:",
+  "View screen": "画面を表示",
+  "Screen is off": "画面共有はオフ",
+  "Can't view yet": "まだ表示できません",
+  "You can't view {machine}'s screen yet": "{machine} の画面はまだ表示できません",
+  "Remind me on {machine}": "{machine} でリマインド",
+  "Screen sharing is off there. It is turned on at {machine}, with Touch ID or the password.":
+    "そのマシンでは画面共有がオフです。{machine} で Touch ID またはパスワードを使ってオンにします。",
+  "Persi needs Screen Recording there. At {machine}, allow it in System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen Persi.":
+    "そのマシンの Persi には画面収録の許可が必要です。{machine} の「システム設定 > プライバシーとセキュリティ > 画面収録とシステムオーディオ録音」で許可してから、Persi を終了して開き直してください。",
+  "Persi is not open on {machine}. Open it there.":
+    "{machine} で Persi が開いていません。そのマシンで開いてください。",
+  "Update Persi there.": "そのマシンの Persi をアップデートしてください。",
+  "Connect a display there.": "そのマシンにディスプレイを接続してください。",
+  "Go back to your own session there.": "そのマシンで自分のセッションに戻ってください。",
+  "Sign in there.": "そのマシンでログインしてください。",
+  "Screen sharing is off on {machine}.": "{machine} の画面共有はオフです。",
+  "Screen sharing is not running on {machine}.": "{machine} で画面共有が動作していません。",
+  "{machine} cannot show its screen right now.": "{machine} は現在画面を表示できません。",
+  "No display is connected to {machine}.": "{machine} にディスプレイが接続されていません。",
+  "Another session is in front on {machine}.": "{machine} では別のセッションが前面にあります。",
+  "{machine} is at its login screen.": "{machine} はログイン画面のままです。",
+  "Reminder waiting on {machine}": "{machine} でリマインダーが待機中",
+  "Nobody has seen it yet.": "まだ誰も見ていません。",
+  "Seen on {machine}": "{machine} で表示済み",
+  "Persi showed it there just now.": "たった今、そのマシンの Persi に表示されました。",
+  "Update Persi on {machine} first": "先に {machine} の Persi をアップデートしてください",
+  "It got one macOS notification, which may not show. A newer Persi keeps the reminder in its window.":
+    "macOS の通知が 1 回送られましたが、表示されないことがあります。新しい Persi ではリマインダーがウインドウに残ります。",
+  "Persi is not open on {machine}": "{machine} で Persi が開いていません",
+  "The reminder will show when it opens.": "リマインダーは Persi が開いたときに表示されます。",
+  "Persi is not open on {machine}.": "{machine} で Persi が開いていません。",
+  "{machine} cannot show a reminder": "{machine} はリマインダーを表示できません",
+  "Turn screen sharing on at that machine.": "そのマシンで画面共有をオンにしてください。",
+  "Persi on {machine} did not answer": "{machine} の Persi が応答しませんでした",
+  "You can remind it again now.": "今すぐもう一度リマインドできます。",
+  "Already asked. You can remind {machine} again in 1 minute.":
+    "すでに依頼済みです。{machine} には 1 分後にもう一度リマインドできます。",
+  "Already asked. You can remind {machine} again in {minutes} minutes.":
+    "すでに依頼済みです。{machine} には {minutes} 分後にもう一度リマインドできます。",
+  "Update Persi on {machine} first.": "先に {machine} の Persi をアップデートしてください。",
+  "{machine} is already set up.": "{machine} はすでに設定済みです。",
+  "This device is not on {machine}'s approved list.":
+    "このデバイスは {machine} の承認済みリストにありません。",
+  "Could not reach {machine}.": "{machine} に接続できませんでした。",
+  "Sent {time}. Nobody has seen it yet.": "送信: {time}。まだ誰も見ていません。",
+  "Shown in Persi at {time}.": "Persi に表示: {time}。",
+  "{device} wants to view this Mac's screen": "{device} がこの Mac の画面を表示しようとしています",
+  "Screen sharing is off here. Turning it on asks for Touch ID or your password.":
+    "ここでは画面共有がオフです。オンにするには Touch ID またはパスワードが必要です。",
+  "Persi needs Screen Recording on this Mac before its screen can be shown.":
+    "この Mac の画面を表示するには、Persi に画面収録の許可が必要です。",
+  "Persi needs {permission} on this Mac before it can be controlled.":
+    "この Mac を操作できるようにするには、Persi に {permission} の許可が必要です。",
+  "Turn on…": "オンにする…",
+  "Open Screen sharing": "画面共有を開く",
+  "{device} wants to control this Mac": "{device} がこの Mac を操作しようとしています",
+  "Set up and repair": "セットアップと修復",
+  "Tools on {machine}": "{machine} のツール",
+  "Install tools": "ツールをインストール",
+  Terminal: "ターミナル",
+  "This app reaches {machine} at an address this machine's list does not have, so its tools are hidden.":
+    "このアプリは、このマシンのリストにないアドレスで {machine} に接続しているため、ツールは表示されません。",
+  "Choose {action} on this card to add the listed address.":
+    "このカードで「{action}」を選ぶと、リストのアドレスが追加されます。",
+  "Reached through Persi": "Persi 経由で接続",
+  "Reached through Tailscale": "Tailscale 経由で接続",
+  "Reached at": "接続先",
+  "Last address": "最後のアドレス",
+  "The address {here}'s server has for it. This window may use another.":
+    "{here} のサーバーが持っているアドレスです。このウィンドウは別のアドレスを使うことがあります。",
+  "Through {machine}, port {port}": "{machine} 経由、ポート {port}",
+  "Copy address {host}": "アドレス {host} をコピー",
+  "Accounts on {machine}": "{machine} のアカウント",
+  "1 provider signed in": "1 件のプロバイダーにサインイン済み",
+  "{count} providers signed in": "{count} 件のプロバイダーにサインイン済み",
+  "Open in Providers": "プロバイダーで開く",
+  "Stop {here}'s workers on {there}": "{there} での {here} のワーカーを停止",
+  "Address needs attention": "アドレスの確認が必要です",
+  "Let its app open this machine": "相手のアプリでこのマシンを開けるようにする",
+  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
+    "{machineLabel} からこのマシンのプロジェクトを開くには、ここで 1 回限りのリンクを作成し、そちらで開いてください。",
+  "Could not change access on {machine}.": "{machine} のアクセスを変更できませんでした。",
+  "{machine} did not allow workers from this machine.":
+    "{machine} はこのマシンからのワーカーを許可しませんでした。",
+  "Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where.":
+    "相手のマシンの Persi アプリで、このマシンのプロジェクトを開けるようにします。対象はエージェントではなくあなた自身なので、誰がどこで作業を開始できるかは変わりません。",
+  "Wait a minute before allowing workers on this machine again.":
+    "このマシンでワーカーをもう一度許可するには、1 分お待ちください。",
+  "This machine is not configured.": "このマシンは設定されていません。",
+  "The worker grant could not be saved.": "ワーカーの許可を保存できませんでした。",
+  "Private machine configuration could not be read securely.":
+    "プライベートマシンの設定を安全に読み取れませんでした。",
+  "Could not allow workers on this machine. Refresh, then retry.":
+    "このマシンでワーカーを許可できませんでした。更新してからもう一度お試しください。",
+  "Allowing workers on another machine needs Manage access on this server.":
+    "別のマシンでワーカーを許可するには、このサーバーでアクセス管理の権限が必要です。",
+  "Refresh, then retry.": "更新してからもう一度お試しください。",
+  "That machine's Persi is too old to run workers for another machine.":
+    "そのマシンの Persi は古すぎるため、別のマシンのワーカーを実行できません。",
+  "That machine answers on a different address than configured here.":
+    "そのマシンは、ここで設定されているものとは別のアドレスで応答しています。",
+  "This machine's key there cannot make a code. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "このマシンのキーでは、そのマシンでコードを作成できません。そのマシンで 設定 > マシン > 自分の別のマシンにここで作業を実行させる を開き、このマシンを選んでください。",
+  "That machine did not accept the code. A code from Create link does not work here. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "そのマシンはコードを受け付けませんでした。「リンクを作成」のコードはここでは使えません。そのマシンで 設定 > マシン > 自分の別のマシンにここで作業を実行させる を開き、このマシンを選んでください。",
+  "That machine could not be reached.": "そのマシンに接続できませんでした。",
+  "A different Persi answers at that machine's address.":
+    "そのマシンのアドレスで別の Persi が応答しています。",
 };

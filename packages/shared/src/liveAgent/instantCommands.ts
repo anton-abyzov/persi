@@ -655,7 +655,28 @@ export function launchTarget(text: string): string | null {
  * behind Persi or a protected app (`observe.yield` "any"): nothing is typed or clicked there.
  */
 export function onlyLaunches(text: string): boolean {
+  // Spotlight comes up with a key press, and a key press never looks past a protected app.
+  if (opensSpotlight(text)) return false;
   return matchSite(text) !== null || launchTarget(text) !== null;
+}
+
+// "Use Spotlight" is left out: after "open Notes" failed it means "find Notes with it", and only
+// the planner has the request before.
+const SPOTLIGHT_ITSELF =
+  /^(?:open up|open|launch|show|show me|bring up|pull up|start|go to) (?:the )?(?:(?:apple|mac|macos) )?spotlight(?: search)?(?: (?:app|bar|field|window))?$/i;
+
+/** "Open Spotlight": the Mac's search field itself, no app of that name. */
+export function opensSpotlight(text: string): boolean {
+  if (text.length > 300 || /[\r\n]/.test(text) || question(text)) return false;
+  const plain = text.replace(/,\s*(?=(?:please|for me|now|thanks|thank you)\b)/gi, " ");
+  return SPOTLIGHT_ITSELF.test(
+    withoutEnding(
+      withoutCourtesy(plain)
+        .replace(/\s+/g, " ")
+        .replace(/[.!?]+$/, "")
+        .trim(),
+    ),
+  );
 }
 
 /**
@@ -690,6 +711,8 @@ function matchAnyInstant(text: string, ctx: InstantContext): InstantMatch | null
         : Math.max(INSTANT_MIN_REPEAT_PX, Math.round(Math.abs(last.dy) / 2));
     return scrollAt(ctx, Math.sign(last.dy) * size);
   }
+
+  if (ctx.platform !== "windows" && opensSpotlight(text)) return { lines: ["press cmd+space"] };
 
   let s = withoutCourtesy(text);
   // Typed text keeps its own spacing, curly quotes and apostrophes; only delimiters are

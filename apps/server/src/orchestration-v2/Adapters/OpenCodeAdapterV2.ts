@@ -1000,7 +1000,12 @@ export function makeOpenCodeAdapterV2(
               : {}),
             environment,
           })
-          .pipe(Effect.provideService(CurrentProviderProcessOwner, { threadId: input.threadId }));
+          .pipe(
+            Effect.provideService(CurrentProviderProcessOwner, {
+              threadId: input.threadId,
+              providerInstanceId: options.instanceId,
+            }),
+          );
         // The connection carries the password it resolved: the settings value, or
         // OPENCODE_SERVER_PASSWORD for a server this adapter started.
         const client = runtime.createOpenCodeSdkClient({

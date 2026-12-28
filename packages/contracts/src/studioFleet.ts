@@ -560,6 +560,13 @@ export const StudioWorkGrant = Schema.Struct({
   routines: Schema.optionalKey(Schema.Boolean).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(false)),
   ),
+  /**
+   * Whether its agents may message and stop threads this machine started
+   * itself, not only the ones they started here. Off until the owner turns it
+   * on, and never for another person's machine. Absent from a server without
+   * the choice, so clients offer it only when it is present.
+   */
+  messageThreads: Schema.optionalKey(Schema.Boolean),
   /** `own` or `team`; a server from before it sends none, which reads as `team`. */
   kind: Schema.optionalKey(StudioWorkGrantKind).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed("team" as const)),
@@ -633,6 +640,8 @@ export const StudioWorkGrantUpdateInput = exactStruct({
   accounts: Schema.optionalKey(StudioWorkGrantAccounts),
   owner: Schema.optionalKey(StudioWorkGrantOwner),
   routines: Schema.optionalKey(Schema.Boolean),
+  /** Send it only to a machine whose grant reports `messageThreads`. */
+  messageThreads: Schema.optionalKey(Schema.Boolean),
   /**
    * Starts a fresh period from now, also after the grant ended or was
    * stopped. Send it only to a machine whose snapshot reports `durations`.

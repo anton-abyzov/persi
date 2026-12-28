@@ -271,17 +271,28 @@ const make = Effect.gen(function* () {
         ? new RemoteMcpError({ reason: "not_authorized", grant: error.reason })
         : new RemoteMcpError({ reason: "unreachable", cause: error });
 
+  /** The Tailscale address saved for work on this machine, read anew so removing it ends its use. */
+  const workFallbackOf = (credential: FleetWorkerGrants.WorkerCredential) =>
+    Effect.promise(async () => await link.workFallback?.(credential.target));
+
   /**
    * The address the grant may use that answers as the machine (identity
    * checked, Connect first). A bearer grant is never taken to a Connect
    * address. With `stale`, what is remembered for that address is dropped first, so the
    * identity is read again and the tailnet gets its turn back.
    */
-  const reach = (credential: FleetWorkerGrants.WorkerCredential, stale?: string) =>
+  const reach = (
+    credential: FleetWorkerGrants.WorkerCredential,
+    workFallback: string | undefined,
+    stale?: string,
+  ) =>
     Effect.tryPromise({
       try: () => {
         if (stale !== undefined) link.book.forget(fleetMachineKey(credential.target), stale);
-        return reachFleetMachine(link, credential.target, { token: credential.accessToken });
+        return reachFleetMachine(link, credential.target, {
+          token: credential.accessToken,
+          workFallback,
+        });
       },
       catch: (error) =>
         error instanceof FleetError && error.kind === "team-rules"
@@ -408,6 +419,7 @@ const make = Effect.gen(function* () {
   const sessionFor = (machineId: string) =>
     Effect.gen(function* () {
       const credential = yield* grants.credential(machineId).pipe(Effect.mapError(grantError));
+      const workFallback = yield* workFallbackOf(credential);
       const existing = (yield* Ref.get(sessions)).get(machineId);
       const now = yield* Clock.currentTimeMillis;
       if (
@@ -415,7 +427,8 @@ const make = Effect.gen(function* () {
         existing.accessToken === credential.accessToken &&
         !existing.rejected &&
         !existing.dpopRetryable &&
-        fleetAddresses(credential.target).some((address) => address.origin === existing.origin)
+        (existing.origin === workFallback ||
+          fleetAddresses(credential.target).some((address) => address.origin === existing.origin))
       ) {
         if (
           now - existing.identityCheckedAt <= Duration.toMillis(IDENTITY_TTL) &&
@@ -425,7 +438,7 @@ const make = Effect.gen(function* () {
         // Every few minutes: identity again, and Connect first again.
         // Under a machine rule this runs on every call, and a wait may be using the session:
         // one failed probe fails only this call.
-        const address = yield* reach(credential, existing.origin).pipe(
+        const address = yield* reach(credential, workFallback, existing.origin).pipe(
           Effect.tapError((error) =>
             error.reason === "unreachable" && !fleetReachMayBeRemembered(link)
               ? Effect.void
@@ -438,7 +451,7 @@ const make = Effect.gen(function* () {
         }
       }
       if (existing) yield* forget(machineId);
-      const session = yield* open(credential, yield* reach(credential));
+      const session = yield* open(credential, yield* reach(credential, workFallback));
       yield* Ref.update(sessions, (current) => new Map(current).set(machineId, session));
       return { session, credential };
     });
@@ -530,7 +543,7 @@ const make = Effect.gen(function* () {
   const peerRules: RemoteStudioMcpClient["Service"]["peerRules"] = (machineId) =>
     Effect.gen(function* () {
       const credential = yield* grants.credential(machineId).pipe(Effect.mapError(grantError));
-      yield* reach(credential);
+      yield* reach(credential, yield* workFallbackOf(credential));
       return link.book.peerRules?.(fleetMachineKey(credential.target));
     });
 

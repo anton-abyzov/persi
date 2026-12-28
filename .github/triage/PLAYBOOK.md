@@ -23,10 +23,13 @@ the server process is currently running, which source to clone, and the exact
 paths for state, logs, and the database.
 
 Its triage CLI version (called "Installed version" in older context files) is only
-the version of the `specweave-studio` that ran `specweave-studio triage`. It is
+the version of the CLI that ran `persi triage`. It is
 often not the build the bug happened on: the user may run the desktop app, the
 background service, or a server on another machine. The server process line gives
 the local server's version when the server recorded one.
+
+The commands in this playbook are written with `persi`. If the context file's "CLI
+launched as" line names another command, use that one instead.
 
 ## 3. Check for a newer playbook
 
@@ -69,7 +72,7 @@ Diagnosis grounded in source beats guessing.
 First establish the shape of the install, because the same symptom points at
 different code depending on it:
 
-- How is Persi running on this machine: `specweave-studio serve` in a terminal, the
+- How is Persi running on this machine: `persi serve` in a terminal, the
   background service, or the desktop app?
 - Which surface is the user connecting from: the desktop app against a local
   server, the desktop app against a remote server, a browser opened at a
@@ -83,8 +86,8 @@ Then work from evidence, not assumption. In rough order of value:
 - The provider event log, for problems with claude/codex/cursor sessions.
 - The SQLite database. Never open the live file or its -wal/-shm with sqlite3,
   Python or Node, not even read-only: that can crash the running service. Read
-  it with `specweave-studio db query "SELECT ..."`, or copy it with
-  `specweave-studio db snapshot <new file>` and open the copy. Only write when
+  it with `persi db query "SELECT ..."`, or copy it with
+  `persi db snapshot <new file>` and open the copy. Only write when
   a write is necessary to fix the problem the user described, with the service
   stopped, and get their explicit permission before any write.
 - Service state: is the server installed as a service (systemd, launchd, Windows)?

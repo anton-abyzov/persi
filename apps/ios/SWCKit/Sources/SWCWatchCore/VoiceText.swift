@@ -103,8 +103,9 @@ public enum SpokenText {
   }
 
   /// Whole sentences up to `limit` characters. Code blocks and link addresses
-  /// are left out; when something was cut, the last sentence says where it is.
-  public static func forListening(_ reply: String, limit briefLimit: Int = limit, answering question: String? = nil) -> String {
+  /// are left out; when something was cut, the last sentence says where it is:
+  /// on `device`, "iPhone" for the watch and "iPad" for an iPad's own voice.
+  public static func forListening(_ reply: String, limit briefLimit: Int = limit, answering question: String? = nil, device: String = "iPhone") -> String {
     let limit = question.map(asksForDetail) == true ? WatchLimits.reply : briefLimit
     var cut = false
     var lines: [String] = []
@@ -123,7 +124,8 @@ public enum SpokenText {
       lines.append(line)
     }
     let whole = lines.joined(separator: " ")
-    let more = more(for: whole)
+    let rest = more(for: whole)
+    let more = device == "iPhone" ? rest : rest.replacingOccurrences(of: "iPhone", with: device)
     guard whole.count > limit else { return cut && !whole.isEmpty ? "\(whole) \(more)" : whole }
     var spoken = ""
     for sentence in sentences(whole) {
@@ -182,8 +184,10 @@ public enum PhoneVoiceNote {
   public static let english = "(Sent by voice from iPhone. Answer first in two or three short sentences that work read aloud; give detail only when asked. To find a thread or project, search for it, then name the best match or ask one clarifying question.)"
   public static let russian = "(Сказано голосом с iPhone. Сначала ответь двумя-тремя короткими фразами, которые удобно слушать; подробности давай, только когда попросят. Если просят найти тред или проект, найди его и назови лучшее совпадение или задай один уточняющий вопрос.)"
 
-  public static func note(for words: String) -> String {
-    isRussian(words) ? russian : english
+  /// `device` is the one the words were said on, "iPhone" or "iPad".
+  public static func note(for words: String, device: String = "iPhone") -> String {
+    let note = isRussian(words) ? russian : english
+    return device == "iPhone" ? note : note.replacingOccurrences(of: "iPhone", with: device)
   }
 
   /// Mostly Cyrillic letters.

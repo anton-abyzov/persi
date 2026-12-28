@@ -6,6 +6,7 @@ import type {
   StudioServiceUpdateState,
   StudioServiceUpdateStatus,
 } from "@specweave-studio/contracts";
+import { localCliName } from "@specweave-studio/shared/installedCli";
 import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -1058,14 +1059,14 @@ export const repairServiceAgent = (controller: Pick<ServiceUpdateController, "re
 
 /**
  * On Linux the background service is a systemd user unit (`studio.service`,
- * written by `specweave-studio service install`) with no update agent beside
+ * written by the `service install` command) with no update agent beside
  * it: the launchd agent and its helpers are macOS only. Its own CLI updates it
  * and restarts the unit, so Settings says that instead of a macOS failure.
  */
-export const LINUX_SERVICE_UPDATES_MESSAGE =
-  "Updating the background service from the app is not available on Linux yet. Run `specweave-studio update` in a terminal: it installs the new version and restarts the systemd user service.";
-export const LINUX_SERVICE_REPAIR_MESSAGE =
-  "Repair is not available on Linux: the background service runs as the systemd user unit studio.service and has no update agent. Run `systemctl --user restart studio.service` to restart it, or `specweave-studio update` to update it.";
+export const linuxServiceUpdatesMessage = (cli = localCliName()): string =>
+  `Updating the background service from the app is not available on Linux yet. Run \`${cli} update\` in a terminal: it installs the new version and restarts the systemd user service.`;
+export const linuxServiceRepairMessage = (cli = localCliName()): string =>
+  `Repair is not available on Linux: the background service runs as the systemd user unit studio.service and has no update agent. Run \`systemctl --user restart studio.service\` to restart it, or \`${cli} update\` to update it.`;
 
 /** What Settings shows for an attached Linux service the app cannot update. */
 export function linuxServiceUpdateState(installedVersion: string | null): StudioServiceUpdateState {
@@ -1077,7 +1078,7 @@ export function linuxServiceUpdateState(installedVersion: string | null): Studio
     downloadedVersion: null,
     checkedAt: null,
     quietSince: null,
-    message: LINUX_SERVICE_UPDATES_MESSAGE,
+    message: linuxServiceUpdatesMessage(),
     lastInstall: null,
   };
 }
@@ -1176,7 +1177,7 @@ export function makeServiceUpdateController(input: {
     },
     repairAgent: async () => {
       if (linuxServiceAttached) {
-        throw new ServiceAgentError({ step: "repair", message: LINUX_SERVICE_REPAIR_MESSAGE });
+        throw new ServiceAgentError({ step: "repair", message: linuxServiceRepairMessage() });
       }
       const target = installation();
       const script = input.agentScriptPath();

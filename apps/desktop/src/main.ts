@@ -54,6 +54,7 @@ import * as DesktopLinuxUrlHandler from "./app/DesktopLinuxUrlHandler.ts";
 import * as DesktopLooseFileGrant from "./app/DesktopLooseFileGrant.ts";
 import * as DesktopLiveSelection from "./app/DesktopLiveSelection.ts";
 import * as DesktopLiveAgent from "./liveAgent/liveAgentIpc.ts";
+import * as DesktopJarvis2 from "./jarvis2/Jarvis2DesktopService.ts";
 import * as DesktopOpenFile from "./app/DesktopOpenFile.ts";
 import * as DesktopShutdown from "./app/DesktopShutdown.ts";
 import * as DesktopObservability from "./app/DesktopObservability.ts";
@@ -339,6 +340,8 @@ const layerDesktopApplication = Layer.mergeAll(
 ).pipe(
   // Ask Persi on macOS: the session owner, its settings bridge and shortcut (1884).
   Layer.provideMerge(DesktopLiveAgent.layer),
+  // Jarvis 2 (2069): separate flag-gated registration, off by default.
+  Layer.provideMerge(DesktopJarvis2.layer),
   Layer.provideMerge(layerDesktopQuickEntry),
   Layer.provideMerge(DesktopUpdates.layer),
   Layer.provideMerge(DesktopAccounts.layer),

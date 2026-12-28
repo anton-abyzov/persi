@@ -236,7 +236,7 @@ describe("preview stream host setup", () => {
     ).toEqual({ need: "gpu", command: "STUDIO_SERVER_BROWSER_SANDBOX=0" });
     expect(closeWith("not json")).toEqual({
       need: "sandbox",
-      command: "sudo specweave-studio browser setup",
+      command: "sudo persi browser setup",
     });
   });
 });

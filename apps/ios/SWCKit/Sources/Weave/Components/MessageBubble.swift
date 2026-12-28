@@ -51,7 +51,9 @@ public struct MessageBubble: View {
           .padding(.trailing, WeaveSpacing.s2)
       }
     }
+    .frame(maxWidth: WeaveSize.bubble, alignment: .trailing)
     .frame(maxWidth: .infinity, alignment: .trailing)
+    // Narrow columns: the bubble still starts clear of the leading edge.
     .padding(.leading, 56)
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Your message")

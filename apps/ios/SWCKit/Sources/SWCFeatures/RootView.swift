@@ -24,6 +24,12 @@ public struct RootView: View {
     }
   }
 
+  /// With nothing paired the list has no rows, so the welcome screen takes the
+  /// whole width. The person's own choice to hide the sidebar is not touched.
+  /// While the saved machines load the column stays, or it would slide in on
+  /// every launch.
+  static func hidesEmptyColumn(machines: Int, isLoading: Bool) -> Bool { machines == 0 && !isLoading }
+
   private func exploreSample() {
     withAnimation(.easeInOut(duration: 0.25)) { sample = AppBootstrap.makeSampleModel(beside: model) }
   }
@@ -78,7 +84,7 @@ private struct AppScreens: View {
     // screens below it start under it.
     VStack(spacing: 0) {
       if sampleData.isActive { SampleDataBar(onExit: sampleData.exit) }
-      ApprovalCodesBlock(placement: .screen)
+      if !router.setupShowsCodes(in: model) { ApprovalCodesBlock(placement: .screen) }
       WaitingDeviceLinks()
       screens
     }
@@ -108,7 +114,7 @@ private struct AppScreens: View {
     .onChange(of: router.root) { router.pinAideSeatBesideThread(in: model) }
   }
 
-  /// The drawer and the main stack. At regular width with room for both,
+  /// The drawer and the main stack. From `WeaveSize.sidebarBreakpoint` wide
   /// the drawer becomes a persistent column holding the native sidebar;
   /// otherwise it is the modal drawer. The main stack is the same subtree in
   /// both, so a fold or rotation keeps its navigation, draft, focus and
@@ -125,7 +131,9 @@ private struct AppScreens: View {
         bottom: max(proxy.safeAreaInsets.bottom, keyboardInset), trailing: proxy.safeAreaInsets.trailing
       )
       let chatColumn = router.besideCoordinator(in: model) != nil
-      DrawerContainer(isOpen: $router.isDrawerOpen, isCollapsed: $router.isSidebarCollapsed, isChatColumn: chatColumn, isContentCollapsed: router.showsColumnOnly(in: model), edgeSwipeEnabled: main.path.isEmpty && !model.machines.isEmpty, sceneInsets: insets) {
+      let nothingPaired = RootView.hidesEmptyColumn(machines: model.machines.count, isLoading: model.isLoading)
+      let collapsed = Binding(get: { nothingPaired || router.isSidebarCollapsed }, set: { router.isSidebarCollapsed = $0 })
+      DrawerContainer(isOpen: $router.isDrawerOpen, isCollapsed: collapsed, isChatColumn: chatColumn, isContentCollapsed: router.showsColumnOnly(in: model), edgeSwipeEnabled: main.path.isEmpty && !model.machines.isEmpty && !router.setup.isRunning, sceneInsets: insets) {
         NavigationColumn()
       } content: {
         NavigationStack(path: $main.path) {
@@ -137,8 +145,21 @@ private struct AppScreens: View {
       }
       .environment(\.headerTopPadding, insets.hasStatusRail ? WeaveSize.statusRailHeaderTop : headerTopPadding)
       .background { KeyboardInsetReader { keyboardInset = $0 } }
+      .background { settingsShortcut }
       .ignoresSafeArea()
     }
+  }
+
+  /// Command+comma for the whole app. It is mounted here once, because the
+  /// column may hold the list, a coordinator or nothing. Clear rather than
+  /// `hidden()`, so the button stays live for the keyboard. It never replaces
+  /// a sheet that is already open, which may hold unsaved edits.
+  private var settingsShortcut: some View {
+    Button("Settings") { if router.sheet == nil { router.sheet = .globalSettings } }
+      .keyboardShortcut(",")
+      .opacity(0)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
   }
 
   private var currentAppearance: AppearancePreference { router.appearanceOverride ?? model.appearance }
@@ -184,8 +205,10 @@ private struct RootContent: View {
   @Environment(\.isWideLayout) private var wide
 
   var body: some View {
-    if model.machines.isEmpty {
-      if model.isLoading { LoadingView() } else { PairWelcomeView() }
+    if router.showsSetup(in: model) {
+      SetupGuideView()
+    } else if model.machines.isEmpty {
+      LoadingView()
     } else if wide, router.showsThreadsBeside(in: model) {
       SidebarView()
         .environment(\.isThreadsPane, true)

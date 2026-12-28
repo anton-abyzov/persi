@@ -137,14 +137,16 @@ private struct ChatScreen: View {
       .onGeometryChange(for: CGFloat.self) { max(0, $0.size.height - $0.safeAreaInsets.top - $0.safeAreaInsets.bottom).rounded() } action: { availableHeight = $0 }
       .sheet(isPresented: $showingPersonalContinuation) {
         PersonalContinuationSheet(target: target, session: session) { next in nav.push(.chat(.thread(next))) }
+          .presentationSizing(.form)
       }
       .sheet(isPresented: $showingHandoff) {
         if let thread = target.threadRef {
           HandoffSheet(thread: thread) { next in nav.push(.chat(.thread(next))) }
+            .presentationSizing(.form)
         }
       }
-      .sheet(isPresented: $showingChecklist) { ProviderChecklistSheet(session: session) }
-      .sheet(isPresented: $showingIncrement) { IncrementSheet(target: target) }
+      .sheet(isPresented: $showingChecklist) { ProviderChecklistSheet(session: session).presentationSizing(.form) }
+      .sheet(isPresented: $showingIncrement) { IncrementSheet(target: target).presentationSizing(.form) }
       .sheet(isPresented: $showingModelPicker, onDismiss: {
         if let destination, let project = target.projectRef {
           self.destination = nil
@@ -153,6 +155,7 @@ private struct ChatScreen: View {
       }) {
         if let project = target.projectRef {
           CoordinatorSheet(project: project, session: session, saving: $savingModel, destination: $destination)
+            .presentationSizing(.form)
         } else {
           ModelPickerSheet(
             models: threadSummary?.modelChoices ?? [],
@@ -162,6 +165,7 @@ private struct ChatScreen: View {
             machine: target.threadRef.flatMap { model.machine($0.environmentId)?.displayName },
             onPick: setModel
           )
+          .presentationSizing(.form)
         }
       }
       .sheet(item: $hostFile) { file in
@@ -170,8 +174,9 @@ private struct ChatScreen: View {
           openThreadLink(url, markdown: nil)
         }
           .presentationDragIndicator(.visible)
+          .presentationSizing(.page)
       }
-      .environment(\.markdownImageLoader, imageLoader)
+      .modifier(ChatPictures(target: target, hostFile: $hostFile))
       .deviceViewer($deviceViewer)
       .task(id: router.pendingDeviceViewer) {
         // A launch route opens the viewer once this thread is on screen.
@@ -361,7 +366,7 @@ private struct ChatScreen: View {
     // Empty content can align to the top without changing the initial
     // scroll offset before the first replies and the app appearance load.
     .defaultScrollAnchor(.bottom)
-    .defaultScrollAnchor(rows.isEmpty ? .top : .bottom, for: .alignment)
+    .defaultScrollAnchor(TranscriptAlignment.anchor(isEmpty: rows.isEmpty, wide: wide, showsStatusCard: showsStatusCard), for: .alignment)
     .scrollDismissesKeyboard(.interactively)
     // A tap on the conversation puts the keyboard away, even when there is
     // too little to scroll.
@@ -459,6 +464,13 @@ private struct ChatScreen: View {
     return !session.machineOnline
   }
 
+  /// The transcript holds a `ChatStatusCard` and nothing else.
+  private var showsStatusCard: Bool {
+    if showsOfflineTranscript { return true }
+    guard session.isLoaded, let error = session.loadError else { return false }
+    return CoordinatorRecovery.limitMessage(error, limited: false, resetAt: nil) == nil
+  }
+
   @ViewBuilder private var offlineTranscript: some View {
     let machineId = target.environmentId
     if let machine = model.machine(machineId) {
@@ -469,22 +481,24 @@ private struct ChatScreen: View {
           title: "Machine unavailable",
           message: asleepMessage,
           actionTitle: "Continue on \(other.machineLabel)'s coordinator",
-          action: { showOrchestrator(other.ref) }
+          action: { showOrchestrator(other.ref) },
+          footer: { recoveryButton }
         )
       } else {
         transcriptPlaceholder(
           title: machine.recoveryTitle,
-          message: target.projectRef != nil && machine.canRetryConnection && !machine.needsSignIn && machine.teamRulesRefusal == nil && !machine.isRefusingSignIns ? asleepMessage : machine.recoveryMessage,
+          message: target.projectRef != nil && machine.canRetryConnection && !machine.needsSignIn && !machine.signInUnconfirmed && machine.teamRulesRefusal == nil && !machine.isRefusingSignIns ? asleepMessage : machine.recoveryMessage,
           actionTitle: model.connect != nil && (!machine.viaConnect || machine.needsSignIn) ? "Persi" : machine.canRetryConnection ? "Reconnect" : nil,
           action: model.connect != nil && (!machine.viaConnect || machine.needsSignIn)
             ? { router.sheet = .globalSettings }
-            : machine.canRetryConnection ? { model.engine.reconnect(machineId: machineId) } : nil
+            : machine.canRetryConnection ? { model.engine.reconnect(machineId: machineId) } : nil,
+          footer: { recoveryButton }
         )
       }
-      if machine.deviceApprovalCode == nil || machine.isDisconnected { recoveryButton }
     } else {
-      transcriptPlaceholder(title: "Machine unavailable", message: "Choose a machine or pair again.")
-      WeaveButton("Machines", kind: .secondary) { nav.push(.machines) }
+      transcriptPlaceholder(title: "Computer unavailable", message: "Choose another computer or connect this one again.", footer: {
+        WeaveButton("Machines", kind: .secondary) { nav.push(.machines) }
+      })
     }
   }
 
@@ -493,16 +507,16 @@ private struct ChatScreen: View {
   /// the phone keeps asking by itself (1408; the list and phone line are 1406).
   private func approvalTranscript(_ machine: MachineSummary, code: String) -> some View {
     let waiting = model.machinesAwaitingApproval(first: machine.id)
-    return VStack(spacing: WeaveSpacing.s3) {
+    return ChatStatusCard {
       Text(machine.approvalTitle)
         .weaveFont(.title)
         .foregroundStyle(Color.weave.ink)
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityAddTraits(.isHeader)
-      approvalRow(machine, code: code)
+      ApprovalCodeRow(machine: machine, code: code)
       let others = waiting.filter { $0.id != machine.id }
-      if !others.isEmpty { approvalOthers(others) }
+      if !others.isEmpty { ApprovalOtherMachines(machines: others) }
       HStack(spacing: WeaveSpacing.s2) {
         ProgressView().controlSize(.small)
         Text(machine.approvalProgress)
@@ -522,85 +536,7 @@ private struct ChatScreen: View {
       }
       recoveryButton
     }
-    .frame(maxWidth: .infinity)
-    .padding(.horizontal, WeaveSpacing.s6)
-    .padding(.top, WeaveSpacing.s8 * 3)
     .accessibilityIdentifier("chat.approval-wait")
-  }
-
-  /// Other machines waiting for this phone, smaller than this chat's code so
-  /// it is clear which code goes where: "linux-mini  BWQ35F" per row (1406).
-  private func approvalOthers(_ others: [MachineSummary]) -> some View {
-    VStack(spacing: 0) {
-      Text(MachineSummary.approvalOthersHeader)
-        .weaveFont(.caption)
-        .foregroundStyle(Color.weave.muted)
-        .multilineTextAlignment(.center)
-        .fixedSize(horizontal: false, vertical: true)
-      ForEach(others) { other in
-        if let code = other.deviceApprovalCode {
-          Button { WeaveClipboard.copyAnnounced(code) } label: {
-            VStack(spacing: 2) {
-              HStack(spacing: WeaveSpacing.s2) {
-                Text(other.displayName)
-                  .weaveFont(.callout)
-                  .foregroundStyle(Color.weave.muted)
-                Text(code)
-                  .font(Font.weave(.headline).monospaced())
-                  .tracking(2)
-                  .foregroundStyle(other.approvalReachable ? Color.weave.ink : Color.weave.muted)
-                Image(systemName: "doc.on.doc")
-                  .font(.weave(.caption))
-                  .foregroundStyle(Color.weave.muted)
-                  .accessibilityHidden(true)
-              }
-              if !other.approvalReachable {
-                Text(other.approvalUnreachableNote)
-                  .weaveFont(.footnote)
-                  .foregroundStyle(Color.weave.muted)
-              }
-            }
-            .frame(maxWidth: .infinity, minHeight: WeaveSize.minTap)
-            .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel("\(other.displayName) code \(code.map(String.init).joined(separator: " ")). Copy\(other.approvalReachable ? "" : ". \(other.approvalUnreachableNote)")")
-          .accessibilityIdentifier("chat.approval-code.\(other.id)")
-        }
-      }
-    }
-    .padding(.top, WeaveSpacing.s2)
-  }
-
-  /// "Open Persi on m1 and type this code:" over the code, which copies on tap.
-  private func approvalRow(_ machine: MachineSummary, code: String) -> some View {
-    VStack(spacing: WeaveSpacing.s1) {
-      Text(machine.approvalInstruction)
-        .weaveFont(.callout)
-        .foregroundStyle(Color.weave.muted)
-        .multilineTextAlignment(.center)
-        .fixedSize(horizontal: false, vertical: true)
-      Button { WeaveClipboard.copyAnnounced(code) } label: {
-        HStack(spacing: WeaveSpacing.s2) {
-          Text(code)
-            .font(Font.weave(.display).monospaced())
-            .tracking(4)
-            .foregroundStyle(Color.weave.ink)
-          Image(systemName: "doc.on.doc")
-            .foregroundStyle(Color.weave.muted)
-            .accessibilityHidden(true)
-        }
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel("\(machine.displayName) code \(code.map(String.init).joined(separator: " ")). Copy")
-      .accessibilityIdentifier("chat.approval-code.\(machine.id)")
-      if !machine.approvalReachable {
-        Text(machine.approvalUnreachableNote)
-          .weaveFont(.caption)
-          .foregroundStyle(Color.weave.muted)
-      }
-    }
-    .padding(.vertical, WeaveSpacing.s1)
   }
 
   private var recoveryButton: some View {
@@ -623,8 +559,8 @@ private struct ChatScreen: View {
     return model.project(ref)?.members.first { $0.ref != ref && $0.machineOnline }
   }
 
-  private func transcriptPlaceholder(title: String, message: String, actionTitle: String? = nil, action: (() -> Void)? = nil) -> some View {
-    VStack(spacing: WeaveSpacing.s3) {
+  private func transcriptPlaceholder(title: String, message: String, actionTitle: String? = nil, action: (() -> Void)? = nil, @ViewBuilder footer: () -> some View = { EmptyView() }) -> some View {
+    ChatStatusCard {
       Text(title)
         .weaveFont(.title)
         .foregroundStyle(Color.weave.ink)
@@ -640,10 +576,8 @@ private struct ChatScreen: View {
         WeaveButton(actionTitle, kind: .secondary, action: action)
           .padding(.top, WeaveSpacing.s2)
       }
+      footer()
     }
-    .frame(maxWidth: .infinity)
-    .padding(.horizontal, WeaveSpacing.s6)
-    .padding(.top, WeaveSpacing.s8 * 3)
   }
 
   private var emptyTitle: String {
@@ -908,7 +842,7 @@ private struct ChatScreen: View {
   /// Opens the simulator or emulator this thread has open; a menu when it has several.
   @ViewBuilder private func deviceButton(_ ref: ThreadRef) -> some View {
     let sessions = model.deviceSessions(for: ref)
-    let label = Image(systemName: sessions.first?.isAndroid == true && sessions.count == 1 ? "candybarphone" : "iphone")
+    let label = Image(systemName: sessions.count == 1 ? sessions[0].symbol : "iphone")
       .font(.system(size: 17, weight: .semibold))
       .foregroundStyle(Color.weave.ink)
       .frame(width: WeaveSize.minTap, height: WeaveSize.minTap)
@@ -927,7 +861,7 @@ private struct ChatScreen: View {
           Button {
             deviceViewer = DeviceViewerRoute(machineId: ref.environmentId, key: session.id)
           } label: {
-            Label(session.detail.isEmpty ? session.name : "\(session.name) · \(session.detail)", systemImage: session.isAndroid ? "candybarphone" : "iphone")
+            Label(session.detail.isEmpty ? session.name : "\(session.name) · \(session.detail)", systemImage: session.symbol)
           }
         }
       } label: { label }
@@ -1187,7 +1121,7 @@ private struct ChatScreen: View {
         selection: $composerSelection,
         isRunning: session.showsRunning,
         placeholder: session.showsRunning ? nil : placeholder,
-        blockedReason: savingModel ? "Saving model…" : session.machineOnline ? (session.sendBlockedReason ?? (photosPending ? "Preparing photos…" : nil)) : session.machineSettling ? "Connecting…" : approvalMachine?.approvalComposerLine ?? "Machine unavailable. Your draft is kept.",
+        blockedReason: savingModel ? "Saving model…" : session.machineOnline ? (session.sendBlockedReason ?? (photosPending ? "Preparing attachments…" : nil)) : session.machineSettling ? "Connecting…" : approvalMachine?.approvalComposerLine ?? "Machine unavailable. Your draft is kept.",
         hasAttachments: !pendingImages.isEmpty,
         // Set only from a thread's runs, so chats without runs offer none.
         suggestion: session.isStale ? nil : session.promptSuggestion,
@@ -1203,16 +1137,17 @@ private struct ChatScreen: View {
         WeaveIconButton("plus", label: "Attach", style: .sunken, size: WeaveSize.innerControl) {
           choosingAttachment = true
         }
-        .attachmentPickers(isChoosing: $choosingAttachment, memo: memoAction, onLoading: { loading in
+        .attachmentPickers(isChoosing: $choosingAttachment, remaining: MediaLimits.remaining(after: pendingImages.count), memo: memoAction, onFull: { session.lastError = MediaLimits.tooMany }, onLoading: { loading in
           if loading { router.beginPhotoBatch(for: target) }
           else { router.finishPhotoBatch(for: target) }
-        }) { addPhotos($0, failed: $1) }
+        }) { addMedia($0, failed: $1, leftOut: $2) }
         #if os(iOS)
         .sheet(isPresented: $showingMemo) {
           if let engine = model.engine as? LiveEngine {
             RecordedMemo(engine: engine, target: target) { words in
               draft.wrappedValue += (draft.wrappedValue.isEmpty ? "" : "\n") + words
             }
+            .presentationSizing(.form)
           }
         }
         #endif
@@ -1287,6 +1222,10 @@ private struct ChatScreen: View {
       if let machine = model.machine(machineId), machine.isDisconnected || !machine.canRetryConnection {
         return ConnectionNotice(message: machine.recoveryTitle, kind: .info, actionTitle: "Connection options", action: { nav.push(.machine(machineId)) })
       }
+      // Still signed in, and the computer may be up: "offline" would be wrong.
+      if let machine = model.machine(machineId), machine.signInUnconfirmed || machine.isRefusingSignIns {
+        return ConnectionNotice(message: machine.recoveryTitle, kind: .info, action: { model.engine.reconnect(machineId: machineId) })
+      }
       // The composer already explains a blocked send; the banner adds the way
       // out, and only mentions saved messages when there are some.
       let message: String
@@ -1324,18 +1263,7 @@ private struct ChatScreen: View {
 
   private var photosPending: Bool { router.pendingPhotoBatches[target, default: 0] > 0 }
 
-  private var pendingImages: [OutgoingImage] { router.attachmentDrafts[target] ?? [] }
-
-  /// Pictures in replies load from this conversation's machine and open in the file viewer.
-  private var imageLoader: MarkdownImageLoader {
-    let engine = model.engine
-    let target = target
-    return MarkdownImageLoader(
-      connection: "\(target.environmentId)-\(model.machine(target.environmentId)?.status.isOnline == true)",
-      url: { path, thumbnail in try? await engine.hostFileURL(path: path, thumbnail: thumbnail, for: target) },
-      open: { path in hostFile = HostFileRoute(path: path) }
-    )
-  }
+  private var pendingImages: [OutgoingMedia] { router.attachmentDrafts[target] ?? [] }
 
   private func openThreadLink(_ url: URL, in row: TranscriptRow) {
     let markdown: String? = switch row.kind {
@@ -1369,20 +1297,42 @@ private struct ChatScreen: View {
     }
   }
 
-  private func addPhotos(_ photos: [Data], failed: Int) {
-    if failed > 0 { session.lastError = failed == 1 ? "A photo could not be loaded. Try again." : "\(failed) photos could not be loaded. Try again." }
-    guard !photos.isEmpty else { return }
+  /// Prepares what a picker handed over, one at a time, so each lands in the strip as it is ready.
+  private func addMedia(_ picked: [PickedMedia], failed: Int, leftOut: Int) {
+    var notes: [String] = []
+    if failed > 0 { notes.append(failed == 1 ? "A photo or video could not be loaded. Try again." : "\(failed) photos or videos could not be loaded. Try again.") }
+    if leftOut > 0 { notes.append(MediaLimits.tooMany) }
+    if !notes.isEmpty { session.lastError = notes.joined(separator: " ") }
+    guard !picked.isEmpty else { return }
     let target = target
     router.beginPhotoBatch(for: target)
     Task {
       defer { router.finishPhotoBatch(for: target) }
       let first = pendingImages.count
-      let encoded = await Task.detached(priority: .userInitiated) {
-        photos.enumerated().map { index, data in Result { try PhotoAttachmentEncoder.encode(data, index: first + index + 1) } }
-      }.value
-      for result in encoded {
-        switch result {
-        case let .success(image): router.attachmentDrafts[target, default: []].append(image)
+      for (offset, item) in picked.enumerated() {
+        // Another pick may have filled the message meanwhile: what is left is not prepared, and its staged copy goes.
+        guard MediaLimits.remaining(after: router.attachmentDrafts[target]?.count ?? 0) > 0 else {
+          if case let .video(staged) = item { OutgoingMediaStore.discard(staged) }
+          session.lastError = MediaLimits.tooMany
+          continue
+        }
+        let index = first + offset + 1
+        let prepared: Result<OutgoingMedia, Error>
+        switch item {
+        case let .photo(data):
+          prepared = await Task.detached(priority: .userInitiated) { Result { try PhotoAttachmentEncoder.encode(data, index: index) } }.value
+        case let .video(staged):
+          do { prepared = .success(try await VideoAttachmentEncoder.prepare(staged, index: index)) } catch { prepared = .failure(error) }
+        }
+        switch prepared {
+        case let .success(media):
+          // Another pick may have filled the message while this one was being prepared.
+          if MediaLimits.remaining(after: router.attachmentDrafts[target]?.count ?? 0) > 0 {
+            router.attachmentDrafts[target, default: []].append(media)
+          } else {
+            OutgoingMediaStore.discard(media.file)
+            session.lastError = MediaLimits.tooMany
+          }
         case let .failure(error): session.lastError = error.localizedDescription
         }
       }

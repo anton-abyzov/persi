@@ -31,6 +31,13 @@ export const SCREEN_SHARE_READINESS_PATH = `${SCREEN_SHARE_ROUTE_PREFIX}/readine
 export const SCREEN_SHARE_ASK_SETUP_PATH = `${SCREEN_SHARE_ROUTE_PREFIX}/ask-setup`;
 /** One ask per device per machine in this time, so nobody can fill a Mac with notices. */
 export const SCREEN_SHARE_ASK_SETUP_EVERY_MS = 10 * 60_000;
+/** 2081: how long the server waits for the app to answer an ask (`setup_ack`) before it says so. */
+export const SCREEN_SHARE_ASK_SETUP_ACK_MS = 5_000;
+/** 2081: how long the server keeps an ask for a machine whose app is not open, and for how many devices. */
+export const SCREEN_SHARE_ASK_HELD_MS = 24 * 60 * 60_000;
+export const SCREEN_SHARE_ASK_HELD_MAX = 8;
+/** 2081: an ask's id, made by the server (or by the app, for a server that sends none). */
+export const SCREEN_SHARE_ASK_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 
 /** Operating systems that can show their screen today: the app on macOS, the machine service on Linux (2018). */
 export const SCREEN_SHARE_SUPPORTED_PLATFORMS: ReadonlyArray<string> = ["darwin", "linux"];
@@ -886,8 +893,15 @@ export const ScreenShareHostInbound = Schema.Union([
    * 1519: a person's device asked the person at this Mac to finish setting
    * up. Sent only to an app whose status carried `readiness`; an older app
    * would drop it anyway (it has no `sid`).
+   *
+   * 2081: `id` names the ask, and an app whose status says `answersAsks` answers it with
+   * `setup_ack`. Absent from a server before 2081: the app then names the ask itself.
    */
-  Schema.Struct({ t: Schema.Literal("setup_request"), device: ScreenShareViewerDevice }),
+  Schema.Struct({
+    t: Schema.Literal("setup_request"),
+    device: ScreenShareViewerDevice,
+    id: Schema.optionalKey(Schema.String),
+  }),
   /** 2018: answers `system_hello`. 32 fresh random bytes, base64url, good for one `system_proof`. */
   Schema.Struct({
     t: Schema.Literal("challenge"),
@@ -932,8 +946,21 @@ export const ScreenShareHostStatus = Schema.Struct({
   busy: Schema.Boolean,
   /** 1519; absent from older apps. */
   readiness: Schema.optionalKey(ScreenShareReadiness),
+  /**
+   * 2081: this host answers every `setup_request` with a `setup_ack`. Absent from an older app,
+   * which shows one notification per ask and says nothing back.
+   */
+  answersAsks: Schema.optionalKey(Schema.Boolean),
 });
 export type ScreenShareHostStatus = typeof ScreenShareHostStatus.Type;
+
+/**
+ * 2081: what the app did with an ask. `queued`: it keeps the reminder for its window. `shown`: a
+ * Persi window showed it to whoever is there. `cannot`: this host has no window to show it in (a
+ * Linux machine's screen service).
+ */
+export const ScreenShareSetupAck = Schema.Literals(["queued", "shown", "cannot"]);
+export type ScreenShareSetupAck = typeof ScreenShareSetupAck.Type;
 
 /** The longest proof the server reads from a host's hello. */
 export const SCREEN_SHARE_MAX_HOST_PROOF_LENGTH = 512;
@@ -957,6 +984,8 @@ export const ScreenShareHostOutbound = Schema.Union([
   Schema.Struct({ t: Schema.Literal("hello"), proof: Schema.String }),
   Schema.Struct({ t: Schema.Literal("status"), status: ScreenShareHostStatus }),
   Schema.Struct({ t: Schema.Literal("close"), sid: Schema.String, reason: ScreenShareEndReason }),
+  /** 2081: what became of one ask. It states a fact about a reminder; it changes and grants nothing. */
+  Schema.Struct({ t: Schema.Literal("setup_ack"), id: Schema.String, state: ScreenShareSetupAck }),
   Schema.Struct({ t: Schema.Literal("system_hello"), v: Schema.Literal(1) }),
   Schema.Struct({
     t: Schema.Literal("system_proof"),
@@ -1001,6 +1030,18 @@ export const ScreenShareStatus = Schema.Struct({
 export type ScreenShareStatus = typeof ScreenShareStatus.Type;
 
 /**
+ * 2081: where one device's ask stands, as the machine's server knows it. `held`: the app is not
+ * open, the server keeps the ask for it. `queued`: the app has it and no window showed it yet.
+ * `shown`: a Persi window showed it at `seenAt`. Times are epoch milliseconds.
+ */
+export const ScreenShareAskState = Schema.Struct({
+  state: Schema.Literals(["held", "queued", "shown"]),
+  at: Schema.Number,
+  seenAt: Schema.optionalKey(Schema.Number),
+});
+export type ScreenShareAskState = typeof ScreenShareAskState.Type;
+
+/**
  * 1519: a machine's answer at `SCREEN_SHARE_READINESS_PATH`, to a person's
  * approved device only. `app` is "not_running" when no app of this machine
  * is attached to its server, and "connecting" before the app said where it
@@ -1015,16 +1056,35 @@ export const ScreenShareMachineReadiness = Schema.Struct({
   /** 2018: the server's own platform and reason, for when no host is attached to say them. */
   platform: Schema.optionalKey(ScreenSharePlatformName),
   reason: Schema.optionalKey(ScreenShareWord),
+  /** 2081: the calling device's own last ask, while it is unanswered. Never another device's. */
+  ask: Schema.optionalKey(ScreenShareAskState),
 });
 export type ScreenShareMachineReadiness = typeof ScreenShareMachineReadiness.Type;
 
-/** 1519: a machine's answer at `SCREEN_SHARE_ASK_SETUP_PATH`. */
+/**
+ * 1519: a machine's answer at `SCREEN_SHARE_ASK_SETUP_PATH`.
+ *
+ * 2081: everything new is an optional field, and `reason` keeps its four words, so a viewer from
+ * before 2081 still reads every answer.
+ * - `asked: true` with `delivery`: the app answered. Without it the ask went to an app that never
+ *   answers (or came from a server before 2081): one notification, unconfirmed.
+ * - `not_running` with `held`: the server keeps the ask and sends it when the app opens.
+ * - `not_running` with `cannot`: the host is a screen service with no window to remind in.
+ * - `not_running` with `no_answer`: the app did not answer in `SCREEN_SHARE_ASK_SETUP_ACK_MS`;
+ *   the limit did not start, so the ask may be sent again at once.
+ * - `too_soon` with `retryInMs`: how long until this device may ask again.
+ */
 export const ScreenShareAskSetupResult = Schema.Union([
-  Schema.Struct({ asked: Schema.Literal(true) }),
+  Schema.Struct({
+    asked: Schema.Literal(true),
+    delivery: Schema.optionalKey(Schema.Literals(["queued", "shown"])),
+  }),
   Schema.Struct({
     asked: Schema.Literal(false),
     /** `too_soon`: this device asked within `SCREEN_SHARE_ASK_SETUP_EVERY_MS`. `old_app`: the app predates asking. */
     reason: Schema.Literals(["too_soon", "not_running", "old_app", "nothing_missing"]),
+    delivery: Schema.optionalKey(Schema.Literals(["held", "cannot", "no_answer"])),
+    retryInMs: Schema.optionalKey(Schema.Number),
   }),
 ]);
 export type ScreenShareAskSetupResult = typeof ScreenShareAskSetupResult.Type;
@@ -1392,7 +1452,34 @@ export type ScreenShareSystemService = typeof ScreenShareSystemService.Type;
 export const ScreenShareServiceProblem = Schema.Literals(["cancelled", "not_allowed", "failed"]);
 export type ScreenShareServiceProblem = typeof ScreenShareServiceProblem.Type;
 
+/** 2081: the one thing an ask's reminder names as missing here, most basic first. */
+export const ScreenShareAskMissing = Schema.Literals(["off", "screen_recording", "control"]);
+export type ScreenShareAskMissing = typeof ScreenShareAskMissing.Type;
+
+/**
+ * 2081: a device asked the person at this machine to finish setting up, and nobody answered yet.
+ * The label and short id come from this machine's approved list, never from the device's claim.
+ * Present only while something is still missing.
+ */
+export const ScreenSharePendingAsk = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  shortId: Schema.String,
+  /** When the ask arrived, ISO. */
+  at: Schema.String,
+  missing: ScreenShareAskMissing,
+  /** What this Mac's macOS calls the list that gives the app control, for `missing: "control"`. */
+  controlList: Schema.optionalKey(Schema.String),
+});
+export type ScreenSharePendingAsk = typeof ScreenSharePendingAsk.Type;
+
+/** 2081: a person's answer to the reminder. `turn-on` runs the switch's own system authentication. */
+export const ScreenShareAskAnswer = Schema.Literals(["turn-on", "not-now"]);
+export type ScreenShareAskAnswer = typeof ScreenShareAskAnswer.Type;
+
 export const ScreenShareLocalState = Schema.Struct({
+  /** 2081: an unanswered ask, when one waits. */
+  pendingAsk: Schema.optionalKey(ScreenSharePendingAsk),
   /** 2018: absent on a Mac before it. */
   platform: Schema.optionalKey(Schema.Literals(["darwin", "linux"])),
   /** 2018, Linux only. */
@@ -1625,4 +1712,19 @@ export interface ScreenShareBridge {
    * this window's menu shortcuts (Cmd+Q, Cmd+W, Cmd+H, Cmd+M) do nothing here and reach it.
    */
   readonly keysToMachine?: (on: boolean) => Promise<void>;
+  /**
+   * 2081: the unanswered ask, read without the permission checks `getState` runs. Null when none
+   * waits or nothing is missing. Absent on builds before 2081 and on a Linux machine.
+   */
+  readonly pendingAsk?: () => Promise<ScreenSharePendingAsk | null>;
+  /** 2081: told whenever the unanswered ask appears, changes or goes. */
+  readonly onPendingAsk?: (listener: (ask: ScreenSharePendingAsk | null) => void) => () => void;
+  /** 2081: a window showed the reminder for this ask to whoever is there. Said once per ask. */
+  readonly askShown?: (id: string) => Promise<void>;
+  /**
+   * 2081: the person's answer to the reminder. `turn-on` asks the system for Touch ID or the
+   * password exactly as `setEnabled(true)` does, and changes nothing when that fails or is
+   * cancelled. `not-now` closes the reminder for this ask. Answers what waits afterwards.
+   */
+  readonly answerAsk?: (answer: ScreenShareAskAnswer) => Promise<ScreenSharePendingAsk | null>;
 }

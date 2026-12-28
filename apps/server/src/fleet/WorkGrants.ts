@@ -70,6 +70,12 @@ export const WorkGrantPolicyRecord = Schema.Struct({
    * choice: they count while it stays `own`. The owner's own choice clears it.
    */
   routinesAutoGranted: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The owner let its agents message and stop threads this machine started
+   * itself. Absent in files written before it existed: off. Only ever set by
+   * the owner's own choice, and only counts for the owner's own machine.
+   */
+  messageThreads: Schema.optionalKey(Schema.Boolean),
   runtimeCap: Schema.NullOr(StudioFleetWorkerAccess),
   createdAt: Schema.String,
   updatedAt: Schema.String,
@@ -241,6 +247,14 @@ export const routinesAllowed = (
   kind: "own" | "team",
 ): boolean => record.routines === true && (record.routinesAutoGranted !== true || kind === "own");
 
+/**
+ * Whether a grant lets its coordinator message and stop this machine's own
+ * threads: only by the owner's choice, and never for another person's machine.
+ */
+export const messageThreadsAllowed = (
+  record: Pick<WorkGrantPolicyRecord, "legacy" | "messageThreads" | "owner">,
+): boolean => !record.legacy && record.owner === "self" && record.messageThreads === true;
+
 /** Whether the owner's time limit on `record` has passed at `now`. */
 export const grantEnded = (record: Pick<WorkGrantPolicyRecord, "endsAt">, now: number): boolean =>
   record.endsAt !== undefined && record.endsAt !== null && Date.parse(record.endsAt) <= now;
@@ -262,6 +276,7 @@ export const effectiveGrant = (
     return {
       ...unscopedGrant(EnvironmentId.make(record.coordinatorEnvironmentId)),
       legacy: true,
+      messageThreads: false,
       revoked,
       kind: grantKindOf({ ...record, owner: "self" }, managers),
     };
@@ -274,6 +289,7 @@ export const effectiveGrant = (
     hopLimit: workGrantHopLimit(record.owner),
     revoked,
     routines: routinesAllowed(record, kind),
+    messageThreads: messageThreadsAllowed(record),
     kind,
   };
 };
@@ -646,6 +662,9 @@ export const make = Effect.gen(function* () {
               : record.accounts);
           // A legacy grant allowed routines, so leaving legacy keeps them unless turned off.
           const routines = input.routines ?? (record.legacy || record.routines === true);
+          // Marking it another person's turns this off for good, not only while it is theirs.
+          const messageThreads =
+            owner === "self" && (input.messageThreads ?? record.messageThreads === true);
           // The owner's own choice replaces the one-time upgrade.
           const { routinesAutoGranted, ...kept } = record;
           // A duration starts a fresh period from now, and allows a stopped or ended grant again.
@@ -674,6 +693,7 @@ export const make = Effect.gen(function* () {
             accounts,
             owner,
             routines,
+            messageThreads,
             legacy: false,
             ...period,
             updatedAt: isoOf(now),

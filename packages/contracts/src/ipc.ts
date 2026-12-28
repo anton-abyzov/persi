@@ -1159,6 +1159,8 @@ export const SystemSettingsPaneSchema = Schema.Literals([
   "app-data",
   "screen-recording",
   "accessibility",
+  "microphone",
+  "speech-recognition",
   "automation",
   "sharing",
   "login-items",
@@ -1290,6 +1292,61 @@ export type DesktopLiveAgentResult =
  * goes from the main process to this Mac's server with the desktop owner proof; values are
  * already checked there with the shared parsers.
  */
+export type DesktopJarvis2Result =
+  | { readonly ok: true; readonly value: unknown }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      /** The server's plain Persi message for a refusal (e.g. a 422 planner refusal), when given. */
+      readonly refusedReason?: string;
+    };
+
+export interface DesktopJarvis2Event {
+  readonly kind:
+    | "status"
+    | "transcript"
+    | "look"
+    | "approval_needed"
+    | "turn_result"
+    | "takeover"
+    | "error";
+  readonly detail: string;
+  readonly atMs: number;
+  readonly approval?: {
+    readonly id: string;
+    readonly actionKind: string;
+    readonly summary: string;
+    readonly reason: string;
+  };
+  readonly state?: {
+    readonly running: boolean;
+    readonly listening: boolean;
+    readonly speaking: boolean;
+    readonly activeApp?: string;
+  };
+}
+
+/**
+ * Isolated optional Mac preview bridge for Jarvis 2 (2069). Off by default; never shares
+ * settings, secrets, helper binaries, or runtime state with legacy `liveAgent`.
+ */
+export interface DesktopJarvis2Bridge {
+  readonly status: () => Promise<DesktopJarvis2Result>;
+  readonly getConfig: () => Promise<DesktopJarvis2Result>;
+  readonly saveConfig: (patch: Readonly<Record<string, unknown>>) => Promise<DesktopJarvis2Result>;
+  readonly setKey: (slot: string, apiKey: string | null) => Promise<DesktopJarvis2Result>;
+  readonly capabilities: () => Promise<DesktopJarvis2Result>;
+  readonly permissions: () => Promise<DesktopJarvis2Result>;
+  readonly openPermissionSettings?: (
+    pane: "microphone" | "speech-recognition" | "screen-recording" | "accessibility",
+  ) => Promise<DesktopJarvis2Result>;
+  readonly start: (options?: { readonly listen?: boolean }) => Promise<DesktopJarvis2Result>;
+  readonly stop: () => Promise<DesktopJarvis2Result>;
+  readonly runTurn: (transcript: string) => Promise<DesktopJarvis2Result>;
+  readonly approveAction: (approvalId: string, approved: boolean) => Promise<DesktopJarvis2Result>;
+  readonly onEvent: (listener: (event: DesktopJarvis2Event) => void) => () => void;
+}
+
 export interface DesktopLiveAgentBridge {
   readonly shareableApps?: () => Promise<DesktopLiveAgentResult>;
   /** Redirect this Mac's talk shortcut to setup for the lifetime of the subscription. */
@@ -1456,6 +1513,8 @@ export interface DesktopBridge extends DesktopUpdateBridge, DesktopArtifactAppsB
    * `@specweave-studio/shared/liveAgent/protocol`.
    */
   liveAgent?: DesktopLiveAgentBridge;
+  /** Optional Jarvis 2 Mac preview bridge (2069), off by default, macOS only. */
+  jarvis2?: DesktopJarvis2Bridge;
   /**
    * Performs one computer-use action on this machine's desktop for an agent.
    * Rejects with a message written for the agent. Absent on desktop builds

@@ -862,8 +862,70 @@ export const useAtomCommand = (command) => {
   if (!atomCommands.has(command)) atomCommands.set(command, runAtomCommand(command));
   return atomCommands.get(command);
 };
+// The repository instruction file: missing until saved, with a draft a host would give.
+const instructionCommand = (name) => ({
+  permissionAtom: () => INSTRUCTION_ALLOWED_ATOM,
+  toString: () => name,
+});
+const instructionFileRead = instructionCommand("instructionFileRead");
+const instructionFileSave = instructionCommand("instructionFileSave");
+const instructionFileDraft = instructionCommand("instructionFileDraft");
+const instructionDraft = {
+  rules: [
+    {
+      id: "rule-1",
+      text: "Run `pnpm test` before every commit.",
+      source: "README.md",
+    },
+    {
+      id: "rule-2",
+      text: "Use Node 22.20.0 and pnpm 11; never change the shared toolchain.",
+      source: "package.json",
+    },
+    {
+      id: "rule-3",
+      text: "Format with `pnpm fmt`; CI fails on unformatted files.",
+      source: ".github/workflows/ci.yml",
+    },
+    {
+      id: "rule-4",
+      text: "Keep database migrations in `db/migrations`, one file per change.",
+      source: "docs/contributing.md",
+    },
+  ],
+  leftOut: [{ text: "Skip review for documentation changes.", reason: "skips_check" }],
+  model: "Claude Opus 5.5",
+  sampledFiles: 7,
+};
+let instructionFile = {
+  name: "AGENTS.md",
+  reason: "none_exists",
+  exists: false,
+  contents: "",
+  hash: null,
+  locked: null,
+  ruleSources: [],
+};
+export const useAbortableAtomCommand = (command) => useAtomCommand(command);
 const runAtomCommand = (command) => async (args) => {
   window.__projectCalls.push({ command, args });
+  if (command === instructionFileRead) return { _tag: "Success", value: instructionFile };
+  if (command === instructionFileDraft) return { _tag: "Success", value: instructionDraft };
+  if (command === instructionFileSave) {
+    instructionFile = {
+      ...instructionFile,
+      reason: "agents_exists",
+      exists: true,
+      contents: args.input.contents,
+      hash: "saved",
+      ruleSources: (args.input.draftedRules ?? []).map((rule) => ({
+        text: rule.text,
+        source: instructionDraft.rules.find((item) => item.id === rule.id)?.source ?? "",
+        state: "found",
+      })),
+    };
+    return { _tag: "Success", value: instructionFile };
+  }
   if (command === "knowledgeSearch")
     return { _tag: "Success", value: knowledgeSearchResult(args.input.query) };
   if (command === knowledgeReindex) return { _tag: "Success", value: knowledgeStatus("indexing") };
@@ -1034,6 +1096,7 @@ const withFallback = <T extends object>(known: T): T =>
         ? (target as Record<PropertyKey, unknown>)[key]
         : Object.assign(() => ({ kind: key }), { toString: () => key }),
   }) as T;
+const INSTRUCTION_ALLOWED_ATOM = Atom.make(true);
 const THREAD_INCREMENT_PROGRESS_ATOM = Atom.make(AsyncResult.success({ threads: [] }));
 export const projectWorkspace = withFallback({
   environmentRead: () => ({ kind: "environment" }),
@@ -1056,6 +1119,9 @@ export const projectWorkspace = withFallback({
   memoryFetch: "memoryFetch",
   knowledge: () => ({ kind: "knowledge" }),
   knowledgeSearch: "knowledgeSearch",
+  instructionFileRead,
+  instructionFileSave,
+  instructionFileDraft,
   knowledgeReindex,
 });
 // Settings reads each member's project file; in the fixture that read never settles.
@@ -1613,6 +1679,9 @@ export const useThreadShell = (ref) =>
 export const readEnvironmentSupportsAutoSettleOptOut = fixtureAnything(
   "readEnvironmentSupportsAutoSettleOptOut",
 );
+export const readEnvironmentSupportsMoveToChats = fixtureAnything(
+  "readEnvironmentSupportsMoveToChats",
+);
 export const readEnvironmentSupportsPinning = pinnedFixture
   ? () => true
   : fixtureAnything("readEnvironmentSupportsPinning");
@@ -2004,3 +2073,4 @@ export const useMachineResources = () => ({
   snapshot: null,
   error: null,
 });
+export const readScratchWorkspaceRoot = fixtureAnything("readScratchWorkspaceRoot");

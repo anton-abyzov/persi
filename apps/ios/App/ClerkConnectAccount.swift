@@ -26,6 +26,8 @@ final class ClerkConnectAccount: ConnectAccount {
     }
   }
 
+  var isRestored: Bool { Clerk.shared.session != nil || Clerk.shared.isLoaded }
+
   var currentUser: ConnectUser? {
     guard Clerk.shared.session != nil, let user = Clerk.shared.user else { return nil }
     let name = [user.firstName, user.lastName].compactMap { $0 }.joined(separator: " ")
@@ -65,7 +67,9 @@ final class ClerkConnectAccount: ConnectAccount {
 
   func sessionToken(refresh: Bool) async throws -> String? {
     guard let session = Clerk.shared.session else { return nil }
-    return try await session.getToken(.init(template: config.jwtTemplate, skipCache: refresh))
+    let token = try await session.getToken(.init(template: config.jwtTemplate, skipCache: refresh))
+    // Asked again: the session may have ended while Clerk answered.
+    return try ConnectSessionToken.checked(token, holdsSession: Clerk.shared.session != nil)
   }
 }
 
