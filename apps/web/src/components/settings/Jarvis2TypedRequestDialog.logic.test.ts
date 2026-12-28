@@ -67,7 +67,7 @@ describe("refused turns and new desktop error codes", () => {
   it("explains each new desktop code in plain words, never the raw code", async () => {
     const codes: Record<string, RegExp> = {
       forbidden: /Persi window/,
-      approve_on_native_panel: /panel next to the pointer/,
+      approve_on_native_panel: /panel at the top of the screen/,
       consent_required: /Approve who receives/,
       locked: /Unlock this Mac/,
       remote_control: /controls this Mac/,

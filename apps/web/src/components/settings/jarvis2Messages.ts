@@ -89,7 +89,7 @@ function jarvis2KnownErrorText(error: string, refusedReason?: string): string | 
     case "forbidden":
       return "Persi Jarvis accepts requests only from the Persi window on this Mac.";
     case "approve_on_native_panel":
-      return "Approve on the Persi Jarvis panel next to the pointer. It cannot be approved here or by voice.";
+      return "Approve on the floating Persi Jarvis panel at the top of the screen. It cannot be approved here or by voice.";
     case "approval_not_found":
       return "That action is no longer waiting for approval.";
     case "consent_required":
