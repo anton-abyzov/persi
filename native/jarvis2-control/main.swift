@@ -109,6 +109,9 @@ private func runSelfTest() -> Int32 {
     assertEq(Jarvis2InstalledPersi.accepts(path: "/Applications/Persi.app", resolvedPath: "/tmp/evil/Persi.app", bundleIdentifier: "com.specweave.studio", home: home), false, "symlinked Persi refused")
     assertEq(Jarvis2InstalledPersi.accepts(path: "/Applications/Persi (Dev).app", resolvedPath: "/Applications/Persi (Dev).app", bundleIdentifier: "com.specweave.studio", home: home), false, "other path refused")
     assertEq(Jarvis2InstalledPersi.accepts(path: "/tmp/Persi.app", resolvedPath: "/tmp/Persi.app", bundleIdentifier: "com.specweave.studio", home: home), false, "arbitrary folder refused")
+    assertEq(Jarvis2InstalledPersi.accepts(path: "/Applications/Persi (Nightly).app", resolvedPath: "/Applications/Persi (Nightly).app", bundleIdentifier: "com.specweave.studio", home: home), true, "Nightly Persi accepted")
+    assertEq(Jarvis2InstalledPersi.accepts(path: "/Users/someone/Applications/Persi (Nightly).app", resolvedPath: "/Users/someone/Applications/Persi (Nightly).app", bundleIdentifier: "com.specweave.studio", home: home), true, "user Applications Nightly Persi accepted")
+    assertEq(Jarvis2InstalledPersi.accepts(path: "/Applications/Persi.app", resolvedPath: "/Applications/Persi.app", bundleIdentifier: "com.specweave.studio", signatureValid: false, home: home), false, "unsigned or foreign-signed Persi refused")
     assertEq(Jarvis2Json.decodeRequest("{\"id\":\"p1\",\"op\":\"locate_persi\"}")?.op, "locate_persi", "decode locate_persi")
 
     // 6. AX coordinate space alignment (screenshot pixels vs secondary-display local points)
