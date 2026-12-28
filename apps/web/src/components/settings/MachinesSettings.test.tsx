@@ -870,6 +870,22 @@ describe("another machine's card and its Set up and repair fold", () => {
     }
   });
 
+  it("keeps Open in Providers on a machine that reports no sign-in", async () => {
+    setUp();
+    runtime.blocks = [{ environmentId: m3, providers: [] }];
+    // Its settings were read, so no sign-in means none rather than not yet known.
+    runtime.environments = [
+      environment(m4, "M4MAX"),
+      { ...environment(m3, "MacBook Pro"), serverConfig: {} },
+    ];
+    runtime.fleet = { ...(runtime.fleet as object), snapshot: null };
+    const { fold, panel, done } = await mount();
+    await act(async () => fold!.click());
+    expect(panel()!.textContent).toContain("No account reported.");
+    expect(panel()!.querySelector('a[href="/settings/providers"]')).not.toBeNull();
+    await done();
+  });
+
   it("has no fold on a card with nothing to set up, repair or count", async () => {
     setUp();
     runtime.blocks = [];

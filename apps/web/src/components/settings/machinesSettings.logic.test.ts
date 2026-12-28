@@ -404,6 +404,22 @@ describe("machine rows", () => {
     expect(hidden[1]?.accounts).toBeNull();
   });
 
+  it("tells a machine with no sign-in from one whose sign-ins are not known", () => {
+    const accountsOf = (machine: object) =>
+      buildMachineRows({
+        environments: [env(m4, "M4MAX"), { ...env(m3, "MacBook Pro"), ...machine }],
+        primaryEnvironmentId: m4,
+        fleet: null,
+        canPair: true,
+        projects: [],
+        hostBlocks: [{ environmentId: m3, providers: [] }],
+      })[1]?.accounts;
+    expect(accountsOf({ configKnown: true })).toEqual([]);
+    // Connected, but its settings are not in yet; then offline with no saved reading.
+    expect(accountsOf({ configKnown: false })).toBeNull();
+    expect(accountsOf({ configKnown: true, phase: "disconnected" })).toBeNull();
+  });
+
   it("reuses the limits model's accounts and also on", () => {
     const rows = buildMachineRows({
       environments: [env(m4, "M4MAX"), env(m3, "MacBook Pro")],

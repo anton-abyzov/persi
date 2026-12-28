@@ -193,7 +193,7 @@ export interface MachineRowModel {
   /** Work that machine may start here; null when it holds no grant from this machine. */
   readonly workHere: MachineWorkHere | null;
   readonly projects: MachineProjects;
-  /** Null when this app cannot see the machine, so its sign-ins are unknown. */
+  /** Null while its sign-ins are unknown: this app cannot see it, or has not read them. */
   readonly accounts: readonly MachineAccount[] | null;
   /** A private machine this app sees, whose own app may not see this one yet. */
   readonly connectBothWays: boolean;
@@ -671,6 +671,10 @@ export function buildMachineRows(input: {
       ? null
       : (fleetByEnvironment.get(environment.environmentId) ?? null);
     const connected = environment.phase === "connected";
+    const accounts = accountsOn(environment.environmentId, input.hostBlocks);
+    // An empty list means no sign-in only once the machine is connected and its settings are read.
+    const accountsKnown =
+      isThisMachine || accounts.length > 0 || (connected && environment.configKnown === true);
     const replacedBy = isThisMachine
       ? undefined
       : (input.replaced?.get(environment.environmentId) as EnvironmentId | undefined);
@@ -702,7 +706,7 @@ export function buildMachineRows(input: {
         scratchRootFor,
         input.replaced,
       ),
-      accounts: accountsOn(environment.environmentId, input.hostBlocks),
+      accounts: accountsKnown ? accounts : null,
       connectBothWays: fleetMachine !== null && connected,
       canAllowBack: canAllowBack({
         environmentId: environment.environmentId,

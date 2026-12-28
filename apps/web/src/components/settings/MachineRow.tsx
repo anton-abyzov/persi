@@ -483,6 +483,7 @@ export function MachineRow({
   const addressAttention =
     fleet?.addressAttention === true && row.seen.text !== ADDRESS_NEEDS_ATTENTION;
   // A card with nothing to set up, repair or count has no fold to open onto an empty line.
+  // A machine that reports no sign-in still has one: Open in Providers is inside.
   const hasSetup =
     !thisMachine &&
     Boolean(
@@ -491,7 +492,7 @@ export function MachineRow({
       connectBothWays ||
       fleet?.tools ||
       fleet?.route ||
-      row.accounts?.length,
+      row.accounts !== null,
     );
   // Allowed directions, or what stopped one; with neither, the first "can't" line, so a
   // machine still to set up says so while folded. A machine that no longer answers says
