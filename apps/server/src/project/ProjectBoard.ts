@@ -569,8 +569,10 @@ const BOARD_QUIET_MS = 60_000;
  * The pass running now for each planning root, by quiet age and copy cache.
  * The Board, its refreshes and a second window ask for the same project at
  * the same time, and a reader that went away does not stop its file reads, so
- * readers join the running pass. The auto-start sweep takes older answers than
- * the Board, so neither joins the other. Nothing is kept once a pass ends.
+ * readers join the running pass. A reader joins a pass whose answers are as
+ * fresh as it asks or fresher: the auto-start sweep, which takes answers up to
+ * five minutes old, joins a running Board pass, but the Board never joins the
+ * sweep's. Nothing is kept once a pass ends.
  */
 const boardPasses = new Map<string, Map<string, Promise<BoardPass>>>();
 
@@ -589,14 +591,29 @@ async function readBoardPass(root: string, options: BoardCopyOptions): Promise<B
   return { copies, ids, chosen };
 }
 
+/** A running pass with the same copy cache whose answers are at most `quietForMs` old. */
+function fresherPass(
+  running: ReadonlyMap<string, Promise<BoardPass>>,
+  quietForMs: number,
+  cacheDir: string,
+): Promise<BoardPass> | undefined {
+  for (const [key, pass] of running) {
+    const split = key.indexOf(":");
+    if (key.slice(split + 1) === cacheDir && Number(key.slice(0, split)) <= quietForMs) return pass;
+  }
+  return undefined;
+}
+
 function sharedBoardPass(root: string, options: BoardCopyOptions): Promise<BoardPass> {
   // A replaced Git answers for its own caller only.
   if (options.git !== undefined) return readBoardPass(root, options);
   // One folder, whichever way its path is spelled.
   const folder = canonicalRootPath(root);
   const running = boardPasses.get(folder) ?? new Map<string, Promise<BoardPass>>();
-  const key = `${options.quietForMs ?? 0}:${options.cacheDir ?? ""}`;
-  const joined = running.get(key);
+  const quietForMs = options.quietForMs ?? 0;
+  const cacheDir = options.cacheDir ?? "";
+  const key = `${quietForMs}:${cacheDir}`;
+  const joined = running.get(key) ?? fresherPass(running, quietForMs, cacheDir);
   if (joined !== undefined) return joined;
   // Waits for a pass of another age: side by side, the two would read every file twice.
   const pass = Promise.allSettled(running.values())
@@ -998,8 +1015,9 @@ export async function moveProjectBoardCard(
     // A command that failed or timed out may have written the files first.
     detailCache.delete(folder);
     lookAgain(input.incrementId);
-    // A pass that began before the move must not answer a read that starts after it.
-    boardPasses.delete(canonicalRootPath(copies.root));
+    // A pass that began before the move must not answer a read that starts after it. Every
+    // project's: another checkout of this repository is a project too, and lists this copy.
+    boardPasses.clear();
     if (cliResult.exitCode !== 0) {
       return {
         ok: false,
