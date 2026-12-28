@@ -29,7 +29,10 @@ import {
   hasVisibleToastAction,
   shouldHideCollapsedToastContent,
   shouldRenderThreadScopedToast,
+  toastPositionBesideSheet,
+  type ToastPosition,
 } from "./toast.logic";
+import { useAppSheetOpen } from "./appSheetState";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./tooltip";
 import { ToastProgress } from "./toastProgress";
 
@@ -427,14 +430,6 @@ function ToastBodyContent({
   );
 }
 
-type ToastPosition =
-  | "top-left"
-  | "top-center"
-  | "top-right"
-  | "bottom-left"
-  | "bottom-center"
-  | "bottom-right";
-
 interface ToastProviderProps extends Toast.Provider.Props {
   position?: ToastPosition;
 }
@@ -557,7 +552,8 @@ function ToastProvider({
   );
 }
 
-function Toasts({ position }: { position: ToastPosition }) {
+function Toasts({ position: basePosition }: { position: ToastPosition }) {
+  const position = toastPositionBesideSheet(basePosition, useAppSheetOpen());
   const { toasts } = Toast.useToastManager<ThreadToastData>();
   const activeThreadRef = useActiveThreadRefFromRoute();
   const isTop = position.startsWith("top");

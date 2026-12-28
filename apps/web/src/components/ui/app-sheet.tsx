@@ -1,7 +1,8 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
-import { useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
+import { trackOpenAppSheet } from "./appSheetState";
 import { DialogCloseButton } from "./dialog-close-button";
 
 /**
@@ -40,6 +41,8 @@ export function AppSheet({
   const pressStartedOnBackdrop = useRef(false);
   const pendingEscape = useRef<Event | null>(null);
   const popup = useRef<HTMLDivElement>(null);
+  // Before paint, so a toast already up never shows over the new sheet's header.
+  useLayoutEffect(trackOpenAppSheet, []);
 
   return (
     <DialogPrimitive.Root

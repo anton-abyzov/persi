@@ -1,5 +1,25 @@
 import type { ScopedThreadRef, ThreadId } from "@specweave-studio/contracts";
 
+export type ToastPosition =
+  | "top-left"
+  | "top-center"
+  | "top-right"
+  | "bottom-left"
+  | "bottom-center"
+  | "bottom-right";
+
+/**
+ * Where the toasts sit. An open sheet has its close button at the top and its cards' buttons
+ * down the right side, at any height once the page scrolls, so toasts move to the corner that
+ * has neither: over the end of the sheet's nav.
+ */
+export function toastPositionBesideSheet(
+  position: ToastPosition,
+  sheetOpen: boolean,
+): ToastPosition {
+  return sheetOpen ? "bottom-left" : position;
+}
+
 /**
  * Base UI toast updates omit `undefined` fields, so callers that need to remove
  * an action must pass a defined `actionProps` whose `children` are empty.

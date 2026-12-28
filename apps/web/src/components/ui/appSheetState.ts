@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from "react";
+
 /** Marks the popup of every AppSheet (Settings, Usage). */
 export const APP_SHEET_SELECTOR = "[data-app-sheet]";
 
@@ -8,4 +10,31 @@ export const APP_SHEET_SELECTOR = "[data-app-sheet]";
  */
 export function isAppSheetOpen(doc: Document = document): boolean {
   return doc.querySelector(APP_SHEET_SELECTOR) !== null;
+}
+
+let openSheets = 0;
+const listeners = new Set<() => void>();
+const changeOpenSheets = (by: 1 | -1) => {
+  openSheets += by;
+  for (const listener of listeners) listener();
+};
+
+/** Counts one sheet as open until the returned function runs. AppSheet calls it as an effect. */
+export function trackOpenAppSheet(): () => void {
+  changeOpenSheets(1);
+  return () => changeOpenSheets(-1);
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+/** Whether any sheet is open, for a component that must draw itself again when that changes. */
+export function useAppSheetOpen(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => openSheets > 0,
+    () => false,
+  );
 }

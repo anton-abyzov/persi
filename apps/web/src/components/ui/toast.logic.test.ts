@@ -5,6 +5,7 @@ import {
   hasVisibleToastAction,
   shouldHideCollapsedToastContent,
   shouldRenderThreadScopedToast,
+  toastPositionBesideSheet,
 } from "./toast.logic";
 
 describe("hasVisibleToastAction", () => {
@@ -16,6 +17,18 @@ describe("hasVisibleToastAction", () => {
     assert.equal(hasVisibleToastAction({ children: null }), false);
     assert.equal(hasVisibleToastAction({ children: "" }), false);
     assert.equal(hasVisibleToastAction(undefined), false);
+  });
+});
+
+describe("toastPositionBesideSheet", () => {
+  it("leaves every position alone while no sheet is open", () => {
+    for (const position of ["top-right", "top-center", "bottom-right"] as const)
+      assert.equal(toastPositionBesideSheet(position, false), position);
+  });
+
+  it("moves to the corner clear of a sheet's header and card buttons", () => {
+    assert.equal(toastPositionBesideSheet("top-right", true), "bottom-left");
+    assert.equal(toastPositionBesideSheet("bottom-right", true), "bottom-left");
   });
 });
 
