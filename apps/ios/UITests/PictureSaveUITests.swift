@@ -103,8 +103,8 @@ final class PictureSaveUITests: SWCUITestCase {
     capture(name)
     XCTAssertTrue(opened, "The share sheet did not open")
     XCTAssertTrue(element(containing: "Save Image").waitForExistence(timeout: 5), "The share sheet does not carry the picture as a file")
-    sheet.swipeDown(velocity: .fast)
-    if !sheet.waitForNonExistence(timeout: 3) { app.navigationBars.buttons["Close"].firstMatch.tap() }
+    // A tap on the dimmed screen above the sheet closes it.
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
     waitForGone(sheet, "The share sheet did not close")
     settle(0.6)
   }
