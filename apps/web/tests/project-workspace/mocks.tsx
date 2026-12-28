@@ -1779,6 +1779,8 @@ export const environmentShell = {
   stateAtom: () => attentionShellAtom,
 };
 export const allEnvironmentProjectSnapshotsReadyAtom = Atom.make(true);
+// The real entities module, reached through the "~" alias, reads what each machine sent.
+export const environmentShellReportsAtom = Atom.make(new Map());
 export const allEnvironmentShellsBootstrappedAtom = Atom.make(true);
 export const attentionFixtureProject = {
   ...project,
