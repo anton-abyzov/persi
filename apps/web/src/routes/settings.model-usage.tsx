@@ -20,8 +20,8 @@ function SettingsModelUsageRoute() {
     return (
       <p className="p-8 text-sm text-muted-foreground">
         {scope.kind === "environment"
-          ? `Reconnect ${scope.label} to see its usage.`
-          : "Connect an environment to see its usage."}
+          ? tx("Reconnect {machine} to see its usage.", { machine: scope.label })
+          : tx("Connect an environment to see its usage.")}
       </p>
     );
   }

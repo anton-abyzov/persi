@@ -30,6 +30,8 @@ export const settingsAreasKo: PhraseCatalog = {
   "Not on this machine": "이 기기에 없음",
   "{percent}% used": "{percent}% 사용",
   "Open full usage": "전체 사용량 열기",
+  "Reconnect {machine} to see its usage.": "사용량을 보려면 {machine}을(를) 다시 연결하세요.",
+  "Connect an environment to see its usage.": "사용량을 보려면 환경을 연결하세요.",
   "{name} is now number {position}": "{name}이(가) 이제 {position}번입니다",
   "Move to top": "맨 위로 이동",
   "Move {name}": "{name} 이동",

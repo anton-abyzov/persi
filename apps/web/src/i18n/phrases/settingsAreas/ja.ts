@@ -30,6 +30,8 @@ export const settingsAreasJa: PhraseCatalog = {
   "Not on this machine": "このマシンにはありません",
   "{percent}% used": "{percent}% 使用",
   "Open full usage": "使用量をすべて表示",
+  "Reconnect {machine} to see its usage.": "使用量を表示するには {machine} を再接続してください。",
+  "Connect an environment to see its usage.": "使用量を表示するには環境を接続してください。",
   "{name} is now number {position}": "{name} が {position} 番目になりました",
   "Move to top": "先頭へ移動",
   "Move {name}": "{name} を移動",

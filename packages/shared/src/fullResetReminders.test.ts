@@ -1,7 +1,12 @@
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { dueFullResetReminders, fullResetHint, fullResetWeekly } from "./fullResetReminders.ts";
+import {
+  dueFullResetReminders,
+  fullResetHint,
+  fullResetReminderText,
+  fullResetWeekly,
+} from "./fullResetReminders.ts";
 
 const HOUR = 60 * 60_000;
 const NOW = Date.parse("2026-11-28T21:00:00.000Z");
@@ -65,6 +70,36 @@ describe("fullResetHint", () => {
     ).toBe(
       "Weekly starts over November 29, before this reset expires, so keep it unless you run out first.",
     );
+  });
+});
+
+describe("fullResetReminderText (1558 AC-02)", () => {
+  const expiresAt = Date.parse("2026-11-30T20:15:00.000Z");
+  const later = Date.parse("2026-12-03T15:19:00.000Z");
+  const body = (weekly: Parameters<typeof fullResetReminderText>[1]) =>
+    fullResetReminderText({ expiresAt, stage: "24h" }, weekly, {
+      label: "Codex",
+      timeZone: "America/New_York",
+    }).body;
+
+  it("says the reset can be kept while under 20% of the weekly is used", () => {
+    const kept =
+      "Codex: it expires November 30 at 3:15 PM. Weekly is only 19% used, so using it now gives back little. Keep it unless you run low before it expires. You can use it on the Usage page.";
+    expect(body({ usedPercent: 19, resetsAt: later })).toBe(kept);
+    expect(body({ usedPercent: 19, resetsAt: null })).toBe(kept);
+    expect(body({ usedPercent: 20, resetsAt: later })).toMatch(
+      /refills the limit now\. Use it on the Usage page\.$/,
+    );
+  });
+
+  it("does not tell the owner to use a reset it just said to keep", () => {
+    expect(body({ usedPercent: 90, resetsAt: expiresAt - HOUR })).toMatch(
+      /keep it unless you run out first\. You can use it on the Usage page\.$/,
+    );
+  });
+
+  it("gives no advice without a weekly reading", () => {
+    expect(body(null)).toBe("Codex: it expires November 30 at 3:15 PM. Use it on the Usage page.");
   });
 });
 

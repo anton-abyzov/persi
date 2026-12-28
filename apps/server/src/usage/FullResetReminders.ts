@@ -3,7 +3,9 @@
  * expires unused: two days before and one day before, each once.
  *
  * Runs on the server so it needs no open window: it follows this machine's
- * provider snapshots and checks once a minute. What was sent is kept in
+ * provider snapshots and checks once a minute. Usage is otherwise read on a
+ * schedule only while a window is in use, so when a reminder is due and the
+ * reading is too old to trust, the check reads usage again first. What was sent is kept in
  * `<stateDir>/full-reset-reminders.json`, so a restart never repeats a
  * reminder. The relay sends each reminder once per phone, so machines that
  * share an account buzz the phone once. The desktop notification comes from
@@ -12,7 +14,7 @@
  *
  * @module usage/FullResetReminders
  */
-import type { ServerProvider } from "@specweave-studio/contracts";
+import type { ProviderInstanceId, ServerProvider } from "@specweave-studio/contracts";
 import type { RelayNotice } from "@specweave-studio/contracts/relay";
 import {
   dueFullResetReminders,
@@ -43,6 +45,8 @@ const DAY = 24 * 60 * 60_000;
 export const FULL_RESET_READING_MAX_AGE_MS = 6 * 60 * 60_000;
 /** A failed send is tried again after this long. */
 const RETRY_AFTER_MS = 15 * 60_000;
+/** How long one pass waits for a usage read before it goes on without it. */
+const READ_LIMIT = "60 seconds";
 /** Sent records outlive their credit: a reset expires 30 days after it is granted. */
 const KEEP_MS = 40 * DAY;
 
@@ -66,13 +70,14 @@ export function planFullResetReminders(
   providers: ReadonlyArray<ServerProvider>,
   now: number,
   timeZone?: string,
+  maxAgeMs: number = FULL_RESET_READING_MAX_AGE_MS,
 ): PlannedFullResetReminder[] {
   const planned = new Map<string, PlannedFullResetReminder>();
   for (const provider of providers) {
     const limits = provider.usageLimits;
     if (!limits?.resetCredits || limits.unavailable) continue;
     const checkedAt = Date.parse(limits.checkedAt);
-    if (!(now - checkedAt <= FULL_RESET_READING_MAX_AGE_MS)) continue;
+    if (!(now - checkedAt <= maxAgeMs)) continue;
     const accountKey = limitAccountKey(provider.driver, provider.auth.email, limits);
     if (accountKey === null) continue;
     const weekly = fullResetWeekly(limits.windows, now);
@@ -87,6 +92,29 @@ export function planFullResetReminders(
     }
   }
   return [...planned.values()];
+}
+
+/**
+ * The rows whose reading is too old to remind from although it shows a reset
+ * due now, each with the keys of those reminders. An account another row has a
+ * fresh reading for is left out, and one account is read through one row.
+ */
+export function staleFullResetReadings(
+  providers: ReadonlyArray<ServerProvider>,
+  now: number,
+): Array<{ readonly instanceId: ProviderInstanceId; readonly keys: ReadonlyArray<string> }> {
+  const covered = new Set(planFullResetReminders(providers, now).map((reminder) => reminder.key));
+  const stale: Array<{ instanceId: ProviderInstanceId; keys: string[] }> = [];
+  for (const provider of providers) {
+    if (!provider.enabled) continue;
+    const keys = planFullResetReminders([provider], now, undefined, Infinity)
+      .map((reminder) => reminder.key)
+      .filter((key) => !covered.has(key));
+    if (keys.length === 0) continue;
+    for (const key of keys) covered.add(key);
+    stale.push({ instanceId: provider.instanceId, keys });
+  }
+  return stale;
 }
 
 export function decodeSentFile(text: string): Map<string, number> {
@@ -150,18 +178,43 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const run = (current: ReadonlyArray<ServerProvider>) =>
+  // The record and the relay see only a hash: the account key holds an email.
+  const reminderId = (key: string) => noticeId(key).pipe(Effect.map((id) => `full-reset-${id}`));
+
+  const readAt = new Map<ProviderInstanceId, number>();
+  /** Reads usage again for rows with an unsent reminder due and a reading too old to send from. */
+  const readStale = (current: ReadonlyArray<ServerProvider>) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      let read = false;
+      for (const { instanceId, keys } of staleFullResetReadings(current, now)) {
+        if (now - (readAt.get(instanceId) ?? -Infinity) < RETRY_AFTER_MS) continue;
+        const ids = yield* Effect.forEach(keys, reminderId);
+        if (ids.every((id) => sent.has(id))) continue;
+        readAt.set(instanceId, now);
+        read = true;
+        yield* providers.refreshInstance(instanceId).pipe(
+          Effect.timeoutOption(READ_LIMIT),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("could not read usage for a full-reset reminder", { cause }),
+          ),
+        );
+      }
+      return read ? yield* providers.getProviders : current;
+    });
+
+  const run = (input: ReadonlyArray<ServerProvider>) =>
     Effect.gen(function* () {
       const enabled = yield* settings.getSettings.pipe(
         Effect.map((value) => value.quotaAlertsEnabled),
         Effect.orElseSucceed(() => true),
       );
       if (!enabled) return;
+      const current = yield* readStale(input);
       const now = yield* Clock.currentTimeMillis;
       let changed = false;
       for (const reminder of planFullResetReminders(current, now)) {
-        // The record and the relay see only a hash: the account key holds an email.
-        const id = `full-reset-${yield* noticeId(reminder.key)}`;
+        const id = yield* reminderId(reminder.key);
         if (sent.has(id) || now - (failedAt.get(id) ?? -Infinity) < RETRY_AFTER_MS) continue;
         const notice: RelayNotice = {
           noticeId: id,
