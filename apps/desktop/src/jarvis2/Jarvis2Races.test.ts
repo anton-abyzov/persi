@@ -60,7 +60,7 @@ function nextChildClose(): Promise<void> {
       event: string | symbol,
       ...args: unknown[]
     ): boolean {
-      const handled = originalChildEmit.call(this, event, ...args);
+      const handled = Reflect.apply(originalChildEmit, this, [event, ...args]) as boolean;
       if (event === "close") {
         childPrototype.emit = originalChildEmit;
         resolve();

@@ -173,8 +173,7 @@ describe("Jarvis 2 scroll target verification", () => {
 
   it("asks for a physical click when the app under the pointer was looked up but not read", () => {
     const verdict = classifyJarvis2Action(scroll, { ...SAFARI, elementUnderPointerChecked: true });
-    expect(verdict.decision).toBe("confirm_physical_click");
-    expect(verdict.voiceApprovalAllowed).toBe(false);
+    expect(verdict).toMatchObject({ decision: "confirm_physical_click", voiceApprovalAllowed: false });
   });
 
   it("runs at once over a readable ordinary app, and with no pointer lookup at all", () => {
@@ -229,8 +228,7 @@ describe("Jarvis 2 open_url query and fragment exfiltration", () => {
       "https://www.youtube.com/watch?v=abc",
     ]) {
       const v = verdict(url);
-      expect(v.decision, url).toBe("confirm_physical_click");
-      expect(v.voiceApprovalAllowed, url).toBe(false);
+      expect(v, url).toMatchObject({ decision: "confirm_physical_click", voiceApprovalAllowed: false });
     }
   });
 
