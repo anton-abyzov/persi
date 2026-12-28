@@ -81,7 +81,7 @@ GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=all m
 You can also run it from the command line once a simulator is booted:
 
 ```sh
-xcrun simctl install booted build/DerivedData/Build/Products/Debug-iphonesimulator/SpecWithCode.app
+xcrun simctl install booted build/DerivedData/Build/Products/Debug-iphonesimulator/Persi.app
 xcrun simctl launch booted com.specwithcode.ios.dev
 ```
 
