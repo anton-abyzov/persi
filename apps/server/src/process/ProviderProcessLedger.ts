@@ -44,7 +44,6 @@ import {
   makeDefaultHost,
   makeEntryBlockedRecord,
   makeSharedBlockedRecord,
-  mergeEntryDescendants,
   resolveLiveTargetsForEntry,
   toRecordedProcess,
   type BlockedProviderProcess,
@@ -71,7 +70,8 @@ import {
   decodeEntry,
   hasRelevantBlockedRecord,
   isWindowsUnreadableDeferral as isWindowsUnreadableDeferralForPlatform,
-  markStopAttemptedBeforeStop,
+  persistBlockedLedgerCandidate,
+  recordInterruptedStopAttempt,
   removeLedgerFileQuietly,
   stopTargetBatch as stopTargetBatchOnHost,
   writeLedgerEntryFile,
@@ -195,12 +195,16 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
     entryReadEpoch?: number,
   ): Effect.Effect<ReadonlyArray<ObservedProcess> | undefined> =>
     Effect.gen(function* () {
-      if (entryReadEpoch !== undefined && entryReadEpoch <= lastFailedTableReadEpoch) {
+      if (
+        host.platform === "win32" &&
+        entryReadEpoch !== undefined &&
+        entryReadEpoch <= lastFailedTableReadEpoch
+      ) {
         return undefined;
       }
       const table = yield* host.readProcesses;
       if (table === undefined) {
-        lastFailedTableReadEpoch = tableReadEpoch;
+        if (host.platform === "win32") lastFailedTableReadEpoch = tableReadEpoch;
       } else {
         lastFailedTableReadEpoch = -1;
       }
@@ -251,35 +255,16 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
     stopAttempted = false,
     initialBlocked?: BlockedLedgerRecord,
   ): Effect.Effect<void> =>
-    Effect.gen(function* () {
-      const updatedEntry = mergeEntryDescendants(
-        candidate.entry,
-        remembered,
-        MAX_PERSISTED_DESCENDANTS,
-      );
-      let persistedPath = candidate.filePath;
-      if (persistedPath === null || updatedEntry !== candidate.entry) {
-        const ok = yield* writeEntry(updatedEntry);
-        if (ok) persistedPath = entryFilePath(updatedEntry.id);
-      }
-      const existingBeforeSet = blockedByEntryId.get(updatedEntry.id);
-      if (
-        unverifiedUnreadableTable &&
-        existingBeforeSet !== initialBlocked &&
-        existingBeforeSet?.kind === "entry" &&
-        !existingBeforeSet.unverifiedUnreadableTable
-      ) {
-        return;
-      }
-      blockedByEntryId.set(updatedEntry.id, {
-        kind: "entry",
-        entry: updatedEntry,
-        filePath: persistedPath,
-        fromClose: candidate.fromClose === true,
-        unverifiedUnreadableTable,
-        ...(stopAttempted ? { stopAttempted: true } : {}),
-        blocked: record,
-      });
+    persistBlockedLedgerCandidate({
+      blockedByEntryId,
+      writeEntry,
+      entryFilePath,
+      candidate,
+      record,
+      ...(remembered !== undefined ? { remembered } : {}),
+      unverifiedUnreadableTable,
+      stopAttempted,
+      ...(initialBlocked !== undefined ? { initialBlocked } : {}),
     });
 
   const reapEntrySet = (
@@ -424,21 +409,35 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         initialActiveIds.add(item.entry.id);
         if (priorStopAttemptedIds.has(item.entry.id)) confirmedAliveIds.add(item.entry.id);
         if (item.entry.threadId !== undefined) stoppedThreadIds.add(item.entry.threadId);
-        markStopAttemptedBeforeStop({ blockedByEntryId, initialBlockedById, item });
       }
-      yield* stopTargetBatch(initialActive, "SIGTERM", stoppedPids);
-      const afterGrace = yield* pollUntilGone(graceMs);
 
-      let finalTable = afterGrace.table;
-      let finalActive = afterGrace.active;
+      let stopStarted = false;
+      const { finalTable, finalActive } = yield* Effect.gen(function* () {
+        stopStarted = true;
+        yield* stopTargetBatch(initialActive, "SIGTERM", stoppedPids);
+        const afterGrace = yield* pollUntilGone(graceMs);
 
-      // Never send SIGKILL to stale PIDs if the post-grace OS table read failed.
-      if (finalActive !== undefined && finalActive.length > 0) {
-        yield* stopTargetBatch(finalActive, "SIGKILL", stoppedPids);
-        const afterKill = yield* pollUntilGone(confirmMs);
-        finalTable = afterKill.table;
-        finalActive = afterKill.active;
-      }
+        let tableAfter = afterGrace.table;
+        let activeAfter = afterGrace.active;
+
+        // Never send SIGKILL to stale PIDs if the post-grace OS table read failed.
+        if (activeAfter !== undefined && activeAfter.length > 0) {
+          yield* stopTargetBatch(activeAfter, "SIGKILL", stoppedPids);
+          const afterKill = yield* pollUntilGone(confirmMs);
+          tableAfter = afterKill.table;
+          activeAfter = afterKill.active;
+        }
+        return { finalTable: tableAfter, finalActive: activeAfter };
+      }).pipe(
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            if (!stopStarted) return;
+            for (const item of initialActive) {
+              recordInterruptedStopAttempt({ blockedByEntryId, item });
+            }
+          }),
+        ),
+      );
 
       const blocked: Array<BlockedProviderProcess> = [];
       let clearedCount = 0;
@@ -1122,18 +1121,16 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
   const reapBeforeRecovery = (reapInput: {
     readonly recoveringThreadIds: ReadonlyArray<string>;
   }): Effect.Effect<ReapRecoveryResult> =>
-    Effect.suspend(() => {
-      reapInProgressCount += 1;
-      return recoverySemaphore
-        .withPermits(1)(reapBeforeRecoveryImpl(reapInput))
-        .pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              reapInProgressCount = Math.max(0, reapInProgressCount - 1);
-            }),
-          ),
-        );
-    });
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        reapInProgressCount += 1;
+      }),
+      () => recoverySemaphore.withPermits(1)(reapBeforeRecoveryImpl(reapInput)),
+      () =>
+        Effect.sync(() => {
+          reapInProgressCount = Math.max(0, reapInProgressCount - 1);
+        }),
+    );
 
   const ensureClearedForThreadImpl = (
     check: {
@@ -1399,25 +1396,49 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
       }
 
       if (stillBlocked.length === 0) {
-        const lateCheck = collectLateMatchingBlockersAndReaps({
-          liveMatching: liveMatching(),
-          visitedEntryIds,
-          blockedByEntryId,
-          table,
-          byPid,
-          currentOwner,
-          host,
-          envMap: cachedEnvMap,
-        });
-        stillBlocked.push(...lateCheck.stillBlocked);
-        if (lateCheck.lateDeadToReap.length > 0) {
-          const lateOutcome = yield* reapEntrySet(lateCheck.lateDeadToReap, table, cachedEnvMap);
-          for (const record of lateOutcome.blocked) {
-            if (!isOwnerlessNonShared(record)) stillBlocked.push(record);
+        const lateDeferrals: Array<readonly [string, BlockedLedgerRecord]> = [];
+        for (const [entryId, item] of liveMatching()) {
+          if (!isWindowsUnreadableDeferral(item)) {
+            stillBlocked.push(item.blocked);
+          } else if (!visitedEntryIds.has(entryId)) {
+            lateDeferrals.push([entryId, item]);
           }
-          if (stillBlocked.length === 0) {
-            for (const [, item] of liveMatching()) {
-              if (!isWindowsUnreadableDeferral(item)) stillBlocked.push(item.blocked);
+        }
+        if (stillBlocked.length === 0 && lateDeferrals.length > 0) {
+          // Re-read the OS process table fresh so a close that ran after `table`
+          // was captured cannot be judged against a stale pre-close snapshot.
+          const freshTable = yield* readProcessTableShared();
+          if (freshTable !== undefined) {
+            const freshOwner = freshTable.find((row) => row.pid === host.serverPid);
+            if (freshOwner !== undefined && freshOwner.startTime.length > 0) {
+              cachedOwner = freshOwner;
+            }
+            const freshByPid = new Map(freshTable.map((row) => [row.pid, row]));
+            const lateCheck = collectLateMatchingBlockersAndReaps({
+              liveMatching: lateDeferrals,
+              visitedEntryIds,
+              blockedByEntryId,
+              table: freshTable,
+              byPid: freshByPid,
+              currentOwner: freshOwner,
+              host,
+              envMap: cachedEnvMap,
+            });
+            stillBlocked.push(...lateCheck.stillBlocked);
+            if (lateCheck.lateDeadToReap.length > 0) {
+              const lateOutcome = yield* reapEntrySet(
+                lateCheck.lateDeadToReap,
+                freshTable,
+                cachedEnvMap,
+              );
+              for (const record of lateOutcome.blocked) {
+                if (!isOwnerlessNonShared(record)) stillBlocked.push(record);
+              }
+              if (stillBlocked.length === 0) {
+                for (const [, item] of liveMatching()) {
+                  if (!isWindowsUnreadableDeferral(item)) stillBlocked.push(item.blocked);
+                }
+              }
             }
           }
         }

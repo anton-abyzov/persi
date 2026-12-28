@@ -17,6 +17,7 @@ import {
   isOwnerLive,
   isOwnerlessNonShared,
   makeEntryBlockedRecord,
+  mergeEntryDescendants,
   resolveLiveTargetsForEntry,
   type BlockedProviderProcess,
   type MatchedTargets,
@@ -25,6 +26,7 @@ import {
   type ProcessEnvTags,
   type ProviderProcessEntry,
   type ProviderProcessLedgerHost,
+  type RecordedProcess,
 } from "./providerProcessIdentity.ts";
 
 export const ENTRY_DIRECTORY = "provider-processes";
@@ -103,13 +105,13 @@ export function hasRelevantBlockedRecord(
 }
 
 /**
- * Publishes `stopAttempted: true` before sending stop signals so a cancelled open
- * (including one recovering an entry from an unreadable file or directory) cannot
- * lose track of its prior stop attempt on Windows.
+ * Records `stopAttempted: true` when an in-flight stop attempt is interrupted
+ * (including one recovering an entry from an unreadable file or directory) so
+ * a follow-up open on Windows treats a surviving process as a repeat attempt
+ * without exposing an in-flight healthy close as an earlier failed stop.
  */
-export function markStopAttemptedBeforeStop(input: {
+export function recordInterruptedStopAttempt(input: {
   readonly blockedByEntryId: Map<string, BlockedLedgerRecord>;
-  readonly initialBlockedById: Map<string, BlockedLedgerRecord | undefined>;
   readonly item: {
     readonly entry: ProviderProcessEntry;
     readonly filePath: string | null;
@@ -117,15 +119,11 @@ export function markStopAttemptedBeforeStop(input: {
     readonly matched: MatchedTargets;
   };
 }): void {
-  const { blockedByEntryId, initialBlockedById, item } = input;
+  const { blockedByEntryId, item } = input;
   const cur = blockedByEntryId.get(item.entry.id);
   if (cur?.kind === "entry") {
     if (!cur.stopAttempted) {
-      const marked: BlockedLedgerRecord = { ...cur, stopAttempted: true };
-      blockedByEntryId.set(item.entry.id, marked);
-      if (initialBlockedById.get(item.entry.id) === cur) {
-        initialBlockedById.set(item.entry.id, marked);
-      }
+      blockedByEntryId.set(item.entry.id, { ...cur, stopAttempted: true });
     }
     return;
   }
@@ -135,9 +133,9 @@ export function markStopAttemptedBeforeStop(input: {
   const pendingRecord = makeEntryBlockedRecord(
     item.entry,
     survivingPids,
-    `Stopping prior provider process(es) ${survivingPids.join(", ")}.`,
+    `Stop attempt interrupted for prior provider process(es) ${survivingPids.join(", ")}.`,
   );
-  const marked: BlockedLedgerRecord = {
+  blockedByEntryId.set(item.entry.id, {
     kind: "entry",
     entry: item.entry,
     filePath: item.filePath,
@@ -145,11 +143,7 @@ export function markStopAttemptedBeforeStop(input: {
     unverifiedUnreadableTable: true,
     stopAttempted: true,
     blocked: pendingRecord,
-  };
-  blockedByEntryId.set(item.entry.id, marked);
-  if (initialBlockedById.get(item.entry.id) === undefined) {
-    initialBlockedById.set(item.entry.id, marked);
-  }
+  });
 }
 
 /**
@@ -175,7 +169,9 @@ export function collectLateMatchingBlockersAndReaps(input: {
   const lateDeadToReap: Array<ReapCandidate> = [];
   let protectedPids: ReadonlySet<number> | undefined;
 
-  for (const [entryId, item] of input.liveMatching) {
+  for (const [entryId] of input.liveMatching) {
+    const item = input.blockedByEntryId.get(entryId);
+    if (item === undefined) continue;
     if (!isWindowsUnreadableDeferral(item, input.host.platform)) {
       stillBlocked.push(item.blocked);
       continue;
@@ -325,5 +321,53 @@ export function stopTargetBatch(
         signalPosixSafe(host, { kind: "process", pid: proc.pid }, signal);
       }
     }
+  });
+}
+
+export function persistBlockedLedgerCandidate(input: {
+  readonly blockedByEntryId: Map<string, BlockedLedgerRecord>;
+  readonly writeEntry: (entry: ProviderProcessEntry) => Effect.Effect<boolean>;
+  readonly entryFilePath: (id: string) => string;
+  readonly candidate: {
+    readonly entry: ProviderProcessEntry;
+    readonly filePath: string | null;
+    readonly fromClose?: boolean;
+  };
+  readonly record: BlockedProviderProcess;
+  readonly remembered?: ReadonlyMap<number, RecordedProcess>;
+  readonly unverifiedUnreadableTable?: boolean;
+  readonly stopAttempted?: boolean;
+  readonly initialBlocked?: BlockedLedgerRecord;
+}): Effect.Effect<void> {
+  return Effect.gen(function* () {
+    const updatedEntry = mergeEntryDescendants(
+      input.candidate.entry,
+      input.remembered,
+      MAX_PERSISTED_DESCENDANTS,
+    );
+    let persistedPath = input.candidate.filePath;
+    if (persistedPath === null || updatedEntry !== input.candidate.entry) {
+      const ok = yield* input.writeEntry(updatedEntry);
+      if (ok) persistedPath = input.entryFilePath(updatedEntry.id);
+    }
+    const unverifiedUnreadableTable = input.unverifiedUnreadableTable === true;
+    const existingBeforeSet = input.blockedByEntryId.get(updatedEntry.id);
+    if (
+      unverifiedUnreadableTable &&
+      existingBeforeSet !== input.initialBlocked &&
+      existingBeforeSet?.kind === "entry" &&
+      !existingBeforeSet.unverifiedUnreadableTable
+    ) {
+      return;
+    }
+    input.blockedByEntryId.set(updatedEntry.id, {
+      kind: "entry",
+      entry: updatedEntry,
+      filePath: persistedPath,
+      fromClose: input.candidate.fromClose === true,
+      unverifiedUnreadableTable,
+      ...(input.stopAttempted === true ? { stopAttempted: true } : {}),
+      blocked: input.record,
+    });
   });
 }

@@ -509,6 +509,52 @@ describe("ProviderProcessLedger follow-up reproductions", () => {
             "win32",
           ),
         ).toBe(true);
+        // Extensionless GUI launchers stay protected (round 1 ProbeJavaw).
+        expect(
+          isInstalledAppCommand(
+            '"C:\\Program Files\\Java\\jdk-21\\bin\\javaw" -jar gui.jar',
+            "win32",
+          ),
+        ).toBe(true);
+        expect(
+          isInstalledAppCommand(
+            '"C:\\Users\\anton\\AppData\\Local\\Programs\\Python\\Python312\\pythonw" app.py',
+            "win32",
+          ),
+        ).toBe(true);
+        // Other GUI programs inside Git, Java, and Python folders stay protected.
+        for (const guiCmd of [
+          '"C:\\Program Files\\Git\\git-bash.exe"',
+          '"C:\\Program Files\\Git\\usr\\bin\\mintty.exe"',
+          '"C:\\Program Files\\Git\\cmd\\gitk.exe"',
+          '"C:\\Program Files\\Java\\jdk-21\\bin\\jconsole.exe"',
+          '"C:\\Program Files\\Java\\jre8\\bin\\javaws.exe"',
+          '"C:\\Users\\anton\\AppData\\Local\\Programs\\Python\\Launcher\\pyw.exe"',
+        ]) {
+          expect(isInstalledAppCommand(guiCmd, "win32")).toBe(true);
+        }
+        // Folder rules cover CLI-only toolchain subdirectories (Python Scripts, dotnet SDK).
+        expect(
+          isInstalledAppCommand(
+            '"C:\\Program Files\\Python312\\Scripts\\uvicorn.exe" app:main',
+            "win32",
+          ),
+        ).toBe(false);
+        expect(
+          isInstalledAppCommand(
+            '"C:\\Program Files\\dotnet\\sdk\\8.0.100\\Roslyn\\bincore\\VBCSCompiler.exe"',
+            "win32",
+          ),
+        ).toBe(false);
+        // Additional common CLI tools under Program Files are stoppable.
+        for (const cliCmd of [
+          '"C:\\Program Files\\CMake\\bin\\ctest.exe" --output-on-failure',
+          '"C:\\Program Files\\GitHub CLI\\gh.exe" pr status',
+          '"C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe" compose up',
+          '"C:\\Program Files\\LLVM\\bin\\clang.exe" main.c',
+        ]) {
+          expect(isInstalledAppCommand(cliCmd, "win32")).toBe(false);
+        }
 
         const stateDir = makeTempDir("persi-ledger-f4-");
         try {
@@ -816,7 +862,7 @@ describe("ProviderProcessLedger follow-up reproductions", () => {
 
           const openReadStarted = yield* Deferred.make<void>();
           const releaseOpenRead = yield* Deferred.make<void>();
-          let mode: "startup" | "track-unobserved" | "open-and-close" = "startup";
+          let mode: "startup" | "track-unobserved" | "open-and-close" | "post-close" = "startup";
 
           const host: ProviderProcessLedgerHost = {
             platform: "win32",
@@ -825,6 +871,7 @@ describe("ProviderProcessLedger follow-up reproductions", () => {
             ownerId: "owner-win",
             readProcesses: Effect.gen(function* () {
               if (mode === "startup" || mode === "track-unobserved") return undefined;
+              if (mode === "post-close") return [WIN_SERVER_ROW, unobservedRow];
               const alreadyStarted = yield* Deferred.isDone(openReadStarted);
               if (!alreadyStarted) {
                 yield* Deferred.succeed(openReadStarted, undefined);
@@ -860,13 +907,402 @@ describe("ProviderProcessLedger follow-up reproductions", () => {
           // Concurrent close fails to read the process table -> stores an unobserved-pid Windows deferral.
           yield* handle.forgetIfStopped;
 
-          // Open's table arrives showing PID 4311 still alive -> must promote and block Open 1.
+          // Open's table arrives and the fresh post-close read confirms PID 4311 is still alive -> must promote and block Open 1.
+          mode = "post-close";
           yield* Deferred.succeed(releaseOpenRead, undefined);
           const openRes = yield* Fiber.join(openFiber);
           expect(openRes.cleared).toBe(false);
           if (!openRes.cleared) {
             expect(openRes.survivingPids).toContain(4311);
           }
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "Round 1 P1: Windows stale open snapshot does not falsely block after concurrent close stops process and table turns unreadable",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir("persi-ledger-p1-");
+        try {
+          const realStateDir = NodeFS.realpathSync(stateDir);
+          writeLedgerEntry(
+            realStateDir,
+            makeWinEntry(realStateDir, { id: "entry-old-p1", pid: 4299, threadId: "t-p1" }),
+          );
+          const closingRow: ObservedProcess = {
+            pid: 4300,
+            ppid: 5000,
+            pgid: null,
+            uid: null,
+            zombie: false,
+            startTime: ROOT_START,
+            command: '"C:\\Program Files\\nodejs\\node.exe" claude.js',
+          };
+          const started = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          let mode: "startup" | "open" | "close" | "unreadable" = "startup";
+          let alive = true;
+
+          const host: ProviderProcessLedgerHost = {
+            platform: "win32",
+            serverPid: 5000,
+            uid: null,
+            ownerId: "owner-win",
+            readProcesses: Effect.gen(function* () {
+              if (mode === "startup") return undefined;
+              if (mode === "open") {
+                const snap = [WIN_SERVER_ROW, closingRow];
+                mode = "close";
+                yield* Deferred.succeed(started, undefined);
+                yield* Deferred.await(release);
+                return snap;
+              }
+              if (mode === "close") {
+                mode = "unreadable";
+                return alive ? [WIN_SERVER_ROW, closingRow] : [WIN_SERVER_ROW];
+              }
+              return undefined;
+            }),
+            observePid: (pid) =>
+              Effect.succeed([WIN_SERVER_ROW, closingRow].find((r) => r.pid === pid)),
+            signalPosix: () => {},
+            killWindowsVerified: () =>
+              Effect.sync(() => {
+                alive = false;
+              }),
+            sleep: () => Effect.void,
+          };
+
+          const ledger = yield* ProviderProcessLedger.make({
+            stateDir: realStateDir,
+            host,
+            options: { graceMs: 10, confirmMs: 10, pollIntervalMs: 10 },
+          });
+          yield* ledger.reapBeforeRecovery({ recoveringThreadIds: [] });
+          const handle = yield* ledger.track({ pid: 4300, threadId: "t-p1" });
+
+          mode = "open";
+          const openFiber = yield* Effect.forkChild(
+            ledger.ensureClearedForThread({ threadId: "t-p1" }),
+          );
+          yield* Deferred.await(started);
+          yield* handle.forgetIfStopped;
+          yield* Deferred.succeed(release, undefined);
+
+          const res1 = yield* Fiber.join(openFiber);
+          const res2 = yield* ledger.ensureClearedForThread({ threadId: "t-p1" });
+          expect([res1.cleared, res2.cleared]).toEqual([true, true]);
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "Round 1 P2: Windows open overlapping an in-flight healthy close does not count it as a prior failed stop",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir("persi-ledger-p2-");
+        try {
+          const realStateDir = NodeFS.realpathSync(stateDir);
+          const closingRow: ObservedProcess = {
+            pid: 4300,
+            ppid: 5000,
+            pgid: null,
+            uid: null,
+            zombie: false,
+            startTime: ROOT_START,
+            command: '"C:\\Program Files\\nodejs\\node.exe" claude.js',
+          };
+          const inKill = yield* Deferred.make<void>();
+          const goKill = yield* Deferred.make<void>();
+          let alive = true;
+          let kills = 0;
+          let readable = true;
+
+          const host: ProviderProcessLedgerHost = {
+            platform: "win32",
+            serverPid: 5000,
+            uid: null,
+            ownerId: "owner-win",
+            readProcesses: Effect.sync(() =>
+              readable ? (alive ? [WIN_SERVER_ROW, closingRow] : [WIN_SERVER_ROW]) : undefined,
+            ),
+            observePid: (pid) =>
+              Effect.succeed([WIN_SERVER_ROW, closingRow].find((r) => r.pid === pid)),
+            signalPosix: () => {},
+            killWindowsVerified: () =>
+              Effect.gen(function* () {
+                kills += 1;
+                if (kills === 1) {
+                  yield* Deferred.succeed(inKill, undefined);
+                  yield* Deferred.await(goKill);
+                }
+                alive = false;
+                readable = false;
+              }),
+            sleep: () => Effect.void,
+          };
+
+          const ledger = yield* ProviderProcessLedger.make({
+            stateDir: realStateDir,
+            host,
+            options: { graceMs: 10, confirmMs: 10, pollIntervalMs: 10 },
+          });
+          const handle = yield* ledger.track({ pid: 4300, threadId: "t-p2" });
+          const closeFiber = yield* Effect.forkChild(handle.forgetIfStopped);
+          yield* Deferred.await(inKill);
+
+          const res1 = yield* ledger.ensureClearedForThread({ threadId: "t-p2" });
+          yield* Deferred.succeed(goKill, undefined);
+          yield* Fiber.join(closeFiber);
+          const res2 = yield* ledger.ensureClearedForThread({ threadId: "t-p2" });
+
+          expect([res1.cleared, res2.cleared]).toEqual([true, true]);
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "Round 1 P3: POSIX open whose late check meets an in-flight healthy close does not fail on a temporary stop record",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir("persi-ledger-p3-");
+        try {
+          const realStateDir = NodeFS.realpathSync(stateDir);
+          writeLedgerEntry(realStateDir, {
+            ...makeWinEntry(realStateDir, { id: "entry-old-p3", pid: 4299, threadId: "t-p3" }),
+            root: { pid: 4299, startTime: ROOT_START, pgid: 4299, command: "node claude.js" },
+          });
+          const serverRow: ObservedProcess = {
+            pid: 5000,
+            ppid: 1,
+            pgid: 5000,
+            uid: 501,
+            zombie: false,
+            startTime: "134000000050000000",
+            command: "node bin.mjs",
+          };
+          const closingRow: ObservedProcess = {
+            pid: 4300,
+            ppid: 5000,
+            pgid: 4300,
+            uid: 501,
+            zombie: false,
+            startTime: ROOT_START,
+            command: "node claude.js",
+          };
+          const started = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const inGrace = yield* Deferred.make<void>();
+          const goGrace = yield* Deferred.make<void>();
+          let mode: "startup" | "open" | "normal" = "startup";
+          let alive = true;
+
+          const host: ProviderProcessLedgerHost = {
+            platform: "darwin",
+            serverPid: 5000,
+            uid: 501,
+            ownerId: "owner-win",
+            readProcesses: Effect.gen(function* () {
+              if (mode === "startup") return undefined;
+              const snap = alive ? [serverRow, closingRow] : [serverRow];
+              if (mode === "open") {
+                mode = "normal";
+                yield* Deferred.succeed(started, undefined);
+                yield* Deferred.await(release);
+              }
+              return snap;
+            }),
+            observePid: (pid) => Effect.succeed([serverRow, closingRow].find((r) => r.pid === pid)),
+            signalPosix: () => {
+              alive = false;
+            },
+            killWindowsVerified: () => Effect.void,
+            sleep: () =>
+              Effect.gen(function* () {
+                yield* Deferred.succeed(inGrace, undefined);
+                yield* Deferred.await(goGrace);
+              }),
+          };
+
+          const ledger = yield* ProviderProcessLedger.make({
+            stateDir: realStateDir,
+            host,
+            options: { graceMs: 10, confirmMs: 10, pollIntervalMs: 10 },
+          });
+          yield* ledger.reapBeforeRecovery({ recoveringThreadIds: [] });
+          const handle = yield* ledger.track({ pid: 4300, threadId: "t-p3" });
+
+          mode = "open";
+          const openFiber = yield* Effect.forkChild(
+            ledger.ensureClearedForThread({ threadId: "t-p3" }),
+          );
+          yield* Deferred.await(started);
+          const closeFiber = yield* Effect.forkChild(handle.forgetIfStopped);
+          yield* Deferred.await(inGrace);
+          yield* Deferred.succeed(release, undefined);
+
+          const res = yield* Fiber.join(openFiber);
+          yield* Deferred.succeed(goGrace, undefined);
+          yield* Fiber.join(closeFiber);
+          expect(res.cleared).toBe(true);
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "Round 1 P4: Windows stale open snapshot does not promote an unobserved-pid deferral when fresh post-close read is unreadable",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir("persi-ledger-p4-");
+        try {
+          const realStateDir = NodeFS.realpathSync(stateDir);
+          writeLedgerEntry(
+            realStateDir,
+            makeWinEntry(realStateDir, { id: "entry-old-p4", pid: 4299, threadId: "t-p4" }),
+          );
+          const exitedRow: ObservedProcess = {
+            pid: 4300,
+            ppid: 5000,
+            pgid: null,
+            uid: null,
+            zombie: false,
+            startTime: ROOT_START,
+            command: '"C:\\Program Files\\nodejs\\node.exe" claude.js',
+          };
+          const started = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          let mode: "startup" | "open" | "unreadable" = "startup";
+
+          const host: ProviderProcessLedgerHost = {
+            platform: "win32",
+            serverPid: 5000,
+            uid: null,
+            ownerId: "owner-win",
+            readProcesses: Effect.gen(function* () {
+              if (mode === "open") {
+                mode = "unreadable";
+                yield* Deferred.succeed(started, undefined);
+                yield* Deferred.await(release);
+                return [WIN_SERVER_ROW, exitedRow];
+              }
+              return undefined;
+            }),
+            observePid: () => Effect.succeed(undefined),
+            signalPosix: () => {},
+            killWindowsVerified: () => Effect.void,
+            sleep: () => Effect.void,
+          };
+
+          const ledger = yield* ProviderProcessLedger.make({
+            stateDir: realStateDir,
+            host,
+            options: { graceMs: 10, confirmMs: 10, pollIntervalMs: 10 },
+          });
+          yield* ledger.reapBeforeRecovery({ recoveringThreadIds: [] });
+          const handle = yield* ledger.track({ pid: 4300, threadId: "t-p4" });
+
+          mode = "open";
+          const openFiber = yield* Effect.forkChild(
+            ledger.ensureClearedForThread({ threadId: "t-p4" }),
+          );
+          yield* Deferred.await(started);
+          yield* handle.forgetIfStopped;
+          yield* Deferred.succeed(release, undefined);
+
+          const res1 = yield* Fiber.join(openFiber);
+          const res2 = yield* ledger.ensureClearedForThread({ threadId: "t-p4" });
+          expect([res1.cleared, res2.cleared]).toEqual([true, true]);
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "Round 1 POSIX fresh read: queued POSIX opens do not share a transient failed process-table read",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir("persi-ledger-posix-read-");
+        try {
+          const realStateDir = NodeFS.realpathSync(stateDir);
+          writeLedgerEntry(realStateDir, {
+            ...makeWinEntry(realStateDir, {
+              id: "entry-shared-posix",
+              pid: 4510,
+              threadId: undefined,
+              shared: true,
+            }),
+            root: { pid: 4510, startTime: ROOT_START, pgid: 4510, command: "node codex.js" },
+          });
+          const serverRow: ObservedProcess = {
+            pid: 5000,
+            ppid: 1,
+            pgid: 5000,
+            uid: 501,
+            zombie: false,
+            startTime: "134000000050000000",
+            command: "node bin.mjs",
+          };
+          const firstStarted = yield* Deferred.make<void>();
+          const releaseFirst = yield* Deferred.make<void>();
+          let startupDone = false;
+          let postStartupReads = 0;
+
+          const host: ProviderProcessLedgerHost = {
+            platform: "darwin",
+            serverPid: 5000,
+            uid: 501,
+            ownerId: "owner-win",
+            readProcesses: Effect.gen(function* () {
+              if (!startupDone) return undefined;
+              postStartupReads += 1;
+              if (postStartupReads === 1) {
+                yield* Deferred.succeed(firstStarted, undefined);
+                yield* Deferred.await(releaseFirst);
+                return undefined;
+              }
+              return [serverRow];
+            }),
+            observePid: () => Effect.succeed(undefined),
+            signalPosix: () => {},
+            killWindowsVerified: () => Effect.void,
+            sleep: () => Effect.void,
+          };
+
+          const ledger = yield* ProviderProcessLedger.make({
+            stateDir: realStateDir,
+            host,
+            options: { graceMs: 10, confirmMs: 10, pollIntervalMs: 10 },
+          });
+          yield* ledger.reapBeforeRecovery({ recoveringThreadIds: [] });
+          startupDone = true;
+
+          const open1 = yield* Effect.forkChild(
+            ledger.ensureClearedForThread({ threadId: "t-posix-1" }),
+          );
+          yield* Deferred.await(firstStarted);
+          const open2 = yield* Effect.forkChild(
+            ledger.ensureClearedForThread({ threadId: "t-posix-2" }),
+          );
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+
+          yield* Deferred.succeed(releaseFirst, undefined);
+          const res1 = yield* Fiber.join(open1);
+          const res2 = yield* Fiber.join(open2);
+
+          expect(res1.cleared).toBe(false);
+          expect(res2.cleared).toBe(true);
+          expect(postStartupReads).toBe(2);
         } finally {
           NodeFS.rmSync(stateDir, { recursive: true, force: true });
         }
