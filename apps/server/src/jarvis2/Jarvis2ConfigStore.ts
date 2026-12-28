@@ -16,6 +16,8 @@
 import {
   JARVIS2_CONFIG_FILE,
   JARVIS2_DEFAULT_CONFIG,
+  JARVIS2_DEFAULT_MONTHLY_SPEND_CAP_USD,
+  JARVIS2_MAX_MONTHLY_SPEND_CAP_USD,
   JARVIS2_PERSI_JARVIS_CONFIG_FILE,
   JARVIS2_SECRET_SLOTS,
   Jarvis2ConfigSchema,
@@ -73,6 +75,16 @@ function salvageChoice(raw: string | null): "on" | "off" {
   }
 }
 
+/**
+ * A hand-edited or damaged cap outside $0..max (negative, NaN, `1e9`, `1e999`) fails closed: it
+ * reads back as the default $0 cap, which sends no per-token planner calls.
+ */
+export function sanitizeStoredSpendCap(config: Jarvis2Config): Jarvis2Config {
+  const cap = config.monthlySpendCapUsd;
+  if (Number.isFinite(cap) && cap >= 0 && cap <= JARVIS2_MAX_MONTHLY_SPEND_CAP_USD) return config;
+  return { ...config, monthlySpendCapUsd: JARVIS2_DEFAULT_MONTHLY_SPEND_CAP_USD };
+}
+
 const ALL_SLOTS: readonly Jarvis2SecretSlot[] = Object.values(JARVIS2_SECRET_SLOTS);
 
 export class Jarvis2ConfigStore extends Context.Service<
@@ -118,7 +130,7 @@ const make = Effect.gen(function* () {
     const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
     if (Option.isNone(raw)) return { kind: "unreadable" as const, choice: salvageChoice(null) };
     const decoded = yield* decodeConfigJson(raw.value).pipe(Effect.option);
-    if (Option.isSome(decoded)) return { kind: "ok" as const, config: decoded.value };
+    if (Option.isSome(decoded)) return { kind: "ok" as const, config: sanitizeStoredSpendCap(decoded.value) };
     return { kind: "unreadable" as const, choice: salvageChoice(raw.value) };
   });
 

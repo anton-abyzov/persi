@@ -291,4 +291,46 @@ describe("Jarvis 2 config store default on for macOS", () => {
       ]);
     }).pipe(onPlatform("darwin"), Effect.provide(storeLayer())),
   );
+
+  effectIt.effect("a hand-written spend cap outside $0..max reads back as the $0 default cap", () =>
+    Effect.gen(function* () {
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const store = yield* Jarvis2ConfigStoreLayer.Jarvis2ConfigStore;
+      const configFile = NodePath.join(stateDir, JARVIS2_CONFIG_FILE);
+      NodeFS.mkdirSync(stateDir, { recursive: true });
+      const write = (cap: string) =>
+        NodeFS.writeFileSync(
+          configFile,
+          JSON.stringify({ ...JARVIS2_DEFAULT_CONFIG, version: 4, enabledChoice: "on" }).replace(
+            /"monthlySpendCapUsd":[^,}]+/,
+            `"monthlySpendCapUsd":${cap}`,
+          ),
+        );
+      for (const cap of ["1e9", "-5", "1e999", "1000.01"]) {
+        write(cap);
+        const snapshot = yield* store.read;
+        expect(snapshot.config.monthlySpendCapUsd).toBe(0);
+        expect(snapshot.config.previewEnabled).toBe(true);
+      }
+      // A patch on top saves the sanitized cap instead of refusing every save.
+      write("1e9");
+      const saved = yield* store.patch({ speedMode: "ultra-fast" });
+      expect(saved.ok && saved.snapshot.config.monthlySpendCapUsd).toBe(0);
+      write("25");
+      expect((yield* store.read).config.monthlySpendCapUsd).toBe(25);
+    }).pipe(onPlatform("darwin"), Effect.provide(storeLayer())),
+  );
+
+  effectIt.effect("JARVIS_2_ENABLED=1 never overrides an explicit off", () =>
+    Effect.gen(function* () {
+      const store = yield* Jarvis2ConfigStoreLayer.Jarvis2ConfigStore;
+      const envOn = onPlatform("linux", { JARVIS_2_ENABLED: "1" });
+      expect((yield* envOn(store.read)).config.previewEnabled).toBe(true);
+      const off = yield* envOn(store.patch({ previewEnabled: false }));
+      expect(off.ok && off.snapshot.config.previewEnabled).toBe(false);
+      const reread = yield* envOn(store.read);
+      expect(reread.config.previewEnabled).toBe(false);
+      expect(reread.enabledSource).toBe("explicit_choice");
+    }).pipe(Effect.provide(storeLayer())),
+  );
 });

@@ -9,7 +9,8 @@
  *     Settings > Persi Jarvis can display and toggle the optional Mac preview without disturbing
  *     old Persi Jarvis (`liveAgent`).
  *   - Execution routes (`/instant`, `/turn`, `/speak`) refuse with 409 `jarvis2_preview_disabled`
- *     while the effective `previewEnabled` is off (unless `JARVIS_2_ENABLED=1`), and `/turn` and
+ *     while the effective `previewEnabled` is off (`JARVIS_2_ENABLED=1` only fills in when the user
+ *     has made no choice, inside `resolveJarvis2Enabled`), and `/turn` and
  *     `/speak` enforce explicit recipient consent (`409 consent_required`) before sending screen
  *     or audio data to any cloud provider. `/speak` always needs consent for the cloud voice,
  *     also while spoken replies are off. Both stop their provider call when the request goes away.
@@ -20,7 +21,6 @@ import {
   JARVIS2_ROUTES,
   JARVIS2_SECRET_SLOTS,
   Jarvis2ConfigPatchSchema,
-  isJarvis2Enabled,
   isJarvis2HardDisabled,
   jarvis2ConsentValid,
   jarvis2RecipientsOf,
@@ -272,10 +272,9 @@ const routeLayer = HttpRouter.use(
       Effect.gen(function* () {
         const gate = yield* authorize;
         if (!gate.ok) return jsonResponse({ error: gate.error }, gate.status);
-        const hostEnv = yield* HostProcessEnvironment;
         const hostPlatform = yield* HostProcessPlatform;
         const snapshot = yield* store.read;
-        const previewActive = snapshot.config.previewEnabled || isJarvis2Enabled(hostEnv);
+        const previewActive = snapshot.config.previewEnabled;
         return jsonResponse({
           enabled: previewActive,
           previewEnabled: snapshot.config.previewEnabled,
@@ -379,9 +378,8 @@ const routeLayer = HttpRouter.use(
       Effect.gen(function* () {
         const gate = yield* authorize;
         if (!gate.ok) return jsonResponse({ error: gate.error }, gate.status);
-        const hostEnv = yield* HostProcessEnvironment;
         const snapshot = yield* store.read;
-        if (!snapshot.config.previewEnabled && !isJarvis2Enabled(hostEnv)) {
+        if (!snapshot.config.previewEnabled) {
           return jsonResponse({ error: "jarvis2_preview_disabled" }, 409);
         }
         const rawBody = yield* readJsonBody;
@@ -406,7 +404,7 @@ const routeLayer = HttpRouter.use(
         if (!gate.ok) return jsonResponse({ error: gate.error }, gate.status);
         const hostEnv = yield* HostProcessEnvironment;
         const snapshot = yield* store.read;
-        if (!snapshot.config.previewEnabled && !isJarvis2Enabled(hostEnv)) {
+        if (!snapshot.config.previewEnabled) {
           return jsonResponse({ error: "jarvis2_preview_disabled" }, 409);
         }
         if (!snapshot.consentValid) {
@@ -502,9 +500,8 @@ const routeLayer = HttpRouter.use(
       Effect.gen(function* () {
         const gate = yield* authorize;
         if (!gate.ok) return jsonResponse({ error: gate.error }, gate.status);
-        const hostEnv = yield* HostProcessEnvironment;
         const snapshot = yield* store.read;
-        if (!snapshot.config.previewEnabled && !isJarvis2Enabled(hostEnv)) {
+        if (!snapshot.config.previewEnabled) {
           return jsonResponse({ error: "jarvis2_preview_disabled" }, 409);
         }
         const speakConsent = checkJarvis2SpeakConsent(snapshot.config);

@@ -125,7 +125,8 @@ export type Jarvis2EnabledSource =
  * read, and Settings showed only the enable switch while the preview was off, so a saved file
  * with `version > 1` came from a user's patch: a saved `false` there is respected as an explicit
  * off. Only a `version: 1` file (the untouched default written verbatim) counts as a default and
- * follows the new platform default. `JARVIS_2_ENABLED=1` is applied by callers on top, as before.
+ * follows the new platform default. `JARVIS_2_ENABLED=1` turns it on only in that last case, so a
+ * user's explicit off always wins over the env flag.
  */
 export function resolveJarvis2Enabled(input: {
   readonly stored: Jarvis2Config | null;
@@ -140,8 +141,10 @@ export function resolveJarvis2Enabled(input: {
   if (stored !== null && stored.enabledDefault === undefined && (stored.previewEnabled || stored.version > 1)) {
     return { enabled: stored.previewEnabled, source: "legacy_saved" };
   }
+  // `JARVIS_2_ENABLED=1` only turns Jarvis 2 on while the user has made no choice: an explicit
+  // "off" (rollback to Classic Persi Jarvis) or a saved older value always wins over it.
   return {
-    enabled: jarvis2PlatformFor(input.nodePlatform) === "macos",
+    enabled: jarvis2PlatformFor(input.nodePlatform) === "macos" || isJarvis2Enabled(input.env),
     source: "platform_default",
   };
 }

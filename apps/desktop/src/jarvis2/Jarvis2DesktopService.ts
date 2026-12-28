@@ -36,7 +36,6 @@ import {
   JARVIS2_DEFAULT_CONFIG,
   JARVIS2_ENV_FLAG,
   JARVIS2_ROUTES,
-  isJarvis2Enabled,
   isJarvis2HardDisabled,
   platformRolloutFor,
   type Jarvis2Config,
@@ -683,11 +682,11 @@ const make = Effect.gen(function* () {
   const runDesktopEffect = Effect.runPromiseWith(yield* Effect.context<never>());
 
   const hardDisabled = isJarvis2HardDisabled(hostEnv);
-  const envEnabled = isJarvis2Enabled(hostEnv);
   const platform = platformRolloutFor(hostPlatform);
   const gateLock = createLiveControlGateLock();
 
-  let previewEnabledCached = envEnabled;
+  // Filled from the server's effective state on the first config read (env flag included there).
+  let previewEnabledCached = false;
   let sessionRunning = false;
   let startupInFlightToken: number | null = null;
   let startupHelperExitedToken: number | null = null;
@@ -816,7 +815,7 @@ const make = Effect.gen(function* () {
         "config" in raw.value
       ) {
         const cfg = (raw.value as { readonly config: Jarvis2Config }).config;
-        previewEnabledCached = cfg.previewEnabled || envEnabled;
+        previewEnabledCached = cfg.previewEnabled;
         syncTalkShortcut(cfg, raw.value);
         return { config: cfg, raw };
       }
@@ -1283,7 +1282,7 @@ const make = Effect.gen(function* () {
   yield* Effect.addFinalizer(() => Effect.sync(() => talkShortcut.release()));
   function syncTalkShortcut(config: Jarvis2Config, value: unknown): void {
     if (hardDisabled || platform.platform !== "macos") return;
-    const enabled = config.previewEnabled || envEnabled;
+    const enabled = config.previewEnabled;
     try {
       talkShortcut.sync({ enabled, preference: talkShortcutPreferenceOf(value) });
     } catch {
@@ -1327,7 +1326,7 @@ const make = Effect.gen(function* () {
       readGate: async () => {
         const { config, raw } = await Effect.runPromiseWith(context)(readConfigSnapshot());
         return {
-          enabled: raw.ok && (config.previewEnabled || envEnabled),
+          enabled: raw.ok && (config.previewEnabled),
           consentValid: jarvis2ConsentValidOf(raw),
         };
       },
@@ -1402,7 +1401,7 @@ const make = Effect.gen(function* () {
       handler: () =>
         Effect.gen(function* () {
           const { config } = yield* readConfigSnapshot();
-          previewEnabledCached = config.previewEnabled || envEnabled;
+          previewEnabledCached = config.previewEnabled;
           return { ok: true, value: getStatusSync() } satisfies DesktopJarvis2Result;
         }),
     });
@@ -1446,7 +1445,7 @@ const make = Effect.gen(function* () {
       handler: () =>
         Effect.gen(function* () {
           const { config } = yield* readConfigSnapshot();
-          if (!config.previewEnabled && !envEnabled) {
+          if (!config.previewEnabled) {
             return { ok: false, error: "jarvis2_preview_disabled" } satisfies DesktopJarvis2Result;
           }
           return yield* Effect.promise(async (): Promise<DesktopJarvis2Result> => {
@@ -1480,7 +1479,7 @@ const make = Effect.gen(function* () {
       handler: (raw) =>
         Effect.gen(function* () {
           const { config } = yield* readConfigSnapshot();
-          if (!config.previewEnabled && !envEnabled) {
+          if (!config.previewEnabled) {
             return { ok: false, error: "jarvis2_preview_disabled" } satisfies DesktopJarvis2Result;
           }
           const pane = parseJarvis2PermissionSettingsPane(raw);
@@ -1499,7 +1498,7 @@ const make = Effect.gen(function* () {
       handler: (raw) =>
         Effect.gen(function* () {
           const { config, raw: configRaw } = yield* readConfigSnapshot();
-          if (!config.previewEnabled && !envEnabled) {
+          if (!config.previewEnabled) {
             return { ok: false, error: "jarvis2_preview_disabled" } satisfies DesktopJarvis2Result;
           }
           // A typed turn's own session ends with the turn: it is not a session to join.
@@ -1697,7 +1696,7 @@ const make = Effect.gen(function* () {
             return { ok: false, error: "empty_transcript" } satisfies DesktopJarvis2Result;
           }
           const { config, raw: configRaw } = yield* readConfigSnapshot();
-          if (!config.previewEnabled && !envEnabled) {
+          if (!config.previewEnabled) {
             return { ok: false, error: "jarvis2_preview_disabled" } satisfies DesktopJarvis2Result;
           }
           if (startupInFlightToken !== null) {
