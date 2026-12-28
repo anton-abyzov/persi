@@ -111,8 +111,21 @@ export async function startPrivateApp({ prepare, initScript } = {}) {
     // hide the check that failed.
     if (child && child.exitCode === null) {
       const stopped = new Promise((resolve) => child.once("exit", resolve));
+      const within = (ms) => {
+        let timer;
+        return Promise.race([
+          stopped.then(() => true),
+          new Promise((resolve) => {
+            timer = setTimeout(() => resolve(false), ms);
+          }),
+        ]).finally(() => clearTimeout(timer));
+      };
       child.kill("SIGTERM");
-      await Promise.race([stopped, new Promise((resolve) => setTimeout(resolve, 5000))]);
+      // A server that ignores the request is ended, so it never keeps its port.
+      if (!(await within(5000))) {
+        child.kill("SIGKILL");
+        await within(2000);
+      }
     }
     try {
       NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
@@ -272,14 +285,20 @@ export async function rpcExit(session, tag, payload = {}) {
   url.searchParams.set("orchestrationProtocol", "2");
   return new Promise((done, reject) => {
     const socket = new WebSocket(url);
+    const fail = (reason) => {
+      clearTimeout(timer);
+      reject(new Error(`${tag}: ${reason}`));
+    };
     const timer = setTimeout(() => {
       socket.close();
-      reject(new Error(`${tag}: timed out`));
+      fail("timed out");
     }, 30000);
     socket.addEventListener("open", () =>
       socket.send(JSON.stringify({ _tag: "Request", id: "1", tag, payload, headers: [] })),
     );
-    socket.addEventListener("error", () => reject(new Error(`${tag}: transport failed`)));
+    socket.addEventListener("error", () => fail("transport failed"));
+    // After the answer this does nothing: the call is already settled.
+    socket.addEventListener("close", () => fail("closed before it answered"));
     socket.addEventListener("message", (event) => {
       for (const item of [JSON.parse(event.data)].flat()) {
         if (item._tag !== "Exit" || String(item.requestId) !== "1") continue;

@@ -277,9 +277,9 @@ const frameVectors = async (base) => {
   document.addEventListener("securitypolicyviolation", (event) =>
     violations.push(violation(event)),
   );
-  const settle = (start) =>
+  const settle = (start, timeoutMs = 1500) =>
     new Promise((done) => {
-      const timer = setTimeout(() => done("silent"), 1500);
+      const timer = setTimeout(() => done("silent"), timeoutMs);
       const end = (value) => {
         clearTimeout(timer);
         done(value);
@@ -340,6 +340,7 @@ const frameVectors = async (base) => {
       report[key] = `threw ${error.name}`;
     }
   }
+  // The worker makes five tries of its own, each with up to 1,500 ms to answer.
   report.worker = await settle((end) => {
     const code = `(async () => {
       const base = ${JSON.stringify(base)};
@@ -363,8 +364,7 @@ const frameVectors = async (base) => {
     const worker = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
     worker.addEventListener("message", (event) => end(event.data));
     worker.addEventListener("error", (event) => end(`worker failed: ${event.message}`));
-    setTimeout(() => end("worker silent"), 9000);
-  });
+  }, 9000);
   await new Promise((done) => setTimeout(done, 500));
   // Blocked requests are reported as they fail, in no promised order.
   if (typeof report.worker === "object") report.worker.violations.sort();
@@ -760,6 +760,7 @@ export async function proposalProbe({ app, check, out, person, startup, seeded, 
     return (
       mod?.status === "pending" &&
       mod.sha256 === proposal.sha256 &&
+      mod.source === undefined &&
       approvalsOf(home)[PROPOSED] === undefined &&
       (await frames(page, PROPOSED)) === 0 &&
       (await page.getByText(`${PROPOSED} runs`).count()) === 0

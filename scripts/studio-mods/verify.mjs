@@ -93,6 +93,10 @@ const app = await startPrivateApp({
     seedProject(home, run);
     seeded = seedProbes({ home, modsDir, run, leakOrigin: leak.origin });
   },
+}).catch((error) => {
+  // Nothing below runs, so the leak server is closed here.
+  leak.close();
+  throw error;
 });
 const { home, modsDir, origin, credential, page, errors } = app;
 const receipt = { headless: true, privateHome: home, pid: app.pid, nativeTurns: 0, checks: [] };
