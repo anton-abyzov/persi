@@ -454,4 +454,158 @@ describe("Jarvis2PreviewCard", () => {
     });
     expect(container.textContent).toContain("Could not start Persi Jarvis: helper_exited_during_startup");
   });
+
+  describe("settings rollback and key management", () => {
+    const setValue = (input: HTMLInputElement, value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const saveNextTo = (input: HTMLElement) => {
+      let el: HTMLElement | null = input.parentElement;
+      while (el && !el.querySelector("button")) el = el.parentElement;
+      return el!.querySelector("button")!;
+    };
+    const button = (label: string) =>
+      Array.from(container.querySelectorAll("button")).find((b) => b.textContent === label);
+
+    function apiBridge(keySaved: boolean) {
+      const base = makeMockBridge(true);
+      const setKey = vi.fn(async () => ({ ok: true as const, value: {} }));
+      let provider: string = "openai-api";
+      const saveConfig = vi.fn(async (patch: Readonly<Record<string, unknown>>) => {
+        if (typeof patch.modelProvider === "string") provider = patch.modelProvider;
+        return { ok: true as const, value: {} };
+      });
+      const bridge: DesktopJarvis2Bridge = {
+        ...base.bridge,
+        saveConfig,
+        setKey,
+        getConfig: vi.fn(async () => ({
+          ok: true as const,
+          value: {
+            config: { ...JARVIS2_DEFAULT_CONFIG, previewEnabled: true, modelProvider: provider },
+            keys: { [JARVIS2_SECRET_SLOTS.openaiApi]: keySaved },
+            consentValid: true,
+            recipients: [],
+          },
+        })) as DesktopJarvis2Bridge["getConfig"],
+      };
+      return { ...base, bridge, setKey, saveConfig };
+    }
+
+    it("removes a saved key and clears a typed key when the provider changes", async () => {
+      const m = apiBridge(true);
+      await act(async () => {
+        root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={m.bridge} />);
+      });
+      await act(async () => {
+        button("Remove")!.click();
+      });
+      expect(m.setKey).toHaveBeenCalledWith(JARVIS2_SECRET_SLOTS.openaiApi, null);
+
+      const keyInput = container.querySelector<HTMLInputElement>(
+        'input[aria-label="Persi Jarvis provider API key"]',
+      )!;
+      await act(async () => {
+        setValue(keyInput, "sk-typed-for-openai");
+      });
+      const select = container.querySelector<HTMLSelectElement>(
+        'select[aria-label="Persi Jarvis planner model provider"]',
+      )!;
+      await act(async () => {
+        select.value = "openrouter";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      const after = container.querySelector<HTMLInputElement>(
+        'input[aria-label="Persi Jarvis provider API key"]',
+      );
+      expect(after).not.toBeNull();
+      expect(after!.value).toBe("");
+      expect(m.setKey).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the spend cap and shortcut drafts when the save fails and rejects a negative cap", async () => {
+      const m = apiBridge(false);
+      const failing = vi.fn(async () => ({ ok: false as const, error: "disk_full" }));
+      const bridge = { ...m.bridge, saveConfig: failing };
+      await act(async () => {
+        root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
+      });
+      const cap = container.querySelector<HTMLInputElement>(
+        'input[aria-label="Persi Jarvis monthly spend cap in US dollars"]',
+      )!;
+      await act(async () => {
+        setValue(cap, "-5");
+      });
+      const capSave = saveNextTo(cap);
+      await act(async () => {
+        capSave.click();
+      });
+      expect(failing).not.toHaveBeenCalled();
+      expect(container.textContent).toContain("Enter a spend cap of $0 or more.");
+
+      await act(async () => {
+        setValue(cap, "25");
+      });
+      await act(async () => {
+        capSave.click();
+      });
+      expect(failing).toHaveBeenCalledWith({ monthlySpendCapUsd: 25 });
+      expect(cap.value).toBe("25");
+      expect(container.textContent).toContain("Could not save Persi Jarvis setting: disk_full");
+
+      const shortcut = container.querySelector<HTMLInputElement>(
+        'input[aria-label="Persi Jarvis talk shortcut"]',
+      )!;
+      await act(async () => {
+        setValue(shortcut, "Control+Alt+J");
+      });
+      await act(async () => {
+        saveNextTo(shortcut).click();
+      });
+      expect(shortcut.value).toBe("Control+Alt+J");
+    });
+
+    it("shows a thrown save as an error instead of an unhandled rejection", async () => {
+      const m = makeMockBridge(false);
+      const bridge = {
+        ...m.bridge,
+        saveConfig: vi.fn(async () => {
+          throw new Error("ipc gone");
+        }),
+      };
+      await act(async () => {
+        root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
+      });
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[aria-label="Use classic Persi Jarvis"]')!.click();
+      });
+      expect(container.textContent).toContain("Could not save Persi Jarvis setting.");
+    });
+
+    it("puts the approval card back when the cancel does not go through", async () => {
+      const m = makeMockBridge(true);
+      const bridge = {
+        ...m.bridge,
+        approveAction: vi.fn(async () => ({ ok: false as const, error: "helper_gone" })),
+      };
+      await act(async () => {
+        root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
+      });
+      await act(async () => {
+        m.emit({
+          kind: "approval_needed",
+          detail: "x",
+          atMs: 1,
+          approval: { id: "a1", actionKind: "delete_file", summary: "Delete", reason: "Irreversible." },
+        });
+      });
+      await act(async () => {
+        button("Cancel Action")!.click();
+      });
+      expect(bridge.approveAction).toHaveBeenCalledWith("a1", false);
+      expect(container.textContent).toContain("Physical Click Required");
+      expect(container.textContent).toContain("Could not cancel the action.");
+    });
+  });
 });
