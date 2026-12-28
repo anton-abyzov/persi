@@ -52,7 +52,8 @@ vi.mock("../ui/dialog", () => {
   };
 });
 import { LinkReceipts } from "./LinkGrantDialog";
-import { WebLinksSetting, BundleList } from "./SharingSettings";
+import { BundleList } from "./SharingSettings";
+import { WebLinksSetting } from "./WebLinksSetting";
 const calls = vi.hoisted(() => ({
   eventsFor: vi.fn((_request: unknown) => "events"),
   list: vi.fn(() => "list"),
@@ -433,13 +434,14 @@ it.each([
       },
     ];
     await render(<BundleList environmentId={selected} />);
-    const hint = "Turn on Web links and connect this machine to Connect.";
+    const hint = "This machine is not linked to Connect.";
     expect(host.textContent?.includes(hint)).toBe(status.startsWith("Paused"));
     if (!noConfig) {
       const button = Array.from(host.querySelectorAll("button")).find(
         (b) => b.textContent === "Private link",
       );
-      expect(button?.disabled).toBe(status !== "Access active");
+      // An unlinked machine still opens the form, which says where to link it.
+      expect(button?.disabled).toBe(status === "Loading…");
     }
     expect(host.textContent).toContain("Copies allowed");
     expect(host.textContent).toContain("Copies allowed · " + status);

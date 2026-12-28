@@ -240,4 +240,20 @@ export const shareBundlesFr = {
   "Anthropic key": "Clé Anthropic",
   "OpenAI key": "Clé OpenAI",
   "Could not share these files. Try again.": "Impossible de partager les fichiers. Réessayez.",
+  "Settings access on this machine is required to create links.":
+    "L’accès aux réglages de cette machine est requis pour créer des liens.",
+  "Web links is off on this machine. Choose a link to turn it on.":
+    "Les liens web sont désactivés sur cette machine. Choisissez un lien pour les activer.",
+  "This machine is not linked to Connect. Links are served through Connect.":
+    "Cette machine n’est pas reliée à Connect. Les liens passent par Connect.",
+  "They open the link in a browser and choose Open in Persi to keep a copy. In Persi they can also paste it under Settings > Integrations > Sharing > Receive from a link.":
+    "La personne ouvre le lien dans un navigateur et choisit « Open in Persi » pour garder une copie. Dans Persi, elle peut aussi le coller dans Réglages > Intégrations > Partage > Recevoir via un lien.",
+  "This makes a private link and a passcode. Send them to the person separately. Anyone with both can open it. Sending to a named Persi account is not available yet.":
+    "Cela crée un lien privé et un code d’accès. Envoyez-les séparément à la personne. Toute personne qui a les deux peut l’ouvrir. L’envoi à un compte Persi précis n’est pas encore disponible.",
+  "Open Machines settings":
+    "Ouvrir les réglages Machines",
+  "Restore selection":
+    "Rétablir la sélection",
+  "Undo the last change":
+    "Annuler la dernière modification",
 };

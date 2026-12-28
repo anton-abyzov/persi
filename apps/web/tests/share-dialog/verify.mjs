@@ -125,7 +125,7 @@ const SCENES = {
     assert.equal(grant.input.permission, "copy");
     await says(page, "Open in Persi");
     await shot("person-receipt");
-    await button(page, "Close").click();
+    await form(page).getByRole("button", { name: "Close", exact: true }).click();
     // The dialog now offers links without being reopened.
     await says(page, TITLE, ["Web links is off on this machine"]);
     await channels(page, true);
@@ -139,7 +139,7 @@ const SCENES = {
     await shot("private-form");
     await create(page).click();
     await page.getByRole("heading", { name: "Link created" }).waitFor();
-    await button(page, "Close").click();
+    await form(page).getByRole("button", { name: "Close", exact: true }).click();
 
     await button(page, "Public link").click();
     await form(page).getByRole("heading", { name: "Public link" }).waitFor();
@@ -162,7 +162,7 @@ const SCENES = {
     await form(page).getByRole("heading", { name: "Private link" }).waitFor();
     assert.equal(await create(page).isDisabled(), true, "no link without Connect");
     await shot("form");
-    await form(page).getByRole("link", { name: "Open Machines settings" }).click();
+    await form(page).getByRole("button", { name: "Open Machines settings" }).click();
     await page
       .locator(`body[data-navigated="/settings/machines?machine=${MACHINE}"]`)
       .waitFor({ state: "attached" });

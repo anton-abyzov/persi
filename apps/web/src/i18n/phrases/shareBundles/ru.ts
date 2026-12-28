@@ -237,4 +237,20 @@ export const shareBundlesRu = {
   "Anthropic key": "Ключ Anthropic",
   "OpenAI key": "Ключ OpenAI",
   "Could not share these files. Try again.": "Не удалось поделиться файлами. Повторите попытку.",
+  "Settings access on this machine is required to create links.":
+    "Чтобы создавать ссылки, нужен доступ к настройкам на этом компьютере.",
+  "Web links is off on this machine. Choose a link to turn it on.":
+    "Веб-ссылки на этом компьютере выключены. Выберите ссылку, чтобы включить их.",
+  "This machine is not linked to Connect. Links are served through Connect.":
+    "Этот компьютер не привязан к Connect. Ссылки работают через Connect.",
+  "They open the link in a browser and choose Open in Persi to keep a copy. In Persi they can also paste it under Settings > Integrations > Sharing > Receive from a link.":
+    "Получатель открывает ссылку в браузере и выбирает «Open in Persi», чтобы сохранить копию. В Persi её также можно вставить в разделе Настройки > Интеграции > Обмен файлами > Получить по ссылке.",
+  "This makes a private link and a passcode. Send them to the person separately. Anyone with both can open it. Sending to a named Persi account is not available yet.":
+    "Будут созданы приватная ссылка и код доступа. Отправьте их человеку по отдельности. Открыть сможет любой, у кого есть и то и другое. Отправка на конкретный аккаунт Persi пока недоступна.",
+  "Open Machines settings":
+    "Открыть настройки компьютеров",
+  "Restore selection":
+    "Восстановить выбор",
+  "Undo the last change":
+    "Отменить последнее изменение",
 };

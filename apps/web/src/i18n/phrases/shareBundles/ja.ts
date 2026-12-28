@@ -242,4 +242,20 @@ export const shareBundlesJa = {
   "Anthropic key": "Anthropic キー",
   "OpenAI key": "OpenAI キー",
   "Could not share these files. Try again.": "共有できませんでした。再試行してください。",
+  "Settings access on this machine is required to create links.":
+    "リンクを作成するには、このマシンの設定へのアクセス権が必要です。",
+  "Web links is off on this machine. Choose a link to turn it on.":
+    "このマシンではウェブリンクがオフです。リンクを選ぶとオンにできます。",
+  "This machine is not linked to Connect. Links are served through Connect.":
+    "このマシンは Connect にリンクされていません。リンクは Connect 経由で提供されます。",
+  "They open the link in a browser and choose Open in Persi to keep a copy. In Persi they can also paste it under Settings > Integrations > Sharing > Receive from a link.":
+    "相手はブラウザーでリンクを開き、「Open in Persi」を選んでコピーを保存します。Persi の 設定 > 連携 > 共有 > リンクから受け取る に貼り付けることもできます。",
+  "This makes a private link and a passcode. Send them to the person separately. Anyone with both can open it. Sending to a named Persi account is not available yet.":
+    "非公開リンクとパスコードを作成します。相手には別々に送ってください。両方を持つ人は誰でも開けます。特定の Persi アカウントへの送信はまだ利用できません。",
+  "Open Machines settings":
+    "マシンの設定を開く",
+  "Restore selection":
+    "選択を元に戻す",
+  "Undo the last change":
+    "直前の変更を取り消す",
 };

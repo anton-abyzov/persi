@@ -34,9 +34,11 @@ A bundle can contain up to 20,000 entries and 4 GiB, including generated files. 
 
 ## Create a link
 
-On the machine that holds the bundle, open **Settings > Integrations > Sharing** and turn on **Web links**. This setting is off by default. The machine must be linked to Connect and stay online to serve the files. The link contains the machine’s Connect host name. Browsing and downloading use your machine’s upload connection.
+Links need **Web links** on the machine that holds the bundle. This setting is off by default. If it is off when you choose a link in **Share files**, the form shows the **Web links** switch: turn it on there, or under **Settings > Integrations > Sharing**. Only a person using Persi can change it.
 
-**Share with a person** appears in **Share files**, but sharing with a named Persi account is not available yet.
+The machine must be linked to Connect and stay online to serve the files. If it is not linked, the form says so and **Open Machines settings** takes you to where you link it. The link contains the machine’s Connect host name. Browsing and downloading use your machine’s upload connection.
+
+The line under the buttons in **Share files** names what is missing: **Web links** is off, the machine is not linked to Connect, you are signed out of Connect, you lack settings access on that machine, or the machine is offline.
 
 1. In **Share files**, choose **Private link** or **Public link**. You can also create a link for a saved bundle under **Mine** in **Sharing**. You cannot create a link for a bundle under **Received**.
 2. Choose **Access**. **View only** is the default. Visitors can browse supported files, but some attachments appear only by name. People can still save or capture what they see. **Allow copies** lets visitors download those attachments individually. It also offers **Download zip** and **Open in Persi**.
@@ -49,6 +51,12 @@ If you lose the passcode, revoke the link and create a new one. If the connectio
 > Connection lost. Check Sharing before trying again. The link may already exist.
 
 Open **Sharing** and look under **Mine**. If the new link is there, revoke it before creating a replacement.
+
+### Share with a person
+
+**Share with a person** makes a private link that allows copies, for one person who uses Persi. Send them the link and the passcode separately. They open the link in a browser and choose **Open in Persi**, or paste it under **Receive from a link**, and keep their own copy.
+
+This does not send anything to a named Persi account, and it does not limit the link to that person: anyone with the link and the passcode can open it. Sharing with a named Persi account is not available yet. Without Connect, use **Save as zip** and send the file; they open it with **Import zip**.
 
 ## Open a link
 

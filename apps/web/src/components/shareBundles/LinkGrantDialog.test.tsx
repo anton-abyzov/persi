@@ -14,6 +14,7 @@ const access = vi.hoisted(() => ({
   ready: true,
   relay: false,
   hosted: false,
+  settings: true,
 }));
 const state = vi.hoisted(() => ({ phase: "connected", enabled: true, linked: true }));
 // Production hooks subscribe to machine changes. A parent rerender alone
@@ -57,6 +58,7 @@ afterEach(() => {
     ready: true,
     relay: false,
     hosted: false,
+    settings: true,
   });
   root = createRoot(host);
   vi.clearAllMocks();
@@ -85,13 +87,19 @@ vi.mock("../ui/dialog", () => {
   };
 });
 const run = vi.hoisted(() => vi.fn());
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock("@tanstack/react-router", async (load) => ({
+  ...(await load<typeof import("@tanstack/react-router")>()),
+  useNavigate: () => navigate,
+}));
+vi.mock("../../state/server", () => ({ serverEnvironment: { updateSettings: {} } }));
 vi.mock("../../state/use-atom-command", async (load) => ({
   ...(await load<typeof import("../../state/use-atom-command")>()),
   useAtomCommand: () => run,
 }));
 vi.mock("../../state/session", async (load) => ({
   ...(await load<typeof import("../../state/session")>()),
-  useEnvironmentScope: () => true,
+  useEnvironmentScope: () => useContext(MachineContext).settings,
   useEnvironmentSessionState(id: string) {
     const { authenticated } = useContext(MachineContext);
     return {
@@ -188,17 +196,80 @@ it("disables creation when the window cannot display the receipt", async () => {
   expect(prepare).not.toHaveBeenCalled();
   expect(run).not.toHaveBeenCalled();
 });
-it("blocks both channels when off or disconnected", async () => {
-  for (const [enabled, linked] of [
-    [false, true],
-    [true, false],
-  ] as const) {
-    Object.assign(state, { enabled, linked });
-    await render(<LinkActions {...props} />);
-    await click("Private link");
-    await click("Public link");
-    expect(host.textContent).not.toContain("Create link");
-  }
+it("opens the form with the fix for Web links off and for an unlinked machine", async () => {
+  const create = () =>
+    Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Create link");
+  Object.assign(state, { enabled: false, linked: true });
+  await render(<LinkActions {...props} />);
+  expect(host.textContent).toContain("Web links is off on this machine");
+  expect(host.textContent).not.toContain("not linked to Connect");
+  await click("Private link");
+  expect(create()?.disabled).toBe(true);
+  run.mockResolvedValueOnce({ _tag: "Failure", error: { refusal: "Only a person can." } });
+  await act(async () => host.querySelector<HTMLElement>('[role="switch"]')!.click());
+  expect(run).toHaveBeenCalledExactlyOnceWith({
+    environmentId,
+    input: { patch: { shareWebLinks: true } },
+  });
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Only a person can.");
+  // The setting arrives from the machine; the open form becomes usable without reopening.
+  state.enabled = true;
+  await render(<LinkActions {...props} />);
+  expect(host.querySelector('[role="switch"]')).toBeNull();
+  expect(create()?.disabled).toBe(false);
+  await click("Cancel");
+
+  Object.assign(state, { enabled: true, linked: false });
+  await render(<LinkActions {...props} />);
+  expect(host.textContent).toContain("not linked to Connect");
+  await click("Public link");
+  expect(create()?.disabled).toBe(true);
+  await click("Open Machines settings");
+  expect(navigate).toHaveBeenCalledExactlyOnceWith({
+    to: "/settings/machines",
+    search: { machine: environmentId },
+  });
+  expect(prepare).not.toHaveBeenCalled();
+});
+it("shares with a person through a private link that allows copies", async () => {
+  run.mockResolvedValueOnce({
+    _tag: "Success",
+    value: { url: "fixture-link", passcode: "fixture-code" },
+  });
+  await render(<LinkActions {...props} />);
+  expect(host.textContent).not.toContain("Share with a person");
+  await render(<LinkActions {...props} person />);
+  await click("Share with a person");
+  expect(host.textContent).toContain("named Persi account is not available yet");
+  expect(host.querySelector("select")?.value).toBe("copy");
+  await click("Create link");
+  expect(run).toHaveBeenCalledExactlyOnceWith({
+    environmentId,
+    input: {
+      bundleId: "a".repeat(32),
+      rootHash: "hash",
+      channel: "private-link",
+      permission: "copy",
+      expiresInSeconds: 604800,
+    },
+  });
+  expect(host.textContent).toContain("Open in Persi");
+});
+it.each([
+  ["offline", "This machine is offline."],
+  ["no-access", "Settings access on this machine is required to create links."],
+])("says why links are off when %s", async (kind, reason) => {
+  if (kind === "offline") state.phase = "disconnected";
+  else access.settings = false;
+  await render(<LinkActions {...props} person />);
+  expect(host.textContent).toContain(reason);
+  expect(
+    Array.from(host.querySelectorAll("button")).map((b) => [b.textContent, b.disabled]),
+  ).toEqual([
+    ["Private link", true],
+    ["Public link", true],
+    ["Share with a person", true],
+  ]);
 });
 it("requires the exact public title and sends the reviewed hash, access and lifetime", async () => {
   await render(<LinkActions {...props} />);

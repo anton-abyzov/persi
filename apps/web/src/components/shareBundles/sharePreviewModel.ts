@@ -93,7 +93,6 @@ export const errors = {
 } satisfies Record<ShareBundleErrorCode, string>;
 
 export const isPagePath = (path: string) => /^page-\d+\.html$/.test(path);
-export const channels = ["Private link", "Public link", "Share with a person"];
 export const noticeLabels = {
   noImage: "No image",
   noView: "No preview",
@@ -119,6 +118,5 @@ export const sharePhrases = [
     Object.values(map),
   ),
   ...ShareEntryType.literals.filter((type) => type !== "file"),
-  ...channels,
   ...tokenKinds,
 ];

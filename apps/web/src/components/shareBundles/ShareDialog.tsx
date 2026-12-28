@@ -53,7 +53,6 @@ import {
   fileScans,
   errors,
   noticeLabels,
-  channels,
   tokenKinds,
   isPagePath,
   initialChoices,
@@ -332,6 +331,9 @@ export function PreviewDetails({
 }) {
   const tx = useTx();
   const locale = useLocale();
+  // Short lists start open. Once the person opens or closes the list, it stays that way.
+  const [excludedChoice, setExcludedChoice] = useState<boolean | null>(null);
+  const excludedOpen = excludedChoice ?? (p.excluded.length > 0 && p.excluded.length <= 6);
   const size = useMemo(() => sizeFormatter(locale), [locale]);
   const rowClass = "flex flex-wrap items-center justify-between gap-2 border-b py-2 text-xs";
   const pathClass = "min-w-32 flex-1 [overflow-wrap:anywhere] whitespace-pre-wrap";
@@ -462,7 +464,12 @@ export function PreviewDetails({
           </p>
         )}
       />
-      <details open={p.excluded.length > 0 && p.excluded.length <= 6}>
+      <details
+        open={excludedOpen}
+        onToggle={(event) => {
+          if (event.currentTarget.open !== excludedOpen) setExcludedChoice(event.currentTarget.open);
+        }}
+      >
         <summary className="cursor-pointer font-medium">
           {tx("Excluded")} ({p.excluded.length})
         </summary>
@@ -603,6 +610,7 @@ function ShareSession({
     expiresAt: number;
   } | null>(null);
   const current = read && result?.input === input && !result.drawing ? result.receipt : null;
+  const lastGood = result && !result.drawing ? result.receipt.input : null;
   const drawings = useRef<{ selection: typeof selection; cache: DrawingCache } | null>(null);
   const titleField = useRef<HTMLInputElement>(null);
   const prepared = usePreparedConnection(environmentId);
@@ -834,13 +842,38 @@ function ShareSession({
             {!read ? (
               <p role="alert">{tx("Read access required")}</p>
             ) : !items.length ? (
-              <p role="status">{tx("No files selected")}</p>
+              <p role="status">
+                {tx("No files selected")}{" "}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setItems(originalItems);
+                    setChoices(initialChoices);
+                  }}
+                >
+                  {tx("Restore selection")}
+                </Button>
+              </p>
             ) : previewError?.input === input ? (
               <p role="alert">
                 {tx(errors[previewError.code])}{" "}
                 <Button size="sm" onClick={() => setRetry((r) => r + 1)}>
                   {tx("Retry")}
-                </Button>
+                </Button>{" "}
+                {lastGood && (lastGood.items !== items || lastGood.choices !== choices) && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      // Back to the last list that loaded, so a choice that broke it is not final.
+                      setItems(lastGood.items);
+                      setChoices(lastGood.choices ?? initialChoices);
+                    }}
+                  >
+                    {tx("Undo the last change")}
+                  </Button>
+                )}
               </p>
             ) : !current && input.title ? (
               <p role="status">{tx("Preparing preview…")}</p>
@@ -911,7 +944,7 @@ function ShareSession({
           </p>
         )}
 
-        <DialogFooter className="flex-wrap sm:justify-start">
+        <DialogFooter buttonOrder="source" className="flex-wrap select-none sm:justify-start">
           <Button
             disabled={
               !!unavailable || saving || !current?.preview.count || !!current.preview.conflict
@@ -920,27 +953,22 @@ function ShareSession({
           >
             {browserDownload ? tx("Download zip") : tx("Save as zip")}
           </Button>
-          {prepared._tag === "Some" && prepared.value && current ? (
-            <LinkActions
-              environmentId={environmentId}
-              title={current.input.title}
-              prepare={prepareLink}
-              onStale={invalidateLinkTarget}
-              disabled={saving || !write || !current.preview.count || !!current.preview.conflict}
-              onCreated={() => setChanged(false)}
-            />
-          ) : (
-            channels.slice(0, 2).map((label) => (
-              <Button key={label} variant="outline" size="sm" disabled>
-                {tx(label)}
-              </Button>
-            ))
-          )}
-          {channels.slice(2).map((label) => (
-            <Button size="sm" variant="outline" key={label} disabled>
-              {tx(label)}
-            </Button>
-          ))}
+          <LinkActions
+            person
+            size="default"
+            environmentId={environmentId}
+            title={current?.input.title ?? input.title}
+            prepare={prepareLink}
+            onStale={invalidateLinkTarget}
+            disabled={
+              saving ||
+              !write ||
+              !connected ||
+              !current?.preview.count ||
+              !!current.preview.conflict
+            }
+            onCreated={() => setChanged(false)}
+          />
         </DialogFooter>
       </DialogPopup>
     </Dialog>
