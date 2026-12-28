@@ -44,7 +44,9 @@ import {
   isOwnerlessNonShared,
   isSystemProtectedCommand,
   makeDefaultHost,
+  emptyRecoveryResult,
   makeEntryBlockedRecord,
+  makeSharedBlockedRecord,
   mergeEntryDescendants,
   resolveLiveTargetsForEntry,
   toRecordedProcess,
@@ -54,6 +56,9 @@ import {
   type PosixSignalTarget,
   type ProcessEnvTags,
   type ProviderProcessEntry,
+  type ProviderProcessLedgerOptions,
+  type ThreadClearanceResult,
+  type TrackedProviderProcessInput,
   type ProviderProcessLedgerHost,
   type ReapRecoveryResult,
   type RecordedProcess,
@@ -78,6 +83,9 @@ export {
   type PosixSignalTarget,
   type ProcessEnvTags,
   type ProviderProcessEntry,
+  type ProviderProcessLedgerOptions,
+  type ThreadClearanceResult,
+  type TrackedProviderProcessInput,
   type ProviderProcessLedgerHost,
   type ReapRecoveryResult,
   type RecordedProcess,
@@ -94,19 +102,6 @@ const DEFAULT_POLL_INTERVAL_MS = 100;
 const ProviderProcessEntryJson = Schema.fromJsonString(ProviderProcessEntrySchema);
 const decodeEntry = Schema.decodeUnknownOption(ProviderProcessEntryJson);
 const encodeEntry = Schema.encodeEffect(ProviderProcessEntryJson);
-
-export interface ProviderProcessLedgerOptions {
-  readonly graceMs?: number;
-  readonly confirmMs?: number;
-  readonly pollIntervalMs?: number;
-}
-
-export interface TrackedProviderProcessInput {
-  readonly pid: number;
-  readonly threadId?: string;
-  readonly shared?: boolean;
-  readonly providerInstanceId?: string;
-}
 
 export interface TrackedProviderProcessHandle {
   /** Persists currently live descendant PIDs and process groups when changed, pruning exited ones. */
@@ -127,14 +122,6 @@ export interface TrackedProviderProcessHandle {
   readonly forgetIfStopped: Effect.Effect<void>;
 }
 
-export type ThreadClearanceResult =
-  | { readonly cleared: true }
-  | {
-      readonly cleared: false;
-      readonly reason: string;
-      readonly survivingPids: ReadonlyArray<number>;
-    };
-
 export interface ProviderProcessLedgerShape {
   readonly track: (
     input: TrackedProviderProcessInput,
@@ -150,17 +137,6 @@ export interface ProviderProcessLedgerShape {
     readonly providerInstanceId?: string;
   }) => Effect.Effect<ThreadClearanceResult>;
 }
-
-const emptyRecoveryResult: ReapRecoveryResult = {
-  inspectedEntries: 0,
-  clearedEntries: 0,
-  skippedLiveOwnerEntries: 0,
-  stoppedPids: [],
-  stoppedThreadIds: [],
-  blocked: [],
-  isBlocked: () => false,
-  blockedReasonFor: () => undefined,
-};
 
 const noopHandle: TrackedProviderProcessHandle = {
   updateDescendants: () => Effect.void,
@@ -234,6 +210,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
   let entrySeq = 0;
 
   const blockedByEntryId = new Map<string, BlockedLedgerRecord>();
+  const recoverySemaphore = yield* Semaphore.make(1);
 
   const isWindowsUnreadableDeferral = (item: BlockedLedgerRecord): boolean =>
     host.platform === "win32" &&
@@ -340,6 +317,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
     remembered?: ReadonlyMap<number, RecordedProcess>,
     unverifiedUnreadableTable = false,
     stopAttempted = false,
+    initialBlocked?: BlockedLedgerRecord,
   ): Effect.Effect<void> =>
     Effect.gen(function* () {
       const updatedEntry = mergeEntryDescendants(
@@ -355,6 +333,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
       const existingBeforeSet = blockedByEntryId.get(updatedEntry.id);
       if (
         unverifiedUnreadableTable &&
+        existingBeforeSet !== initialBlocked &&
         existingBeforeSet?.kind === "entry" &&
         !existingBeforeSet.unverifiedUnreadableTable
       ) {
@@ -513,6 +492,14 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         initialActiveIds.add(item.entry.id);
         if (priorStopAttemptedIds.has(item.entry.id)) confirmedAliveIds.add(item.entry.id);
         if (item.entry.threadId !== undefined) stoppedThreadIds.add(item.entry.threadId);
+        const cur = blockedByEntryId.get(item.entry.id);
+        if (cur?.kind === "entry" && !cur.stopAttempted) {
+          const marked: BlockedLedgerRecord = { ...cur, stopAttempted: true };
+          blockedByEntryId.set(item.entry.id, marked);
+          if (initialBlockedById.get(item.entry.id) === cur) {
+            initialBlockedById.set(item.entry.id, marked);
+          }
+        }
       }
       yield* stopTargetBatch(initialActive, "SIGTERM", stoppedPids);
       const afterGrace = yield* pollUntilGone(graceMs);
@@ -562,6 +549,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
             rememberedMap,
             deferOnWindows,
             attempted,
+            initialBlockedById.get(candidate.entry.id),
           );
         }
         if (deferredCount > 0) {
@@ -959,7 +947,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
       return { updateDescendants, refreshDescendants, forgetIfStopped };
     });
 
-  const reapBeforeRecovery = (reapInput: {
+  const reapBeforeRecoveryImpl = (reapInput: {
     readonly recoveringThreadIds: ReadonlyArray<string>;
   }): Effect.Effect<ReapRecoveryResult> =>
     Effect.gen(function* () {
@@ -967,13 +955,10 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
       const unreadableBlocked: Array<BlockedProviderProcess> = [];
 
       const blockUnreadableDir = (action: "inspect" | "read") => {
-        const record: BlockedProviderProcess = {
-          entryId: "unreadable-ledger-directory",
-          rootPid: 0,
-          survivingPids: [],
-          shared: true,
-          reason: `Cannot ${action} provider process ledger directory ${directory}; withholding recovery until readable.`,
-        };
+        const record = makeSharedBlockedRecord(
+          "unreadable-ledger-directory",
+          `Cannot ${action} provider process ledger directory ${directory}; withholding recovery until readable.`,
+        );
         unreadableBlocked.push(record);
         blockedByEntryId.set(record.entryId, {
           kind: "unreadable-dir",
@@ -1025,13 +1010,10 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
             .exists(filePath)
             .pipe(Effect.orElseSucceed(() => undefined));
           if (stillExists === false) continue;
-          const record: BlockedProviderProcess = {
-            entryId: `unreadable-file:${fileName}`,
-            rootPid: 0,
-            survivingPids: [],
-            shared: true,
-            reason: `Cannot read provider process ledger file ${filePath}; keeping file and withholding recovery.`,
-          };
+          const record = makeSharedBlockedRecord(
+            `unreadable-file:${fileName}`,
+            `Cannot read provider process ledger file ${filePath}; keeping file and withholding recovery.`,
+          );
           unreadableBlocked.push(record);
           blockedByEntryId.set(record.entryId, {
             kind: "unreadable-file",
@@ -1046,13 +1028,10 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         }
         const decoded = decodeEntry(raw);
         if (Option.isNone(decoded)) {
-          const record: BlockedProviderProcess = {
-            entryId: `undecodable-file:${fileName}`,
-            rootPid: 0,
-            survivingPids: [],
-            shared: true,
-            reason: `Cannot decode provider process ledger file ${filePath} (corrupt or newer schema version); keeping file and withholding recovery.`,
-          };
+          const record = makeSharedBlockedRecord(
+            `undecodable-file:${fileName}`,
+            `Cannot decode provider process ledger file ${filePath} (corrupt or newer schema version); keeping file and withholding recovery.`,
+          );
           unreadableBlocked.push(record);
           blockedByEntryId.set(record.entryId, {
             kind: "unreadable-file",
@@ -1215,7 +1194,12 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
       });
     });
 
-  const ensureClearedForThread = (check: {
+  const reapBeforeRecovery = (reapInput: {
+    readonly recoveringThreadIds: ReadonlyArray<string>;
+  }): Effect.Effect<ReapRecoveryResult> =>
+    recoverySemaphore.withPermits(1)(reapBeforeRecoveryImpl(reapInput));
+
+  const ensureClearedForThreadImpl = (check: {
     readonly threadId: string;
     readonly providerInstanceId?: string;
   }): Effect.Effect<ThreadClearanceResult> =>
@@ -1302,13 +1286,12 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
               blockedByEntryId.delete(entryId);
               return;
             }
-            const record: BlockedProviderProcess = existingBlocked ?? {
-              entryId,
-              rootPid: 0,
-              survivingPids: [],
-              shared: true,
-              reason: `Cannot read provider process ledger file ${filePath}; keeping file and withholding recovery.`,
-            };
+            const record =
+              existingBlocked ??
+              makeSharedBlockedRecord(
+                entryId,
+                `Cannot read provider process ledger file ${filePath}; keeping file and withholding recovery.`,
+              );
             blockedByEntryId.set(entryId, { kind: "unreadable-file", filePath, blocked: record });
             stillBlocked.push(record);
             return;
@@ -1364,13 +1347,12 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
             }
           }
 
-          const record: BlockedProviderProcess = existingBlocked ?? {
-            entryId,
-            rootPid: 0,
-            survivingPids: [],
-            shared: true,
-            reason: `Cannot decode provider process ledger file ${filePath} (corrupt or newer schema version); keeping file and withholding recovery.`,
-          };
+          const record =
+            existingBlocked ??
+            makeSharedBlockedRecord(
+              entryId,
+              `Cannot decode provider process ledger file ${filePath} (corrupt or newer schema version); keeping file and withholding recovery.`,
+            );
           blockedByEntryId.set(entryId, { kind: "unreadable-file", filePath, blocked: record });
           stillBlocked.push(record);
         });
@@ -1474,6 +1456,16 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         survivingPids,
       } as const;
     });
+
+  const ensureClearedForThread = (check: {
+    readonly threadId: string;
+    readonly providerInstanceId?: string;
+  }): Effect.Effect<ThreadClearanceResult> =>
+    Effect.suspend(() =>
+      blockedByEntryId.size === 0
+        ? Effect.succeed({ cleared: true } as const)
+        : recoverySemaphore.withPermits(1)(ensureClearedForThreadImpl(check)),
+    );
 
   return ProviderProcessLedger.of({
     track,
