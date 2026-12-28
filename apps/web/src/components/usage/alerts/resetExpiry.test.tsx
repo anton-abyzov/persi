@@ -223,7 +223,8 @@ describe("two machines on one account", () => {
     checkedAt: string;
     creditsAt?: string;
     left: ReadonlyArray<ReturnType<typeof credit>>;
-    weeklyUsed?: number;
+    /** Null when the reading has no usage windows at all. */
+    weeklyUsed?: number | null;
   }) => {
     const provider: ServerProvider = {
       driver: ProviderDriverKind.make("codex"),
@@ -240,15 +241,18 @@ describe("two machines on one account", () => {
       usageLimits: {
         checkedAt: reading.checkedAt,
         ...(reading.creditsAt ? { resetCreditsObservedAt: reading.creditsAt } : {}),
-        windows: [
-          {
-            id: "weekly",
-            kind: "weekly",
-            label: "Weekly",
-            usedPercent: reading.weeklyUsed ?? 50,
-            resetsAt: new Date(now + 6 * 24 * hour).toISOString(),
-          },
-        ],
+        windows:
+          reading.weeklyUsed === null
+            ? []
+            : [
+                {
+                  id: "weekly",
+                  kind: "weekly",
+                  label: "Weekly",
+                  usedPercent: reading.weeklyUsed ?? 50,
+                  resetsAt: new Date(now + 6 * 24 * hour).toISOString(),
+                },
+              ],
         resetCredits: {
           availableCount: reading.left.length,
           fullResetExpiries: [...reading.left],
@@ -270,15 +274,15 @@ describe("two machines on one account", () => {
   });
   const first = EnvironmentId.make("a-host");
   const second = EnvironmentId.make("b-host");
-  const bothWays = (other: ReturnType<typeof machine>) =>
+  const bothWays = (other: ReturnType<typeof machine>, one = staleBalance) =>
     [
       new Map([
-        [first, staleBalance],
+        [first, one],
         [second, other],
       ]),
       new Map([
         [first, other],
-        [second, staleBalance],
+        [second, one],
       ]),
     ].map((presentations) => {
       const accounts = resetExpiryAccounts(presentations, now);
@@ -313,5 +317,39 @@ describe("two machines on one account", () => {
     for (const account of bothWays(olderEmpty)) {
       expect(account.expiring.map(({ id }) => id)).toEqual(["used", "kept"]);
     }
+  });
+
+  it("compares balance times before an empty pooled balance clears the resets", () => {
+    // Without windows the newer balance is not pooled, so the older empty one is all the pool has.
+    const unpooled = machine({ checkedAt: at(-2 * hour), left: [kept], weeklyUsed: null });
+    const olderEmpty = machine({ checkedAt: at(-1), creditsAt: at(-6 * hour), left: [] });
+    for (const account of bothWays(unpooled, olderEmpty)) {
+      expect(account.expiring.map(({ id }) => id)).toEqual(["kept"]);
+    }
+  });
+
+  it("keeps the other machine's live weekly reading when the newest usage has none", () => {
+    const noWindows = machine({ checkedAt: at(-1), left: [kept], weeklyUsed: null });
+    for (const account of bothWays(noWindows)) {
+      expect(account.expiring.map(({ id }) => id)).toEqual(["kept"]);
+      expect(account.weekly?.usedPercent).toBe(72);
+    }
+  });
+
+  it("reads the same weekly use in either order when both were read at the same time", () => {
+    const a = machine({ checkedAt: at(-1), left: [kept], weeklyUsed: 30 });
+    const b = machine({ checkedAt: at(-1), left: [kept], weeklyUsed: 60 });
+    const weekly = (entries: Array<[EnvironmentId, typeof a]>) =>
+      resetExpiryAccounts(new Map(entries), now)[0]?.weekly?.usedPercent;
+    expect([
+      weekly([
+        [first, a],
+        [second, b],
+      ]),
+      weekly([
+        [second, b],
+        [first, a],
+      ]),
+    ]).toEqual([30, 30]);
   });
 });

@@ -53,7 +53,8 @@ const readTime = (iso: string) => {
 /**
  * Each account's expiring resets, from the machine that read its balance last.
  * A turn's usage update carries the balance over unread, so the newest usage
- * reading can hold an older balance; it still supplies the weekly use.
+ * reading can hold an older balance. The weekly use comes from the newest usage
+ * reading that has a live weekly window. Equal times go to the lower machine id.
  */
 export function resetExpiryAccounts(presentations: LimitPresentations, now: number) {
   const latest = new Map<
@@ -67,7 +68,10 @@ export function resetExpiryAccounts(presentations: LimitPresentations, now: numb
       label: string;
     }
   >();
-  const usage = new Map<string, { checkedAt: number; weekly: FullResetWeekly | null }>();
+  const usage = new Map<
+    string,
+    { environmentId: EnvironmentId; checkedAt: number; weekly: FullResetWeekly }
+  >();
   for (const [environmentId, host] of presentations) {
     if (host.connection && host.connection.phase !== "connected") continue;
     for (const provider of providersWithLimits(host.serverConfig?.providers ?? [])) {
@@ -77,9 +81,15 @@ export function resetExpiryAccounts(presentations: LimitPresentations, now: numb
         limitAccountKey(provider.driver, provider.auth.email, limits) ??
         JSON.stringify([environmentId, provider.instanceId]);
       const checkedAt = readTime(limits.checkedAt);
+      const weekly = fullResetWeekly(limits.windows, now);
       const known = usage.get(key);
-      if (!known || checkedAt > known.checkedAt)
-        usage.set(key, { checkedAt, weekly: fullResetWeekly(limits.windows, now) });
+      if (
+        weekly &&
+        (!known ||
+          checkedAt > known.checkedAt ||
+          (checkedAt === known.checkedAt && environmentId < known.environmentId))
+      )
+        usage.set(key, { environmentId, checkedAt, weekly });
       const readAt = readTime(creditsReadAt(limits));
       const previous = latest.get(key);
       if (
