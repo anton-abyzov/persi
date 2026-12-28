@@ -91,6 +91,8 @@ export function ModInstallNotice(props: {
 
   // A message needs no decision: it is said once, and a starter is shown where it is approved.
   const show = (next: ModInstallView | null) => {
+    // An answer that arrives after the person closed the notice changes nothing on screen.
+    if (!open.current) return;
     if (next === null) return onClose();
     if (next.kind !== "message") return setView(next);
     toastManager.add({ type: next.tone, title: next.title, description: next.text });
@@ -102,6 +104,13 @@ export function ModInstallNotice(props: {
 
   // Once per notice: a second run would only ask the machine the same thing again.
   const asked = useRef(false);
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   useEffect(() => {
     if (asked.current) return;
     asked.current = true;

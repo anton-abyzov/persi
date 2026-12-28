@@ -260,7 +260,7 @@ const isMachineMod = (mod: { readonly starter?: boolean; readonly project?: unkn
  * Acts on a link's name and hash. Everything that ends in `refused`,
  * `starter` or `replace` has written nothing.
  */
-export const installModFromLink = Effect.fn("ModInstallLink.install")(function* (
+const installModFromLink = Effect.fn("ModInstallLink.install")(function* (
   input: ModInstallLinkInput,
   deps: ModInstallLinkDeps,
 ) {
@@ -350,6 +350,8 @@ export const installModFromLink = Effect.fn("ModInstallLink.install")(function* 
     name: slug,
     manifestText: download.manifest,
     source: download.source,
+    // Files a link brought wait for the card, whatever was approved under this name before.
+    forgetApproval: true,
   });
   if (!proposal.written) {
     return refused(`${SAVED_NOTHING} ${proposal.problems.join(" ")}`.trim());
@@ -360,12 +362,14 @@ export const installModFromLink = Effect.fn("ModInstallLink.install")(function* 
     return refused(otherContents(slug));
   }
   yield* Effect.logInfo("mods.installLink.saved", { name: slug, sha256 });
-  return {
-    // Approved only when a person approved exactly this hash for this folder before.
-    status: proposal.mod.status === "approved" ? "approved" : "review",
-    name: slug,
-    sha256,
-  } satisfies ModInstallLinkResult;
+  if (proposal.mod.status === "approved") {
+    // Cannot happen once the earlier record is dropped; never report files a
+    // link just wrote as approved.
+    return refused(
+      `The files of "${slug}" were saved, but Persi could not leave the mod waiting for your approval. Turn it off in Settings > Mods if you did not expect it.`,
+    );
+  }
+  return { status: "review", name: slug, sha256 } satisfies ModInstallLinkResult;
 });
 
 export interface ModInstallLinkDeps {

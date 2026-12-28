@@ -217,7 +217,12 @@ export function DesktopOpenFileCoordinator() {
   return (
     <>
       {modLink && (
-        <FeatureSlot feature={ModInstallNotice} placement="overlay" onDismiss={closeModLink}>
+        <FeatureSlot
+          key={modLink.id}
+          feature={ModInstallNotice}
+          placement="overlay"
+          onDismiss={closeModLink}
+        >
           <ModInstallNotice
             key={modLink.id}
             environmentId={modLink.machine}

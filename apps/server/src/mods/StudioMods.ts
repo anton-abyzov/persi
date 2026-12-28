@@ -219,6 +219,13 @@ export interface ModProposal {
    * `.specweave/mods`. Without it the mod is saved in this machine's folder.
    */
   readonly projectId?: string;
+  /**
+   * The mod waits for approval even when exactly these contents were approved
+   * for this name before (a folder removed by hand leaves its record): that
+   * record is dropped before anything is written. For files that arrive
+   * without the person having asked this machine for them, such as a link's.
+   */
+  readonly forgetApproval?: boolean;
 }
 
 /** What a proposal came to: the folder as written, or why nothing was written. */
@@ -655,6 +662,14 @@ const make = Effect.gen(function* () {
                 `This machine already loads ${MAX_MODS} mods, the most it loads, so a new project mod would not be listed. Remove a mod you do not use, then propose it again.`,
               );
             }
+          }
+        }
+        if (input.forgetApproval === true) {
+          const key = modApprovalKey({ name: input.name, project });
+          const approvals = yield* readApprovals;
+          if (Object.hasOwn(approvals, key) && approvals[key]?.sha256 === checked.sha256) {
+            const { [key]: _forgotten, ...kept } = approvals;
+            yield* writeApprovals(kept);
           }
         }
         // Written beside the target and moved into place, so a reader never

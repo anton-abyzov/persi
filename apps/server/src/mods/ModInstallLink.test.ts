@@ -242,6 +242,25 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
     ),
   );
 
+  it.effect("leaves files a link wrote pending, whatever was approved under the name before", () =>
+    withMachine({}, (machine) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* machine.install(LINK, serving(MOD).fetcher);
+        yield* machine.mods.approve({ name: SLUG, sha256: MOD.sha256 });
+        // Removed by hand: the approval record outlives the folder.
+        yield* fs.remove(path.join(machine.modsDir, SLUG), { recursive: true });
+
+        const result = yield* machine.install(LINK, serving(MOD).fetcher);
+        assert.deepEqual(result, { status: "review", name: SLUG, sha256: MOD.sha256 });
+        const listed = yield* machineMod(machine);
+        assert.strictEqual(listed?.status, "pending");
+        assert.isUndefined(listed?.source);
+      }),
+    ),
+  );
+
   it.effect("does nothing for a session that is not a person", () =>
     withMachine({}, (machine) =>
       Effect.gen(function* () {
