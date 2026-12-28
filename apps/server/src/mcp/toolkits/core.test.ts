@@ -431,7 +431,7 @@ it.effect("the registered Chrome sign-in tool records one card and respects Not 
       .pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, {
           ...scope,
-          capabilities: new Set(["preview", "orchestration"]),
+          capabilities: new Set<McpInvocationContext.McpCapability>(["preview", "orchestration"]),
         }),
         Effect.provideService(McpSchema.McpServerClient, client),
       );
