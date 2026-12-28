@@ -1419,7 +1419,10 @@ export const layerDeviceToolkit = Layer.mergeAll(
 );
 
 export const layerChromeToolkit = Layer.mergeAll(
-  toolkitRegistration(ChromeStandardToolkit, ChromeHandlers.layerStandard),
+  // chrome_sign_in_needed asks the orchestrator to record a card in the calling thread.
+  toolkitRegistration(ChromeStandardToolkit, ChromeHandlers.layerStandard).pipe(
+    Layer.provide(OrchestratorMcpService.layer),
+  ),
   imageToolRegistration(registerChromeScreenshot(), ChromeHandlers.layerScreenshot),
 );
 
