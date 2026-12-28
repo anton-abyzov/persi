@@ -293,9 +293,12 @@ export function scanSpellings(root) {
  * keeps the Xcode target and scheme names in these files, so product names get their own check.
  */
 export const OLD_IOS_PRODUCT_NAME =
-  /(?:PRODUCT_NAME|productName):\s*["']?SpecWithCode|SpecWithCode\w*\.(?:app|appex|xcarchive|ipa)\b|process == "SpecWithCode/;
+  /(?:PRODUCT_NAME|productName)\s*[:=]\s*["']?SpecWithCode|SpecWithCode[\w-]*\.(?:app|appex|xctest|xcarchive|ipa)\b|process == ["']SpecWithCode/;
 
-/** Lines under apps/ios that would build, install or look for a bundle with the earlier name. */
+// Desktop workflows name the Mac bundle of releases from before the rename; nothing else there may.
+const OLD_MAC_BUNDLE = /SpecWithCode(?: \([A-Za-z]+\))?\.app\b/g;
+
+/** Lines under apps/ios or in a workflow that build, install or look for a bundle with the earlier name. */
 export function scanIosProductNames(root) {
   let listed = "";
   try {
@@ -316,18 +319,19 @@ export function scanIosProductNames(root) {
   } catch (error) {
     if (error.status !== 1) throw error; // 1 means no match
   }
-  return (
-    listed
-      .split("\n")
-      .filter(Boolean)
-      .map((row) => /^([^:]+):(\d+):(.*)$/.exec(row))
-      // Desktop workflows name the Mac bundle of releases from before the rename.
-      .filter(
-        (match) =>
-          match && (match[1].startsWith("apps/ios/") || /xcodebuild|simctl/.test(match[3])),
-      )
-      .map((match) => `${match[1]}:${match[2]}`)
-  );
+  return listed
+    .split("\n")
+    .filter(Boolean)
+    .map((row) => /^([^:]+):(\d+):(.*)$/.exec(row))
+    .filter((match) => match && isIosProductLine(match[1], match[3]))
+    .map((match) => `${match[1]}:${match[2]}`);
+}
+
+/** Whether `line` of `file` names an iPhone or Watch product, not the Mac app of an old release. */
+export function isIosProductLine(file, line) {
+  if (!OLD_IOS_PRODUCT_NAME.test(line)) return false;
+  if (file.startsWith("apps/ios/") || /^\.github\/workflows\/ios-/.test(file)) return true;
+  return OLD_IOS_PRODUCT_NAME.test(line.replace(OLD_MAC_BUNDLE, ""));
 }
 
 function main(argv) {

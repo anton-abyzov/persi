@@ -44,7 +44,7 @@ export function settingsRequestFor(access: PrivacyAccess | null) {
   const host = access?.agentHost;
   if (host === undefined || host === null) return "full-disk-access" as const;
   // The app is Persi; an install from before the rename can still be SpecWithCode.app.
-  if (host.kind === "app" && /^(?:Persi|SpecWithCode)(?: |$)/.test(host.name))
+  if (host.kind === "app" && /^(?:Persi|SpecWithCode)(?: \(|$)/.test(host.name))
     return "full-disk-access" as const;
   return { pane: "full-disk-access" as const, agentHost: { path: host.path, name: host.name } };
 }

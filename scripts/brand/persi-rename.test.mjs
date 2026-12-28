@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { fileURLToPath } from "node:url";
+
 import {
   classify,
+  isIosProductLine,
   OLD_IOS_PRODUCT_NAME,
   OLD_NAME_SPELLINGS,
   renameLine,
@@ -112,6 +115,10 @@ test("an iPhone or Watch bundle may not be named after the earlier product", () 
     'xcrun simctl install "$watch" "$PHONE_APP/Watch/SpecWithCodeWatch.app"',
     "PlugIns/SpecWithCodeVoiceActivity.appex",
     `--predicate 'process == "SpecWithCode"'`,
+    `--predicate "process == 'SpecWithCode'"`,
+    "SpecWithCodeUITests-Runner.app",
+    "PlugIns/SpecWithCodeTests.xctest",
+    "xcodebuild PRODUCT_NAME=SpecWithCode build",
   ]) {
     assert.match(line, OLD_IOS_PRODUCT_NAME, line);
   }
@@ -128,6 +135,27 @@ test("an iPhone or Watch bundle may not be named after the earlier product", () 
 });
 
 test("this checkout builds no iPhone or Watch bundle with the earlier name", () => {
-  const root = new URL("../..", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("../..", import.meta.url));
   assert.deepEqual(scanIosProductNames(root), []);
+});
+
+test("a workflow may name the Mac app of an old release, and no iPhone or Watch bundle", () => {
+  const desktop = ".github/workflows/desktop-windows-linux.yml";
+  assert.equal(
+    isIosProductLine(desktop, "# Persi.app from this build, SpecWithCode.app before."),
+    false,
+  );
+  assert.equal(isIosProductLine(desktop, 'open "SpecWithCode (Nightly).app"'), false);
+  for (const line of [
+    'APP="$DD/Debug-iphonesimulator/SpecWithCodeWatch.app"',
+    '  -archivePath "$OUT/SpecWithCode.xcarchive" \\',
+    "asc builds upload --ipa SpecWithCode.ipa",
+    "PRODUCT_NAME=SpecWithCode",
+  ]) {
+    assert.equal(isIosProductLine(".github/workflows/release-macos.yml", line), true, line);
+  }
+  assert.equal(
+    isIosProductLine(".github/workflows/ios-device-layout.yml", 'APP="build/SpecWithCode.app"'),
+    true,
+  );
 });
