@@ -1302,6 +1302,9 @@ describe("Jarvis 2 gestures and open targets", () => {
     expect(decodeJarvis2NativeRequest({ id: "4", op: "open_url", url: "https://a.example" })).toMatchObject({
       op: "open_url",
     });
+    expect(
+      decodeJarvis2NativeRequest({ id: "4b", op: "open_url", url: "http://192.168.1.5/", approvedLocal: true }),
+    ).toMatchObject({ op: "open_url", approvedLocal: true });
     expect(decodeJarvis2NativeRequest({ id: "5", op: "open_path", path: `${HOME}/a` })).toMatchObject({
       op: "open_path",
     });
@@ -1314,6 +1317,7 @@ describe("Jarvis 2 gestures and open targets", () => {
       { id: "b6", op: "draw", points: [{ x: 1, y: 1 }, { x: Number.POSITIVE_INFINITY, y: 1 }] },
       { id: "b7", op: "open_url", url: "" },
       { id: "b8", op: "open_url", url: "a".repeat(2_049) },
+      { id: "b8b", op: "open_url", url: "https://a.example", approvedLocal: "yes" },
       { id: "b9", op: "open_path", path: "a".repeat(1_025) },
     ]) {
       expect(() => decodeJarvis2NativeRequest(bad), bad.id).toThrow();

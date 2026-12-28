@@ -29,6 +29,9 @@ struct Jarvis2NativeRequest: Decodable {
     let points: [Jarvis2GesturePoint]?
     /// open_url: an http, https or mailto address.
     let url: String?
+    /// open_url: true only after a physical-click approval of this address; lets a private,
+    /// shared (CGNAT) or unique-local address open. Loopback and link-local never open.
+    let approvedLocal: Bool?
     /// open_path: an absolute path inside the user's home.
     let path: String?
 }
