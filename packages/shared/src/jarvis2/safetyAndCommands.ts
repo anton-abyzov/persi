@@ -66,6 +66,11 @@ const Jarvis2ProposedActionSchema = Schema.Struct({
 });
 export type Jarvis2ProposedAction = typeof Jarvis2ProposedActionSchema.Type;
 
+/** Every field a proposed action may carry, read from the schema so a new field is never missed. */
+export const JARVIS2_PROPOSED_ACTION_FIELDS = Object.keys(
+  Jarvis2ProposedActionSchema.fields,
+) as readonly (keyof Jarvis2ProposedAction)[];
+
 const Jarvis2SafetyVerdictSchema = Schema.Union([
   Schema.Struct({ decision: Schema.Literal("harmless_immediate"), reason: Schema.String }),
   Schema.Struct({
@@ -1958,6 +1963,8 @@ export const Jarvis2NativeRequestSchema = Schema.Union([
     x: Schema.Number,
     y: Schema.Number,
   }),
+  /** The element under the live pointer, where a scroll event lands. */
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("element_under_pointer") }),
   Schema.Struct({
     id: Schema.String,
     op: Schema.Literal("click"),
