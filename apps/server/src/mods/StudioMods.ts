@@ -841,6 +841,8 @@ const make = Effect.gen(function* () {
     writes.withPermits(1)(
       Effect.gen(function* () {
         if (!MOD_NAME_PATTERN.test(input.name)) return false;
+        // A folder that hides a starter is a person's own: nothing writes one, nothing removes one.
+        if (starters.some((starter) => starter.name === input.name)) return false;
         const target = path.join(modsDir, input.name);
         if (isSymbolicLink(target)) return false;
         const info = yield* fs.stat(target).pipe(Effect.option);

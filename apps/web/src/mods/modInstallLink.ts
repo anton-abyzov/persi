@@ -22,6 +22,8 @@ export type ModInstallView =
       readonly sha256: string;
       /** This link's call wrote the files; otherwise they were in the folder already. */
       readonly saved: boolean;
+      /** It wrote them where no folder was: the only folder a notice asks to take away again. */
+      readonly created: boolean;
     }
   /** Another mod of this name is in the mods folder; the person chooses. */
   | {
@@ -48,6 +50,7 @@ export function modInstallView(result: ModInstallLinkResult): ModInstallView {
         name: result.name,
         sha256: result.sha256,
         saved: result.saved === true,
+        created: result.created === true,
       };
     case "replace":
       return {

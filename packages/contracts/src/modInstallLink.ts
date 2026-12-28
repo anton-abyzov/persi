@@ -50,6 +50,8 @@ export type ModInstallLinkInput = typeof ModInstallLinkInput.Type;
  * - `refused`: nothing was written; `message` says why in plain words.
  *
  * `saved` says this call wrote the files; without it they were there already.
+ * `created` says it wrote them where no folder was: only then does a notice
+ * that ends without approval ask for the folder to go (`discard`).
  */
 export const ModInstallLinkResult = Schema.Union([
   Schema.Struct({
@@ -57,6 +59,7 @@ export const ModInstallLinkResult = Schema.Union([
     name: Schema.String,
     sha256: Schema.String,
     saved: Schema.optionalKey(Schema.Boolean),
+    created: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({
     status: Schema.Literal("discarded"),

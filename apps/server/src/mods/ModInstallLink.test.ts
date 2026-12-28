@@ -8,6 +8,7 @@ import {
   WS_METHODS,
 } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -244,6 +245,7 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
           name: SLUG,
           sha256: MOD.sha256,
           saved: true,
+          created: true,
         });
 
         // One request, to the fixed address, that follows nothing and gives up in time.
@@ -303,6 +305,7 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
           name: SLUG,
           sha256: MOD.sha256,
           saved: true,
+          created: true,
         });
         const listed = yield* machineMod(machine);
         assert.strictEqual(listed?.status, "pending");
@@ -908,6 +911,114 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
       }),
     ),
   );
+
+  it.effect("keeps a folder the person agreed to replace, also one a link made earlier", () => {
+    const edited = filesOf(
+      { name: SLUG, version: "1.0.1", main: "register.js" },
+      `${MODULE}// my own edits\n`,
+    );
+    return withMachine({}, (machine) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const catalog = serving(MOD);
+        // The link makes the folder, and the person approves it.
+        const first = yield* machine.install(LINK, catalog.fetcher);
+        assert.deepInclude(first, { status: "review", created: true });
+        yield* machine.mods.approve({ name: SLUG, sha256: MOD.sha256 });
+        // They change the mod and approve their own contents.
+        yield* fs.writeFileString(path.join(machine.modsDir, SLUG, "mod.json"), edited.manifest);
+        yield* fs.writeFileString(path.join(machine.modsDir, SLUG, "register.js"), edited.source);
+        yield* machine.mods.approve({ name: SLUG, sha256: edited.sha256 });
+        // The same link again: asked, agreed, replaced.
+        assert.deepInclude(yield* machine.install(LINK, catalog.fetcher), {
+          status: "replace",
+          existingSha256: edited.sha256,
+        });
+        const replaced = yield* machine.install(
+          { ...LINK, replace: edited.sha256 },
+          catalog.fetcher,
+        );
+        assert.deepEqual(replaced, {
+          status: "review",
+          name: SLUG,
+          sha256: MOD.sha256,
+          saved: true,
+        });
+        const before = yield* machine.files;
+        // Declined or closed: the folder they agreed to replace stays.
+        yield* machine.install({ ...LINK, discard: true }, catalog.fetcher);
+        assert.deepEqual(yield* machine.files, before);
+        assert.deepEqual(yield* machine.entries, [SLUG]);
+      }),
+    );
+  });
+
+  it.effect("forgets what a link made once the person approved it", () =>
+    withMachine({}, (machine) =>
+      Effect.gen(function* () {
+        const catalog = serving(MOD);
+        yield* machine.install(LINK, catalog.fetcher);
+        yield* machine.mods.approve({ name: SLUG, sha256: MOD.sha256 });
+        assert.deepInclude(yield* machine.install(LINK, catalog.fetcher), { status: "approved" });
+        assert.isFalse(machine.state.takeWritten(SLUG, MOD.sha256));
+      }),
+    ),
+  );
+
+  it.effect("gives its place back when a link's call is interrupted", () =>
+    withMachine({}, (machine) =>
+      Effect.gen(function* () {
+        let asked = () => {};
+        const reached = new Promise<void>((resolve) => {
+          asked = resolve;
+        });
+        // A catalog that never answers.
+        const silent = stubFetch(() => {
+          asked();
+          return new Promise<Response>(() => {});
+        });
+        const running = yield* machine.install(LINK, silent.fetcher).pipe(Effect.forkChild);
+        yield* Effect.promise(() => reached);
+        assert.isFalse(machine.state.enter(0));
+        yield* Fiber.interrupt(running);
+        assert.isTrue(machine.state.enter(0));
+        assert.deepEqual(yield* machine.entries, []);
+      }),
+    ),
+  );
+
+  it.effect("refuses a file of the name that appeared while the mod was downloaded", () =>
+    withMachine({}, (machine) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const file = path.join(machine.modsDir, SLUG);
+        const catalog = stubFetch(() =>
+          Effect.runPromise(fs.writeFileString(file, "mine")).then(() => json(catalogBody(MOD))),
+        );
+        const result = yield* machine.install(LINK, catalog.fetcher);
+        assert.strictEqual(result.status, "refused");
+        if (result.status === "refused") {
+          assert.match(result.message, /is not a folder, so a mod cannot be saved there/u);
+        }
+        assert.strictEqual(yield* fs.readFileString(file), "mine");
+        assert.deepEqual(yield* machine.entries, [SLUG]);
+      }),
+    ),
+  );
+
+  it("does not count starts that lie ahead of a clock that was set back", () => {
+    const state = makeModInstallLinkState();
+    for (let asked = 0; asked < MAX_LINKS_PER_WINDOW; asked += 1) {
+      assert.isTrue(state.enter(100_000));
+      state.leave();
+    }
+    assert.isFalse(state.enter(100_000));
+    assert.isFalse(state.enter(159_999));
+    // The clock went back: none of those starts is within a minute before now.
+    assert.isTrue(state.enter(0));
+  });
 
   it.effect("takes away nothing a link did not write, or that changed since", () => {
     const mine = filesOf(

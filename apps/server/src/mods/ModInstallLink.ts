@@ -78,16 +78,19 @@ export interface ModInstallLinkState {
   readonly noteWritten: (slug: string, sha256: string) => void;
   /** Whether a link wrote it; forgotten once asked. */
   readonly takeWritten: (slug: string, sha256: string) => boolean;
+  /** The folder of this name is a person's now: replaced with their word, or approved. */
+  readonly forgetWritten: (slug: string) => void;
 }
 
 export const makeModInstallLinkState = (): ModInstallLinkState => {
   let busy = false;
   let began: ReadonlyArray<number> = [];
-  const written = new Set<string>();
-  const key = (slug: string, sha256: string) => `${slug}\0${sha256}`;
+  /** By name: one folder of a name, so one memory of it. */
+  const written = new Map<string, string>();
   return {
     enter: (nowMs) => {
-      began = began.filter((at) => nowMs - at < LINK_WINDOW_MS);
+      // A start that lies ahead of now is from before the clock was set back: it holds no place.
+      began = began.filter((at) => at <= nowMs && nowMs - at < LINK_WINDOW_MS);
       if (busy || began.length >= MAX_LINKS_PER_WINDOW) return false;
       busy = true;
       began = [...began, nowMs];
@@ -97,13 +100,19 @@ export const makeModInstallLinkState = (): ModInstallLinkState => {
       busy = false;
     },
     noteWritten: (slug, sha256) => {
-      written.add(key(slug, sha256));
-      for (const oldest of written) {
+      written.delete(slug);
+      written.set(slug, sha256);
+      for (const oldest of written.keys()) {
         if (written.size <= MAX_REMEMBERED_WRITES) break;
         written.delete(oldest);
       }
     },
-    takeWritten: (slug, sha256) => written.delete(key(slug, sha256)),
+    takeWritten: (slug, sha256) => {
+      const noted = written.get(slug) === sha256;
+      written.delete(slug);
+      return noted;
+    },
+    forgetWritten: (slug) => void written.delete(slug),
   };
 };
 
@@ -327,6 +336,28 @@ const isMachineMod = (mod: { readonly starter?: boolean; readonly project?: unkn
   mod.starter !== true && mod.project === undefined;
 
 /**
+ * Nothing is ever saved over a link or a file of this name, so nothing is
+ * downloaded for one and no replacement is offered.
+ */
+const refusalForNoFolder = Effect.fn(function* (
+  slug: string,
+  target: string,
+  fs: FileSystem.FileSystem,
+) {
+  const inTheWay = Option.isSome(yield* fs.readLink(target).pipe(Effect.option))
+    ? "a link"
+    : Option.match(yield* fs.stat(target).pipe(Effect.option), {
+        onNone: () => null,
+        onSome: (info) => (info.type === "Directory" ? null : "not a folder"),
+      });
+  return inTheWay === null
+    ? null
+    : refused(
+        `"${slug}" in this machine's mods folder is ${inTheWay}, so a mod cannot be saved there. ${SAVED_NOTHING} Move or remove it, then use the link again.`,
+      );
+});
+
+/**
  * Saves a checked download as pending, or says what stands in the way. The
  * folder of this name is looked at here and again inside `propose`, under
  * the lock all mod writes take: one that changed in between is not replaced.
@@ -352,6 +383,9 @@ const saveDownload = (
 
     // What the mods folder holds under this name now, listed or not.
     const target = path.join(deps.modsDir, slug);
+    // One that appeared while the mod was downloaded is refused like one found before.
+    const blocked = yield* refusalForNoFolder(slug, target, fs);
+    if (blocked !== null) return blocked;
     const present =
       Option.isSome(yield* fs.readLink(target).pipe(Effect.option)) ||
       (yield* fs.exists(target).pipe(Effect.orElseSucceed(() => false)));
@@ -365,6 +399,8 @@ const saveDownload = (
             `This machine's mods folder holds more than ${StudioMods.MAX_MODS} mods, the most Persi loads, and "${slug}" is one of those left out. Remove a mod folder you do not use, then use the link again.`,
           );
         }
+        // Approved: a person decided about this folder, so no link takes it away.
+        if (own.status === "approved") deps.state.forgetWritten(slug);
         return {
           status: own.status === "approved" ? "approved" : "review",
           name: slug,
@@ -384,6 +420,9 @@ const saveDownload = (
         } satisfies ModInstallLinkResult;
       }
       expectedExisting = existingSha256;
+      // Replaced with the person's word: whatever a link made under this name
+      // earlier, the folder is theirs from here on and is never taken away.
+      deps.state.forgetWritten(slug);
     }
 
     const proposal = yield* mods.propose({
@@ -417,7 +456,13 @@ const saveDownload = (
         `The files of "${slug}" were saved, but Persi could not leave the mod waiting for your approval. Turn it off in Settings > Mods if you did not expect it.`,
       );
     }
-    return { status: "review", name: slug, sha256, saved: true } satisfies ModInstallLinkResult;
+    return {
+      status: "review",
+      name: slug,
+      sha256,
+      saved: true,
+      ...(expectedExisting === null ? { created: true } : {}),
+    } satisfies ModInstallLinkResult;
   });
 
 /**
@@ -461,23 +506,10 @@ const installModFromLink = Effect.fn("ModInstallLink.install")(function* (
     } satisfies ModInstallLinkResult;
   }
 
-  // Nothing is ever saved over a link or a file of this name, so nothing is
-  // downloaded for one and no replacement is offered.
-  const target = path.join(deps.modsDir, slug);
-  const inTheWay = Option.isSome(yield* fs.readLink(target).pipe(Effect.option))
-    ? "a link"
-    : Option.match(yield* fs.stat(target).pipe(Effect.option), {
-        onNone: () => null,
-        onSome: (info) => (info.type === "Directory" ? null : "not a folder"),
-      });
-  if (inTheWay !== null) {
-    return refused(
-      `"${slug}" in this machine's mods folder is ${inTheWay}, so a mod cannot be saved there. Nothing was downloaded. Move or remove it, then use the link again.`,
-    );
-  }
+  const blocked = yield* refusalForNoFolder(slug, path.join(deps.modsDir, slug), fs);
+  if (blocked !== null) return blocked;
 
-  if (!state.enter(yield* Clock.currentTimeMillis)) return refused(MOD_LINK_MESSAGES.tooMany);
-  return yield* Effect.gen(function* () {
+  const download = Effect.gen(function* () {
     const download = yield* Effect.promise(() => downloadCatalogMod(slug, deps.fetcher));
     if (!download.ok) return refused(download.message);
     if (download.sha256 !== sha256) return refused(otherContents(slug));
@@ -489,7 +521,14 @@ const installModFromLink = Effect.fn("ModInstallLink.install")(function* (
       );
     }
     return yield* saveDownload(input, download, deps, true);
-  }).pipe(Effect.ensuring(Effect.sync(state.leave)));
+  });
+  // The place is taken and given back as one step: an interrupt between the
+  // two cannot leave it taken for good.
+  return yield* Effect.acquireUseRelease(
+    Clock.currentTimeMillis.pipe(Effect.map(state.enter)),
+    (entered) => (entered ? download : Effect.succeed(refused(MOD_LINK_MESSAGES.tooMany))),
+    (entered) => (entered ? Effect.sync(state.leave) : Effect.void),
+  );
 });
 
 export interface ModInstallLinkDeps {

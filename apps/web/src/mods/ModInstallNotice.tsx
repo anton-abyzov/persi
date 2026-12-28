@@ -94,7 +94,7 @@ export function ModInstallNotice(props: {
   const discard = () => void install({ environmentId, input: { slug, sha256, discard: true } });
   const discarded = useRef(false);
   const discardUnapproved = (shown: ModInstallView | null) => {
-    if (shown?.kind !== "card" || !shown.saved || discarded.current) return;
+    if (shown?.kind !== "card" || !shown.created || discarded.current) return;
     discarded.current = true;
     discard();
   };

@@ -14,11 +14,22 @@ describe("the notice of a mod install link", () => {
       name: "pr-board",
       sha256: SHA,
       saved: false,
+      created: false,
     });
     // Only a call that says it wrote the files has the notice take them away again.
     assert.deepInclude(
       modInstallView({ status: "review", name: "pr-board", sha256: SHA, saved: true }),
-      { kind: "card", saved: true },
+      { kind: "card", saved: true, created: false },
+    );
+    assert.deepInclude(
+      modInstallView({
+        status: "review",
+        name: "pr-board",
+        sha256: SHA,
+        saved: true,
+        created: true,
+      }),
+      { kind: "card", saved: true, created: true },
     );
     for (const view of [
       modInstallView({ status: "discarded", name: "pr-board" }),
