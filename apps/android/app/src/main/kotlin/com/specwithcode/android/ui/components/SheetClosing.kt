@@ -25,19 +25,19 @@ import kotlinx.coroutines.launch
 
 /**
  * A sheet's `onDismiss` that tells the screen once per closing. Material reports a second Back
- * again, and [ReportsHidden] may report what Material just did. Once the sheet is open and still
- * again, because the screen kept it, the screen can be told again.
+ * again, and [ReportsHidden] may report what Material just did. Once the sheet is open or
+ * opening again, because the screen kept it, the screen can be told again.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun rememberOnce(sheet: SheetState, onDismiss: () -> Unit): () -> Unit {
     val dismiss by rememberUpdatedState(onDismiss)
     var told by remember { mutableStateOf(false) }
-    LaunchedEffect(told) {
+    LaunchedEffect(sheet, told) {
         if (told) {
             // Time for the screen to take the sheet away, which ends this.
             delay(REST_MILLIS)
-            snapshotFlow { sheet.rest(held = false) }.first { !it.moving && it.isOpen }
+            snapshotFlow { sheet.rest(held = false) }.first { it.isOpen || (it.moving && it.target != SheetValue.Hidden) }
             told = false
         }
     }

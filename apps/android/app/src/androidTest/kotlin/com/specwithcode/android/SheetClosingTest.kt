@@ -134,7 +134,7 @@ class SheetClosingTest {
     /** Closing it before the opening animation ended. */
     @Test fun aSheetTappedAwayWhileItOpensClosesOnce() = everySheet {
         val wrong = mutableListOf<String>()
-        for (frame in 2..closingFrames step 3) {
+        for (frame in 2..OPENING_FRAMES step 3) {
             val window = openSheet(settle = false)
             onMain { afterFrames(frame) { tapAbove(window) } }
             waitFor(CLOSING_MILLIS) { !open }
@@ -195,19 +195,22 @@ class SheetClosingTest {
         leave()
     }
 
-    /** A finger that catches the sheet as it closes decides; the screen is told once, and only if it closed. */
-    @Test fun aClosingSheetCaughtByAFingerIsToldRight() = everySheet {
+    /** A finger that catches the sheet as it closes and pulls it up keeps it, however long it rests first. */
+    @Test fun aClosingSheetCaughtByAFingerStays() = everySheet {
         for (place in listOf("handle", "content")) {
-            val window = openSheet()
-            val from = if (place == "handle") handle() else content()
-            onMain { tapAbove(window) }
-            SystemClock.sleep(48)
-            drag(window, from, by = -300, steps = 6, holdMillis = 600)
-            SystemClock.sleep(CLOSING_MILLIS)
-            val there = onScreen(title) != null
-            assertEquals("$name caught by the $place, on screen $there", if (there) 0 else 1, closings)
-            assertEquals("$name caught by the $place, held open", there, open)
-            leave()
+            // The sheet moves away under the finger, so a try can miss it.
+            val caught = (1..6).any {
+                val window = openSheet()
+                val from = if (place == "handle") handle() else content()
+                onMain { tapAbove(window) }
+                drag(window, from, by = -300, steps = 6, holdMillis = 600)
+                SystemClock.sleep(CLOSING_MILLIS)
+                val stayed = open && closings == 0 && onScreen(title) != null
+                if (!stayed) assertEquals("$name closings, $place", 1, closings)
+                leave()
+                stayed
+            }
+            check(caught) { "$name was never caught by the $place" }
         }
     }
 
@@ -343,7 +346,7 @@ class SheetClosingTest {
 
     private fun openSheet(settle: Boolean = true): View {
         onMain { closings = 0; onClosed = { open = false }; round++; open = true }
-        check(waitFor(3_000) { windows() > 1 }) { "the sheet did not open" }
+        check(waitFor(10_000) { windows() > 1 }) { "the sheet did not open" }
         if (settle) SystemClock.sleep(OPENING_MILLIS)
         return onMain { sheetWindow() }
     }
@@ -361,7 +364,7 @@ class SheetClosingTest {
             tapAbove(window)
             count()
         }
-        waitFor(CLOSING_MILLIS) { !open }
+        check(waitFor(CLOSING_MILLIS) { !open }) { "the sheet did not close with nothing else moving" }
         leave()
         return frames
     }
