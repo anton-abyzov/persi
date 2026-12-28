@@ -22,6 +22,8 @@ import { SpawnExecutableResolution } from "@specweave-studio/shared/shell";
 
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import * as ModelManifest from "./ModelManifest.ts";
+import { createClaudeNativeCatalog } from "./ClaudeNativeModels.ts";
+import { resolveClaudeModelsForVersion } from "./ClaudeModelCatalog.ts";
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
 import { ProviderInUseError } from "./stagedProviderUpdate.ts";
 import {
@@ -542,10 +544,11 @@ describe("providerMaintenanceRunner", () => {
           ).pipe(
             Effect.tap(() => Effect.sync(() => assert.strictEqual(instanceId, personalInstanceId))),
           ),
-        refreshInstance: (instanceId) =>
+        refreshInstance: (instanceId, options) =>
           registry.refreshInstance(instanceId).pipe(
             Effect.tap(() =>
               Effect.sync(() => {
+                assert.notStrictEqual(options?.fresh, true);
                 refreshedInstanceIds.push(instanceId);
               }),
             ),
@@ -581,6 +584,76 @@ describe("providerMaintenanceRunner", () => {
       ),
     );
   });
+
+  for (const listed of [true, false]) {
+    it.effect(
+      `refreshes only the updated Claude catalog when the instance is ${listed ? "listed" : "absent from the snapshot"}`,
+      () => {
+        const driver = ProviderDriverKind.make("claudeAgent");
+        const instanceId = ProviderInstanceId.make("claude_work");
+        const catalog = createClaudeNativeCatalog({ models: [] });
+        let version = "2.1.353";
+        const probe = () =>
+          catalog.updateNative([
+            {
+              value: "opus",
+              resolvedModel: version === "2.1.353" ? "claude-opus-5-5" : "claude-opus-5-6",
+              displayName: "Opus",
+              description: "",
+            },
+          ]);
+        return Effect.gen(function* () {
+          const models = resolveClaudeModelsForVersion(probe(), version);
+          const target = { ...baseProvider, driver, instanceId, version, models };
+          const sibling = { ...target, instanceId: ProviderInstanceId.make("claude_personal") };
+          const { registry, providersRef } = yield* makeRegistry([target, sibling]);
+          const updater = yield* makeTestRunner({
+            ...registry,
+            getProviders: listed ? registry.getProviders : Effect.succeed([sibling]),
+            getProviderMaintenanceCapabilitiesForInstance: () =>
+              Effect.succeed(
+                makeProviderMaintenanceCapabilities({
+                  provider: driver,
+                  packageName: "@anthropic-ai/claude-code",
+                  updateExecutable: "claude",
+                  updateArgs: ["update"],
+                  updateLockKey: "claude-native",
+                }),
+              ),
+            // The binary version changes in place. Its cached models survive a normal refresh.
+            refreshInstance: (id, options) =>
+              Ref.updateAndGet(providersRef, (providers) => {
+                assert.strictEqual(id, instanceId);
+                const rows = options?.fresh ? probe() : catalog.current();
+                return providers.map((provider) =>
+                  provider.instanceId === id
+                    ? { ...provider, version, models: resolveClaudeModelsForVersion(rows, version) }
+                    : provider,
+                );
+              }),
+          });
+
+          const { providers } = yield* updater.updateProvider({ provider: driver, instanceId });
+          assert.strictEqual(providers[0]?.updateState?.status, "succeeded");
+          assert.strictEqual(providers[0]?.version, "2.1.358");
+          assert.strictEqual(providers[0]?.models[0]?.slug, "claude-opus-5-6");
+          assert.strictEqual(providers[0]?.models[0]?.isCustom, false);
+          assert.deepStrictEqual(providers[1], sibling);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerNonWindowsPlatform,
+              layerLatestVersionHttpClient("2.1.358"),
+              layerMockSpawner(() => {
+                version = "2.1.358";
+                return { stdout: "updated" };
+              }),
+            ),
+          ),
+        );
+      },
+    );
+  }
 
   it.effect("records command failure output in provider update state", () =>
     Effect.gen(function* () {
