@@ -26,8 +26,7 @@ final class PictureSaveUITests: SWCUITestCase {
     XCTAssertTrue(appeared, "Touch and hold on a reply picture offers no Save to Photos")
     XCTAssertTrue(button("Share…").exists, "Touch and hold on a reply picture offers no Share")
     save.tap()
-    allowPhotosIfAsked()
-    XCTAssertTrue(app.staticTexts["Saved to Photos"].waitForExistence(timeout: 15), "Saving from the reply did not confirm")
+    XCTAssertTrue(savedAfterAllowing(), "Saving from the reply did not confirm")
     capture("reply-saved")
 
     // The same picture in the file viewer.
@@ -46,8 +45,7 @@ final class PictureSaveUITests: SWCUITestCase {
     XCTAssertFalse(button("Share…").waitForExistence(timeout: 2), "The web view still opens its own picture menu")
 
     viewerSave.tap()
-    allowPhotosIfAsked()
-    XCTAssertTrue(app.staticTexts["Saved to Photos"].waitForExistence(timeout: 15), "Saving from the viewer did not confirm")
+    XCTAssertTrue(savedAfterAllowing(), "Saving from the viewer did not confirm")
     capture("viewer-saved")
 
     XCTAssertTrue(waitUntil { viewerShare.isEnabled })
@@ -59,13 +57,20 @@ final class PictureSaveUITests: SWCUITestCase {
     capture("viewer-share")
   }
 
-  /// The first save asks for add-only access; later runs on the same simulator do not.
-  private func allowPhotosIfAsked() {
+  /// Waits for "Saved to Photos". The first save on a simulator asks for
+  /// add-only access first; the message stays up for a moment only, so both are watched at once.
+  private func savedAfterAllowing() -> Bool {
     let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     let allow = springboard.alerts.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "OK", "Allow Full Access"])).firstMatch
-    guard allow.waitForExistence(timeout: 4) else { return }
-    capture("photos-permission")
-    allow.tap()
+    let saved = app.staticTexts["Saved to Photos"]
+    return waitUntil(timeout: 20) {
+      if saved.exists { return true }
+      if allow.exists {
+        capture("photos-permission")
+        allow.tap()
+      }
+      return false
+    }
   }
 
   private func capture(_ name: String) {
