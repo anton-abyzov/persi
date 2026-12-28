@@ -643,7 +643,6 @@ export async function dismissStudioRemoteWorker(
   return result.value;
 }
 
-/** Stops new workers there and revokes this server's grant on that machine. */
 async function sendWorkerAsk(
   here: EnvironmentId,
   input: Parameters<typeof requestFleetWorkersAsk>[1],
@@ -681,6 +680,7 @@ export const declineMachineAsk = (here: EnvironmentId, coordinator: EnvironmentI
     "Could not save this answer. Try again.",
   );
 
+/** Stops new workers there and revokes this server's grant on that machine. */
 export async function stopStudioFleetWorkers(
   environmentId: EnvironmentId,
   id: string,

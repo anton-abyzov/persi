@@ -51,6 +51,7 @@ import * as ProjectService from "./project/ProjectService.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as FleetWorkerGrants from "./fleet/FleetWorkerGrants.ts";
 import * as RemoteWorkers from "./fleet/RemoteWorkers.ts";
+import { askForWork, readWorkerAsks, receiveAsk } from "./fleet/workerAsks.ts";
 import * as FleetHttp from "./studioFleetHttp.ts";
 import * as FleetDiskRoom from "./fleet/fleetDiskRoom.ts";
 import * as FleetSkills from "./fleet/fleetSkills.ts";
@@ -544,6 +545,8 @@ async function api(
     );
   };
   return {
+    /** Read lazily: the folder is made with the first request. */
+    baseDir: () => baseDir,
     request,
     dismissRemoteWorker,
     diskRoom,
@@ -1206,9 +1209,12 @@ describe("letting a fleet machine run workers here, from here", () => {
       },
     );
     try {
+      await owner.request();
+      await receiveAsk(owner.baseDir(), { environmentId: "env-m1", id: "ask-from-m1" });
       const response = await owner.workers("incoming", { id: "m1", access: "auto" });
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual(workers);
+      expect((await readWorkerAsks(owner.baseDir())).received).toEqual([]);
       expect(phoneAuth.revokedPairingLinks).toEqual([]);
     } finally {
       await owner.dispose();
@@ -2175,6 +2181,54 @@ describe("asking another machine to allow this one (2089)", () => {
       expect(await refused.text()).toContain("cannot read an ask");
     } finally {
       await server.dispose();
+    }
+  });
+  it("ends the ask on both machines once access is allowed, with no app open to notice", async () => {
+    phoneAuth.managers = ["env-m1", "env-m2"];
+    const m2 = "https://m2.example.ts.net";
+    const line = encodeFleetJoinCode({
+      url: m2,
+      environmentId: "env-m2",
+      label: "M2",
+      managementToken: "management-secret",
+    });
+    vi.stubGlobal("fetch", fakeMachine().fetcher);
+    const owner = await api(undefined, false, ORIGIN);
+    const sent = async (dir: string) =>
+      (await readWorkerAsks(dir)).sent.map((ask) => ask.environmentId);
+    try {
+      await owner.workers("ask", { environmentId: "env-m1" });
+      expect(await sent(owner.baseDir())).toEqual(["env-m1"]);
+      expect((await owner.workers("allow", { id: "m1", access: "auto" })).status).toBe(200);
+      expect(await sent(owner.baseDir())).toEqual([]);
+    } finally {
+      await owner.dispose();
+    }
+    vi.stubGlobal("fetch", fakeMachine({ environmentId: "env-m2", origins: [m2] }).fetcher);
+    const connect = await api(
+      AuthStandardClientScopes,
+      false,
+      ORIGIN,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { subject: "cloud-connect" },
+    );
+    try {
+      await connect.request();
+      const dir = connect.baseDir();
+      for (const environmentId of ["env-m1", "env-m2"])
+        await askForWork(dir, { environmentId, heldUntil: null });
+      const joined = await connect.workers(
+        "account-join",
+        { invitation: line, access: "auto" },
+        { authorization: "Bearer synthetic-session" },
+      );
+      expect(joined.status).toBe(200);
+      expect(await sent(dir)).toEqual(["env-m1"]);
+    } finally {
+      await connect.dispose();
     }
   });
   it("takes an ask or an answer only from this machine's own access manager", async () => {
