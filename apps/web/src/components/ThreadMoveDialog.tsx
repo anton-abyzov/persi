@@ -602,7 +602,7 @@ function ThreadMoveDialog({
                           <Button
                             type="button"
                             size="xs"
-                            variant="ghost"
+                            variant="outline"
                             onClick={() => {
                               setQuery("");
                               searchInputRef.current?.focus();
