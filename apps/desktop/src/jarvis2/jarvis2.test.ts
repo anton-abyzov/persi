@@ -1496,3 +1496,194 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
     expect(racing.navigated).toEqual([]);
   });
 });
+
+describe("Jarvis 2 gestures and open targets on the desktop", () => {
+  const previewLook = {
+    bundleId: "com.apple.Preview",
+    appName: "Preview",
+    windowTitle: "Sketch.png",
+    viewportWidth: 1440,
+    viewportHeight: 900,
+    axSummary: "",
+    hasScreenshot: false,
+    screenHash: "preview-1",
+    layoutOrientation: null,
+  };
+  const previewFingerprint = {
+    bundleId: "com.apple.Preview",
+    appName: "Preview",
+    windowTitle: "Sketch.png",
+    screenHash: "preview-1",
+  };
+
+  it("sends move_pointer, drag, draw, open_url and open_path ops and refuses out-of-bounds requests", async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const adapter = createMacHelperAdapter({
+      send: async (req) => {
+        sent.push({ ...req });
+        return { event: "response", id: req.id, ok: true, detail: `done:${req.op}` };
+      },
+    });
+    expect((await adapter.executeAction({ id: "m", kind: "move_pointer", x: 10, y: 20 })).ok).toBe(
+      true,
+    );
+    expect(
+      (await adapter.executeAction({ id: "d", kind: "drag", x: 1, y: 2, toX: 3, toY: 4 })).ok,
+    ).toBe(true);
+    expect(
+      (
+        await adapter.executeAction({
+          id: "w",
+          kind: "draw",
+          points: [
+            { x: 1, y: 1 },
+            { x: 5, y: 5 },
+          ],
+        })
+      ).ok,
+    ).toBe(true);
+    expect(
+      (await adapter.executeAction({ id: "u", kind: "open_url", url: "https://example.com" })).ok,
+    ).toBe(true);
+    expect(
+      (await adapter.executeAction({ id: "p", kind: "open_path", path: "/Users/tester/a.pdf" })).ok,
+    ).toBe(true);
+    expect(sent.map(({ id: _id, ...rest }) => rest)).toEqual([
+      { op: "move_pointer", x: 10, y: 20 },
+      { op: "drag", x: 1, y: 2, toX: 3, toY: 4 },
+      {
+        op: "draw",
+        points: [
+          { x: 1, y: 1 },
+          { x: 5, y: 5 },
+        ],
+      },
+      { op: "open_url", url: "https://example.com" },
+      { op: "open_path", path: "/Users/tester/a.pdf" },
+    ]);
+
+    // Out-of-bounds requests never reach the helper.
+    sent.length = 0;
+    const tooMany = Array.from({ length: 201 }, (_, i) => ({ x: i, y: i }));
+    expect(await adapter.executeAction({ id: "w2", kind: "draw", points: tooMany })).toEqual({
+      ok: false,
+      detail: "invalid_helper_request",
+    });
+    expect(
+      await adapter.executeAction({ id: "m2", kind: "move_pointer", x: 1e9, y: 0 }),
+    ).toEqual({ ok: false, detail: "invalid_helper_request" });
+    expect(await adapter.executeAction({ id: "d2", kind: "drag", x: 1, y: 2 })).toEqual({
+      ok: false,
+      detail: "missing_drag_coordinates",
+    });
+    expect(sent).toEqual([]);
+  });
+
+  it("stops before the next gesture step when Stop lands while a drag is in flight", async () => {
+    const { coordinator } = makeVoiceHarness();
+    const executed: string[] = [];
+    let releaseDrag: (() => void) | null = null;
+    let markDragStarted: (() => void) | null = null;
+    const dragStarted = new Promise<void>((resolve) => {
+      markDragStarted = resolve;
+    });
+    const adapter = createMacHelperAdapter(
+      { send: async (req) => ({ event: "response", id: req.id, ok: true, detail: "ok" }) },
+      {
+        captureLook: async () => previewLook,
+        screenFingerprint: async () => previewFingerprint,
+        elementAtPoint: async () => ({
+          role: "AXImage",
+          title: "Canvas",
+          ownerAppName: "Preview",
+          ownerBundleId: "com.apple.Preview",
+        }),
+        executeAction: async (action) => {
+          executed.push(action.id);
+          if (action.kind === "drag") {
+            markDragStarted?.();
+            await new Promise<void>((resolve) => {
+              releaseDrag = resolve;
+            });
+          }
+          return { ok: true, detail: "ok" };
+        },
+      },
+    );
+    const engine = new Jarvis2TurnEngine({
+      adapter,
+      voice: coordinator,
+      lock: new Jarvis2EngineLock(),
+      nowMs: () => 1_000,
+      speakReplies: false,
+      requestPlan: async () => ({
+        replyText: "Drawing.",
+        actions: [
+          { id: "g1", kind: "drag", x: 10, y: 10, toX: 50, toY: 50 },
+          {
+            id: "g2",
+            kind: "draw",
+            points: [
+              { x: 60, y: 60 },
+              { x: 90, y: 90 },
+            ],
+          },
+        ],
+      }),
+      awaitPhysicalApproval: async () => ({ approved: false, method: "cancelled" }),
+    });
+
+    const turn = engine.handleUtterance("Draw a line in Preview");
+    await dragStarted;
+    await engine.triggerTakeover("stop_button");
+    (releaseDrag as (() => void) | null)?.();
+    const outcome = await turn;
+    expect(outcome.status).toBe("halted_takeover");
+    expect(executed).toEqual(["g1"]);
+  });
+
+  it("reclassifies planner gestures and never runs a drag that ends on Persi", async () => {
+    const { coordinator } = makeVoiceHarness();
+    const executed: string[] = [];
+    const points: Array<[number, number]> = [];
+    const adapter = createMacHelperAdapter(
+      { send: async (req) => ({ event: "response", id: req.id, ok: true, detail: "ok" }) },
+      {
+        captureLook: async () => previewLook,
+        screenFingerprint: async () => previewFingerprint,
+        elementAtPoint: async (x, y) => {
+          points.push([x, y]);
+          return x > 100
+            ? { role: "AXWindow", title: "Persi", ownerAppName: "Persi", ownerBundleId: "com.specweave.studio" }
+            : { role: "AXImage", title: "Canvas", ownerAppName: "Preview", ownerBundleId: "com.apple.Preview" };
+        },
+        executeAction: async (action) => {
+          executed.push(action.id);
+          return { ok: true, detail: "ok" };
+        },
+      },
+    );
+    const engine = new Jarvis2TurnEngine({
+      adapter,
+      voice: coordinator,
+      lock: new Jarvis2EngineLock(),
+      nowMs: () => 1_000,
+      speakReplies: false,
+      homeDirectory: "/Users/tester",
+      requestPlan: async () => ({
+        replyText: "Moving it.",
+        actions: [
+          { id: "ok-drag", kind: "drag", x: 10, y: 10, toX: 50, toY: 50 },
+          { id: "into-persi", kind: "drag", x: 10, y: 10, toX: 500, toY: 50 },
+          { id: "bad-path", kind: "open_path", path: "/Users/tester/.ssh/id_rsa" },
+        ],
+      }),
+      awaitPhysicalApproval: async () => ({ approved: false, method: "cancelled" }),
+    });
+    await engine.handleUtterance("Drag the shape over");
+    expect(executed).toEqual(["ok-drag"]);
+    // Both ends of each gesture were looked up.
+    expect(points).toContainEqual([50, 50]);
+    expect(points).toContainEqual([500, 50]);
+  });
+});

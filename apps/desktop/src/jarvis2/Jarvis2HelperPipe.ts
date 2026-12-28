@@ -9,13 +9,16 @@ import {
   type Jarvis2Platform,
   type Jarvis2PlatformRollout,
 } from "@specweave-studio/shared/jarvis2/protocol";
-import type {
-  Jarvis2LayoutOrientation,
-  Jarvis2NativeElementInfo,
-  Jarvis2NativeEvent,
-  Jarvis2NativeRequest,
-  Jarvis2PermissionSnapshot,
-  Jarvis2ProposedAction,
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import {
+  Jarvis2NativeRequestSchema,
+  type Jarvis2LayoutOrientation,
+  type Jarvis2NativeElementInfo,
+  type Jarvis2NativeEvent,
+  type Jarvis2NativeRequest,
+  type Jarvis2PermissionSnapshot,
+  type Jarvis2ProposedAction,
 } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
 
 export interface Jarvis2ScreenLook {
@@ -89,6 +92,20 @@ export interface Jarvis2HelperPipeTransport {
     request: Jarvis2NativeRequest,
     options?: { readonly timeoutMs?: number },
   ) => Promise<Jarvis2NativeEvent>;
+}
+
+const decodeNativeRequestOption = Schema.decodeUnknownOption(Jarvis2NativeRequestSchema);
+
+/** Gesture and open requests are checked against the helper schema bounds before they are sent. */
+async function sendChecked(
+  transport: Jarvis2HelperPipeTransport,
+  request: unknown,
+): Promise<Jarvis2ExecutionReceipt> {
+  const decoded = decodeNativeRequestOption(request);
+  if (Option.isNone(decoded)) {
+    return { ok: false, detail: "invalid_helper_request" };
+  }
+  return asReceipt(await transport.send(decoded.value));
 }
 
 function asReceipt(event: Jarvis2NativeEvent): Jarvis2ExecutionReceipt {
@@ -314,6 +331,46 @@ export function createMacHelperAdapter(
               deltaY: action.deltaY ?? 0,
             }),
           );
+        case "move_pointer":
+          if (action.x === undefined || action.y === undefined) {
+            return { ok: false, detail: "missing_pointer_coordinates" };
+          }
+          return sendChecked(transport, {
+            id: nextId(),
+            op: "move_pointer",
+            x: action.x,
+            y: action.y,
+          });
+        case "drag":
+          if (
+            action.x === undefined ||
+            action.y === undefined ||
+            action.toX === undefined ||
+            action.toY === undefined
+          ) {
+            return { ok: false, detail: "missing_drag_coordinates" };
+          }
+          return sendChecked(transport, {
+            id: nextId(),
+            op: "drag",
+            x: action.x,
+            y: action.y,
+            toX: action.toX,
+            toY: action.toY,
+          });
+        case "draw":
+          if (action.points === undefined) return { ok: false, detail: "missing_draw_points" };
+          return sendChecked(transport, {
+            id: nextId(),
+            op: "draw",
+            points: action.points.map((p) => ({ x: p.x, y: p.y })),
+          });
+        case "open_url":
+          if (!action.url) return { ok: false, detail: "missing_url" };
+          return sendChecked(transport, { id: nextId(), op: "open_url", url: action.url });
+        case "open_path":
+          if (!action.path) return { ok: false, detail: "missing_path" };
+          return sendChecked(transport, { id: nextId(), op: "open_path", path: action.path });
         default:
           return { ok: false, detail: `mac_helper_action_unwired:${action.kind}` };
       }

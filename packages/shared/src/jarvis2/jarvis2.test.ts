@@ -22,7 +22,13 @@ import {
   formatJarvis2ApprovalSummary,
   parseInstantMacCommand,
   Jarvis2NativeRequestSchema,
+  JARVIS2_MAX_DRAW_POINTS,
+  classifyJarvis2OpenPath,
+  classifyJarvis2OpenUrl,
+  jarvis2GestureEndpoints,
   parseJarvis2PlannerJson,
+  type Jarvis2ActionSafetyContext,
+  type Jarvis2ProposedAction,
 } from "./safetyAndCommands.ts";
 
 const decodeJarvis2NativeRequest = Schema.decodeUnknownSync(Jarvis2NativeRequestSchema);
@@ -943,5 +949,374 @@ describe("Jarvis 2 safety gate, 0 ms instant Mac commands, and layout cache", ()
       id: "o1",
       op: "open_persi",
     });
+  });
+});
+
+describe("Jarvis 2 gestures and open targets", () => {
+  const HOME = "/Users/tester";
+  const finder = { ownerAppName: "Finder", ownerBundleId: "com.apple.finder" };
+  const ends = (
+    start: { readonly ownerAppName?: string; readonly ownerBundleId?: string; readonly title?: string },
+    end?: { readonly ownerAppName?: string; readonly ownerBundleId?: string; readonly title?: string },
+    front: { readonly app: string; readonly bundle: string } = {
+      app: "Finder",
+      bundle: "com.apple.finder",
+    },
+  ): Jarvis2ActionSafetyContext => ({
+    frontmostApp: front.app,
+    frontmostBundleId: front.bundle,
+    elementUnderPointerChecked: true,
+    ...(start.ownerAppName ? { elementUnderPointerOwnerApp: start.ownerAppName } : {}),
+    ...(start.ownerBundleId ? { elementUnderPointerOwnerBundleId: start.ownerBundleId } : {}),
+    ...(start.title ? { elementUnderPointerTitle: start.title } : {}),
+    ...(end
+      ? {
+          gestureEndChecked: true,
+          ...(end.ownerAppName ? { gestureEndOwnerApp: end.ownerAppName } : {}),
+          ...(end.ownerBundleId ? { gestureEndOwnerBundleId: end.ownerBundleId } : {}),
+          ...(end.title ? { gestureEndTitle: end.title } : {}),
+        }
+      : {}),
+  });
+  const drag: Jarvis2ProposedAction = { id: "d1", kind: "drag", x: 10, y: 10, toX: 300, toY: 200 };
+  const draw: Jarvis2ProposedAction = {
+    id: "w1",
+    kind: "draw",
+    points: [
+      { x: 10, y: 10 },
+      { x: 40, y: 60 },
+      { x: 90, y: 20 },
+    ],
+  };
+  const move: Jarvis2ProposedAction = { id: "m1", kind: "move_pointer", x: 50, y: 60 };
+
+  it("lets verified gestures inside one ordinary app run, and needs both ends verified", () => {
+    const preview = { ownerAppName: "Preview", ownerBundleId: "com.apple.Preview" };
+    const previewFront = { app: "Preview", bundle: "com.apple.Preview" };
+    expect(classifyJarvis2Action(drag, ends(finder, finder)).decision).toBe("harmless_immediate");
+    expect(classifyJarvis2Action(draw, ends(preview, preview, previewFront)).decision).toBe(
+      "harmless_immediate",
+    );
+    expect(classifyJarvis2Action(move, ends(finder)).decision).toBe("harmless_immediate");
+
+    // Unverified start or end, or an end with no known owner app: physical click.
+    expect(classifyJarvis2Action(drag, { frontmostApp: "Finder" }).decision).toBe(
+      "confirm_physical_click",
+    );
+    expect(classifyJarvis2Action(drag, ends(finder)).decision).toBe("confirm_physical_click");
+    expect(classifyJarvis2Action(drag, ends(finder, {})).decision).toBe("confirm_physical_click");
+    expect(classifyJarvis2Action(move, { frontmostApp: "Finder" }).decision).toBe(
+      "confirm_physical_click",
+    );
+    const verdict = classifyJarvis2Action(drag, ends(finder));
+    expect(verdict.decision === "confirm_physical_click" && verdict.voiceApprovalAllowed).toBe(
+      false,
+    );
+  });
+
+  it("blocks gestures that start or end on Persi, at either end, and keeps protected apps physical", () => {
+    const persi = { ownerAppName: "Persi", ownerBundleId: "com.specweave.studio" };
+    expect(classifyJarvis2Action(drag, ends(persi, finder)).decision).toBe("blocked");
+    expect(classifyJarvis2Action(drag, ends(finder, persi)).decision).toBe("blocked");
+    expect(classifyJarvis2Action(draw, ends(finder, persi)).decision).toBe("blocked");
+    expect(classifyJarvis2Action(move, ends(persi)).decision).toBe("blocked");
+    expect(
+      classifyJarvis2Action(drag, ends(finder, finder, { app: "Persi", bundle: "com.specweave.studio" }))
+        .decision,
+    ).toBe("blocked");
+    // The approval panel itself, under the end point.
+    expect(
+      classifyJarvis2Action(drag, ends(finder, { ownerAppName: "persi-jarvis2-control (Persi)" }))
+        .decision,
+    ).toBe("blocked");
+    // A Persi state name under the end point.
+    expect(
+      classifyJarvis2Action(drag, ends(finder, { ...finder, title: "statev2.sqlite" })).decision,
+    ).toBe("blocked");
+
+    for (const end of [
+      { ownerAppName: "System Settings", ownerBundleId: "com.apple.systempreferences" },
+      { ownerAppName: "Keychain Access", ownerBundleId: "com.apple.keychainaccess" },
+      { ownerAppName: "Terminal", ownerBundleId: "com.apple.Terminal" },
+      { ownerAppName: "1Password" },
+    ]) {
+      for (const action of [drag, draw]) {
+        const into = classifyJarvis2Action(action, ends(finder, end));
+        expect(into.decision, `${action.kind} into ${end.ownerAppName}`).toBe("confirm_physical_click");
+        const from = classifyJarvis2Action(action, ends(end, finder));
+        expect(from.decision, `${action.kind} from ${end.ownerAppName}`).toBe("confirm_physical_click");
+      }
+      expect(classifyJarvis2Action(move, ends(end)).decision).toBe("confirm_physical_click");
+    }
+  });
+
+  it("needs a physical click for the Trash, the Dock, other apps, messaging and risky targets", () => {
+    const dock = { ownerAppName: "Dock", ownerBundleId: "com.apple.dock" };
+    expect(classifyJarvis2Action(drag, ends(finder, dock)).decision).toBe("confirm_physical_click");
+    expect(classifyJarvis2Action(drag, ends(dock, finder)).decision).toBe("confirm_physical_click");
+    expect(
+      classifyJarvis2Action(drag, ends(finder, { ...finder, title: "Trash" })).decision,
+    ).toBe("confirm_physical_click");
+    expect(
+      classifyJarvis2Action(drag, ends(finder, { ownerAppName: "Safari", ownerBundleId: "com.apple.Safari" }))
+        .decision,
+    ).toBe("confirm_physical_click");
+    const slack = { ownerAppName: "Slack", ownerBundleId: "com.tinyspeck.slackmacgap" };
+    expect(
+      classifyJarvis2Action(draw, ends(slack, slack, { app: "Slack", bundle: "com.tinyspeck.slackmacgap" }))
+        .decision,
+    ).toBe("confirm_physical_click");
+    expect(
+      classifyJarvis2Action(drag, ends(finder, { ...finder, title: "Delete" })).decision,
+    ).toBe("confirm_physical_click");
+    expect(
+      classifyJarvis2Action({ ...drag, irreversibleHint: true }, ends(finder, finder)).decision,
+    ).toBe("confirm_physical_click");
+  });
+
+  it("blocks gestures with missing or out-of-range geometry", () => {
+    expect(classifyJarvis2Action({ id: "d", kind: "drag", x: 1, y: 1 }, ends(finder, finder)).decision).toBe(
+      "blocked",
+    );
+    expect(
+      classifyJarvis2Action({ ...drag, toX: Number.POSITIVE_INFINITY }, ends(finder, finder)).decision,
+    ).toBe("blocked");
+    expect(
+      classifyJarvis2Action({ ...drag, toX: 1e9 }, ends(finder, finder)).decision,
+    ).toBe("blocked");
+    expect(
+      classifyJarvis2Action({ id: "w", kind: "draw", points: [{ x: 1, y: 1 }] }, ends(finder, finder))
+        .decision,
+    ).toBe("blocked");
+    const tooMany = Array.from({ length: JARVIS2_MAX_DRAW_POINTS + 1 }, (_, i) => ({ x: i, y: i }));
+    expect(
+      classifyJarvis2Action({ id: "w", kind: "draw", points: tooMany }, ends(finder, finder)).decision,
+    ).toBe("blocked");
+    expect(jarvis2GestureEndpoints(draw)).toEqual({ start: { x: 10, y: 10 }, end: { x: 90, y: 20 } });
+    expect(jarvis2GestureEndpoints(move)).toEqual({ start: { x: 50, y: 60 }, end: null });
+    expect(jarvis2GestureEndpoints({ id: "c", kind: "click", x: 1, y: 1 })).toBeNull();
+  });
+
+  it("opens public web pages, asks for mailto, and blocks every other scheme, credentials and local hosts", () => {
+    const decision = (url: string) => classifyJarvis2OpenUrl(url).decision;
+    expect(decision("https://example.com/docs?q=1")).toBe("harmless_immediate");
+    expect(decision("http://example.org")).toBe("harmless_immediate");
+    expect(decision("mailto:someone@example.com")).toBe("confirm_physical_click");
+    for (const url of [
+      "file:///etc/passwd",
+      "FILE:///Users/tester/.ssh/id_rsa",
+      "javascript:alert(1)",
+      "data:text/html,<script>1</script>",
+      "vbscript:msgbox",
+      "x-apple.systempreferences:com.apple.preference.security",
+      "ssh://example.com",
+      "slack://open",
+      "persi://thread/abc",
+      "studio://settings",
+      "specwithcode://open",
+      "https://user:secret@example.com/",
+      "https://token@example.com/",
+      "http://localhost:3773/",
+      "http://127.0.0.1:3773/api",
+      "http://2130706433/",
+      "http://0x7f.1/",
+      "http://0.0.0.0/",
+      "http://[::1]/",
+      "http://[::ffff:127.0.0.1]/",
+      "http://169.254.169.254/latest/meta-data",
+      "http://metadata.google.internal/",
+      "https://app.localhost/",
+      " https://example.com",
+      "https://exa mple.com",
+      "https:\\\\example.com",
+      "https://example.com/\u202e",
+      "example.com",
+      "",
+      `https://example.com/${"a".repeat(2_100)}`,
+    ]) {
+      expect(decision(url), url).toBe("blocked");
+    }
+    expect(decision("http://192.168.1.10/")).toBe("confirm_physical_click");
+    expect(decision("http://printer.local/")).toBe("confirm_physical_click");
+    expect(decision("http://intranet/")).toBe("confirm_physical_click");
+
+    // Through the gate: the frontmost app does not matter, a Persi target app still blocks.
+    expect(
+      classifyJarvis2Action(
+        { id: "u", kind: "open_url", url: "https://example.com" },
+        { frontmostApp: "Persi", frontmostBundleId: "com.specweave.studio" },
+      ).decision,
+    ).toBe("harmless_immediate");
+    expect(
+      classifyJarvis2Action({ id: "u", kind: "open_url", url: "https://example.com", targetApp: "Persi" })
+        .decision,
+    ).toBe("blocked");
+    expect(
+      classifyJarvis2Action({ id: "u", kind: "open_url", url: "https://example.com", targetApp: "Terminal" })
+        .decision,
+    ).toBe("confirm_physical_click");
+    expect(
+      classifyJarvis2Action({ id: "u", kind: "open_url", url: "https://example.com", irreversibleHint: true })
+        .decision,
+    ).toBe("confirm_physical_click");
+  });
+
+  it("opens only normalized paths inside home that are not hidden, Library, credentials or executables", () => {
+    const decision = (path: string, ...home: [string | undefined] | []) =>
+      classifyJarvis2OpenPath(path, home.length === 0 ? HOME : home[0]).decision;
+    expect(decision(`${HOME}/Documents/report.pdf`)).toBe("harmless_immediate");
+    expect(decision(`${HOME}/Desktop/Project Notes`)).toBe("harmless_immediate");
+    expect(decision(`${HOME}/Documents/Keynote deck.key`)).toBe("harmless_immediate");
+    expect(decision(HOME)).toBe("harmless_immediate");
+    // A dot-leading name is hidden, even when it is not a traversal segment.
+    expect(decision(`${HOME}/Documents/..notes.txt`)).toBe("blocked");
+    for (const path of [
+      `${HOME}/Documents/../.ssh/id_rsa`,
+      `${HOME}/Documents/./report.pdf`,
+      `${HOME}//Documents`,
+      `${HOME}/Documents/`,
+      "~/Documents/report.pdf",
+      "Documents/report.pdf",
+      "/etc/hosts",
+      "/Users/tester2/Documents/a.pdf",
+      "/Users/other/Documents/a.pdf",
+      "/Applications/Persi.app",
+      "/",
+      `${HOME}/.ssh/id_ed25519`,
+      `${HOME}/.specwithcode/userdata/statev2.sqlite`,
+      `${HOME}/.specwithcode`,
+      `${HOME}/.specweave-studio/config.json`,
+      `${HOME}/.aws/credentials`,
+      `${HOME}/.config/gh/hosts.yml`,
+      `${HOME}/Projects/app/.env`,
+      `${HOME}/Library/Keychains/login.keychain-db`,
+      `${HOME}/Library/Application Support/Persi/state.json`,
+      `${HOME}/library/Application Support/SpecWithCode`,
+      `${HOME}/Documents/credentials`,
+      `${HOME}/Documents/Secrets/plan.txt`,
+      `${HOME}/Documents/server.pem`,
+      `${HOME}/Documents/id_rsa`,
+      `${HOME}/Documents/backup.keychain`,
+      `${HOME}/Downloads/Installer.pkg`,
+      `${HOME}/Downloads/run.command`,
+      `${HOME}/Downloads/setup.sh`,
+      `${HOME}/Downloads/tool.py`,
+      `${HOME}/Applications/Tool.app`,
+      `${HOME}/Applications/Tool.APP/Contents/MacOS/tool`,
+      `${HOME}/Desktop/shortcut.webloc`,
+      `${HOME}/Desktop/Disk.dmg`,
+      `${HOME}/Documents/a\u0000.pdf`,
+      `${HOME}/Documents/a\nb.pdf`,
+      `${HOME}/Documents/\u202ecod.pdf`,
+      `${HOME}/${"a".repeat(1_100)}`,
+      "",
+    ]) {
+      expect(decision(path), path).toBe("blocked");
+    }
+    // No known home folder: nothing opens.
+    expect(decision(`${HOME}/Documents/report.pdf`, undefined)).toBe("blocked");
+    expect(decision(`${HOME}/Documents/report.pdf`, "relative/home")).toBe("blocked");
+    expect(decision(`${HOME}/Documents/report.pdf`, `${HOME}/`)).toBe("harmless_immediate");
+
+    // Through the gate, with the home from the desktop context.
+    const open = (path: string, context?: Jarvis2ActionSafetyContext) =>
+      classifyJarvis2Action({ id: "p", kind: "open_path", path }, context).decision;
+    expect(open(`${HOME}/Documents/report.pdf`, { homeDirectory: HOME })).toBe("harmless_immediate");
+    expect(open(`${HOME}/Documents/report.pdf`)).toBe("blocked");
+    expect(open(`${HOME}/Documents/statev2.sqlite`, { homeDirectory: HOME })).toBe("blocked");
+    expect(open(`${HOME}/Documents/keychain-export.txt`, { homeDirectory: HOME })).toBe("blocked");
+    expect(
+      classifyJarvis2Action(
+        { id: "p", kind: "open_path", path: `${HOME}/Documents/a.pdf`, targetApp: "Persi" },
+        { homeDirectory: HOME },
+      ).decision,
+    ).toBe("blocked");
+  });
+
+  it("shows the real address, path and gesture ends on the approval panel, never only the planner label", () => {
+    expect(
+      formatJarvis2ApprovalSummary({
+        id: "u",
+        kind: "open_url",
+        url: "mailto:a@example.com",
+        label: "Open docs",
+      }),
+    ).toBe('"mailto:a@example.com" (open link in its default app) (note: Open docs)');
+    expect(
+      formatJarvis2ApprovalSummary({ id: "p", kind: "open_path", path: `${HOME}/a\nb.pdf` }),
+    ).toBe(`"${HOME}/a\\nb.pdf" (open in its default app)`);
+    expect(
+      formatJarvis2ApprovalSummary(
+        { ...drag, label: "Tidy up" },
+        ends(finder, { ownerAppName: "Dock", title: "Trash" }),
+      ),
+    ).toBe('drag from (10, 10) in Finder to (300, 200) "Trash" in Dock (note: Tidy up)');
+    expect(formatJarvis2ApprovalSummary(draw, ends(finder, finder))).toBe(
+      "draw 3 points from (10, 10) in Finder to (90, 20) in Finder",
+    );
+  });
+
+  it("parses gesture and open fields from the planner and drops bad polylines whole", () => {
+    const tooMany = Array.from({ length: 201 }, (_, i) => ({ x: i, y: i }));
+    const parsed = parseJarvis2PlannerJson(
+      JSON.stringify({
+        replyText: "Done",
+        actions: [
+          { id: "a", kind: "drag", x: 1, y: 2, toX: 3, toY: 4 },
+          { id: "b", kind: "draw", points: [{ x: 1, y: 1 }, { x: 5, y: 5 }] },
+          { id: "c", kind: "draw", points: tooMany },
+          { id: "d", kind: "draw", points: [{ x: 1, y: 1 }, { x: -5, y: 5 }] },
+          { id: "e", kind: "draw", points: [{ x: 1, y: 1 }, { x: "5", y: 5 }] },
+          { id: "f", kind: "open_url", url: "https://example.com" },
+          { id: "g", kind: "open_path", path: `${HOME}/a.pdf` },
+          { id: "h", kind: "move_pointer", x: 9, y: 9 },
+          { id: "i", kind: "click", x: 1, y: 1, points: [{ x: 1, y: 1 }, { x: 2, y: 2 }] },
+          { id: "j", kind: "open_url", url: `https://example.com/${"a".repeat(2_100)}` },
+        ],
+      }),
+    );
+    expect(parsed.actions.map((a) => a.id)).toEqual(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]);
+    expect(parsed.actions[0]).toMatchObject({ kind: "drag", x: 1, y: 2, toX: 3, toY: 4 });
+    expect(parsed.actions[1]?.points).toEqual([{ x: 1, y: 1 }, { x: 5, y: 5 }]);
+    for (const i of [2, 3, 4, 8]) expect(parsed.actions[i]?.points).toBeUndefined();
+    expect(parsed.actions[5]?.url).toBe("https://example.com");
+    expect(parsed.actions[6]?.path).toBe(`${HOME}/a.pdf`);
+    expect(parsed.actions[9]?.url).toBeUndefined();
+    // A draw without a valid polyline can never run.
+    expect(classifyJarvis2Action(parsed.actions[2]!, ends(finder, finder)).decision).toBe("blocked");
+    expect(classifyJarvis2Action(parsed.actions[9]!).decision).toBe("blocked");
+  });
+
+  it("bounds the helper requests for gestures and opens", () => {
+    expect(decodeJarvis2NativeRequest({ id: "1", op: "move_pointer", x: 1, y: 2 })).toEqual({
+      id: "1",
+      op: "move_pointer",
+      x: 1,
+      y: 2,
+    });
+    expect(
+      decodeJarvis2NativeRequest({ id: "2", op: "drag", x: -100, y: 2, toX: 3, toY: 4 }),
+    ).toMatchObject({ op: "drag", x: -100 });
+    const points = Array.from({ length: JARVIS2_MAX_DRAW_POINTS }, (_, i) => ({ x: i, y: i }));
+    expect(decodeJarvis2NativeRequest({ id: "3", op: "draw", points })).toMatchObject({ op: "draw" });
+    expect(decodeJarvis2NativeRequest({ id: "4", op: "open_url", url: "https://a.example" })).toMatchObject({
+      op: "open_url",
+    });
+    expect(decodeJarvis2NativeRequest({ id: "5", op: "open_path", path: `${HOME}/a` })).toMatchObject({
+      op: "open_path",
+    });
+    for (const bad of [
+      { id: "b1", op: "move_pointer", x: 1 },
+      { id: "b2", op: "move_pointer", x: Number.NaN, y: 1 },
+      { id: "b3", op: "drag", x: 1, y: 2, toX: 20_000, toY: 4 },
+      { id: "b4", op: "draw", points: [{ x: 1, y: 1 }] },
+      { id: "b5", op: "draw", points: [...points, { x: 1, y: 1 }] },
+      { id: "b6", op: "draw", points: [{ x: 1, y: 1 }, { x: Number.POSITIVE_INFINITY, y: 1 }] },
+      { id: "b7", op: "open_url", url: "" },
+      { id: "b8", op: "open_url", url: "a".repeat(2_049) },
+      { id: "b9", op: "open_path", path: "a".repeat(1_025) },
+    ]) {
+      expect(() => decodeJarvis2NativeRequest(bad), bad.id).toThrow();
+    }
   });
 });

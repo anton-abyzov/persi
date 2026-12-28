@@ -910,6 +910,7 @@ const make = Effect.gen(function* () {
       textParser: config.textParser,
       speakReplies: config.speakReplies,
       nowMs,
+      homeDirectory: NodeOS.homedir(),
       onSessionStop: (reason) => {
         if (turnEngine === engine) {
           void stopSessionAsync(`Halted by ${reason}.`, { skipEngineTakeover: true, expectedSessionToken: sessionToken });

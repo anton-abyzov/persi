@@ -26,6 +26,7 @@ import {
   Jarvis2LayoutCache,
   classifyJarvis2Action,
   formatJarvis2ApprovalSummary,
+  jarvis2GestureEndpoints,
   parseInstantMacCommand,
   type Jarvis2ActionSafetyContext,
   type Jarvis2InstantCommand,
@@ -279,6 +280,38 @@ export function scaleClickActionToDisplayPoints(
   };
 }
 
+/**
+ * Gesture coordinates arrive in screenshot pixels like click; move_pointer and drag share the
+ * click conversion, and draw converts every point of its polyline.
+ */
+export function scaleGestureActionToDisplayPoints(
+  action: Jarvis2ProposedAction,
+  look: Parameters<typeof scaleClickActionToDisplayPoints>[1],
+): Jarvis2ProposedAction {
+  if (action.kind !== "move_pointer" && action.kind !== "drag" && action.kind !== "draw") {
+    return action;
+  }
+  const point = (x: number, y: number) => {
+    const scaled = scaleClickActionToDisplayPoints({ id: action.id, kind: "click", x, y }, look);
+    return { x: scaled.x!, y: scaled.y! };
+  };
+  if (action.kind === "draw") {
+    return action.points === undefined
+      ? action
+      : { ...action, points: action.points.map((p) => point(p.x, p.y)) };
+  }
+  const start = action.x !== undefined && action.y !== undefined ? point(action.x, action.y) : null;
+  const end =
+    action.kind === "drag" && action.toX !== undefined && action.toY !== undefined
+      ? point(action.toX, action.toY)
+      : null;
+  return {
+    ...action,
+    ...(start !== null ? { x: start.x, y: start.y } : {}),
+    ...(end !== null ? { toX: end.x, toY: end.y } : {}),
+  };
+}
+
 export class Jarvis2TurnEngine {
   private readonly adapter: Jarvis2PlatformAdapter;
   private readonly voice: Jarvis2VoiceCoordinator;
@@ -288,6 +321,7 @@ export class Jarvis2TurnEngine {
   private readonly speakReplies: boolean;
   private readonly layoutCache: Jarvis2LayoutCache;
   private readonly nowMs: () => number;
+  private readonly homeDirectory: string | undefined;
   private readonly onSessionStop:
     | ((reason: Jarvis2TakeoverReason) => Promise<void> | void)
     | undefined;
@@ -327,6 +361,8 @@ export class Jarvis2TurnEngine {
     readonly speakReplies?: boolean;
     readonly layoutCache?: Jarvis2LayoutCache;
     readonly nowMs: () => number;
+    /** The user's home folder, for open_path; without it every open_path is blocked. */
+    readonly homeDirectory?: string;
     readonly onSessionStop?: (reason: Jarvis2TakeoverReason) => Promise<void> | void;
     readonly requestPlan: (input: Jarvis2PlanRequestInput) => Promise<Jarvis2TurnPlan>;
     readonly loopBudget?: Jarvis2LoopBudget;
@@ -355,6 +391,7 @@ export class Jarvis2TurnEngine {
     this.speakReplies = options.speakReplies ?? true;
     this.layoutCache = options.layoutCache ?? new Jarvis2LayoutCache();
     this.nowMs = options.nowMs;
+    this.homeDirectory = options.homeDirectory;
     this.onSessionStop = options.onSessionStop;
     this.requestPlan = options.requestPlan;
     this.awaitPhysicalApproval = options.awaitPhysicalApproval;
@@ -883,7 +920,10 @@ export class Jarvis2TurnEngine {
           const beforeAction = await stopIfNeeded();
           if (beforeAction !== null) return beforeAction;
 
-        const action = scaleClickActionToDisplayPoints(rawAction, look);
+        const action = scaleGestureActionToDisplayPoints(
+          scaleClickActionToDisplayPoints(rawAction, look),
+          look,
+        );
 
         // Screen-change cancellation invariant: unless the previous action intentionally switched
         // to `expectedSwitchedApp`, abort immediately if the foreground screen changed or became
@@ -932,6 +972,29 @@ export class Jarvis2TurnEngine {
             if (afterElement !== null) return afterElement;
         }
 
+        // A gesture is checked like a click at its start, and again where it ends.
+        let gestureEndChecked = false;
+        let gestureEndInfo: Jarvis2NativeElementInfo | null = null;
+        const gestureEndpoints = jarvis2GestureEndpoints(action);
+        if (gestureEndpoints !== null && this.adapter.elementAtPoint !== undefined) {
+          elementUnderPointerChecked = true;
+          elementInfo = await this.adapter.elementAtPoint(
+            gestureEndpoints.start.x,
+            gestureEndpoints.start.y,
+          );
+          const afterGestureStart = await stopIfNeeded();
+          if (afterGestureStart !== null) return afterGestureStart;
+          if (gestureEndpoints.end !== null) {
+            gestureEndChecked = true;
+            gestureEndInfo = await this.adapter.elementAtPoint(
+              gestureEndpoints.end.x,
+              gestureEndpoints.end.y,
+            );
+            const afterGestureEnd = await stopIfNeeded();
+            if (afterGestureEnd !== null) return afterGestureEnd;
+          }
+        }
+
         const safetyContext: Jarvis2ActionSafetyContext = {
           frontmostApp: baseline.appName,
           frontmostBundleId: baseline.bundleId,
@@ -944,6 +1007,16 @@ export class Jarvis2TurnEngine {
           ...(elementInfo?.ownerBundleId
             ? { elementUnderPointerOwnerBundleId: elementInfo.ownerBundleId }
             : {}),
+          ...(gestureEndChecked ? { gestureEndChecked: true } : {}),
+          ...(gestureEndInfo?.role ? { gestureEndRole: gestureEndInfo.role } : {}),
+          ...(gestureEndInfo?.title ? { gestureEndTitle: gestureEndInfo.title } : {}),
+          ...(gestureEndInfo?.ownerAppName
+            ? { gestureEndOwnerApp: gestureEndInfo.ownerAppName }
+            : {}),
+          ...(gestureEndInfo?.ownerBundleId
+            ? { gestureEndOwnerBundleId: gestureEndInfo.ownerBundleId }
+            : {}),
+          ...(this.homeDirectory !== undefined ? { homeDirectory: this.homeDirectory } : {}),
         };
 
         const verdict = classifyJarvis2Action(action, safetyContext);
