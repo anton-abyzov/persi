@@ -124,6 +124,7 @@ export const ru: Messages = {
   "wizard.connect.noComputers": "Пока нет привязанных компьютеров.",
   "wizard.connect.runThis":
     "Выполните эту команду на каждом компьютере, который хотите подключить. Компьютер станет доступен с других ваших устройств без Tailscale и проброса портов.",
+  "wizard.connect.olderCommand": "На том компьютере нет команды {persi}? Используйте {legacy}.",
   "wizard.connect.keepRunning":
     "Не закрывайте Persi. Выберите выше компьютеры, которые хотите настроить.",
 

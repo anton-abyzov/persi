@@ -1,3 +1,4 @@
+import { localCliName } from "@specweave-studio/shared/installedCli";
 import { makeIdleAppUpdate, type IdleUpdateSession } from "../updates/idleAppUpdate.ts";
 import { prepareIdleAppUpdate } from "../updates/idleAppUpdateRpc.ts";
 import * as Cause from "effect/Cause";
@@ -124,7 +125,7 @@ export class DesktopInstalledServiceNotStartedError extends Schema.TaggedError<D
 ) {
   override get message(): string {
     const holds = `The Persi service that holds your projects (${this.stateDir})`;
-    const fix = `The app did not open an empty store in its place. Check it with \`specweave-studio triage\` or restart the service, then retry.`;
+    const fix = `The app did not open an empty store in its place. Check it with \`${localCliName()} triage\` or restart the service, then retry.`;
     if (this.reason === "not-running") {
       return `${holds} keeps stopping right after launchd starts it. ${fix}`;
     }
@@ -140,7 +141,7 @@ export class DesktopEmbeddedBackendRefusedError extends Schema.TaggedError<Deskt
   { reason: Schema.String },
 ) {
   override get message(): string {
-    return `Persi did not start its own server: ${this.reason}. Start the installed service (\`specweave-studio triage\`), then open the app again.`;
+    return `Persi did not start its own server: ${this.reason}. Start the installed service (\`${localCliName()} triage\`), then open the app again.`;
   }
 }
 

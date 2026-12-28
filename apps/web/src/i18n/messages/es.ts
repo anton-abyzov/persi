@@ -117,6 +117,8 @@ export const es: Messages = {
   "wizard.connect.noComputers": "Aún no hay equipos vinculados.",
   "wizard.connect.runThis":
     "Ejecuta esto en cada equipo que quieras conectar. El equipo será accesible desde tus otros dispositivos, sin Tailscale ni redirección de puertos.",
+  "wizard.connect.olderCommand":
+    "¿Ese equipo no tiene el comando {persi}? Usa {legacy} en su lugar.",
   "wizard.connect.keepRunning":
     "Mantén Persi abierto. Selecciona arriba los equipos que quieres configurar.",
 

@@ -117,6 +117,8 @@ export const ja: Messages = {
   "wizard.connect.noComputers": "まだリンクされたコンピューターはありません。",
   "wizard.connect.runThis":
     "接続したい各コンピューターでこれを実行してください。Tailscale やポート転送なしで、ほかのデバイスからそのコンピューターに届くようになります。",
+  "wizard.connect.olderCommand":
+    "そのコンピューターに {persi} コマンドがない場合は、代わりに {legacy} を使ってください。",
   "wizard.connect.keepRunning":
     "Persi を起動したままにして、上でセットアップするコンピューターを選んでください。",
 

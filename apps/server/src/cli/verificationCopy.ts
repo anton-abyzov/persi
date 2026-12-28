@@ -23,6 +23,7 @@ import * as NodePath from "node:path";
 
 import { studioDefaultHome } from "@specweave-studio/shared/studioIdentity";
 
+import { currentCliName } from "./cliName.ts";
 import { normalizeRemoteUrl } from "../mergedCloneSweep.ts";
 import { pathInside } from "../scratchPrune.ts";
 import { CHECKS_COPY_STALE_PACK_MS, removeStaleGitPacks } from "../staleGitPacks.ts";
@@ -702,7 +703,7 @@ export function ensureVerificationCopyDependencies(options: {
       if (customCommand !== null) {
         throw new VerificationCopyError(
           "failed",
-          `Verification copy ${copy} was installed with custom ${VERIFICATION_INSTALL_COMMAND_ENV} (${customCommand}), and its dependencies need restoration. Re-run with ${VERIFICATION_INSTALL_COMMAND_ENV} set, or refresh the copy with "specweave-studio checks copy".`,
+          `Verification copy ${copy} was installed with custom ${VERIFICATION_INSTALL_COMMAND_ENV} (${customCommand}), and its dependencies need restoration. Re-run with ${VERIFICATION_INSTALL_COMMAND_ENV} set, or refresh the copy with "${currentCliName()} checks copy".`,
         );
       }
     }

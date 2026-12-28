@@ -13,6 +13,7 @@ import * as NodeUtil from "node:util";
 
 import type { GitHubSignInState, MachineReadinessGitHub } from "@specweave-studio/contracts";
 
+import { currentCliName } from "../cli/cliName.ts";
 import { scrubDetail } from "../fleet/MachineReadiness.ts";
 import type { PtyProcess, PtySpawnInput } from "../terminal/PtyAdapter.ts";
 
@@ -21,8 +22,8 @@ export const GITHUB_SIGN_IN_HOST = "github.com";
 const DEFAULT_TIMEOUT_MS = 15 * 60_000;
 const TRANSCRIPT_LIMIT = 16_384;
 
-export const GH_OUTDATED_MESSAGE =
-  "The GitHub CLI on this machine is too old to report its sign-in. Update gh there (specwithcode provision updates it), then sign in.";
+export const ghOutdatedMessage = () =>
+  `The GitHub CLI on this machine is too old to report its sign-in. Update gh there (${currentCliName()} provision updates it), then sign in.`;
 
 export const GH_HELD_LOGIN_MESSAGE =
   "gh on this machine holds a github.com login that no longer works. Persi leaves it as it is; run gh auth login there to replace it, or copy a sign-in instead.";
@@ -37,8 +38,8 @@ export const GH_ALREADY_SIGNED_IN_MESSAGE =
 export const noopBrowser = (platform: NodeJS.Platform) =>
   platform === "win32" ? "cmd /c rem" : "true";
 
-export const GH_NOT_INSTALLED_MESSAGE =
-  "The GitHub CLI is not installed on this machine. Run specwithcode provision there, then try again.";
+export const ghNotInstalledMessage = () =>
+  `The GitHub CLI is not installed on this machine. Run ${currentCliName()} provision there, then try again.`;
 
 export interface GitHubSignInDeps {
   /** Spawns gh in a PTY; rejects when it cannot start. */
@@ -196,10 +197,10 @@ export function makeGitHubSignIn(deps: GitHubSignInDeps): GitHubSignIn {
       return set(flowId, {
         phase: "failed",
         failure: "not-installed",
-        message: GH_NOT_INSTALLED_MESSAGE,
+        message: ghNotInstalledMessage(),
       });
     if (before?.status === "unknown" && before.outdated === true)
-      return set(flowId, { phase: "failed", failure: "outdated", message: GH_OUTDATED_MESSAGE });
+      return set(flowId, { phase: "failed", failure: "outdated", message: ghOutdatedMessage() });
     const existing = before ? signedInLogin(before) : null;
     if (existing)
       return set(flowId, { phase: "succeeded", login: existing, alreadySignedIn: true });
@@ -240,7 +241,7 @@ export function makeGitHubSignIn(deps: GitHubSignInDeps): GitHubSignIn {
         phase: "failed",
         failure: missing ? "not-installed" : "unavailable",
         message: missing
-          ? GH_NOT_INSTALLED_MESSAGE
+          ? ghNotInstalledMessage()
           : "The GitHub CLI could not be started on this machine.",
       });
     }

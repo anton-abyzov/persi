@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command, CliError } from "effect/cli";
 
+import { currentCliName } from "./cliName.ts";
 import { cli } from "../binCli.ts";
 import {
   SERVICE_LAUNCHER_CONTEXT_ENV,
@@ -298,7 +299,7 @@ describe("specweave-studio pair", () => {
           readonly scopes: ReadonlyArray<string>;
         }>;
         assert.equal(credentials.length, 1);
-        assert.equal(credentials[0]?.label, "specweave-studio pair");
+        assert.equal(credentials[0]?.label, `${currentCliName()} pair`);
         assert.deepEqual(credentials[0]?.scopes, AuthStandardClientScopes);
         // Nothing opened the service's database: there is none in this home.
         assert.isFalse(NodeFS.existsSync(NodePath.join(baseDir, "userdata", "statev2.sqlite")));

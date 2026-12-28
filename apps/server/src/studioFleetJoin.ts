@@ -1,3 +1,4 @@
+import { currentCliName } from "./cli/cliName.ts";
 import { shellQuote } from "./cli/shellLauncher.ts";
 import {
   teamRulesMachineLinkRefusal,
@@ -384,7 +385,7 @@ export async function addFleetMachine(input: {
         throw error instanceof FleetJoinError && error.kind === "wrong-coordinator" && index !== -1
           ? new FleetJoinError(
               "wrong-coordinator",
-              `${label} is already added here, and this line was made for a different main machine, so nothing changed and the line is now used up. To add this machine to ${label}, run \`specwithcode fleet invite --coordinator ${shellQuote(invite.environmentId)}\` on this machine and add its line on ${label}.`,
+              `${label} is already added here, and this line was made for a different main machine, so nothing changed and the line is now used up. To add this machine to ${label}, run \`${currentCliName()} fleet invite --coordinator ${shellQuote(invite.environmentId)}\` on this machine and add its line on ${label}.`,
             )
           : error;
       })

@@ -34,6 +34,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Argument, Command, Flag } from "effect/cli";
 
+import { currentCliName } from "./cliName.ts";
 import { baseDirFlag } from "./config.ts";
 import { resolveHome } from "./db.ts";
 import {
@@ -446,7 +447,7 @@ const runCommand = Command.make("run", {
       if (flags.command.length === 0)
         return yield* fail(
           CHECKS_EXIT_USAGE,
-          "checks run: give the command after --, for example: specweave-studio checks run -- pnpm test",
+          `checks run: give the command after --, for example: ${currentCliName()} checks run -- pnpm test`,
         );
       const expectedRef = Option.getOrUndefined(flags.expectRef)?.toLowerCase();
       if (expectedRef !== undefined && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(expectedRef))
@@ -630,7 +631,7 @@ const copyCommand = Command.make("copy", {
               "busy",
               `The verification copy has to change, but the heavy-check gate is ${
                 holder === null ? "waited for by others" : `held by ${describeHolder(holder)}`
-              }. Run this under the gate (specweave-studio checks run -- ...) or try again later.`,
+              }. Run this under the gate (${currentCliName()} checks run -- ...) or try again later.`,
             );
           }
         }

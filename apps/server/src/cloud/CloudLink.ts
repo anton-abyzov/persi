@@ -5,6 +5,7 @@
  * released. HTTP handlers, server startup and shutdown all go through it.
  */
 import { teamRulesReachOff, teamRulesReachRefusal } from "@specweave-studio/shared/teamRules";
+import { currentCliName } from "../cli/cliName.ts";
 import { currentTeamRules } from "../teamRules/TeamRules.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no createPublicKey.
 import * as NodeCrypto from "node:crypto";
@@ -246,7 +247,7 @@ export class CloudLinkAuthorizationMissingError extends Schema.TaggedError<Cloud
   {},
 ) {
   override get message(): string {
-    return "Run `specweave-studio connect link` to authorize this environment.";
+    return `Run \`${currentCliName()} connect link\` to authorize this environment.`;
   }
 }
 
