@@ -1933,9 +1933,7 @@ export const ko: PhraseCatalog = {
   "Could not read who can run work here. Refresh to retry.":
     "여기서 작업을 실행할 수 있는 대상을 읽지 못했습니다. 새로 고쳐 다시 시도하세요.",
   "Checking who can run work here…": "여기서 작업을 실행할 수 있는 대상을 확인하는 중…",
-  "Checking your machines…": "컴퓨터를 확인하는 중…",
   "No machines yet.": "아직 컴퓨터가 없습니다.",
-  "Advanced connection settings": "고급 연결 설정",
   "also on {value}": "{value}에도 있음",
   "also on": "다른 위치:",
   "Same account on {value}": "{value}의 같은 계정",
@@ -4388,8 +4386,6 @@ export const ko: PhraseCatalog = {
   "Turn on Network access": "네트워크 접근 켜기",
   "Your phone needs an address for this computer. Turn on one of these first:":
     "휴대폰에 이 컴퓨터의 주소가 필요합니다. 먼저 다음 중 하나를 켜세요:",
-  "Add a machine, manage its routes and allow or stop workers in {link}. Machines that may run work here are under Who can run work here. To disconnect one, use its card there: Remove machine stops agents here from using it, and Remove under Saved connections stops this app seeing it.":
-    "{link}에서 컴퓨터를 추가하고, 경로를 관리하고, 워커를 허용하거나 중지하세요. 여기서 작업을 실행할 수 있는 컴퓨터는 ‘여기서 작업을 실행할 수 있는 사람’에 있습니다. 연결을 끊으려면 그곳의 카드를 사용하세요. ‘컴퓨터 제거’를 누르면 여기의 에이전트가 그 컴퓨터를 사용하지 못하고, ‘저장된 연결’의 ‘제거’를 누르면 이 앱에서 그 컴퓨터가 보이지 않습니다.",
   "Projects and accounts on this machine": "이 컴퓨터의 프로젝트와 계정",
   "Activity for phone notifications": "휴대폰 알림용 활동",
   "Machine icon": "컴퓨터 아이콘",

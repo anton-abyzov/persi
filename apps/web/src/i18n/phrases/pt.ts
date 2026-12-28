@@ -1953,9 +1953,7 @@ export const pt: PhraseCatalog = {
   "Could not read who can run work here. Refresh to retry.":
     "Não foi possível ler quem pode executar trabalho aqui. Atualize para tentar de novo.",
   "Checking who can run work here…": "Verificando quem pode executar trabalho aqui…",
-  "Checking your machines…": "Verificando suas máquinas…",
   "No machines yet.": "Nenhuma máquina ainda.",
-  "Advanced connection settings": "Configurações avançadas de conexão",
   "also on {value}": "também em {value}",
   "also on": "também em",
   "Same account on {value}": "Mesma conta em {value}",
@@ -4440,8 +4438,6 @@ export const pt: PhraseCatalog = {
   "Turn on Network access": "Ligar Acesso à rede",
   "Your phone needs an address for this computer. Turn on one of these first:":
     "O celular precisa de um endereço para este computador. Primeiro ligue uma destas opções:",
-  "Add a machine, manage its routes and allow or stop workers in {link}. Machines that may run work here are under Who can run work here. To disconnect one, use its card there: Remove machine stops agents here from using it, and Remove under Saved connections stops this app seeing it.":
-    "Adicione uma máquina, gerencie suas rotas e permita ou pare workers em {link}. As máquinas que podem executar trabalho aqui ficam em Quem pode executar trabalho aqui. Para desconectar uma, use o cartão dela lá: Remover máquina impede os agentes daqui de usá-la, e Remover em Conexões salvas faz o app deixar de vê-la.",
   "Projects and accounts on this machine": "Projetos e contas desta máquina",
   "Activity for phone notifications": "Atividade para as notificações do celular",
   "Machine icon": "Ícone da máquina",

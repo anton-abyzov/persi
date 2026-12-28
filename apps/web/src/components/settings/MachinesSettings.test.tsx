@@ -239,12 +239,9 @@ vi.mock("./ThisMachineAdvanced", () => ({
     <details data-part="advanced">{children}</details>
   ),
 }));
-import {
-  AddForAgentsView,
-  ConnectBothWaysView,
-  MachineCardsStartOpen,
-  MachinesSettingsPanel,
-} from "./MachinesSettings";
+import { MachineCardsStartOpen } from "./MachineRow";
+import { AddForAgentsView } from "./MachineSetupAndRepair";
+import { ConnectBothWaysView, MachinesSettingsPanel } from "./MachinesSettings";
 
 /** Other machines' cards start folded; most tests here read what is inside them. */
 function OpenCardsPanel() {

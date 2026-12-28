@@ -127,12 +127,10 @@ vi.mock("./settingsLayout", () => ({ SettingsRow: () => null, SettingsSection: (
 import { MachineTerminal, MachineTerminalButton } from "./MachineTerminal";
 import { ConnectDeregisterHint } from "./ConnectDeregisterHint";
 import { OtherAccountJoinFold } from "./OtherAccountJoinFold";
+import { FleetWorkersRow, fleetConnectionReason, fleetMachineAddress } from "./fleetMachineParts";
 import {
   CONNECT_ONLY_NOT_LISTED,
   type FleetMachineCardExtras,
-  FleetWorkersRow,
-  fleetConnectionReason,
-  fleetMachineAddress,
   StudioFleetConnections,
   StudioFleetRoster,
 } from "./StudioFleetConnections";

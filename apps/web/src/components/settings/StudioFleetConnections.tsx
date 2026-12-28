@@ -3,7 +3,7 @@ import { useTx } from "../../i18n";
 import { hasRelayRoute } from "@specweave-studio/client-runtime/connection";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
-import { CheckIcon, EllipsisIcon, LaptopIcon, ListChecksIcon, RefreshCwIcon } from "lucide-react";
+import { CheckIcon, LaptopIcon, RefreshCwIcon } from "lucide-react";
 import {
   AuthAccessWriteScope,
   type EnvironmentId,
@@ -12,7 +12,6 @@ import {
 import type {
   StudioFleetMachine,
   StudioFleetSnapshot,
-  StudioFleetWorkerAccess,
 } from "@specweave-studio/contracts/studioFleet";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import {
@@ -25,11 +24,7 @@ import {
   useStudioFleet,
 } from "../../studio/fleet";
 import {
-  DEFAULT_FLEET_WORKER_ACCESS,
-  FLEET_WORKER_ACCESS_CHOICES,
   fleetInviteCommand,
-  fleetWorkersHelp,
-  fleetWorkerDraftAccess,
   fleetRemoveNotice,
   sentSecretsWarning,
   fleetWorkersView,
@@ -45,12 +40,7 @@ import { useEnvironments } from "../../state/environments";
 import { environmentCatalog } from "~/connection/catalog";
 import { noteMachineRemoved } from "../../studio/knownMachines";
 import { machineLastSeenAt, useMachineLastSeenVersion } from "../../lib/machineLastSeen";
-import {
-  isThisMachineCatchingUp,
-  lastSeenLabel,
-  machineStatus,
-  readableConnectionReason,
-} from "../../lib/machineStatus";
+import { isThisMachineCatchingUp, lastSeenLabel, machineStatus } from "../../lib/machineStatus";
 import { isThisMachineTarget } from "../../connection/desktopLocal";
 import { useClientSettings, useUpdateClientSettings } from "../../hooks/useSettings";
 import { Switch } from "../ui/switch";
@@ -68,33 +58,32 @@ import { ConnectDeregisterHint, fleetRemoveConnectNote } from "./ConnectDeregist
 import { ConnectReachBanner } from "./ConnectReachBanner";
 import { useRejoinedMachine, useReplacedMachineRecords } from "./useReplacedMachineRecords";
 import { FleetInviteArea, fleetInviteManagedMachines } from "./FleetInvite";
-import { MachineReadinessChecklist } from "./MachineReadinessChecklist";
+import {
+  DEFAULT_WORKER_DRAFT,
+  type FleetMachineConnection,
+  fleetConnectionReason,
+  fleetMachineActions,
+  fleetMachineGone,
+  fleetMachineStatusLines,
+  fleetMachineToolPanels,
+  fleetMachineTools,
+  fleetMachineWorkers,
+  fleetWorkerDraft,
+  type WorkerDraft,
+} from "./fleetMachineParts";
 import {
   ADD_DEVICE_WITH_CODE_ROW_ID,
   AddDeviceWithCodeRow,
   useCanAddDeviceWithCode,
 } from "./AddDeviceWithCodeRow";
 import { OtherAccountJoinFold } from "./OtherAccountJoinFold";
-import { MachineTerminal, MachineTerminalButton, useCloseMachineTerminal } from "./MachineTerminal";
-import { ConnectionReason } from "./ConnectionReason";
-import { ProvisionMachineButton } from "./ProvisionMachineSheet";
-import { SettingHelp } from "./SettingHelp";
+import { useCloseMachineTerminal } from "./MachineTerminal";
 import { SettingsRow, SettingsSection, TeamRulesLabel } from "./settingsLayout";
 import { TeamRulesInert, TeamRulesLockNote } from "./TeamRulesLock";
 import type { TeamRulesSummary } from "@specweave-studio/contracts";
 import { teamRulesMachineLinkLock, teamRulesMachineLock } from "../../teamRules/teamRulesView";
 import { searchableSetting } from "./settingsSearch";
 import { Button } from "../ui/button";
-import {
-  Select,
-  SelectGroup,
-  SelectGroupLabel,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-} from "../ui/select";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { fleetMachineHasTailnetAddress } from "../../studio/fleetAutoConnect";
 import { requestAccountMachineConnect } from "../../studio/grantedAccountMachines";
 
@@ -121,185 +110,8 @@ export function StudioListenerRow({
     />
   );
 }
-/** How this browser's own connection to a saved machine reads, as everywhere else in the app. */
-export interface FleetMachineConnection {
-  readonly text: string;
-  readonly connected: boolean;
-  /** "last seen 2h ago", when not connected. */
-  readonly lastSeen: string | null;
-  /** Why it failed and what to do, shown on its own wrapped line. */
-  readonly reason: string | null;
-  /** Retrying now can help, unlike a refused approval. */
-  readonly retryable: boolean;
-  /** "muted" when the reason is not a failure, such as a machine needing an app update. */
-  readonly tone: "error" | "muted";
-}
 const NO_REJECTED_ENVIRONMENTS: ReadonlyArray<string> = [];
 const NO_MACHINE_STATUSES: Readonly<Record<string, FleetMachineConnection>> = {};
-export interface WorkerDraft {
-  readonly access: StudioFleetWorkerAccess;
-  /** A one-time code made on that machine, for when this server cannot make one. */
-  readonly pairingCode: string;
-}
-/** Full access on the owner's own machines; the Workers row's select can lower it. */
-const DEFAULT_WORKER_DRAFT: WorkerDraft = { access: DEFAULT_FLEET_WORKER_ACCESS, pairingCode: "" };
-/**
- * A machine's Workers draft: what the user picked, else the grant's current
- * access once allowed (so changing it starts from what is in force), else `fallback`.
- */
-export function fleetWorkerDraft(
-  machine: Pick<StudioFleetMachine, "id" | "workers">,
-  drafts: Readonly<Record<string, WorkerDraft>>,
-  fallback: WorkerDraft = DEFAULT_WORKER_DRAFT,
-): WorkerDraft {
-  return (
-    drafts[machine.id] ?? {
-      ...fallback,
-      access: fleetWorkerDraftAccess(machine.workers, fallback.access),
-    }
-  );
-}
-
-/**
- * Whether coordinators on this server may start workers on a machine. The
- * grant lives on this server; the browser only allows, stops and reads it.
- */
-export function FleetWorkersRow({
-  machine,
-  disabled,
-  canManage,
-  draft,
-  onDraftChange,
-  onAction,
-  bare = false,
-}: {
-  machine: StudioFleetMachine;
-  /** The card already names the direction and shows the status, so only the controls render. */
-  bare?: boolean;
-  disabled: boolean;
-  canManage: boolean;
-  draft: WorkerDraft;
-  onDraftChange: (draft: WorkerDraft) => void;
-  onAction: (action: "allow" | "stop") => void;
-}) {
-  const tx = useTx();
-  const workers = machine.workers;
-  if (!workers) return null;
-  const view = fleetWorkersView(workers, machine.pairingConfigured);
-  const busy = disabled || !canManage;
-  // Allowed rows change their access by allowing again with the new ceiling.
-  const allowed = view.action === "stop";
-  const changed = allowed && draft.access !== workers.access;
-  const codeNeeded = allowed ? changed && view.changeCodeNeeded : view.codeNeeded;
-  return (
-    <div className="min-w-0 space-y-1.5" aria-label={`Workers on ${machine.label}`}>
-      {bare ? (
-        view.action === "allow" && !canManage ? (
-          <p className="text-xs text-muted-foreground">
-            {tx("Allowing them needs Manage access on this machine.")}
-          </p>
-        ) : null
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          <span className="text-foreground/80">{tx("Workers")}</span>{" "}
-          <SettingHelp label={tx("workers")}>
-            <div className="space-y-1.5">
-              {fleetWorkersHelp(machine.label).map((line) => (
-                <p key={line}>{line}</p>
-              ))}
-            </div>
-          </SettingHelp>{" "}
-          · {view.summary}
-          {view.action === "allow" && !canManage ? tx(" Allowing them needs Manage access.") : null}
-        </p>
-      )}
-      {view.accessHint ? <p className="text-xs text-muted-foreground">{view.accessHint}</p> : null}
-      {view.problem ? <p className="text-xs text-warning-foreground">{view.problem}</p> : null}
-      {canManage ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <Select
-            value={draft.access}
-            disabled={busy}
-            onValueChange={(value) => {
-              if (value) onDraftChange({ ...draft, access: value as StudioFleetWorkerAccess });
-            }}
-          >
-            <SelectTrigger
-              size="xs"
-              className="w-auto min-w-0"
-              aria-label={`Most access for workers on ${machine.label}`}
-            >
-              <SelectValue>
-                {FLEET_WORKER_ACCESS_CHOICES.find((choice) => choice.value === draft.access)
-                  ?.label ?? draft.access}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="start" alignItemWithTrigger={false}>
-              <SelectGroup>
-                <SelectGroupLabel>{tx("Most access a worker gets")}</SelectGroupLabel>
-                {FLEET_WORKER_ACCESS_CHOICES.map((choice) => (
-                  <SelectItem key={choice.value} value={choice.value}>
-                    {choice.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectPopup>
-          </Select>
-          <SettingHelp label={tx("the most access a worker gets")}>
-            <p className="mb-1.5">
-              {renderRich(
-                tx(
-                  "The most a worker started on {label} may do, even when its coordinator has more.",
-                ),
-                { label: machine.label },
-              )}
-            </p>
-            <dl className="space-y-1">
-              {FLEET_WORKER_ACCESS_CHOICES.map((choice) => (
-                <div key={choice.value}>
-                  <dt className="inline font-medium">{choice.label}: </dt>
-                  <dd className="inline text-muted-foreground">{choice.description}</dd>
-                </div>
-              ))}
-            </dl>
-          </SettingHelp>
-          {codeNeeded ? (
-            <input
-              aria-label={`Pairing code made on ${machine.label}`}
-              className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-xs dark:bg-input/32"
-              placeholder={`Code made on ${machine.label} for this machine`}
-              autoComplete="off"
-              spellCheck={false}
-              value={draft.pairingCode}
-              disabled={busy}
-              onChange={(e) => onDraftChange({ ...draft, pairingCode: e.target.value })}
-            />
-          ) : null}
-          {allowed ? (
-            changed ? (
-              <Button
-                size="xs"
-                disabled={busy || (codeNeeded && !draft.pairingCode.trim())}
-                onClick={() => onAction("allow")}
-              >
-                {tx("Change access")}
-              </Button>
-            ) : null
-          ) : (
-            <Button
-              size="xs"
-              disabled={busy || (codeNeeded && !draft.pairingCode.trim())}
-              title={`Let coordinators on this machine start threads on ${machine.label}`}
-              onClick={() => onAction("allow")}
-            >
-              {bare ? tx("Allow") : tx("Allow workers")}
-            </Button>
-          )}
-        </div>
-      ) : null}
-    </div>
-  );
-}
 
 export interface FleetInventoryComposition {
   /**
@@ -316,9 +128,9 @@ export interface FleetInventoryComposition {
   additionalMachines?: ReactNode;
 }
 
-/** What a composed machine card shows itself, so it is not left under Connection details. */
+/** What a composed machine card places itself, so it is left out of `controls`. */
 export interface FleetMachineCardExtras {
-  /** Stop workers and Remove machine, for the card's header. */
+  /** Stop workers and Remove machine; the card shows them at the end of Connection details. */
   readonly actions: ReactNode;
   /** Says the machine no longer answers and offers Remove; null while it answers. */
   readonly gone: ReactNode;
@@ -661,12 +473,6 @@ export function StudioFleetConnections({
     />
   );
 }
-/**
- * The address line for a machine card. A machine reached through another
- * machine's private name (a relay port on it) says so, instead of showing
- * that other machine's host as if it were its own.
- */
-/** The ID with a Copy beside it, since nobody retypes one by hand. */
 /** A command or ID to copy, as its own line so it reads the same on every platform. */
 function CopyableCode({ value, label }: { readonly value: string; readonly label: string }) {
   const tx = useTx();
@@ -703,97 +509,6 @@ function AddMachineStep({
       <div className="mt-0.5 space-y-1">{children}</div>
     </li>
   );
-}
-
-export function fleetMachineAddress(
-  machine: Pick<StudioFleetMachine, "id" | "url" | "connectUrl" | "transport">,
-  machines: ReadonlyArray<Pick<StudioFleetMachine, "id" | "label" | "url">>,
-): string {
-  // The address that answered: its Persi one when that is it.
-  if (machine.transport === "connect" && machine.connectUrl)
-    return new URL(machine.connectUrl).host;
-  const url = new URL(machine.url);
-  const relay = relayHostMachine(url, machine.id, machines);
-  return relay ? `Through ${relay.label}, port ${url.port}` : url.host;
-}
-
-/**
- * The other machine whose private name an address is a port on (a relay to
- * this machine), or undefined when the address is not a relay port.
- */
-function relayHostMachine<M extends Pick<StudioFleetMachine, "id" | "url">>(
-  url: URL,
-  excludeId: string,
-  machines: ReadonlyArray<M>,
-): M | undefined {
-  if (!url.port) return undefined;
-  return machines.find((other) => {
-    if (other.id === excludeId) return false;
-    try {
-      const otherUrl = new URL(other.url);
-      return otherUrl.hostname === url.hostname && !otherUrl.port;
-    } catch {
-      return false;
-    }
-  });
-}
-
-function originOf(value: string | undefined): string | null {
-  if (!value) return null;
-  try {
-    return new URL(value).origin;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Why a saved machine can't be reached, naming the address this window tried
- * in words: its own Tailscale or Persi address, or a relay port
- * on another machine. The fleet card shows the address the main machine's
- * server reached, which can differ from the one saved in this window.
- */
-export function fleetConnectionReason(
-  reason: string,
-  environmentId: string,
-  machines: ReadonlyArray<
-    Pick<StudioFleetMachine, "id" | "label" | "url" | "connectUrl" | "environmentId">
-  >,
-): string {
-  const machine = machines.find((candidate) => candidate.environmentId === environmentId);
-  return readableConnectionReason(reason, (url) => {
-    if (machine && url.origin === originOf(machine.connectUrl)) return "its Persi address";
-    // A relay port on another machine reads as such even when it is the
-    // address the fleet lists for this machine.
-    const relay = relayHostMachine(url, machine?.id ?? "", machines);
-    if (relay) return `port ${url.port} on ${relay.label}`;
-    if (machine && url.origin === originOf(machine.url))
-      return url.hostname.toLowerCase().endsWith(".ts.net") ? "its Tailscale address" : null;
-    return null;
-  });
-}
-
-/** Which address answered the last check, in words. */
-export function fleetMachineTransport(
-  machine: Pick<StudioFleetMachine, "transport">,
-): string | null {
-  return machine.transport === "connect"
-    ? "via Persi"
-    : machine.transport === "tailnet"
-      ? "via Tailscale"
-      : null;
-}
-
-/**
- * A machine that answers only through Persi while the token
- * saved for it works only over Tailscale needs a new line from it.
- */
-export function fleetMachineNeedsReinvite(
-  machine: Pick<StudioFleetMachine, "transport" | "managementBinding">,
-): string | null {
-  return machine.transport === "connect" && machine.managementBinding === "bearer"
-    ? "On that machine, choose Join one of your machines again and add the new line here to use Persi."
-    : null;
 }
 
 export function StudioFleetRoster({
@@ -933,20 +648,6 @@ export function StudioFleetRoster({
             // machine picker and sidebar; others say whether their route answers.
             const own =
               current || saved || rejected ? machineStatuses[machine.environmentId] : undefined;
-            const status = own
-              ? own.text
-              : machine.status === "identity-mismatch"
-                ? "Address needs attention"
-                : reachable
-                  ? "Reachable"
-                  : "Unreachable";
-            const ok = own ? own.connected : reachable;
-            const meta = [
-              own?.lastSeen ?? null,
-              current ? "This machine" : saved ? "Saved here" : null,
-              fleetMachineAddress(machine, snapshot.machines),
-              fleetMachineTransport(machine),
-            ].filter(Boolean);
             const connected = current || (saved && own?.connected === true);
             const ready = canCheckReadiness && connected;
             const terminalOpen = connected && terminalFor === machine.id;
@@ -966,7 +667,6 @@ export function StudioFleetRoster({
                 : !canPair
                   ? "Pairing permission required"
                   : null;
-            const reinvite = fleetMachineNeedsReinvite(machine);
             // Stop and Remove only take access away, so the rules leave them available.
             const machineLock = current
               ? null
@@ -976,101 +676,36 @@ export function StudioFleetRoster({
                     fingerprint: machine.teamRules?.fingerprint,
                   })
                 : linkLock;
-            const workersRow =
-              !current && onWorkers && onWorkerDraftChange && machine.workers ? (
-                <TeamRulesInert lock={machineLock}>
-                  <FleetWorkersRow
-                    machine={machine}
-                    bare={renderMachine !== undefined}
-                    disabled={busy}
-                    canManage={canManageWorkers}
-                    draft={fleetWorkerDraft(machine, workerDrafts, defaultWorkerDraft)}
-                    onDraftChange={(draft) => onWorkerDraftChange(machine.id, draft)}
-                    onAction={(action) => onWorkers(machine, action)}
-                  />
-                </TeamRulesInert>
-              ) : null;
-            // Stop workers and Remove machine. A composed card puts them in its own header.
-            const actions =
-              pending === `remove:${machine.id}` || canStop || canRemove ? (
-                <>
-                  {pending === `remove:${machine.id}` ? (
-                    <span className="text-xs text-muted-foreground" role="status">
-                      {tx("Removing…")}
-                    </span>
-                  ) : null}
-                  {canStop || canRemove ? (
-                    <Menu>
-                      <MenuTrigger
-                        render={
-                          <Button
-                            type="button"
-                            variant="ghost-muted"
-                            size="icon-xs"
-                            aria-label={`More actions for ${machine.label}`}
-                          />
-                        }
-                      >
-                        <EllipsisIcon className="size-3.5" />
-                      </MenuTrigger>
-                      <MenuPopup align="end">
-                        {canStop ? (
-                          <MenuItem
-                            disabled={busy || !canManageWorkers}
-                            onClick={() => onWorkers?.(machine, "stop")}
-                          >
-                            {tx("Stop workers")}
-                          </MenuItem>
-                        ) : null}
-                        {canStop ? (
-                          <p className="max-w-64 px-2 pb-2 text-xs text-muted-foreground">
-                            {renderRich(
-                              tx(
-                                "Coordinators on this machine can no longer start threads on {label}. Workers already running there keep running.",
-                              ),
-                              { label: machine.label },
-                            )}
-                          </p>
-                        ) : null}
-                        {canStop && canRemove ? <MenuSeparator /> : null}
-                        {canRemove ? (
-                          <MenuItem
-                            variant="destructive"
-                            disabled={busy}
-                            onClick={() => onRemove?.(machine)}
-                          >
-                            {pending === `remove:${machine.id}`
-                              ? tx("Removing…")
-                              : tx("Remove machine")}
-                          </MenuItem>
-                        ) : null}
-                      </MenuPopup>
-                    </Menu>
-                  ) : null}
-                </>
-              ) : null;
+            const removing = pending === `remove:${machine.id}`;
+            const workersRow = current
+              ? null
+              : fleetMachineWorkers({
+                  machine,
+                  lock: machineLock,
+                  bare: renderMachine !== undefined,
+                  disabled: busy,
+                  canManage: canManageWorkers,
+                  draft: fleetWorkerDraft(machine, workerDrafts, defaultWorkerDraft),
+                  onDraftChange: onWorkerDraftChange,
+                  onWorkers,
+                });
+            // Stop workers and Remove machine. A composed card puts them under these controls.
+            const actions = fleetMachineActions({
+              tx,
+              machine,
+              busy,
+              removing,
+              canStop,
+              canRemove,
+              canManageWorkers,
+              onWorkers,
+              onRemove,
+            });
             // A machine that stopped answering was often wiped or reinstalled.
             const gone =
-              canRemove && machine.status === "unreachable" ? (
-                <p
-                  role="status"
-                  className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground"
-                >
-                  <span>
-                    {tx(
-                      "No longer answers. If it was wiped or reinstalled, remove it here; a fresh install joins as a new machine.",
-                    )}
-                  </span>
-                  <Button
-                    size="xs"
-                    variant="destructive-outline"
-                    disabled={busy}
-                    onClick={() => onRemove?.(machine)}
-                  >
-                    {pending === `remove:${machine.id}` ? tx("Removing…") : tx("Remove")}
-                  </Button>
-                </p>
-              ) : null;
+              canRemove && machine.status === "unreachable"
+                ? fleetMachineGone({ tx, machine, busy, removing, onRemove })
+                : null;
             const controls = (
               <li
                 key={machine.id}
@@ -1094,29 +729,14 @@ export function StudioFleetRoster({
                         </span>
                       ) : null}
                     </h3>
-                    {/* Short facts that wrap rather than cut off; the reason gets its own line below. */}
-                    <p className="text-xs break-words text-muted-foreground">
-                      <span
-                        aria-hidden
-                        className={`me-1.5 inline-block size-1.5 rounded-full align-middle ${ok ? "bg-success" : "bg-warning"}`}
-                      />
-                      <span className="text-foreground/80">{status}</span>
-                      {meta.map((part) => ` · ${part}`).join("")}
-                    </p>
-                    {reinvite ? (
-                      <p className="text-xs text-warning-foreground">{reinvite}</p>
-                    ) : null}
-                    {machineLock && !linkLock ? (
-                      <p className="text-xs text-muted-foreground">{machineLock.message}</p>
-                    ) : null}
-                    {own?.reason ? (
-                      <ConnectionReason
-                        environmentId={machine.environmentId}
-                        reason={own.reason}
-                        tone={own.tone}
-                        retryable={own.retryable}
-                      />
-                    ) : null}
+                    {fleetMachineStatusLines({
+                      machine,
+                      machines: snapshot.machines,
+                      current,
+                      saved,
+                      own,
+                      lockMessage: machineLock && !linkLock ? machineLock.message : null,
+                    })}
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
                     {current || saved ? (
@@ -1149,57 +769,29 @@ export function StudioFleetRoster({
                 </div>
                 {gone && !renderMachine ? <div className="pl-7">{gone}</div> : null}
                 {workersRow && !renderMachine ? <div className="pl-7">{workersRow}</div> : null}
-                {connected ? (
-                  <div className="flex flex-wrap items-center gap-1.5 pl-7 empty:hidden">
-                    {ready ? (
-                      <>
-                        <ProvisionMachineButton
-                          environmentId={machine.environmentId}
-                          environmentLabel={machine.label}
-                        />
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          aria-expanded={readinessOpen}
-                          onClick={() => setReadinessFor(readinessOpen ? null : machine.id)}
-                        >
-                          <ListChecksIcon aria-hidden />
-                          {readinessOpen ? tx("Hide readiness") : tx("Check readiness")}
-                        </Button>
-                      </>
-                    ) : null}
-                    <MachineTerminalButton
-                      environmentId={machine.environmentId}
-                      environmentLabel={machine.label}
-                      open={terminalOpen}
-                      onOpenChange={(next) => {
-                        if (!next) closeMachineTerminal(machine.environmentId);
-                        setTerminalFor(next ? machine.id : null);
-                      }}
-                    />
-                  </div>
-                ) : null}
-                {terminalOpen ? (
-                  <div className="ms-7">
-                    <MachineTerminal
-                      key={machine.environmentId}
-                      environmentId={machine.environmentId}
-                      environmentLabel={machine.label}
-                      onClose={() => {
-                        closeMachineTerminal(machine.environmentId);
-                        setTerminalFor(null);
-                      }}
-                    />
-                  </div>
-                ) : null}
-                {ready && readinessOpen ? (
-                  <div className="ms-7 rounded-lg border bg-muted/30 px-3 py-2.5">
-                    <MachineReadinessChecklist
-                      environmentId={machine.environmentId}
-                      environmentLabel={machine.label}
-                    />
-                  </div>
-                ) : null}
+                {connected
+                  ? fleetMachineTools({
+                      tx,
+                      machine,
+                      ready,
+                      readinessOpen,
+                      onReadinessOpenChange: (open) => setReadinessFor(open ? machine.id : null),
+                      terminalOpen,
+                      onTerminalOpenChange: (open) => {
+                        if (!open) closeMachineTerminal(machine.environmentId);
+                        setTerminalFor(open ? machine.id : null);
+                      },
+                    })
+                  : null}
+                {fleetMachineToolPanels({
+                  machine,
+                  terminalOpen,
+                  onTerminalClose: () => {
+                    closeMachineTerminal(machine.environmentId);
+                    setTerminalFor(null);
+                  },
+                  readinessOpen: ready && readinessOpen,
+                })}
               </li>
             );
             return renderMachine

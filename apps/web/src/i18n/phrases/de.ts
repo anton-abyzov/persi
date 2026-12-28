@@ -1964,9 +1964,7 @@ export const de: PhraseCatalog = {
   "Could not read who can run work here. Refresh to retry.":
     "Konnte nicht lesen, wer hier Arbeit ausführen darf. Aktualisiere, um es erneut zu versuchen.",
   "Checking who can run work here…": "Es wird geprüft, wer hier Arbeit ausführen darf…",
-  "Checking your machines…": "Deine Rechner werden geprüft…",
   "No machines yet.": "Noch keine Rechner.",
-  "Advanced connection settings": "Erweiterte Verbindungseinstellungen",
   "also on {value}": "auch auf {value}",
   "also on": "auch auf",
   "Same account on {value}": "Gleiches Konto auf {value}",
@@ -4453,8 +4451,6 @@ export const de: PhraseCatalog = {
   "Turn on Network access": "Netzwerkzugriff einschalten",
   "Your phone needs an address for this computer. Turn on one of these first:":
     "Dein Telefon braucht eine Adresse für diesen Computer. Schalte zuerst eines davon ein:",
-  "Add a machine, manage its routes and allow or stop workers in {link}. Machines that may run work here are under Who can run work here. To disconnect one, use its card there: Remove machine stops agents here from using it, and Remove under Saved connections stops this app seeing it.":
-    "Füge in {link} einen Rechner hinzu, verwalte seine Routen und erlaube oder stoppe Worker. Rechner, die hier Arbeit ausführen dürfen, stehen unter Wer hier Arbeit ausführen darf. Um einen zu trennen, nutze dort seine Karte: Rechner entfernen sorgt dafür, dass Agenten hier ihn nicht mehr nutzen, und Entfernen unter Gespeicherte Verbindungen sorgt dafür, dass diese App ihn nicht mehr sieht.",
   "Projects and accounts on this machine": "Projekte und Konten auf diesem Rechner",
   "Activity for phone notifications": "Aktivität für Benachrichtigungen auf dem Telefon",
   "Machine icon": "Rechnersymbol",

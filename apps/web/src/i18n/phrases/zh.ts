@@ -1883,9 +1883,7 @@ export const zh: PhraseCatalog = {
   "Could not read who can run work here. Refresh to retry.":
     "无法读取谁可以在这里运行工作。请刷新重试。",
   "Checking who can run work here…": "正在检查谁可以在这里运行工作…",
-  "Checking your machines…": "正在检查你的电脑…",
   "No machines yet.": "还没有电脑。",
-  "Advanced connection settings": "高级连接设置",
   "also on {value}": "也在 {value} 上",
   "also on": "也在",
   "Same account on {value}": "{value} 上的同一账户",
@@ -4264,8 +4262,6 @@ export const zh: PhraseCatalog = {
   "Turn on Network access": "开启“网络访问”",
   "Your phone needs an address for this computer. Turn on one of these first:":
     "你的手机需要这台电脑的地址。请先开启以下其中一项：",
-  "Add a machine, manage its routes and allow or stop workers in {link}. Machines that may run work here are under Who can run work here. To disconnect one, use its card there: Remove machine stops agents here from using it, and Remove under Saved connections stops this app seeing it.":
-    "在{link}中添加电脑、管理其路由，以及允许或停止工作者。可以在这里运行工作的电脑位于“谁可以在这里运行工作”下。要断开某台电脑，请使用那里的卡片：“移除电脑”会让这里的智能体停止使用它，“已保存的连接”下的“移除”会让此应用不再看到它。",
   "Projects and accounts on this machine": "这台电脑上的项目和账户",
   "Activity for phone notifications": "手机通知的活动",
   "Machine icon": "电脑图标",

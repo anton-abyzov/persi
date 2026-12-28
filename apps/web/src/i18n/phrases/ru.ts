@@ -1949,9 +1949,7 @@ export const ru: PhraseCatalog = {
   "Could not read who can run work here. Refresh to retry.":
     "Не удалось прочитать, кто может запускать работу здесь. Обновите, чтобы повторить.",
   "Checking who can run work here…": "Проверка, кто может запускать работу здесь…",
-  "Checking your machines…": "Проверка ваших машин…",
   "No machines yet.": "Машин пока нет.",
-  "Advanced connection settings": "Расширенные настройки подключения",
   "also on {value}": "также на {value}",
   "also on": "также на",
   "Same account on {value}": "Тот же аккаунт на {value}",
@@ -4426,8 +4424,6 @@ export const ru: PhraseCatalog = {
   "Turn on Network access": "Включить «Доступ к сети»",
   "Your phone needs an address for this computer. Turn on one of these first:":
     "Телефону нужен адрес этого компьютера. Сначала включите один из вариантов:",
-  "Add a machine, manage its routes and allow or stop workers in {link}. Machines that may run work here are under Who can run work here. To disconnect one, use its card there: Remove machine stops agents here from using it, and Remove under Saved connections stops this app seeing it.":
-    "Добавляйте машины, управляйте их маршрутами и разрешайте или останавливайте исполнителей в {link}. Машины, которые могут запускать работу здесь, находятся в разделе «Кто может запускать работу здесь». Чтобы отключить машину, используйте её карточку там: «Удалить машину» запрещает агентам здесь использовать её, а «Удалить» в разделе «Сохранённые подключения» скрывает её от этого приложения.",
   "Projects and accounts on this machine": "Проекты и аккаунты на этой машине",
   "Activity for phone notifications": "Активность для уведомлений на телефоне",
   "Machine icon": "Значок машины",

@@ -1954,9 +1954,7 @@ export const ja: PhraseCatalog = {
   "Could not read who can run work here. Refresh to retry.":
     "ここで作業を実行できるユーザーを読み取れませんでした。更新して再試行してください。",
   "Checking who can run work here…": "ここで作業を実行できるユーザーを確認しています…",
-  "Checking your machines…": "マシンを確認しています…",
   "No machines yet.": "マシンはまだありません。",
-  "Advanced connection settings": "接続の詳細設定",
   "also on {value}": "{value} にもあり",
   "also on": "ほかにもあり:",
   "Same account on {value}": "{value} でも同じアカウント",
@@ -4433,8 +4431,6 @@ export const ja: PhraseCatalog = {
   "Turn on Network access": "ネットワークアクセスをオンにする",
   "Your phone needs an address for this computer. Turn on one of these first:":
     "スマートフォンにはこのコンピューターのアドレスが必要です。先にどちらかをオンにしてください：",
-  "Add a machine, manage its routes and allow or stop workers in {link}. Machines that may run work here are under Who can run work here. To disconnect one, use its card there: Remove machine stops agents here from using it, and Remove under Saved connections stops this app seeing it.":
-    "マシンの追加、ルートの管理、ワーカーの許可と停止は {link} で行えます。ここで作業を実行できるマシンは「ここで作業を実行できるユーザー」にあります。接続を解除するには、そこにあるカードを使います。「マシンを削除」を選ぶと、ここのエージェントがそのマシンを使えなくなり、「保存済みの接続」の「削除」を選ぶと、このアプリからそのマシンが見えなくなります。",
   "Projects and accounts on this machine": "このマシンのプロジェクトとアカウント",
   "Activity for phone notifications": "スマートフォン通知用のアクティビティ",
   "Machine icon": "マシンのアイコン",
