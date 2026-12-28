@@ -120,6 +120,71 @@ describe("Jarvis 2 config store default on for macOS", () => {
     }).pipe(Effect.provide(storeLayer())),
   );
 
+  effectIt.effect(
+    "an unrelated patch never stores the resolved default or changes the stored switch",
+    () =>
+      Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        writeClassicFixtures(stateDir);
+        const before = classicSnapshot(stateDir);
+        const store = yield* Jarvis2ConfigStoreLayer.Jarvis2ConfigStore;
+        const configFile = NodePath.join(stateDir, JARVIS2_CONFIG_FILE);
+        const stored = () => JSON.parse(NodeFS.readFileSync(configFile, "utf8")) as Record<string, unknown>;
+
+        // No file: the Mac default is on, but a cap patch must not save previewEnabled=true.
+        expect((yield* store.read).config.previewEnabled).toBe(true);
+        const capped = yield* store.patch({ monthlySpendCapUsd: 3 });
+        expect(capped.ok && capped.snapshot.config.previewEnabled).toBe(true);
+        expect(capped.ok && capped.snapshot.enabledSource).toBe("platform_default");
+        expect(stored()).toMatchObject({ previewEnabled: false, monthlySpendCapUsd: 3 });
+        expect(stored()).not.toHaveProperty("enabledChoice");
+        expect(stored()).not.toHaveProperty("enabledChoiceAtMs");
+
+        // More unrelated patches: still the platform default, stored switch untouched.
+        yield* store.patch({ talkShortcut: "Control+Alt+J" });
+        yield* store.patch({ agreeRecipients: true });
+        const reread = yield* store.read;
+        expect(reread.config.previewEnabled).toBe(true);
+        expect(reread.enabledSource).toBe("platform_default");
+        expect(stored()).toMatchObject({ previewEnabled: false, monthlySpendCapUsd: 3 });
+        expect(stored()).not.toHaveProperty("enabledChoice");
+        // The same file on Linux still reads as off: the default was never stored as on.
+        expect((yield* onPlatform("linux")(store.read)).config.previewEnabled).toBe(false);
+
+        // An explicit off survives unrelated patches exactly.
+        yield* store.patch({ previewEnabled: false });
+        const offFile = stored();
+        yield* store.patch({ monthlySpendCapUsd: 4 });
+        yield* store.patch({ speedMode: "ultra-fast" });
+        expect(stored()).toMatchObject({
+          previewEnabled: false,
+          enabledChoice: "off",
+          enabledChoiceAtMs: offFile.enabledChoiceAtMs,
+        });
+        expect((yield* store.read).config.previewEnabled).toBe(false);
+
+        expect(classicSnapshot(stateDir)).toEqual(before);
+      }).pipe(onPlatform("darwin"), Effect.provide(storeLayer())),
+  );
+
+  effectIt.effect("an unrelated patch keeps a legacy saved off as it was", () =>
+    Effect.gen(function* () {
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const store = yield* Jarvis2ConfigStoreLayer.Jarvis2ConfigStore;
+      const configFile = NodePath.join(stateDir, JARVIS2_CONFIG_FILE);
+      NodeFS.mkdirSync(stateDir, { recursive: true });
+      NodeFS.writeFileSync(configFile, `${JSON.stringify({ ...JARVIS2_DEFAULT_CONFIG, version: 3 })}\n`);
+      yield* store.patch({ speedMode: "ultra-fast" });
+      const saved = JSON.parse(NodeFS.readFileSync(configFile, "utf8")) as Record<string, unknown>;
+      expect(saved).toMatchObject({ previewEnabled: false, version: 4 });
+      expect(saved).not.toHaveProperty("enabledChoice");
+      expect(saved).not.toHaveProperty("enabledDefault");
+      const read = yield* store.read;
+      expect(read.config.previewEnabled).toBe(false);
+      expect(read.enabledSource).toBe("legacy_saved");
+    }).pipe(onPlatform("darwin"), Effect.provide(storeLayer())),
+  );
+
   effectIt.effect("respects a legacy saved off, migrates a written default, and survives corruption", () =>
     Effect.gen(function* () {
       const { stateDir } = yield* ServerConfig.ServerConfig;

@@ -24,6 +24,8 @@ import type { Jarvis2PlannerTransport } from "./Jarvis2Router.ts";
 import {
   JARVIS2_SPEND_REFUSAL_PREFIX,
   isJarvis2MeteredProvider,
+  JARVIS2_PLANNER_PRICES,
+  jarvis2PlannerPricesFor,
   jarvis2WorstCallUsd,
   type Jarvis2SpendMeter,
   type Jarvis2TokenUsage,
@@ -642,13 +644,21 @@ async function runMeteredPlannerCall(input: {
       `${JARVIS2_SPEND_REFUSAL_PREFIX}Persi Jarvis 2 did not call this per-token provider because its spend meter is unavailable.`,
     );
   }
+  const prices = jarvis2PlannerPricesFor(provider, input.model);
+  if (prices === null) {
+    throw new Error(
+      `${JARVIS2_SPEND_REFUSAL_PREFIX}Persi Jarvis 2 did not call ${JARVIS2_MODEL_CATALOG[provider].label}: it has no reviewed price for the model "${input.model}", so it cannot keep your spend cap. Pick a listed model in Settings > Persi Jarvis: ${Object.keys(JARVIS2_PLANNER_PRICES[provider]).join(", ")}.`,
+    );
+  }
   const worstUsd = jarvis2WorstCallUsd({
+    prices,
     system: input.system,
     userText: input.userText,
     hasImage: input.screenshotBase64 !== undefined && input.screenshotBase64.length > 0,
   });
   const reserved = await deps.spend.meter.reserve({
     provider,
+    prices,
     capUsd: deps.spend.capUsd,
     worstUsd,
   });
@@ -691,12 +701,17 @@ async function runMeteredPlannerCall(input: {
             fetchImpl: input.fetchImpl,
           });
   } finally {
-    if (sent) {
-      // A request that left this machine may have been billed: charge what it reports, or all of it.
-      await deps.spend.meter.commit(reserved.reservation, reply?.usage ?? null);
-    } else {
-      // Nothing was sent (no key): release the reservation at no charge.
-      await deps.spend.meter.release(reserved.reservation);
+    // Settling the meter never replaces the planner's reply or its original error.
+    try {
+      if (sent) {
+        // A request that left this machine may have been billed: charge what it reports, or all of it.
+        await deps.spend.meter.commit(reserved.reservation, reply?.usage ?? null);
+      } else {
+        // Nothing was sent (no key): release the reservation at no charge.
+        await deps.spend.meter.release(reserved.reservation);
+      }
+    } catch {
+      // The meter keeps an unsaved charge in memory; nothing more to do here.
     }
   }
   return parseJarvis2PlannerJson(reply?.text ?? "");

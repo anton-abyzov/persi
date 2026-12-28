@@ -533,7 +533,7 @@ export function Jarvis2PreviewCard({
           {selectedModelDesc.billing === "api_key" ? (
             <SettingsRow
               title="Monthly Spend Cap"
-              description={`Persi refuses a per-token planner call before sending it when its worst case would pass this cap. $0 sends none. This month (estimate at ceiling rates): $${(spend?.usd ?? 0).toFixed(2)} over ${spend?.calls ?? 0} calls. The ChatGPT plan and local models are not metered.`}
+              description={`Per-token planner calls are off until you set a cap above $0. Persi refuses a call before sending it when its worst case at the model's list rates would pass this cap, and refuses models with no listed price. This month (estimate): $${(spend?.usd ?? 0).toFixed(2)} over ${spend?.calls ?? 0} calls. The ChatGPT plan and local models are not metered.`}
               control={
                 <div className="flex items-center gap-1.5">
                   <Input

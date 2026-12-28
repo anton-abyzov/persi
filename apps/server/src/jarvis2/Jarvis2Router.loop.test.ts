@@ -175,7 +175,7 @@ describe("Jarvis 2 multi-step planner contract", () => {
     });
     const out = await transport({
       provider: "openai-api",
-      model: "gpt-test",
+      model: "gpt-6.1-terra",
       speedMode: "balanced",
       baseUrl: null,
       hasScreenshot: false,
