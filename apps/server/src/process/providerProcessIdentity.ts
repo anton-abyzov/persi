@@ -739,6 +739,12 @@ export function resolveLiveTargetsForEntry(input: {
   return { processes: matched, eligibleGroups };
 }
 
+export function isOwnerlessNonShared(blocked: BlockedProviderProcess): boolean {
+  return (
+    !blocked.shared && blocked.threadId === undefined && blocked.providerInstanceId === undefined
+  );
+}
+
 export function blockedMatchesThread(
   blocked: BlockedProviderProcess,
   threadId: string,
@@ -1251,6 +1257,8 @@ export const makeDefaultHostWithOptions = (options?: DefaultHostOptions) =>
       return Effect.succeed(undefined);
     };
 
+    const WINDOWS_KILL_BATCH_SIZE = 200;
+
     const killWindowsVerified = (
       targets: ReadonlyArray<{ readonly pid: number; readonly startTime: string }>,
     ): Effect.Effect<void> => {
@@ -1264,18 +1272,24 @@ export const makeDefaultHostWithOptions = (options?: DefaultHostOptions) =>
           command: "",
         }));
       if (entries.length === 0) return Effect.void;
-      return spawner
-        .string(
-          ChildProcess.make(
-            windowsPowerShellPath(),
-            windowsPowerShellArgs(windowsKillScript(entries)),
-            {
-              stdin: "ignore",
-              stderr: "ignore",
-            },
-          ),
-        )
-        .pipe(Effect.timeout(processReadTimeout), Effect.asVoid, Effect.ignore);
+      const batches: Array<Array<ProcessEntry>> = [];
+      for (let i = 0; i < entries.length; i += WINDOWS_KILL_BATCH_SIZE) {
+        batches.push(entries.slice(i, i + WINDOWS_KILL_BATCH_SIZE));
+      }
+      return Effect.forEach(batches, (batch) =>
+        spawner
+          .string(
+            ChildProcess.make(
+              windowsPowerShellPath(),
+              windowsPowerShellArgs(windowsKillScript(batch)),
+              {
+                stdin: "ignore",
+                stderr: "ignore",
+              },
+            ),
+          )
+          .pipe(Effect.timeout(processReadTimeout), Effect.asVoid, Effect.ignore),
+      ).pipe(Effect.asVoid);
     };
 
     const host: ProviderProcessLedgerHost = {

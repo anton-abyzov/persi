@@ -148,7 +148,7 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
   });
 
   it.effect(
-    "allows Windows session open after unreadable probe and thread closes while preserving protection once readable",
+    "allows Windows session open during unreadable reads while keeping deferrals to reap once readable",
     () =>
       Effect.gen(function* () {
         const stateDir = makeTempDir();
@@ -202,10 +202,11 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
               providerInstanceId: "e2e-fake",
             }),
           ).toEqual({ cleared: true });
-          // No stale block was registered for the unreadable probe, so session open needs zero reads.
+          // No stale block was registered for the unreadable ownerless probe, so session open needs zero reads.
           expect(sim.getReadCount()).toBe(readsBeforeOpen);
 
-          // 2. Tracked thread process closes while table is unreadable, then opens while STILL unreadable.
+          // 2. Tracked thread closes while table is unreadable, opens while STILL unreadable,
+          //    and STILL retains its deferral so the next readable open reaps process 4100.
           sim.setUnavailable(false);
           const tracked = yield* ledger.track({
             pid: 4100,
@@ -223,26 +224,18 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
               providerInstanceId: "e2e-fake",
             }),
           ).toEqual({ cleared: true });
+          expect(sim.winKills).toHaveLength(0);
 
-          // 3. Tracked thread closes during a transient unreadable blip, then table recovers before open:
-          //    surviving process 4100 MUST still be reaped before opening the replacement session!
-          sim.setUnavailable(false);
-          const trackedTransient = yield* ledger.track({
-            pid: 4100,
-            threadId: "t-win-transient",
-            providerInstanceId: "e2e-fake",
-          });
-          sim.setUnavailable(true);
-          yield* trackedTransient.forgetIfStopped;
-
+          // Table becomes readable on a later open: deferral was kept and now reaps 4100.
           sim.setUnavailable(false);
           const clearedAfterRecovery = yield* ledger.ensureClearedForThread({
-            threadId: "t-win-transient",
+            threadId: "t-win-unreadable",
             providerInstanceId: "e2e-fake",
           });
           expect(clearedAfterRecovery).toEqual({ cleared: true });
           expect(sim.winKills).toEqual([[{ pid: 4100, startTime: ROOT_START }]]);
           expect(sim.getTable().map((r) => r.pid)).toEqual([5004, 8852]);
+          expect(listEntryFiles(stateDir)).toHaveLength(0);
         } finally {
           NodeFS.rmSync(stateDir, { recursive: true, force: true });
         }
@@ -250,7 +243,139 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
   );
 
   it.effect(
-    "does not block Windows recovery or session open when OS table is unreadable, but still blocks confirmed live survivors",
+    "defers owned processes unobserved from spawn through close on Windows and enforces once readable",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir();
+        try {
+          const sim = makeWinSim({
+            initialTable: [
+              WIN_SERVER_ROW,
+              {
+                pid: 4300,
+                ppid: 5004,
+                pgid: null,
+                uid: null,
+                zombie: false,
+                startTime: ROOT_START,
+                command: '"C:\\Program Files\\nodejs\\node.exe" claude.js',
+              },
+            ],
+            unavailable: true,
+          });
+          const ledger = yield* ProviderProcessLedger.make({
+            stateDir,
+            host: sim.host,
+            options: { graceMs: 50, confirmMs: 50, pollIntervalMs: 25 },
+          });
+
+          // Both track() and forgetIfStopped fail to read the table for a thread-owned process.
+          const handle = yield* ledger.track({
+            pid: 4300,
+            threadId: "t-win-unobserved",
+            providerInstanceId: "claude-win",
+          });
+          yield* handle.forgetIfStopped;
+          expect(ledger.isThreadBlocked("t-win-unobserved", "claude-win")).toBe(false);
+          expect(
+            yield* ledger.ensureClearedForThread({
+              threadId: "t-win-unobserved",
+              providerInstanceId: "claude-win",
+            }),
+          ).toEqual({ cleared: true });
+
+          // Once the table becomes readable while 4300 is still alive, open blocks and confirms it.
+          sim.setUnavailable(false);
+          const blocked = yield* ledger.ensureClearedForThread({
+            threadId: "t-win-unobserved",
+            providerInstanceId: "claude-win",
+          });
+          expect(blocked.cleared).toBe(false);
+          expect(ledger.isThreadBlocked("t-win-unobserved", "claude-win")).toBe(true);
+
+          // Confirmed live unobserved PID stays blocked even if the table blips unreadable again.
+          sim.setUnavailable(true);
+          const stillBlocked = yield* ledger.ensureClearedForThread({
+            threadId: "t-win-unobserved",
+            providerInstanceId: "claude-win",
+          });
+          expect(stillBlocked.cleared).toBe(false);
+
+          // Once 4300 actually exits and the table is readable, the thread clears.
+          sim.setTable([WIN_SERVER_ROW]);
+          sim.setUnavailable(false);
+          expect(
+            yield* ledger.ensureClearedForThread({
+              threadId: "t-win-unobserved",
+              providerInstanceId: "claude-win",
+            }),
+          ).toEqual({ cleared: true });
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "retires lingering ownerless processes on readable opens without blocking unrelated threads",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir();
+        try {
+          let killSucceeds = false;
+          const sim = makeWinSim({
+            initialTable: [
+              WIN_SERVER_ROW,
+              {
+                pid: 8899,
+                ppid: 5004,
+                pgid: null,
+                uid: null,
+                zombie: false,
+                startTime: ROOT_START,
+                command: "SpecWithCode.exe probe.mjs",
+              },
+            ],
+            onWindowsKill: (targets, table) => {
+              if (!killSucceeds) return;
+              const killed = new Set(targets.map((t) => `${t.pid}:${t.startTime}`));
+              for (let i = table.length - 1; i >= 0; i -= 1) {
+                const row = table[i]!;
+                if (killed.has(`${row.pid}:${row.startTime}`)) table.splice(i, 1);
+              }
+            },
+          });
+          const ledger = yield* ProviderProcessLedger.make({
+            stateDir,
+            host: sim.host,
+            options: { graceMs: 40, confirmMs: 40, pollIntervalMs: 20 },
+          });
+
+          const probe = yield* ledger.track({ pid: 8899 });
+          expect(listEntryFiles(stateDir)).toHaveLength(1);
+          yield* probe.forgetIfStopped;
+          // Probe survived first close, but must never block an unrelated thread.
+          expect(ledger.isThreadBlocked("t-other", "e2e-fake")).toBe(false);
+          expect(listEntryFiles(stateDir)).toHaveLength(1);
+
+          // Next readable open for an unrelated thread retries and cleans up the lingering ownerless probe.
+          killSucceeds = true;
+          expect(
+            yield* ledger.ensureClearedForThread({
+              threadId: "t-other",
+              providerInstanceId: "e2e-fake",
+            }),
+          ).toEqual({ cleared: true });
+          expect(sim.getTable().map((r) => r.pid)).toEqual([5004]);
+          expect(listEntryFiles(stateDir)).toHaveLength(0);
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "does not block Windows recovery when unreadable, but keeps confirmed survivors blocked across post-kill read failures",
     () =>
       Effect.gen(function* () {
         const stateDir = makeTempDir();
@@ -277,7 +402,7 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
           };
           writeRawEntry(realStateDir, entry);
 
-          // Case A: Table unreadable at startup AND at session open -> session still opens.
+          // Case A: Table unreadable at startup AND at session open -> session still opens, file kept.
           const simUnreadable = makeWinSim({
             initialTable: [WIN_SERVER_ROW],
             unavailable: true,
@@ -298,10 +423,12 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
               providerInstanceId: "claude-win",
             }),
           ).toEqual({ cleared: true });
-          // Ledger file preserved on disk so a future readable startup can clean it up.
           expect(listEntryFiles(realStateDir)).toEqual(["4200-1-win-crash.json"]);
 
-          // Case B: Table unreadable at startup, then readable at session open with a stubborn survivor -> BLOCKS!
+          // Case B: Confirmed live survivor must STAY blocked when a retry gets a readable initial read
+          //         followed by an unreadable post-kill read (regression for confirmed survivor downgrade).
+          let failAfterInitialRetryRead = false;
+          let retryReads = 0;
           const simStubborn = makeWinSim({
             initialTable: [
               WIN_SERVER_ROW,
@@ -316,7 +443,11 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
               },
             ],
             unavailable: true,
-            // Kill does NOT remove 4200 (simulates stubborn survivor).
+            onReadProcesses: () => {
+              if (!failAfterInitialRetryRead) return;
+              retryReads += 1;
+              if (retryReads >= 2) simStubborn.setUnavailable(true);
+            },
           });
           const ledgerB = yield* ProviderProcessLedger.make({
             stateDir: realStateDir,
@@ -328,7 +459,7 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
           });
           expect(startupB.isBlocked("t-win-crash")).toBe(false);
 
-          // Process list becomes readable: 4200 is confirmed alive and survives kill -> blocks duplicate agent!
+          // Table becomes readable: 4200 survives kill -> confirmed live survivor blocks open.
           simStubborn.setUnavailable(false);
           const blockedResult = yield* ledgerB.ensureClearedForThread({
             threadId: "t-win-crash",
@@ -339,17 +470,49 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
             expect(blockedResult.survivingPids).toEqual([4200]);
           }
           expect(ledgerB.isThreadBlocked("t-win-crash")).toBe(true);
-          expect(simStubborn.winKills.length).toBeGreaterThan(0);
 
-          // Confirmed live survivor stays blocked even if the table blips unreadable right afterward.
-          simStubborn.setUnavailable(true);
-          const stillBlocked = yield* ledgerB.ensureClearedForThread({
+          // Retry with readable initial read, kill runs, then post-kill poll fails -> MUST stay blocked!
+          failAfterInitialRetryRead = true;
+          const retryBlocked = yield* ledgerB.ensureClearedForThread({
             threadId: "t-win-crash",
             providerInstanceId: "claude-win",
           });
-          expect(stillBlocked.cleared).toBe(false);
+          expect(retryBlocked.cleared).toBe(false);
+          expect(ledgerB.isThreadBlocked("t-win-crash")).toBe(true);
 
-          // Case C: Readable at startup, kill runs, post-kill poll times out/unreadable -> does not deadlock open.
+          // Case B2: First reap sees 4200 alive after first stop (afterGrace), then fails read after escalation -> BLOCKS!
+          let readsB2 = 0;
+          const simEscalationFail = makeWinSim({
+            initialTable: [
+              WIN_SERVER_ROW,
+              {
+                pid: 4200,
+                ppid: 1000,
+                pgid: null,
+                uid: null,
+                zombie: false,
+                startTime: ROOT_START,
+                command: '"C:\\Program Files\\nodejs\\node.exe" claude.js',
+              },
+            ],
+            onReadProcesses: () => {
+              readsB2 += 1;
+              // Read 1 = initialTable, Read 2 = poll after first kill (sees 4200 alive!), Read 3+ = unreadable.
+              if (readsB2 >= 3) simEscalationFail.setUnavailable(true);
+            },
+          });
+          const ledgerB2 = yield* ProviderProcessLedger.make({
+            stateDir: realStateDir,
+            host: simEscalationFail.host,
+            options: { graceMs: 25, confirmMs: 25, pollIntervalMs: 25 },
+          });
+          const startupB2 = yield* ledgerB2.reapBeforeRecovery({
+            recoveringThreadIds: ["t-win-crash"],
+          });
+          expect(startupB2.isBlocked("t-win-crash")).toBe(true);
+          expect(ledgerB2.isThreadBlocked("t-win-crash")).toBe(true);
+
+          // Case C: Readable at startup, first kill runs, EVERY post-kill poll times out -> defers instead of deadlocking.
           let readsC = 0;
           const simPostKillTimeout = makeWinSim({
             initialTable: [
@@ -392,15 +555,15 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
   );
 
   it.live(
-    "handles timed-out Windows PowerShell reads in makeDefaultHost without blocking session opens",
+    "handles timed-out Windows PowerShell reads and batches large killWindowsVerified calls in makeDefaultHost",
     () =>
       Effect.gen(function* () {
         const stateDir = makeTempDir();
         try {
           const observedArgs: Array<ReadonlyArray<string>> = [];
-          let mode: "timeout" | "readable" = "timeout";
+          let mode: "timeout" | "readable" | "exited" = "timeout";
 
-          const winJson = JSON.stringify([
+          const winJsonAlive = JSON.stringify([
             {
               ProcessId: 5004,
               ParentProcessId: 4,
@@ -412,6 +575,14 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
               ParentProcessId: 5004,
               Start: ROOT_START,
               CommandLine: "SpecWithCode.exe fake-acp-agent.mjs",
+            },
+          ]);
+          const winJsonExited = JSON.stringify([
+            {
+              ProcessId: 5004,
+              ParentProcessId: 4,
+              Start: SERVER_START,
+              CommandLine: "SpecWithCode.exe bin.mjs serve",
             },
           ]);
 
@@ -428,7 +599,7 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
               if (mode === "timeout") {
                 return Effect.never;
               }
-              return Effect.succeed(winJson);
+              return Effect.succeed(mode === "readable" ? winJsonAlive : winJsonExited);
             },
           });
 
@@ -467,18 +638,50 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
             }),
           ).toEqual({ cleared: true });
 
-          // Every Windows PowerShell call used -InputFormat None and -EncodedCommand.
-          expect(observedArgs.length).toBeGreaterThanOrEqual(2);
+          // Once PowerShell responds normally, the deferred unobserved PID is checked:
+          // blocked while 6100 is still alive, then cleared once 6100 exits.
+          mode = "readable";
+          const blockedWhenReadable = yield* ledger.ensureClearedForThread({
+            threadId: "t-win-timeout",
+            providerInstanceId: "e2e-fake",
+          });
+          expect(blockedWhenReadable.cleared).toBe(false);
+
+          mode = "exited";
+          expect(
+            yield* ledger.ensureClearedForThread({
+              threadId: "t-win-timeout",
+              providerInstanceId: "e2e-fake",
+            }),
+          ).toEqual({ cleared: true });
+
+          // killWindowsVerified uses -InputFormat None -EncodedCommand and splits >200 targets into safe batches.
+          const argsBeforeKill = observedArgs.length;
+          const largeBatch = Array.from({ length: 250 }, (_, index) => ({
+            pid: 10_000 + index,
+            startTime: ROOT_START,
+          }));
+          yield* host.killWindowsVerified(largeBatch);
+          const killCalls = observedArgs.slice(argsBeforeKill);
+          expect(killCalls).toHaveLength(2);
+          for (const args of killCalls) {
+            expect(args).toContain("-InputFormat");
+            expect(args).toContain("None");
+            expect(args).toContain("-EncodedCommand");
+            // Well under Windows's 32,767-char CreateProcess command-line limit.
+            expect(args.join(" ").length).toBeLessThan(20_000);
+          }
+
+          // Every Windows PowerShell call (read, observe, kill) used -InputFormat None and -EncodedCommand.
+          expect(observedArgs.length).toBeGreaterThanOrEqual(5);
           for (const args of observedArgs) {
             expect(args).toContain("-InputFormat");
             expect(args).toContain("None");
             expect(args).toContain("-EncodedCommand");
           }
 
-          // Once PowerShell responds normally, observePid + readProcesses work end-to-end.
+          // observePid works end-to-end when readable.
           mode = "readable";
-          const readableRows = yield* host.readProcesses;
-          expect(readableRows?.map((r) => r.pid)).toEqual([5004, 6100]);
           const observed = yield* host.observePid!(6100);
           expect(observed?.startTime).toBe(ROOT_START);
         } finally {
