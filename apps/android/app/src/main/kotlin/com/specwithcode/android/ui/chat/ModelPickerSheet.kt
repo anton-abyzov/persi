@@ -47,7 +47,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.specwithcode.android.ui.components.ProviderMark
+import com.specwithcode.android.ui.components.ReportsHidden
 import com.specwithcode.android.ui.components.SectionLabel
+import com.specwithcode.android.ui.components.rememberOnce
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
@@ -78,12 +80,14 @@ fun ModelPickerSheet(
     var query by rememberSaveable { mutableStateOf("") }
     // Providers the person opened or closed; the picked model's starts open.
     var toggled by remember { mutableStateOf(emptySet<String>()) }
-    val pick = { choice: ModelChoice -> onPick(choice); onDismiss() }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = Weave.colors.canvas, modifier = Modifier.testTag("model-picker")) {
+    val close = rememberOnce(onDismiss)
+    val pick = { choice: ModelChoice -> onPick(choice); close() }
+    ReportsHidden(sheet, onHidden = close)
+    ModalBottomSheet(onDismissRequest = close, sheetState = sheet, containerColor = Weave.colors.canvas, modifier = Modifier.testTag("model-picker")) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = WeaveSpacing.gutter), verticalAlignment = Alignment.CenterVertically) {
                 Text("Model", style = MaterialTheme.typography.titleMedium, color = Weave.colors.ink, modifier = Modifier.weight(1f))
-                TextButton(onClick = onDismiss, modifier = Modifier.testTag("model-picker.done")) { Text("Done") }
+                TextButton(onClick = close, modifier = Modifier.testTag("model-picker.done")) { Text("Done") }
             }
             OutlinedTextField(
                 value = query,
@@ -102,8 +106,8 @@ fun ModelPickerSheet(
                 if (trimmed.isEmpty()) {
                     sections(ModelPicker.layout(models, selectedId, recentIds), selectedId, unlisted, machine, toggled, { toggled = it }, pick, {
                         onDropPick()
-                        onDismiss()
-                    }, onDismiss)
+                        close()
+                    }, close)
                 } else {
                     results(ModelPicker.search(trimmed, models, selectedId), trimmed, selectedId, machine, pick)
                 }

@@ -57,6 +57,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.specwithcode.android.app.voice.VoiceCardUi
 import com.specwithcode.android.app.voice.VoiceTalkHost
 import com.specwithcode.android.ui.components.GroupedCard
+import com.specwithcode.android.ui.components.ReportsHidden
+import com.specwithcode.android.ui.components.rememberOnce
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
@@ -282,7 +284,9 @@ fun ReplyVoiceEditorSheet(editor: ReplyVoiceEditor, onDismiss: () -> Unit) {
     }
     fun submit(edit: ReplyVoiceEdit) = scope.launch { editor.submit(edit) }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = Weave.colors.canvas, modifier = Modifier.testTag("replyVoice.sheet")) {
+    val close = rememberOnce(onDismiss)
+    ReportsHidden(sheet, onHidden = close)
+    ModalBottomSheet(onDismissRequest = close, sheetState = sheet, containerColor = Weave.colors.canvas, modifier = Modifier.testTag("replyVoice.sheet")) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -294,7 +298,7 @@ fun ReplyVoiceEditorSheet(editor: ReplyVoiceEditor, onDismiss: () -> Unit) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(ReplyVoiceText.TITLE, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                TextButton(onClick = onDismiss, modifier = Modifier.testTag("replyVoice.done")) { Text("Done") }
+                TextButton(onClick = close, modifier = Modifier.testTag("replyVoice.done")) { Text("Done") }
             }
             val saved = state.saved
             if (saved != null) {

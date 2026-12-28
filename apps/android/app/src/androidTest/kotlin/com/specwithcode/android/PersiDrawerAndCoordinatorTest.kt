@@ -70,6 +70,20 @@ class PersiDrawerAndCoordinatorTest {
         }
     }
 
+    /** The opening keyboard pushes the sheet up; a tap aimed before it settles lands elsewhere. */
+    private fun waitUntilStill(tag: String) {
+        var place = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        var since = android.os.SystemClock.uptimeMillis()
+        compose.waitUntil(timeoutMillis = 10_000) {
+            val now = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+            if (now != place) {
+                place = now
+                since = android.os.SystemClock.uptimeMillis()
+            }
+            android.os.SystemClock.uptimeMillis() - since >= 700
+        }
+    }
+
     @Test fun theCoordinatorSheetStagesAModelAndCancelDropsIt() {
         launch("default").use {
             openDrawer()
@@ -89,6 +103,7 @@ class PersiDrawerAndCoordinatorTest {
             compose.onNodeWithTag("model-picker.search").performTextInput("haiku")
             val haiku = "model-picker.search.claudeAgent/claude-haiku-5-5"
             compose.waitUntilAtLeastOneExists(hasTestTag(haiku), timeoutMillis = 10_000)
+            waitUntilStill(haiku)
             compose.onNodeWithTag(haiku).performClick()
             compose.waitUntilDoesNotExist(hasTestTag("model-picker.search"), timeoutMillis = 10_000)
             compose.waitUntilExactlyOneExists(hasTestTag("coordinator.save"), timeoutMillis = 10_000)
