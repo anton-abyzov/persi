@@ -222,7 +222,7 @@ public final class LiveEngine: AppEngine {
     started = true
     self.model = model
     if options.monitorsNetwork { startPathMonitor() }
-    if let connect { model.connect = ConnectState(methods: ConnectSignInMethod.offered(by: connect.account.config), user: connect.account.currentUser, wasRemoved: connect.wasRemoved) }
+    if let connect { model.connect = ConnectState(methods: ConnectSignInMethod.offered(by: connect.account.config), user: connect.wasRemoved ? nil : connect.account.currentUser, wasRemoved: connect.wasRemoved) }
     Task {
       await bootstrap()
       await startConnect()

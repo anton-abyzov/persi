@@ -312,6 +312,23 @@ import SWCWire
     #expect(await until { h.model.machines.first?.status == .connected })
   }
 
+  /// Clerk could not end the removed session, and the app was opened again.
+  @Test func aRemovedPhoneRelaunchedWithItsOldSessionIsShownSignedOut() async throws {
+    let defaults = try #require(UserDefaults(suiteName: "swcremoval-\(UUID().uuidString)"))
+    defaults.set(true, forKey: ConnectRuntime.removedKey)
+    let h = try await harness(defaults: defaults)
+    #expect(await until { h.engine.connect?.restore.isFinished == true && !h.model.isLoading })
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(h.model.connect?.wasRemoved == true)
+    #expect(h.model.connect?.isSignedIn == false)
+    #expect(h.model.machines.isEmpty)
+    #expect(h.relay.requests.isEmpty)
+
+    try await h.engine.connectSignIn(with: .apple)
+    #expect(h.model.connect?.wasRemoved == false)
+    #expect(await until { h.model.machines.first?.status == .connected })
+  }
+
   @Test func phonesListThisPhoneFirstByItsDeviceId() async throws {
     let h = try await harness()
     #expect(await until { h.model.machines.first?.status == .connected })

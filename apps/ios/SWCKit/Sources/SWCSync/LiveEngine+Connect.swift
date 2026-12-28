@@ -175,6 +175,9 @@ extension LiveEngine {
     connect.restore.isFinished = true
     // The person signed in or out meanwhile, and that did the rest.
     guard generation == connect.signInGeneration else { return }
+    // Removed, with a Clerk session that could not be ended then: shown
+    // signed out, with the removal notice, until the next sign-in.
+    guard !connect.wasRemoved || connect.account.currentUser == nil else { return }
     updateConnect { $0.user = connect.account.currentUser }
     if connect.account.currentUser != nil {
       connect.wasSignedIn = true
