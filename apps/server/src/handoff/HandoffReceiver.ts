@@ -154,6 +154,8 @@ import {
   capabilityFailure,
   HANDOFF_APP_VERSION,
   HANDOFF_PROTOCOL_VERSION,
+  HANDOFF_TRANSCRIPT_MAX_MESSAGES,
+  HANDOFF_TRANSCRIPT_MESSAGE_MAX_CHARS,
   versionFailure,
 } from "./handoffWire.ts";
 
@@ -502,12 +504,19 @@ export const make = Effect.gen(function* () {
 
   const replicaNeeds = (title: string, detail: HandoffIncomingDetail) =>
     Effect.gen(function* () {
-      if (detail.machineNeeds) return detail.machineNeeds;
-      return yield* requiredNeeds(
-        undefined,
-        title,
-        detail.transcript.find((message) => message.role === "user")?.text,
-      );
+      if (detail.machineNeeds !== undefined) return detail.machineNeeds ?? undefined;
+      // Older sources sent only a bounded tail. A later message cannot stand
+      // in for the opening request when the tail may have lost it.
+      const opening = detail.transcript.find((message) => message.role === "user")?.text;
+      if (
+        detail.transcript.length >= HANDOFF_TRANSCRIPT_MAX_MESSAGES ||
+        (opening?.length === HANDOFF_TRANSCRIPT_MESSAGE_MAX_CHARS && opening.endsWith("…"))
+      )
+        return yield* Effect.fail({
+          message:
+            "Cannot verify machine requirements from a partial transcript. Update Persi on the source machine and send a new checkpoint.",
+        });
+      return yield* requiredNeeds(undefined, title, opening);
     });
 
   /** Every failing check for one thread, worded for the user. */

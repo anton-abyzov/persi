@@ -1601,7 +1601,11 @@ it.effect("refuses unknown, ambiguous and versioned dependencies before a load-o
     }
     expect(fleet.localLaunches).toEqual([]);
     expect(fleet.remoteLaunches).toEqual([]);
-    const ok = yield* fleet.launch({ title: "Check", message: "Use Markdown for the report" });
+    const ok = yield* fleet.launch({
+      title: "Inspect ProjectionStore",
+      message:
+        "Use `checkLocalNeeds` in `HandoffReceiver`. Run Vitest. Use Markdown for the report",
+    });
     expect(ok.placement).toMatchObject({ machine: "M1" });
     expect(fleet.remoteLaunches).toHaveLength(1);
   }),

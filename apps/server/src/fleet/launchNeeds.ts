@@ -36,7 +36,9 @@ const supported: Record<MachineProgram, readonly string[]> = {
   ffmpeg: ["darwin", "linux", "windows"],
 };
 export const programsFor = (needs: readonly OrchestratorMcpLaunchNeed[], os: string) =>
-  needs.filter(Schema.is(MachineProgram)).filter((name) => supported[name].includes(os));
+  [...new Set(needs)]
+    .filter(Schema.is(MachineProgram))
+    .filter((name) => supported[name].includes(os));
 
 export { resolveNeeds } from "./requirementInference.ts";
 
@@ -146,7 +148,7 @@ export const unmetNeeds = (
   platform: OrchestratorMcpMachinePlatform | undefined,
   now?: number,
 ) =>
-  needs.flatMap((need) => {
+  [...new Set(needs)].flatMap((need) => {
     const issue = missing(need, platform, now);
     return issue ? [issue.reason] : [];
   });

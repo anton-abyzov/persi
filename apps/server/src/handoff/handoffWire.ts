@@ -264,7 +264,8 @@ export const ReplicateSet = Schema.Struct({
 export type ReplicateSet = typeof ReplicateSet.Type;
 
 export const ReplicateMeta = Schema.Struct({
-  machineNeeds: Schema.optional(MachineNeeds),
+  /** null means the source checked the full opening request and found no needs. */
+  machineNeeds: Schema.optional(Schema.NullOr(MachineNeeds)),
   sourceEnvironmentId: EnvironmentId,
   sourceLabel: text(120),
   sourceProjectId: ProjectId,

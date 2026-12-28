@@ -75,6 +75,7 @@ import {
   type RoutineRunnerResponse,
 } from "./ScheduledTaskRunnerWire.ts";
 import { nextRunAt, taskError } from "./ScheduledTaskStorage.ts";
+import type { RoutineReturnCheck } from "./ScheduledTaskAdmission.ts";
 
 import { definitionHashOf, sameValue } from "./ScheduledTaskDefinitionHash.ts";
 import type { RoutineUpsertOptions } from "./ScheduledTaskForwardedEdit.ts";
@@ -146,6 +147,7 @@ export interface RoutineRunnerDeps {
   ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
   readonly setEnabled: (
     input: ScheduledTaskSetEnabledInput,
+    returned?: RoutineReturnCheck,
   ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
   readonly remove: (
     input: ScheduledTaskDeleteInput,
@@ -1506,7 +1508,12 @@ export const makeRoutineRunner = (deps: RoutineRunnerDeps) =>
       /** This machine's own count of changes to a routine. */
       revision: (taskId: string) => records.revision(taskId).pipe(Effect.orElseSucceed(() => 0)),
       /** The scheduler's own writes, for the move and for replicas. */
-      internal: { upsert: deps.upsert, setEnabled: deps.setEnabled, remove: deps.remove },
+      internal: {
+        findTask: deps.findTask,
+        upsert: deps.upsert,
+        setEnabled: deps.setEnabled,
+        remove: deps.remove,
+      },
       /** Called once the fleet is up; before that nothing is settled with, or sent to, another machine. */
       attach: (peers: RoutineRunnerPeers) => Ref.set(peersRef, peers),
     } as const;

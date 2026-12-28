@@ -95,6 +95,7 @@ function out(
     readonly offWorks?: boolean;
     readonly readsEnabled?: boolean;
     readonly returnSaves?: boolean;
+    readonly returnReadFails?: boolean;
   } = {},
 ) {
   const log: Array<string> = [];
@@ -108,6 +109,10 @@ function out(
   };
   const transfer = makeTransferOut({
     post,
+    verifyReturn: () =>
+      here.returnReadFails
+        ? Effect.fail({ message: "Cannot read the local routine." })
+        : Effect.succeed(TASK),
     readState: () =>
       Effect.succeed(
         here.readsEnabled === undefined ? STATE : { ...STATE, enabled: here.readsEnabled },
@@ -379,6 +384,27 @@ describe("routine transfer, this machine's side", () => {
       expect(moved).toMatchObject({ kind: "failed", offHere: false });
       expect(log).not.toContain("post:runner-enable");
       expect(log).toContain("post:runner-abort");
+    }),
+  );
+
+  it.effect("does not request release if it cannot verify the copy to enable", () =>
+    Effect.gen(function* () {
+      const input = {
+        task: { id: TASK.id, projectId: TASK.projectId },
+        target: TARGET,
+        targetLabel: "Target",
+        wasEnabled: true,
+      };
+      const release = () => Effect.succeed({ routineId: TASK.id, enabled: false, runState: STATE });
+      const { transfer, log } = out({ release }, { returnReadFails: true });
+      expect(yield* transfer.bringBack(input)).toEqual({
+        kind: "failed",
+        detail: "Cannot read the local routine.",
+      });
+      expect(log).toEqual([]);
+      const returned = yield* transfer.bringBack({ ...input, wasEnabled: false });
+      expect(returned.kind).toBe("returned");
+      expect(log).toEqual(["post:release", "note:clear", "state:null"]);
     }),
   );
 

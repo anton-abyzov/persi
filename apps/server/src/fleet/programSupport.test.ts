@@ -137,6 +137,22 @@ it("recognizes operating an app without mistaking a mention for a requirement", 
   expect(resolveNeeds(["ffmpeg"], "", "Do not use FFmpeg").needs).toEqual(["ffmpeg"]);
 });
 
+it.effect("probes a repeated requirement once and reports a single refusal if missing", () =>
+  Effect.gen(function* () {
+    const probes: string[] = [];
+    yield* checkLocalNeeds(["ffmpeg", "ffmpeg"]).pipe(
+      Effect.provideService(ProgramSupport, {
+        check: async (name) => {
+          probes.push(name);
+          return "enabled";
+        },
+      }),
+    );
+    expect(probes).toEqual(["ffmpeg"]);
+    expect(unmetNeeds(["ffmpeg", "ffmpeg"], undefined)).toEqual(["FFmpeg status unknown"]);
+  }),
+);
+
 it.effect("does not treat a timed out program check as a known installation", () =>
   Effect.gen(function* () {
     const check = yield* checkLocalNeeds(["ffmpeg"]).pipe(

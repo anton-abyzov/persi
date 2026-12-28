@@ -12,6 +12,11 @@ it.each([
   "Run Python 3.12",
   "Use WidgetMaker",
   "Use widgetmaker",
+  "Use iMovie",
+  "Use Docker",
+  "Use Chrome",
+  "Open Slack",
+  "Inspect the WidgetMaker executable",
   "Use WidgetMaker to create a document",
   "Use Blender, FFmpeg, and WidgetMaker",
   "Please open WidgetMaker and export the clips",
@@ -49,6 +54,9 @@ it.effect.each([
   "FFmpeg v6.0 is required",
   "Requires Xcode version 16",
   "Requires macOS 15.2",
+  "Use Node 22",
+  "Use Blender 4",
+  "Use WidgetMaker v3",
   "Use FFmpeg. Minimum version 7.",
   "Must run on Windows 11",
   "Use the latest Blender",
@@ -78,6 +86,18 @@ it.each([
   "Compare WidgetMaker with Blender",
   "Do not use WidgetMaker",
   "Inspect the current branch",
+  "Inspect RemoteWorkers and check caching",
+  "Inspect ProjectionStore",
+  "Use `checkLocalNeeds` in `HandoffReceiver`",
+  "Use the ScheduledTaskService class",
+  "Use SpecWeave",
+  "Open Persi Settings",
+  "Run Vitest",
+  "Use AWS",
+  "Use JWT",
+  "Needs someone to confirm",
+  "Needs Alex to confirm",
+  "Fix the bug and run make.",
   "Run the build and review the logs",
   "Use the installed CLI",
   "Open the README",
@@ -95,6 +115,11 @@ it.each([
 
 it.each([
   ["Run FFmpeg without audio", "ffmpeg"],
+  ["Run FFmpeg 2 times", "ffmpeg"],
+  ["Use Blender 3D to render the scene", "blender"],
+  ["Run on macOS: 1. Build the app", "macos"],
+  ["Never guess, render with Blender", "blender"],
+  ["Check that there are no regressions and test in iOS Simulator", "ios_simulator"],
   ["Run Blender with no GPU", "blender"],
   ["Run Xcode build without code signing", "xcode"],
   ["Inspect Skydive internals without launching it", "skydive"],
@@ -107,6 +132,11 @@ it.each([
 });
 
 it("combines typed and inferred constraints without relaxing explicit ones", () => {
+  expect(resolveNeeds(["macos"], "", "Do not check minimum version. Update README.")).toEqual({
+    needs: ["macos"],
+    unknown: undefined,
+  });
+  expect(resolveNeeds(["macos"], "", "Use WidgetMaker").unknown).toBe("widgetmaker");
   expect(resolveNeeds(["linux"], "Render", "Use Blender and FFmpeg").needs.sort()).toEqual([
     "blender",
     "ffmpeg",

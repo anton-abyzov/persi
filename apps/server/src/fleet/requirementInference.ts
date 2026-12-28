@@ -23,13 +23,21 @@ const programId = (name: string): OrchestratorMcpLaunchNeed | undefined => {
 const reference =
   /\b(?:compare|comparison|alternatives?|document(?:ation)?|docs?|write about|describe how to|explain how to)\b/iu;
 const negated = /\b(?:not|no|never|avoid|without|don't|doesn't|isn't|cannot|can't|skip)\b/iu;
-const releaseNumber =
-  /\b(?:skydive|ffmpeg|blender|xcode(?:build)?|ios simulator|macos|windows|linux)\b\s*[@:(]?\s*(?:(?:minimum|exact|at least|at most)\s+)?(?:version\s*)?(?:[<>=~^]+\s*)?v?\d/iu;
+// Require a whole number, not the start of a word (Blender 3D) or a count.
+const releaseSuffix =
+  /^\s*[@:(]?\s*(?:(?:minimum|exact|at least|at most)\s+)?(?:version\s*)?(?:[<>=~^]+\s*)?v?\d+\b(?!\s*(?:times?|runs?|copies|files?|frames?|clips?|videos?|seconds?|minutes?)\b)/iu;
 const namedRelease = /\b(?:macOS|Mac OS X)\s+(?:Sonoma|Sequoia|Ventura|Tahoe|Monterey|Big Sur)\b/iu;
 const releaseFirst =
   /\b(?:(?:latest|newest|current|specific|exact|minimum)\s+(?:version of )?|version\s+v?\d[\w.+-]*\s+of\s+)(?:ffmpeg|blender|skydive|xcode|macos|windows|linux|ios simulator)\b/iu;
-const versionRequested = (clause: string) =>
-  releaseNumber.test(clause) || namedRelease.test(clause) || releaseFirst.test(clause);
+function versionRequested(clause: string) {
+  if (namedRelease.test(clause) || releaseFirst.test(clause)) return true;
+  for (const match of clause.matchAll(
+    /\b(?:skydive|ffmpeg|blender|xcode(?:build)?|ios simulator|macos|windows|linux)\b/giu,
+  )) {
+    if (releaseSuffix.test(clause.slice(match.index + match[0].length))) return true;
+  }
+  return false;
+}
 const versionReason =
   "Cannot verify the required program or OS version. Machine checks establish availability only.";
 const appReason = "Cannot identify the required program. Specify the program and OS in needs.";
@@ -37,6 +45,7 @@ const appReason = "Cannot identify the required program. Specify the program and
 // operate a local application. Explicit program declarations take precedence.
 const ordinary = new Set([
   "api",
+  "aws",
   "cli",
   "cpu",
   "css",
@@ -48,6 +57,7 @@ const ordinary = new Set([
   "https",
   "json",
   "jsx",
+  "jwt",
   "markdown",
   "mcp",
   "tdd",
@@ -88,6 +98,33 @@ const namedProduct = (token: string) =>
   /^[A-Z][a-z]/u.test(token) || /[a-z][A-Z]/u.test(token) || /^[A-Z]{3,}$/u.test(token);
 const normalize = (token: string) => token.toLowerCase().replace(/\.app$/u, "");
 
+// Code inspection, project commands and requests for a person's response
+// are common in worker briefs. Explicit software markers always win.
+function ordinaryTarget(action: string, token: string, rest: string) {
+  if (/^inspect$/iu.test(action)) return true;
+  if (
+    /^needs?$/iu.test(action) &&
+    /^\s+to (?:approve|confirm|decide|reply|review|sign off)\b/iu.test(rest)
+  )
+    return true;
+  if (
+    /^(?:use|using|invoke)$/iu.test(action) &&
+    (/^\s*\(/u.test(rest) ||
+      (/^[a-z]\w*[A-Z]\w*$/u.test(token) && /^\s+(?:in|from|with|as|instead of)\b/iu.test(rest)) ||
+      /^\s+(?:class|function|method|interface|type|variable|component|module)\b/iu.test(rest))
+  )
+    return true;
+  if (/^open$/iu.test(action) && /^persi$/iu.test(token) && /^\s+settings\b/iu.test(rest))
+    return true;
+  if (
+    /^(?:use|using|run)$/iu.test(action) &&
+    !releaseSuffix.test(rest) &&
+    /^(?:make|vitest|specweave)$/iu.test(token)
+  )
+    return true;
+  return false;
+}
+
 /**
  * Resolve dependencies before any placement. Recognition is intentionally
  * broader than the probe allowlist. A product name never becomes a command.
@@ -100,6 +137,7 @@ export function resolveNeeds(
   const needs = new Set(declared);
   let unknown: string | undefined;
   let uncertain: string | undefined;
+  let separateVersion = false;
   const record = (token: string) => {
     const name = normalize(token);
     const id = programId(name) ?? osName(name);
@@ -110,6 +148,8 @@ export function resolveNeeds(
   const text = [title, message]
     .join("\n")
     .replace(/[^\S\n]+/gu, " ")
+    // Keep the first step number out of the preceding OS or application name.
+    .replace(/:\s+1\.(?=\s+[a-z])/giu, ":\n")
     .replace(/[‘’]/gu, "'")
     .replace(/[\x60*]/gu, "");
   // Handle an explicit list before splitting clauses at commas.
@@ -120,7 +160,7 @@ export function resolveNeeds(
       const list = declaration[1]!;
       if (!list.trim()) uncertain ??= appReason;
       if (/\b(?:or|either)\b/iu.test(list)) uncertain ??= appReason;
-      if (/\bversion\b|(?:[>=<@]|\s)v?\d/iu.test(list)) uncertain ??= versionReason;
+      if (/\bversion\b|(?:[>=<@]|\s)v?\d+\b/iu.test(list)) uncertain ??= versionReason;
       for (const item of list.split(/,|\band\b/iu)) {
         const token = /^[\s"']*([a-z0-9_.+-]+)\b/iu.exec(item)?.[1];
         if (token) record(token);
@@ -129,12 +169,18 @@ export function resolveNeeds(
       continue;
     }
     for (const part of line.split(
-      /(?:,|\band\b)(?=\s+(?:then\s+)?(?:but|use|using|do|run|open|launch|inspect|execute|requires?|needs?|not|never)\b)|\b(?:but|instead)\b/iu,
+      /(?:,|\band\b)(?=\s+(?:then\s+)?(?:but|use|using|do|run|open|launch|inspect|execute|requires?|needs?|not|never|check|test|render|edit|build|encode|convert|export|debug|record|process|create|start|invoke|boot)\b)|\b(?:but|instead)\b/iu,
     )) {
       // Documentation or a negative after an action does not undo it. A
       // reference before an action ("document how to open ...") is not use.
       const clause = part.split(negated, 1)[0]!.split(reference, 1)[0]!;
       if (!clause.trim()) continue;
+      if (
+        /\b(?:(?:minimum|exact|required)\s+version|version\s*(?:must be|>=?|<=?|:)\s*v?\d)/iu.test(
+          clause,
+        )
+      )
+        separateVersion = true;
       if (
         versionRequested(clause) ||
         /\b(?:use|run|requires?|needs?|launch) (?:the )?(?:(?:latest|newest|specific|exact|minimum) version of |version v?\d[\w.+-]* of )/iu.test(
@@ -209,6 +255,8 @@ export function resolveNeeds(
           )
             continue;
           if (!executable && generic.test(name)) continue;
+          if (!named && !executable && !match[2] && ordinaryTarget(match[1]!, token, rest))
+            continue;
           const standalone =
             /^(?:use|run|invoke|execute|launch)$/iu.test(match[1]!) &&
             rest.trim() === "" &&
@@ -224,8 +272,7 @@ export function resolveNeeds(
             continue;
           record(token);
         }
-        if (/^\s*(?:@|[<>=~^]+\s*|\s+(?:version\s+)?)v?\d/iu.test(rest))
-          uncertain ??= versionReason;
+        if (releaseSuffix.test(rest)) uncertain ??= versionReason;
         // Keep all operands in a direct list. "Or" is not representable by
         // the conjunction in MachineNeeds, so do not silently choose a side.
         let tail = rest;
@@ -244,10 +291,6 @@ export function resolveNeeds(
       }
     }
   }
-  if (
-    needs.size &&
-    /\b(?:(?:minimum|exact|required)\s+version|version\s*(?:must be|>=?|<=?|:)\s*v?\d)/iu.test(text)
-  )
-    uncertain ??= versionReason;
+  if (needs.size && separateVersion) uncertain ??= versionReason;
   return { needs: [...needs], unknown, ...(uncertain ? { uncertain } : {}) };
 }

@@ -101,6 +101,8 @@ import {
   assertTaskAdmission,
   checkRoutineNeeds,
   isRoutineMachineUnavailable,
+  matchesReturnCheck,
+  type RoutineReturnCheck,
   suspendedProjectState,
 } from "./ScheduledTaskAdmission.ts";
 import { reserveRun, completeRun } from "./ScheduledTaskRunReceipt.ts";
@@ -2146,15 +2148,24 @@ export const layer = Layer.effect(
         return { task: (yield* findTask(id)) ?? task };
       });
 
-    const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = (input) =>
+    const setEnabled = (
+      input: ScheduledTaskSetEnabledInput,
+      returned?: RoutineReturnCheck,
+    ): Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError> =>
       Effect.gen(function* () {
         const existing = yield* loadTask(input.id);
         if (existing.enabled === input.enabled) return { task: existing };
         yield* checkBilling({ ...existing, enabled: input.enabled });
         if (input.enabled) {
-          yield* checkRoutineNeeds(existing).pipe(
-            Effect.mapError((error) => taskError(error.message, { taskId: existing.id })),
-          );
+          // The release round trip is bounded. Reuse only the same, freshly
+          // checked definition here. Dispatch always probes again.
+          if (
+            !returned ||
+            !matchesReturnCheck(returned, existing, DateTime.toEpochMillis(yield* DateTime.now))
+          )
+            yield* checkRoutineNeeds(existing).pipe(
+              Effect.mapError((error) => taskError(error.message, { taskId: existing.id })),
+            );
           const rules = yield* teamRulesForThread(projects, {
             projectId: ProjectId.make(existing.projectId),
           });

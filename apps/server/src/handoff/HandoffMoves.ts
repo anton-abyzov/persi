@@ -386,7 +386,7 @@ export const make = Effect.gen(function* () {
             " cannot verify machine requirements. Update Persi there first.",
         );
       const meta: ReplicateMeta = {
-        ...(machineNeeds ? { machineNeeds } : {}),
+        machineNeeds: machineNeeds ?? null,
         sourceEnvironmentId: self,
         sourceLabel: selfLabel.slice(0, 120),
         sourceProjectId: shell.projectId,

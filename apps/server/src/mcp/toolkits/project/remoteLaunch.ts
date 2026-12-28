@@ -5,6 +5,7 @@ import {
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   OrchestratorMcpFailure,
   type OrchestratorMcpLaunchNeed,
+  type OrchestratorMcpMachine,
   type Project,
   type ProjectId,
   projectWorkerMachineOrder,
@@ -367,6 +368,33 @@ const usualLaunchTarget = Effect.fn("mcp.usualLaunchTarget")(function* (
   } satisfies LaunchPlacement;
 });
 
+// A failed probe can mark a machine unreachable even when it answered with
+// a specific refusal. Keep that reason for both named and preferred targets.
+function placementRefusal(row: OrchestratorMcpMachine | undefined): string | undefined {
+  if (!row) return "is unreachable";
+  if (row.teamRulesRefused !== undefined)
+    return "refused this work under team rules: " + row.teamRulesRefused;
+  switch (row.status) {
+    case "ready":
+    case "grant_expiring":
+      return row.reachable === false ? "is unreachable" : undefined;
+    case "needs_grant":
+      return "requires a work grant";
+    case "grant_revoked":
+      return "has a revoked work grant";
+    case "grant_expired":
+      return "has an expired work grant";
+    case "project_not_in_grant":
+      return "does not grant access to this project";
+    case "identity_mismatch":
+      return "reported a different machine identity";
+    case "unsupported":
+      return "does not support this request";
+    case "unreachable":
+      return "is unreachable";
+  }
+}
+
 /** Ask for current evidence before ordering eligible candidates by load. */
 const placeByNeeds = Effect.fn("mcp.placeByNeeds")(function* (
   needs: ReadonlyArray<OrchestratorMcpLaunchNeed>,
@@ -387,23 +415,12 @@ const placeByNeeds = Effect.fn("mcp.placeByNeeds")(function* (
       key: id,
       label: launch.target.machine.label,
       platform: row?.platform,
-      unavailable:
-        !row || row.reachable === false
-          ? "is unreachable"
-          : (row.teamRulesRefused ??
-            (row.status !== "ready" && row.status !== "grant_expiring"
-              ? "is " + row.status
-              : undefined)),
+      unavailable: placementRefusal(row),
       value: launch,
     };
   };
   const connected = listed.machines
-    .filter(
-      (row) =>
-        (row.status === "ready" || row.status === "grant_expiring") &&
-        row.reachable !== false &&
-        row.teamRulesRefused === undefined,
-    )
+    .filter((row) => placementRefusal(row) === undefined)
     .map((row) =>
       candidate({
         target: {

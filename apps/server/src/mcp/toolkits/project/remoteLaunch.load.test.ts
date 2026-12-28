@@ -7,6 +7,7 @@ import {
   OrchestratorMcpFailure,
   type OrchestratorMcpMachineLoad,
   type OrchestratorMcpMachinePlatform,
+  type OrchestratorMcpMachineStatus,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -92,6 +93,10 @@ const setup = (options: {
   readonly loads?: Partial<Record<MachineKey, OrchestratorMcpMachineLoad | undefined>>;
   readonly workspaceRoot?: string;
   readonly offline?: MachineKey;
+  readonly refusal?: {
+    readonly status: OrchestratorMcpMachineStatus;
+    readonly teamRulesRefused?: string;
+  };
   readonly failingMachines?: ReadonlyArray<string>;
   readonly platforms?: Partial<Record<MachineKey, OrchestratorMcpMachinePlatform>>;
 }) => {
@@ -151,6 +156,7 @@ const setup = (options: {
               access: "full-access" as const,
               grantExpiresAt: null,
               reachable: key !== options.offline,
+              ...(key === options.offline ? options.refusal : {}),
               ...(platform === undefined ? {} : { platform }),
               ...(load === undefined ? {} : { load }),
             };
@@ -607,6 +613,29 @@ describe("studio_thread_launch load-based skipping (Skip and say why)", () => {
       }),
   );
 });
+
+it.effect("keeps a probe's specific refusal when it also marked the peer unreachable", () =>
+  Effect.gen(function* () {
+    for (const [refusal, reason] of [
+      [{ status: "ready", teamRulesRefused: "Outside project policy" }, "Outside project policy"],
+      [{ status: "grant_expired" }, "expired work grant"],
+      [{ status: "identity_mismatch" }, "different machine identity"],
+    ] as const) {
+      const env = setup({
+        workerMachines: ["m1"],
+        offline: "m1",
+        refusal,
+        platforms: { local: { os: "linux", arch: "x64" } },
+      });
+      const result = yield* env.launch({ machine: "m1", title: "Render", needs: ["ffmpeg"] });
+      expect(result.code).toBe("invalid_request");
+      expect(String(result.message)).toContain(reason);
+      expect(String(result.message)).not.toContain("is unreachable");
+      expect(env.remoteLaunches).toEqual([]);
+      expect(env.localLaunches).toEqual([]);
+    }
+  }),
+);
 
 it.effect("checks the installed Skydive app before load ordering with no machine or needs", () =>
   Effect.gen(function* () {
