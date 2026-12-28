@@ -43,6 +43,8 @@ export class RoutineMachineUnavailable extends Schema.TaggedError<RoutineMachine
   {},
 ) {}
 
+export const isRoutineMachineUnavailable = Schema.is(RoutineMachineUnavailable);
+
 type RoutineRequirements = Partial<Pick<ScheduledTask, "title" | "prompt" | "brief">>;
 
 export const checkRoutineNeeds = (task: RoutineRequirements, threadNeeds?: MachineNeeds) =>

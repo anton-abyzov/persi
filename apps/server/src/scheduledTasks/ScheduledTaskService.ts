@@ -100,7 +100,7 @@ import * as ProjectAdmission from "../project/ProjectAdmission.ts";
 import {
   assertTaskAdmission,
   checkRoutineNeeds,
-  RoutineMachineUnavailable,
+  isRoutineMachineUnavailable,
   suspendedProjectState,
 } from "./ScheduledTaskAdmission.ts";
 import { reserveRun, completeRun } from "./ScheduledTaskRunReceipt.ts";
@@ -1117,7 +1117,7 @@ export const layer = Layer.effect(
           if (trigger !== "scheduled") return yield* error;
           const suspended = suspendedProjectState(error);
           if (suspended !== null) return yield* deferSuspendedRun(active, suspended, startedAt);
-          if (error.cause instanceof RoutineMachineUnavailable)
+          if (isRoutineMachineUnavailable(error.cause))
             return yield* deferUnavailableRun(active, error.message, startedAt);
           return yield* error;
         }
