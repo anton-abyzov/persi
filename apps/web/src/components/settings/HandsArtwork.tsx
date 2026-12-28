@@ -98,7 +98,7 @@ export function HandsArtwork({ shortcut }: { shortcut: string }) {
           stroke="currentColor"
           strokeOpacity=".28"
         />
-        <path d="M-20 320Q310 140 600 263V340H-20Z" className="fill-fuchsia-200" opacity=".12" />
+        <path d="M-20 320Q310 140 600 263V340H-20Z" className="fill-zinc-25" opacity=".12" />
         <path d="M-20 241C124 323 318 343 580 207V340H-20Z" fill="currentColor" opacity=".14" />
         <path
           d="M462 78l1.7 6.3L470 86l-6.3 1.7L462 94l-1.7-6.3L454 86l6.3-1.7zM77 101l1.2 4.8L83 107l-4.8 1.2L77 113l-1.2-4.8L71 107l4.8-1.2z"

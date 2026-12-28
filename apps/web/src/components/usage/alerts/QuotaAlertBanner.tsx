@@ -40,7 +40,7 @@ import { windowTitle } from "@specweave-studio/shared/usageWindows";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { TimerIcon, XIcon, ZapIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, useEffect, useMemo, useRef, useState } from "react";
 
 import { Tip } from "../../studio/shell/Tip";
 
@@ -273,6 +273,11 @@ function BoostProjects({
   );
 }
 
+/** Without a browser window there is no hover or focus target for the tooltip portal. */
+function AlertTip(props: ComponentProps<typeof Tip>) {
+  return typeof window === "undefined" ? props.children : <Tip {...props} />;
+}
+
 /**
  * One line: the subject (plan, account, machines) then what happened. The account is its
  * own span that breaks anywhere, so a long address wraps in a narrow sidebar instead of
@@ -329,14 +334,7 @@ function AlertLine({
   );
   return (
     <>
-      {label} · {/* Without a window (a server render) there is nothing to hover. */}
-      {typeof window === "undefined" ? (
-        account
-      ) : (
-        <Tip label={tip} side="bottom">
-          {account}
-        </Tip>
-      )}
+      {label} · <AlertTip label={tip}>{account}</AlertTip>
       {keepUnits(sentence.slice(lead.length + text.length))}
     </>
   );
@@ -518,7 +516,7 @@ export function QuotaAlertBanner({
                   </li>
                 ))}
               </ul>
-              <Tip label="Hide until this subscription changes">
+              <AlertTip label="Hide until this subscription changes">
                 <button
                   type="button"
                   className="-m-1.5 shrink-0 rounded-sm p-1.5 text-muted-foreground outline-none hover:bg-warning/16 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
@@ -530,7 +528,7 @@ export function QuotaAlertBanner({
                 >
                   <XIcon className="size-3.5" aria-hidden />
                 </button>
-              </Tip>
+              </AlertTip>
             </div>
             {boostHere !== undefined && picking === quotaAlertId(boostHere) ? (
               <BoostProjects
@@ -545,7 +543,7 @@ export function QuotaAlertBanner({
             ) : (
               <div className="flex flex-wrap gap-x-3 gap-y-1 pl-5.5">
                 {boostHere !== undefined ? (
-                  <Tip
+                  <AlertTip
                     label={`New worker threads start on ${quotaAlertSubject(
                       { machines: [] },
                       labelOf(boostHere),
@@ -565,7 +563,7 @@ export function QuotaAlertBanner({
                     >
                       Use it for new worker threads until it resets
                     </button>
-                  </Tip>
+                  </AlertTip>
                 ) : null}
                 <button type="button" className={LINK} onClick={onOpen}>
                   See subscriptions
