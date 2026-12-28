@@ -1218,6 +1218,16 @@ export const DesktopOpenRequestSchema = Schema.Union([
     kind: Schema.Literal("link"),
     url: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(8192)),
   }),
+  /**
+   * A `studio://install-mod` link (1627): the catalog mod it names and the hash
+   * of the files its page showed. Both are empty for a link that could not be
+   * read. Nothing else of the link is passed on.
+   */
+  Schema.Struct({
+    kind: Schema.Literal("install-mod"),
+    slug: Schema.String.check(Schema.isMaxLength(64)),
+    sha256: Schema.String.check(Schema.isMaxLength(64)),
+  }),
 ]);
 export type DesktopOpenRequest = typeof DesktopOpenRequestSchema.Type;
 

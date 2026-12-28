@@ -95,11 +95,26 @@ function ModFirstAction({ mod }: { mod: string }) {
   );
 }
 
+/** What the card reads of its turn item. A card shown outside a thread names no thread. */
+export type ModCardItem = Pick<
+  QuestionItem,
+  "requestId" | "status" | "questionAnswer" | "questions"
+> & { readonly threadId?: QuestionItem["threadId"] };
+
 export function ModApprovalCard(props: {
-  readonly item: QuestionItem;
+  readonly item: ModCardItem;
   readonly environmentId: EnvironmentId;
+  /**
+   * Answers a card that is in no thread (the notice of an install link):
+   * resolves to why nothing happened, or null. The card of a thread answers
+   * in its thread.
+   */
+  readonly onAnswer?: (label: string) => Promise<string | null>;
 }) {
-  const { item, environmentId } = props;
+  const { item, environmentId, onAnswer } = props;
+  // What the person can do when this card can no longer approve.
+  const again =
+    onAnswer === undefined ? "Ask the agent to propose it again" : "Use the mod's link again";
   const card = parseModApproveRequestId(item.requestId);
   const outcome = modApprovalOutcome(item);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -176,6 +191,11 @@ export function ModApprovalCard(props: {
     setSending(label);
     setProblem(null);
     try {
+      if (onAnswer !== undefined) {
+        setProblem(await onAnswer(label));
+        return;
+      }
+      if (item.threadId === undefined) return;
       const result = await respond({
         environmentId,
         input: {
@@ -278,8 +298,8 @@ export function ModApprovalCard(props: {
 
       {outcome === "waiting" && changed ? (
         <p role="status" className="text-warning-foreground text-xs">
-          The mod's files changed after this card was shown, so nothing can be approved from it. Ask
-          the agent to propose the mod again, or review it in Settings &gt; Mods.
+          The mod's files changed after this card was shown, so nothing can be approved from it.{" "}
+          {again}, or review it in Settings &gt; Mods.
         </p>
       ) : null}
       {outcome === "stale" ? (
@@ -287,7 +307,7 @@ export function ModApprovalCard(props: {
           {/* The machine's own reason: changed files, a mod that is gone, or a failed save. */}
           Nothing was approved
           {failure === null ? ". " : `: ${failure} `}
-          Ask the agent to propose it again, or review it in Settings &gt; Mods.
+          {again}, or review it in Settings &gt; Mods.
         </p>
       ) : null}
       {outcome === "declined" ? (

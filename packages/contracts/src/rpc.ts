@@ -228,6 +228,7 @@ import {
   modSummaryRpcs,
 } from "./mods.ts";
 import { ModsChangeCount, ModsReadInput, ModsReadResult } from "./modProposals.ts";
+import { MOD_INSTALL_LINK_RPC_METHODS, modInstallLinkRpcs } from "./modInstallLink.ts";
 import {
   ComposerDraftError,
   ComposerDraftGetResult,
@@ -524,6 +525,7 @@ export const WS_METHODS = {
   ...LIMIT_HANDOFF_RPC_METHODS,
   ...USAGE_LIMIT_HISTORY_RPC_METHODS,
   ...MOD_SUMMARY_RPC_METHODS,
+  ...MOD_INSTALL_LINK_RPC_METHODS,
   ...TEAM_USAGE_RPC_METHODS,
   ...SLACK_RPC_METHODS,
   ...WRITING_STYLE_RPC_METHODS,
@@ -2643,6 +2645,11 @@ export const WsModSummariesRpcGroup = RpcGroup.make(...modSummaryRpcs).middlewar
   RpcScopeAuthorization,
 );
 
+/** Installing a catalog mod from a link (1627); its own group for the same depth reason. */
+export const WsModInstallLinkRpcGroup = RpcGroup.make(...modInstallLinkRpcs).middleware(
+  RpcScopeAuthorization,
+);
+
 /** Team usage opt-in and preview (0898); its own group for the same depth reason. */
 export const WsTeamUsageRpcGroup = RpcGroup.make(...teamUsageRpcs).middleware(
   RpcScopeAuthorization,
@@ -2855,6 +2862,7 @@ export const WsRpcGroup = WsCoreRpcGroup.merge(WsComposerDraftsRpcGroup)
   .merge(WsLimitHandoffRpcGroup)
   .merge(WsUsageLimitHistoryRpcGroup)
   .merge(WsModSummariesRpcGroup)
+  .merge(WsModInstallLinkRpcGroup)
   .merge(WsTeamUsageRpcGroup)
   .merge(WsSlackRpcGroup)
   .merge(WsUsageMachineReportRpcGroup)

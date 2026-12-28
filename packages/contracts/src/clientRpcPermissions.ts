@@ -377,6 +377,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Approving a mod lets its code run in every client of this host.
   [WS_METHODS.modsApprove]: AuthSettingsWriteScope,
   [WS_METHODS.modsDisable]: AuthSettingsWriteScope,
+  // Downloads a catalog mod into this host's mods folder, pending until approved.
+  [WS_METHODS.modsInstallFromLink]: AuthSettingsWriteScope,
 
   [WS_METHODS.composerDraftsPut]: AuthOrchestrationOperateScope,
   [WS_METHODS.composerDraftsDelete]: AuthOrchestrationOperateScope,

@@ -298,6 +298,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.projectsInstructionFileDraft]: "projects",
   [WS_METHODS.modsApprove]: "mods",
   [WS_METHODS.modsDisable]: "mods",
+  [WS_METHODS.modsInstallFromLink]: "mods",
   [WS_METHODS.artifactSnapshotsCreate]: "artifactSnapshots",
   [WS_METHODS.artifactSnapshotsList]: "artifactSnapshots",
   [WS_METHODS.artifactSnapshotsRead]: "artifactSnapshots",
