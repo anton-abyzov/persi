@@ -16,14 +16,17 @@ const binaries = {
 } as const;
 
 export async function checkExecutable(file: string): Promise<Status> {
+  let found = false;
   try {
     if (!(await stat(file)).isFile()) return "missing";
+    found = true;
     await access(file, constants.X_OK);
     return "enabled";
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT" || code === "ENOTDIR") return "missing";
-    return code === "EACCES" || code === "EPERM" ? "disabled" : "unknown";
+    // An inaccessible directory does not prove that the program is installed.
+    return found && (code === "EACCES" || code === "EPERM") ? "disabled" : "unknown";
   }
 }
 

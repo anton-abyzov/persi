@@ -71,6 +71,7 @@ import {
   type ReviewStays,
   sourceReviewLock,
 } from "../handoff/handoffReviewLock.ts";
+import { handoffPlanNeeds } from "../handoff/handoffMachineNeeds.ts";
 import { AUTOMATIC_OFF } from "../handoff/HandoffTransferRunner.ts";
 import { HandoffTurnGate } from "../handoff/HandoffTurnGate.ts";
 import { RpcInstrumentation } from "../observability/RpcInstrumentation.ts";
@@ -941,6 +942,12 @@ export const make = Effect.gen(function* () {
           target,
           nowMs,
         });
+      const fit = yield* handoffPlanNeeds(projections, thread).pipe(Effect.result);
+      if (fit._tag === "Failure") {
+        yield* setWaiting(fit.failure.message);
+        return "skipped" as const;
+      }
+      const machineNeeds = fit.success;
       const judged: Array<JudgedTrackMachine> = [];
       for (const machine of yield* trackMachines(thread, input.rule, input.projectTitle, nowMs)) {
         const answer: TrackCheckAnswer =
@@ -951,6 +958,7 @@ export const make = Effect.gen(function* () {
                 thresholdPercent: input.rule.providerLimitSwitchAtPercent,
                 threads: [
                   {
+                    ...(machineNeeds ? { machineNeeds } : {}),
                     sourceThreadId: thread.id,
                     sourceProjectId: thread.projectId,
                     modelSelection: thread.modelSelection,
@@ -970,6 +978,7 @@ export const make = Effect.gen(function* () {
           environmentId: machine.environmentId,
           machineLabel: machine.label,
           threadId: thread.id,
+          machineNeeds,
           answer,
         });
         const selection = row.state === "room" ? (row.evidence?.modelSelection ?? null) : null;

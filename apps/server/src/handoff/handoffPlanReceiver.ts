@@ -16,6 +16,7 @@ import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
+import { checkLocalNeeds } from "../fleet/thisMachinePlatform.ts";
 import { accountInGrant } from "../fleet/workGrantPolicy.ts";
 import type * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import type * as ServerSettings from "../serverSettings.ts";
@@ -160,11 +161,31 @@ export const makePeerCheck =
         legacyAccountFingerprint: legacyAccountFingerprint(provider),
       }));
       const current = yield* document;
+      // One fresh result per distinct requirement set in this batch. Never
+      // reveal local software to a caller without a grant for the project.
+      const machineChecks = new Map<string, string | null>();
       const results = yield* Effect.forEach(request.threads, (thread) =>
         Effect.gen(function* () {
           const project = yield* localProject(caller.sourceEnvironmentId, thread.sourceProjectId);
           const replica = findIncoming(current, caller.sourceEnvironmentId, thread.sourceThreadId);
           const holder = replica?.lease;
+          if (thread.machineNeeds && project && inGrant(caller, project)) {
+            const key = thread.machineNeeds.toSorted().join(",");
+            if (!machineChecks.has(key)) {
+              const fit = yield* checkLocalNeeds(thread.machineNeeds).pipe(Effect.result);
+              machineChecks.set(
+                key,
+                fit._tag === "Failure" ? at(fit.failure.message).slice(0, 500) : null,
+              );
+            }
+            const message = machineChecks.get(key);
+            if (message)
+              return {
+                sourceThreadId: thread.sourceThreadId,
+                failures: [{ check: "checkpoint" as const, message }],
+                evidence: null,
+              };
+          }
           const resolved =
             project === null
               ? null

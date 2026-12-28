@@ -7,6 +7,7 @@ import {
 } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
+import { ProgramSupport } from "../fleet/programSupport.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import {
   COORDINATOR_ROUTINE_COPIES_MAX_BYTES,
@@ -256,4 +257,37 @@ it.effect("carries the work grant a routine was made under to the standby's copy
       }),
     );
   }).pipe(Effect.provide(Sqlite.layerMemory)),
+);
+
+it.effect(
+  "stores a standby definition without requiring the runner's software on the standby",
+  () =>
+    Effect.gen(function* () {
+      const { run, sql } = yield* harness;
+      yield* TestClock.setTime(Date.parse("2026-11-03T12:00:00.000Z"));
+      yield* run((service) =>
+        Effect.gen(function* () {
+          const copies = yield* service.routineCopies!();
+          yield* service.upsert(taskInput({ id: "render" }));
+          const sent = yield* snapshotOf(copies);
+          yield* sql`DELETE FROM scheduled_tasks WHERE project_id = ${PROJECT}`;
+          yield* copies.replace({
+            projectId: STANDBY_PROJECT,
+            logicalProjectId: "logical-a",
+            routines: sent.routines.map((copy) => ({ ...copy, prompt: "Run FFmpeg" })),
+          });
+          const [kept] = (yield* service.list()).tasks;
+          assert.equal(kept?.prompt, "Run FFmpeg");
+          assert.isTrue(kept?.enabled);
+          yield* service.setEnabled({ id: kept!.id, enabled: false });
+          const refused = yield* service
+            .setEnabled({ id: kept!.id, enabled: true })
+            .pipe(Effect.flip);
+          assert.include(refused.message, "FFmpeg disabled");
+        }),
+      );
+    }).pipe(
+      Effect.provide(Sqlite.layerMemory),
+      Effect.provideService(ProgramSupport, { check: async () => "disabled" }),
+    ),
 );

@@ -322,37 +322,45 @@ export function run(scenario: Scenario, sweeps = 1) {
       getThreadShell: (threadId) =>
         Effect.sync(() => (threads().find((entry) => entry.id === threadId) ?? thread) as never),
       getThreadRecords: (threadId, _fields, filter) =>
-        filter?.turnItemTypes?.includes("run_interrupt_request")
-          ? Effect.sync(() => {
-              stopReads += 1;
-              const stopped = stopReads >= (scenario.stopFromRead ?? Infinity);
-              return {
-                thread,
-                turnItems: stopped
-                  ? [{ type: "run_interrupt_request", runId: thread.latestRunId, message: "Stop" }]
-                  : [],
-              } as never;
-            })
-          : filter?.runIds !== undefined
-            ? // The run each thread stopped on: what a hold on an unreported sign-in is learned from.
-              Effect.sync(() => {
-                const owner = threads().find((entry) => entry.id === threadId) ?? thread;
+        filter?.firstMessageOnly
+          ? Effect.succeed({ thread, messages: [] } as never)
+          : filter?.turnItemTypes?.includes("run_interrupt_request")
+            ? Effect.sync(() => {
+                stopReads += 1;
+                const stopped = stopReads >= (scenario.stopFromRead ?? Infinity);
                 return {
-                  thread: owner,
-                  runs: [
-                    {
-                      id: owner.latestRunId,
-                      providerInstanceId: owner.providerInstanceId,
-                      modelSelection: owner.modelSelection,
-                      status: owner.status,
-                      userMessageId: "interactive-request",
-                      startedAt: DateTime.makeUnsafe(stoppedAt - 60_000),
-                      completedAt: DateTime.makeUnsafe(stoppedAt),
-                    },
-                  ],
+                  thread,
+                  turnItems: stopped
+                    ? [
+                        {
+                          type: "run_interrupt_request",
+                          runId: thread.latestRunId,
+                          message: "Stop",
+                        },
+                      ]
+                    : [],
                 } as never;
               })
-            : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId })),
+            : filter?.runIds !== undefined
+              ? // The run each thread stopped on: what a hold on an unreported sign-in is learned from.
+                Effect.sync(() => {
+                  const owner = threads().find((entry) => entry.id === threadId) ?? thread;
+                  return {
+                    thread: owner,
+                    runs: [
+                      {
+                        id: owner.latestRunId,
+                        providerInstanceId: owner.providerInstanceId,
+                        modelSelection: owner.modelSelection,
+                        status: owner.status,
+                        userMessageId: "interactive-request",
+                        startedAt: DateTime.makeUnsafe(stoppedAt - 60_000),
+                        completedAt: DateTime.makeUnsafe(stoppedAt),
+                      },
+                    ],
+                  } as never;
+                })
+              : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId })),
     }),
     Layer.mock(ThreadManagement.ThreadManagementService)({
       dispatch: (command) =>

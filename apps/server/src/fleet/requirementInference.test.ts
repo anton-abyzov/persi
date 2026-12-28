@@ -6,6 +6,10 @@ import * as Effect from "effect/Effect";
 const resolve = (message: string) => resolveNeeds(undefined, "", message);
 
 it.each([
+  "Open Logic Pro",
+  "Run DaVinci Resolve",
+  "Run FFmpeg and Logic Pro",
+  "Run Python 3.12",
   "Use WidgetMaker",
   "Use widgetmaker",
   "Use WidgetMaker to create a document",
@@ -62,6 +66,10 @@ it.effect.each([
 );
 
 it.each([
+  "Fix typo in Skydive README",
+  "Review integration with FFmpeg",
+  "Document how to open Persi.app",
+  "Write docs about how to launch MyApp.app",
   "Use the existing dependencies and write a summary",
   "Run unit tests and update README",
   "Use Markdown for the report",
@@ -83,6 +91,19 @@ it.each([
   "Summarize the thread",
 ])("leaves ordinary work unconstrained in %s", (message) => {
   expect(resolve(message)).toEqual({ needs: [], unknown: undefined });
+});
+
+it.each([
+  ["Run FFmpeg without audio", "ffmpeg"],
+  ["Run Blender with no GPU", "blender"],
+  ["Run Xcode build without code signing", "xcode"],
+  ["Inspect Skydive internals without launching it", "skydive"],
+  ["Inspect Skydive internals and explain how to fix the crash", "skydive"],
+  ["Without audio, run FFmpeg", "ffmpeg"],
+  ["Do not use Blender and then run FFmpeg", "ffmpeg"],
+  ["Convert the video with FFmpeg", "ffmpeg"],
+])("keeps the execution requirement in %s", (message, program) => {
+  expect(resolve(message)).toEqual({ needs: [program], unknown: undefined });
 });
 
 it("combines typed and inferred constraints without relaxing explicit ones", () => {

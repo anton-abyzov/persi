@@ -100,6 +100,7 @@ import * as ProjectAdmission from "../project/ProjectAdmission.ts";
 import {
   assertTaskAdmission,
   checkRoutineNeeds,
+  RoutineMachineUnavailable,
   suspendedProjectState,
 } from "./ScheduledTaskAdmission.ts";
 import { reserveRun, completeRun } from "./ScheduledTaskRunReceipt.ts";
@@ -868,6 +869,40 @@ export const layer = Layer.effect(
       return { ...task, nextRunAt: next, updatedAt: iso(now) };
     });
 
+    // No guard or turn ran. Advance recurring work and retry a one-time slot
+    // under its original fire key, without probing on every scheduler tick.
+    const deferUnavailableRun = Effect.fn("ScheduledTaskService.deferUnavailableRun")(function* (
+      task: ScheduledTask,
+      message: string,
+      now: DateTime.DateTime,
+    ) {
+      const next = nextRunAfterStuck(task, now, DEFER_DEFAULT_MS);
+      const updatedAt = iso(now);
+      const note = next === null ? message : `Deferred until ${next}: ${message}`;
+      const rows = yield* sql<{ task_id: string }>`
+        UPDATE scheduled_tasks
+        SET next_run_at = ${next}, updated_at = ${updatedAt},
+            last_run_status = 'failed', last_run_error = ${note}
+        WHERE task_id = ${task.id} AND created_at = ${task.createdAt}
+          AND updated_at = ${task.updatedAt} AND next_run_at IS ${task.nextRunAt}
+          AND enabled = 1 AND last_run_status <> 'running'
+        RETURNING task_id
+      `.pipe(
+        Effect.mapError((cause) =>
+          taskError("Could not defer this routine.", { taskId: task.id, cause }),
+        ),
+      );
+      if (rows.length === 0) return task;
+      yield* notifyChanged;
+      return {
+        ...task,
+        nextRunAt: next,
+        updatedAt,
+        lastRunStatus: "failed" as const,
+        lastRunError: note,
+      };
+    });
+
     const projectOf = (task: Pick<ScheduledTask, "projectId">) =>
       projects.get(task.projectId).pipe(
         Effect.map(Option.getOrUndefined),
@@ -1071,17 +1106,21 @@ export const layer = Layer.effect(
         const runsUnder = grant?.kind === "run" ? grant : null;
 
         const byRunner = runnerRef.current !== null && (yield* runnerRef.current.ownsRun(active));
-        const suspended = yield* assertTaskAdmission(active, { byRunner }).pipe(
+        const admissionResult = yield* assertTaskAdmission(active, { byRunner }).pipe(
           withAideSetting,
           Effect.provideService(ProjectStore.ProjectStoreV2, projects),
           Effect.provideService(SqlClient.SqlClient, sql),
-          Effect.as(null),
-          Effect.catch((error) => {
-            const state = trigger === "scheduled" ? suspendedProjectState(error) : null;
-            return state === null ? Effect.fail(error) : Effect.succeed(state);
-          }),
+          Effect.result,
         );
-        if (suspended !== null) return yield* deferSuspendedRun(active, suspended, startedAt);
+        if (admissionResult._tag === "Failure") {
+          const error = admissionResult.failure;
+          if (trigger !== "scheduled") return yield* error;
+          const suspended = suspendedProjectState(error);
+          if (suspended !== null) return yield* deferSuspendedRun(active, suspended, startedAt);
+          if (error.cause instanceof RoutineMachineUnavailable)
+            return yield* deferUnavailableRun(active, error.message, startedAt);
+          return yield* error;
+        }
         yield* Ref.update(suspendedTasks, (ids) => {
           if (!ids.has(active.id)) return ids;
           const next = new Set(ids);
@@ -1898,7 +1937,11 @@ export const layer = Layer.effect(
             );
         }
       });
-    const upsert: ScheduledTaskService["Service"]["upsert"] = (input, options) =>
+    const upsert = (
+      input: ScheduledTaskUpsertInput,
+      options?: Parameters<ScheduledTaskService["Service"]["upsert"]>[1],
+      origin: "local" | "replica" = "local",
+    ): Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError> =>
       Effect.gen(function* () {
         // A turned-off routine runs nothing, so one saved before the rules can
         // still be edited or switched off. Every enabled save is judged.
@@ -2081,7 +2124,9 @@ export const layer = Layer.effect(
         // Saved as it will run: a routine left without a thread, or pointed at
         // the coordinator, gets a thread of its own.
         const task = yield* ownThreadRoutine(saved);
-        if (task.enabled)
+        // Standbys store the runner's definition, even when it cannot run
+        // here. Local enable and every dispatch still require a fresh check.
+        if (origin === "local" && task.enabled)
           yield* checkRoutineNeeds(task).pipe(
             Effect.mapError((error) => taskError(error.message, { taskId: task.id })),
           );
@@ -2298,8 +2343,8 @@ export const layer = Layer.effect(
       // A copy that rests for a runner is saved resting (see the runner's `saveReplica`).
       upsert: (input, options) =>
         runnerRef.current === null
-          ? upsert(input, options)
-          : runnerRef.current.saveReplica(input, (resting) => upsert(resting, options)),
+          ? upsert(input, options, "replica")
+          : runnerRef.current.saveReplica(input, (resting) => upsert(resting, options, "replica")),
       remove: (id) => deleteTask({ id }),
       // A routine this machine runs, moves or rests for its runner is never rewritten by a replica.
       heldByRunner: (id) =>

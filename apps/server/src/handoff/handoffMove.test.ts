@@ -15,7 +15,11 @@ import * as TestClock from "effect/testing/TestClock";
 import { ProgramSupport } from "../fleet/programSupport.ts";
 import { incomingRef } from "./bundleGit.ts";
 import { HandoffPeerError } from "./handoffPeers.ts";
-import { HANDOFF_CAPABILITIES, HANDOFF_PROTOCOL_VERSION } from "./handoffWire.ts";
+import {
+  HANDOFF_CAPABILITIES,
+  HANDOFF_PROTOCOL_VERSION,
+  HANDOFF_TRANSCRIPT_MAX_MESSAGES,
+} from "./handoffWire.ts";
 import { findIncoming } from "./handoffState.ts";
 import {
   destinationProject,
@@ -164,6 +168,30 @@ describe("handoff between two machines", () => {
       expect(source.dispatched).toHaveLength(0);
       expect(destination.launches).toHaveLength(0);
     }).pipe(Effect.provideService(ProgramSupport, { check: async () => "disabled" })),
+  );
+
+  it.effect(
+    "keeps the original requirement when a legacy thread's opening has left the transcript",
+    () =>
+      Effect.gen(function* () {
+        const { source, destination, moves, fixture, destinationRoot } = yield* scenario({
+          messages: [
+            "Run FFmpeg without audio",
+            ...Array.from({ length: HANDOFF_TRANSCRIPT_MAX_MESSAGES }, () => "Keep going"),
+          ],
+        });
+        NodeFS.writeFileSync(NodePath.join(destinationRoot, ".env.local"), "TOKEN=fixture");
+        fixture.activeRunId = "run-1";
+        const failure = yield* handOff(moves).pipe(Effect.flip);
+        expect(failure.message).toContain("FFmpeg disabled");
+        expect(fixture.activeRunId).toBe("run-1");
+        expect(source.document.threads[threadId]?.lease).toMatchObject({
+          epoch: 1,
+          state: "active",
+        });
+        expect(source.dispatched).toHaveLength(0);
+        expect(destination.launches).toHaveLength(0);
+      }).pipe(Effect.provideService(ProgramSupport, { check: async () => "disabled" })),
   );
 
   it.effect("carries verified program requirements into a continuation thread", () =>

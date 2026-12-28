@@ -129,16 +129,12 @@ export function resolveNeeds(
       continue;
     }
     for (const part of line.split(
-      /,(?=\s+(?:but|use|using|do|run|open|launch|inspect|requires?|needs?|not|never)\b)|\b(?:but|instead)\b/iu,
+      /(?:,|\band\b)(?=\s+(?:then\s+)?(?:but|use|using|do|run|open|launch|inspect|execute|requires?|needs?|not|never)\b)|\b(?:but|instead)\b/iu,
     )) {
-      // Only ignore actions to the right of a negative ("run X without edits").
-      const clause = part.split(negated, 1)[0]!;
-      const mention = clause.search(reference);
-      if (
-        mention >= 0 &&
-        !/\b(?:use|open|run|execute|launch|requires?|needs?)\b/iu.test(clause.slice(0, mention))
-      )
-        continue;
+      // Documentation or a negative after an action does not undo it. A
+      // reference before an action ("document how to open ...") is not use.
+      const clause = part.split(negated, 1)[0]!.split(reference, 1)[0]!;
+      if (!clause.trim()) continue;
       if (
         versionRequested(clause) ||
         /\b(?:use|run|requires?|needs?|launch) (?:the )?(?:(?:latest|newest|specific|exact|minimum) version of |version v?\d[\w.+-]* of )/iu.test(
@@ -178,7 +174,7 @@ export function resolveNeeds(
           match.index + match[0].length + 64,
         );
         const action =
-          /\b(?:use|using|run|launch|open|inspect|execute|requires?|needs?|with|via|installed|inside|in)\s+(?:the\s+)?(?:(?:installed|local)\s+)?(?:copy of\s+)?$/iu;
+          /\b(?:use|using|run|launch|open|inspect|execute|requires?|needs?|via|installed|inside|(?:check|test|edit|open|render|build|encode|convert|export|run|launch|debug|record|process|create)\b.{0,64}\b(?:with|in))\s+(?:the\s+)?(?:(?:installed|local)\s+)?(?:copy of\s+)?$/iu;
         const artifact =
           /^(?:\.app\b|(?:'s)?\s+(?:internals|binary|executable|debugger)\b|\s+(?:is )?(?:required|needed|installed)\b)/iu;
         if (action.test(before) || artifact.test(after)) record(match[0]);
@@ -187,7 +183,7 @@ export function resolveNeeds(
       // A direct action plus a product-like name, named app or executable
       // invocation is stronger evidence than a bare mention in a brief.
       const direct =
-        /\b(open [\w -]{1,45}? in|render with|build with|use|using|run|launch|open|execute|inspect|requires?|needs?|start|invoke)\s+(?:the\s+)?((?:installed copy of |(?:installed |local )?(?:program|app|application|executable) |(?:installed|local) )?)["']?([a-z][\w.+-]*\b)/giu;
+        /\b(open [\w -]{1,45}? in|(?:render|build|encode|convert|export) with|use|using|run|launch|open|execute|inspect|requires?|needs?|start|invoke)\s+(?:the\s+)?((?:installed copy of |(?:installed |local )?(?:program|app|application|executable) |(?:installed|local) )?)["']?([a-z][\w.+-]*\b)/giu;
       for (const match of clause.matchAll(direct)) {
         const token = match[3]!;
         const name = normalize(token).replace(/^(macos|mac|linux|windows)-only$/u, "$1");

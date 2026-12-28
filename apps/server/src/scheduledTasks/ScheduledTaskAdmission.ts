@@ -37,6 +37,12 @@ export function suspendedProjectState(
   return isRoutineProjectSuspended(cause) ? cause.state : null;
 }
 
+/** A runner can lose a requirement after an enabled routine was saved. */
+export class RoutineMachineUnavailable extends Schema.TaggedError<RoutineMachineUnavailable>()(
+  "RoutineMachineUnavailable",
+  {},
+) {}
+
 type RoutineRequirements = Partial<Pick<ScheduledTask, "title" | "prompt" | "brief">>;
 
 export const checkRoutineNeeds = (task: RoutineRequirements, threadNeeds?: MachineNeeds) =>
@@ -128,10 +134,13 @@ export const assertTaskAdmission = Effect.fn("ScheduledTaskService.assertAdmissi
       if (!threadNeeds)
         return yield* taskError("Cannot verify the destination thread's machine requirements.", {
           taskId: task.id,
+          cause: new RoutineMachineUnavailable(),
         });
     }
   }
   yield* checkRoutineNeeds(task, threadNeeds).pipe(
-    Effect.mapError((error) => taskError(error.message, { taskId: task.id })),
+    Effect.mapError((error) =>
+      taskError(error.message, { taskId: task.id, cause: new RoutineMachineUnavailable() }),
+    ),
   );
 });

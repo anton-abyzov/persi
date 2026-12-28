@@ -112,6 +112,7 @@ import {
 } from "./HandoffBatch.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { handoffPlanNeeds } from "./handoffMachineNeeds.ts";
 import { makeHandoffPlanRead } from "./handoffPlanRead.ts";
 import { requiredNeeds } from "../fleet/thisMachinePlatform.ts";
 import { makeTransferRunner } from "./HandoffTransferRunner.ts";
@@ -260,8 +261,9 @@ export const make = Effect.gen(function* () {
     projections
       .getThreadRecords(threadId, ["messages"], { messageRoles: ["user", "assistant"] })
       .pipe(
-        Effect.map((records) =>
-          transcriptTail(
+        Effect.map((records) => ({
+          opening: records.messages.find((message) => message.role === "user")?.text,
+          transcript: transcriptTail(
             records.messages
               .filter((message) => !message.streaming && message.text.trim().length > 0)
               .map((message): PeerTranscriptMessage => ({
@@ -269,8 +271,8 @@ export const make = Effect.gen(function* () {
                 text: message.text,
               })),
           ),
-        ),
-        Effect.orElseSucceed((): Array<PeerTranscriptMessage> => []),
+        })),
+        Effect.mapError(() => failed("failed", "Could not read the thread's messages.")),
       );
 
   const peerLabel = (environmentId: EnvironmentId) =>
@@ -365,15 +367,13 @@ export const make = Effect.gen(function* () {
         shell.origin?.carried,
         self,
       );
-      const transcript = yield* transcriptOf(shell.id);
+      const { opening, transcript } = yield* transcriptOf(shell.id);
       const machineNeeds =
         shell.machineNeeds ??
         thread.machineNeeds ??
-        (yield* requiredNeeds(
-          undefined,
-          shell.title,
-          transcript.find((message) => message.role === "user")?.text,
-        ).pipe(Effect.mapError((error) => failed("invalid", error.message))));
+        (yield* requiredNeeds(undefined, shell.title, opening).pipe(
+          Effect.mapError((error) => failed("invalid", error.message)),
+        ));
       // Older peers silently strip unknown metadata, even on standby checkpoints.
       if (
         machineNeeds &&
@@ -896,6 +896,7 @@ export const make = Effect.gen(function* () {
   const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const readPlan = makeHandoffPlanRead({
+    needs: (shell) => handoffPlanNeeds(projections, shell),
     self,
     selfLabel,
     shells: Effect.suspend(() => projections.getShellSnapshot({ unsettledOnly: false })).pipe(

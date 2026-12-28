@@ -27,6 +27,14 @@ it("checks the nested application and executable permissions without running the
     if (process.platform !== "win32") expect(await checkExecutable(path)).toBe("disabled");
     await chmod(path, 0o700);
     expect(await checkExecutable(path)).toBe("enabled");
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      await chmod(dir, 0o600);
+      try {
+        expect(await checkExecutable(join(dir, "absent"))).toBe("unknown");
+      } finally {
+        await chmod(dir, 0o700);
+      }
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
