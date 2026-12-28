@@ -47,17 +47,24 @@ class StartScreenTest {
     private val lane = Executors.newSingleThreadExecutor()
     private val store = ViewModelStore()
     private val engines = mutableListOf<LiveEngine>()
+    /** Holds the engine's lane until a test opens it. */
+    private val gate = CountDownLatch(1)
 
     @Before fun setUp() = Dispatchers.setMain(main.asCoroutineDispatcher())
 
     @After fun tearDown() {
-        store.clear()
-        // On the engine's own lane: from here it could clear the machines while a publish reads them,
-        // and that exception would fail whichever test runs next.
-        lane.submit { engines.forEach { it.shutdown() } }.get(10, TimeUnit.SECONDS)
-        lane.shutdownNow()
-        Dispatchers.resetMain()
-        main.shutdownNow()
+        // A test that failed early may have left the lane waiting.
+        gate.countDown()
+        try {
+            store.clear()
+            // On the engine's own lane: from here it could clear the machines while a publish reads
+            // them, and that exception would fail whichever test runs next.
+            lane.submit { engines.forEach { it.shutdown() } }.get(10, TimeUnit.SECONDS)
+        } finally {
+            lane.shutdownNow()
+            Dispatchers.resetMain()
+            main.shutdownNow()
+        }
     }
 
     /** The saved pairings file after [pairings] pairings by link, read again as a restart does. */
@@ -78,7 +85,6 @@ class StartScreenTest {
      * the saved sign-in is known, the order in which a paired phone used to see Welcome.
      */
     private fun startsAfterRestart(registry: MachineRegistry, engineFirst: Boolean = false): List<StartScreen> {
-        val gate = CountDownLatch(1)
         lane.execute { gate.await() }
         if (engineFirst) gate.countDown()
         val settings = InMemorySettingsStore()
