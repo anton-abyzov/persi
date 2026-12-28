@@ -68,6 +68,7 @@ import { localSpeechModelFolder } from "../liveAgent/localSpeechModel.ts";
 import { DesktopWindow } from "../window/DesktopWindow.ts";
 import { appGlobalShortcuts } from "../quickEntry/appGlobalShortcuts.ts";
 import { agentUnavailable } from "../window/LiveControl.ts";
+import { askHeldRelease } from "../window/heldInputWarning.ts";
 import { liveControlGate } from "../window/liveControlGate.ts";
 import {
   createMacHelperAdapter,
@@ -110,6 +111,20 @@ export interface Jarvis2DesktopStatus {
 export interface Jarvis2LiveControlGateLock extends Jarvis2ControlLock {
   acquireLease(requester: "legacy" | "jarvis2"): Jarvis2ControlLease | null;
   releaseAll(): void;
+}
+
+/**
+ * Why Jarvis 2 could not take the gate. A key or button a session may have left down asks the
+ * person on this Mac to release it (the one prompt that can lift that record) and refuses.
+ */
+export function jarvis2LeaseRefusal(
+  askRelease: () => Promise<boolean> = askHeldRelease,
+): "input_may_be_held" | "old_jarvis_running" | "live_control_busy" {
+  if (liveControlGate.releasePending !== null) {
+    void askRelease();
+    return "input_may_be_held";
+  }
+  return liveControlGate.agentRunning ? "old_jarvis_running" : "live_control_busy";
 }
 
 export function createLiveControlGateLock(): Jarvis2LiveControlGateLock {
@@ -157,13 +172,13 @@ export function createLiveControlGateLock(): Jarvis2LiveControlGateLock {
         let released = false;
         return {
           requester,
-          release: () => {
+          release: (mayBeHeld) => {
             if (released) return;
             released = true;
             if (activeGeneration === token && liveControlGate.jarvis2Running) {
               jarvis2Depth = 0;
               activeGeneration++;
-              liveControlGate.end();
+              liveControlGate.end(mayBeHeld ?? null);
             }
           },
         };
@@ -676,6 +691,10 @@ const make = Effect.gen(function* () {
   let stopInFlight: Promise<void> | null = null;
   let approvalSeq = 0;
   let audioSeq = 0;
+  /** Ids for requests sent to the helper here: two in the same millisecond must differ. */
+  let helperRequestSeq = 0;
+  /** The session a typed turn started for itself, which ends with that turn. */
+  let temporaryTurnToken: number | null = null;
   let openSettingsFromEntry: () => void = () => undefined;
   let menuVisible = false;
   /** Sends one content-free turn timing to the local server; set once the server is reachable. */
@@ -907,7 +926,9 @@ const make = Effect.gen(function* () {
       }
 
       // Release ONLY this session's lease so a late stop can never free a newer session's gate.
-      lease?.release();
+      // A helper that ended with a click, keys, drag or draw unanswered may have left input
+      // down: the gate keeps that (`[]`, which key is unknown) until the person releases it.
+      lease?.release(proc?.mayHaveLeftInputHeld === true ? [] : null);
       emitEvent("status", reason ?? "Persi Jarvis stopped.");
     };
 
@@ -952,7 +973,7 @@ const make = Effect.gen(function* () {
             throw new Error(`speech_input_unavailable:${engineId}`);
           }
           const res = await proc.send({
-            id: `listen-on-${nowMs()}`,
+            id: `listen-on-${++helperRequestSeq}`,
             op: "start_listening",
             ...listen.fields,
           });
@@ -961,7 +982,7 @@ const make = Effect.gen(function* () {
           }
         },
         stopListening: async () => {
-          await proc.send({ id: `listen-off-${nowMs()}`, op: "stop_listening" });
+          await proc.send({ id: `listen-off-${++helperRequestSeq}`, op: "stop_listening" });
         },
         speak: async (engineId, text, voiceName, signal) => {
           if (signal?.aborted || sessionToken !== activeSessionToken || !sessionRunning) {
@@ -1025,7 +1046,7 @@ const make = Effect.gen(function* () {
             speechDoneWaiter = finish;
           });
           await proc.send({
-            id: `speak-${nowMs()}`,
+            id: `speak-${++helperRequestSeq}`,
             op: "speak",
             text,
             voiceName,
@@ -1040,7 +1061,7 @@ const make = Effect.gen(function* () {
             done();
           }
           if (proc.running) {
-            await proc.send({ id: `stop-speak-${nowMs()}`, op: "stop_speaking" });
+            await proc.send({ id: `stop-speak-${++helperRequestSeq}`, op: "stop_speaking" });
           }
         },
       },
@@ -1470,6 +1491,10 @@ const make = Effect.gen(function* () {
           if (!config.previewEnabled && !envEnabled) {
             return { ok: false, error: "jarvis2_preview_disabled" } satisfies DesktopJarvis2Result;
           }
+          // A typed turn's own session ends with the turn: it is not a session to join.
+          if (temporaryTurnToken !== null && temporaryTurnToken === activeSessionToken) {
+            return { ok: false, error: "jarvis2_turn_in_progress" } satisfies DesktopJarvis2Result;
+          }
           if (sessionRunning) {
             return { ok: true, value: getStatusSync() } satisfies DesktopJarvis2Result;
           }
@@ -1484,7 +1509,7 @@ const make = Effect.gen(function* () {
           if (lease === null) {
             return {
               ok: false,
-              error: liveControlGate.agentRunning ? "old_jarvis_running" : "live_control_busy",
+              error: jarvis2LeaseRefusal(),
             } satisfies DesktopJarvis2Result;
           }
           const mySessionToken = ++activeSessionToken;
@@ -1527,7 +1552,9 @@ const make = Effect.gen(function* () {
                 if (activeSessionLease === lease) activeSessionLease = null;
                 lease.release();
                 if (built.ok) {
-                  await stopSessionAsync("Cancelled during startup.");
+                  await stopSessionAsync("Cancelled during startup.", {
+                    expectedSessionToken: mySessionToken,
+                  });
                 }
                 return {
                   ok: false,
@@ -1672,6 +1699,10 @@ const make = Effect.gen(function* () {
           if (refusal !== null) {
             return { ok: false, error: refusal } satisfies DesktopJarvis2Result;
           }
+          // Another typed turn's session ends with that turn, and would cut this one off.
+          if (temporaryTurnToken !== null && temporaryTurnToken === activeSessionToken) {
+            return { ok: false, error: "jarvis2_turn_in_progress" } satisfies DesktopJarvis2Result;
+          }
 
           const temporarySession = !sessionRunning;
           let tempLease: Jarvis2ControlLease | null = null;
@@ -1681,11 +1712,12 @@ const make = Effect.gen(function* () {
             if (tempLease === null) {
               return {
                 ok: false,
-                error: liveControlGate.agentRunning ? "old_jarvis_running" : "live_control_busy",
+                error: jarvis2LeaseRefusal(),
               } satisfies DesktopJarvis2Result;
             }
             mySessionToken = ++activeSessionToken;
             activeSessionLease = tempLease;
+            temporaryTurnToken = mySessionToken;
           }
 
           return yield* Effect.promise(async (): Promise<DesktopJarvis2Result> => {
@@ -1707,7 +1739,9 @@ const make = Effect.gen(function* () {
                   if (activeSessionLease === tempLease) activeSessionLease = null;
                   tempLease?.release();
                   if (built.ok) {
-                    await stopSessionAsync("Cancelled during startup.");
+                    await stopSessionAsync("Cancelled during startup.", {
+                      expectedSessionToken: mySessionToken,
+                    });
                   }
                   return {
                     ok: false,
@@ -1719,6 +1753,11 @@ const make = Effect.gen(function* () {
                 await helperAdapter?.showHud?.("Persi Jarvis - Working");
               }
 
+              // A stop, or a stop and a newer session, while this turn waited: never run the
+              // typed request in someone else's session.
+              if (mySessionToken !== activeSessionToken || !sessionRunning) {
+                return { ok: false, error: "cancelled_during_startup" };
+              }
               const engine = turnEngine;
               if (!engine) {
                 return { ok: false, error: "engine_not_ready" };
@@ -1733,6 +1772,7 @@ const make = Effect.gen(function* () {
               };
             } finally {
               if (temporarySession) {
+                if (temporaryTurnToken === mySessionToken) temporaryTurnToken = null;
                 await stopSessionAsync("Turn complete.", { expectedSessionToken: mySessionToken });
               }
             }

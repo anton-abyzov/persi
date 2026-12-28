@@ -36,6 +36,11 @@ export class Jarvis2VoiceCoordinator {
   private speechEngine: Jarvis2SpeechInputId;
   private voiceOutput: Jarvis2VoiceOutputId;
   private voiceName: string | null;
+  /** Bumped by every stop, so an await that started before it never reopens the microphone. */
+  private stopEpoch = 0;
+  /** Replies speaking now; the microphone reopens only after the last of them ends. */
+  private speaking = 0;
+  private resumeMicAfterSpeech = false;
 
   constructor(options: {
     readonly transport: Jarvis2VoiceTransport;
@@ -74,13 +79,24 @@ export class Jarvis2VoiceCoordinator {
     if (next.voiceOutput !== undefined) this.voiceOutput = next.voiceOutput;
     if (next.voiceName !== undefined) this.voiceName = next.voiceName;
     if (this.micState === "listening") {
+      const epoch = this.stopEpoch;
       await this.transport.stopListening();
-      await this.transport.startListening(this.speechEngine);
+      if (epoch !== this.stopEpoch || this.micState !== "listening") return;
+      await this.openMic(epoch);
     }
   }
 
   async startSession(): Promise<void> {
+    await this.openMic(this.stopEpoch);
+  }
+
+  /** Starts listening, unless a stop came while it started: then it closes the mic again. */
+  private async openMic(epoch: number): Promise<void> {
     await this.transport.startListening(this.speechEngine);
+    if (epoch !== this.stopEpoch || this.isMicStopped()) {
+      await this.transport.stopListening().catch(() => undefined);
+      return;
+    }
     this.micState = "listening";
   }
 
@@ -104,48 +120,61 @@ export class Jarvis2VoiceCoordinator {
     const trimmed = text.trim();
     if (trimmed.length === 0 || signal?.aborted || this.isMicStopped()) return;
 
-    const wasListening = this.micState === "listening";
-    if (wasListening && this.halfDuplexEchoSafe) {
-      await this.transport.stopListening();
-      if (this.isMicStopped()) return;
-      this.micState = "muted_for_tts";
-    }
-
-    this.ttsState = "speaking";
+    const epoch = this.stopEpoch;
+    this.speaking += 1;
     try {
+      if (this.micState === "listening" && this.halfDuplexEchoSafe) {
+        this.micState = "muted_for_tts";
+        this.resumeMicAfterSpeech = true;
+        await this.transport.stopListening();
+        if (epoch !== this.stopEpoch || this.isMicStopped()) return;
+      }
+
+      this.ttsState = "speaking";
       await this.transport.speak(this.voiceOutput, trimmed, this.voiceName, signal);
     } finally {
-      this.ttsState = "idle";
-      if (wasListening && this.micState === "muted_for_tts" && !signal?.aborted) {
-        try {
-          await this.transport.startListening(this.speechEngine);
-          this.micState = "listening";
-        } catch {
-          this.micState = "idle";
+      this.speaking -= 1;
+      // Another reply still speaking keeps the mic muted; it reopens after the last one.
+      if (this.speaking === 0) {
+        this.ttsState = "idle";
+        const resume = this.resumeMicAfterSpeech;
+        this.resumeMicAfterSpeech = false;
+        if (
+          resume &&
+          this.micState === "muted_for_tts" &&
+          epoch === this.stopEpoch &&
+          !signal?.aborted
+        ) {
+          try {
+            await this.openMic(epoch);
+          } catch {
+            if (this.micState === "muted_for_tts") this.micState = "idle";
+          }
         }
       }
     }
   }
 
   async handleTakeover(_reason: Jarvis2TakeoverReason): Promise<void> {
-    if (this.ttsState === "speaking") {
-      await this.transport.stopSpeaking();
-      this.ttsState = "idle";
-    }
-    if (this.micState === "listening" || this.micState === "muted_for_tts") {
-      await this.transport.stopListening();
-    }
-    this.micState = "stopped";
+    await this.stopEverything();
   }
 
   async stopAll(): Promise<void> {
+    await this.stopEverything();
+  }
+
+  private async stopEverything(): Promise<void> {
+    // Synchronous, before any await: a start or reply resuming the mic sees the stop.
+    this.stopEpoch += 1;
+    const micState = this.micState;
+    this.micState = "stopped";
+    this.resumeMicAfterSpeech = false;
     if (this.ttsState === "speaking") {
       await this.transport.stopSpeaking();
       this.ttsState = "idle";
     }
-    if (this.micState !== "stopped" && this.micState !== "idle") {
+    if (micState === "listening" || micState === "muted_for_tts") {
       await this.transport.stopListening();
     }
-    this.micState = "stopped";
   }
 }

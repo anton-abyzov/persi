@@ -447,6 +447,8 @@ function errorSentence(error: string, tx: ReturnType<typeof useTx>, name: string
       return tx("A project call is in progress. Wait for the call to end, then try again.");
     case "computer_action_on":
       return tx("A computer action is running. Wait for it to finish, then try again.");
+    case "jarvis2_on":
+      return tx("The new Persi Jarvis is running. Stop it, then try again.");
     case "gate_busy":
       return tx("Wait for the current {name} check or session to finish.", { name });
     case "codex_unavailable":

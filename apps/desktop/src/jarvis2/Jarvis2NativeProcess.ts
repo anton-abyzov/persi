@@ -10,6 +10,7 @@
  *   to respawn after `stop()`, and notifies exit listeners immediately if the helper crashes.
  */
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
@@ -125,55 +126,94 @@ export async function resolveJarvis2NativeBinary(
     }
   }
 
-  NodeFS.mkdirSync(devOutDir, { recursive: true });
-  await new Promise<void>((resolve, reject) => {
-    NodeChildProcess.execFile(
-      "xcrun",
-      [
-        "swiftc",
-        "-swift-version",
-        "5",
-        "-O",
-        ...sourceFiles,
-        "-framework",
-        "AppKit",
-        "-framework",
-        "ApplicationServices",
-        "-framework",
-        "AVFoundation",
-        "-framework",
-        "Speech",
-        "-framework",
-        "ScreenCaptureKit",
-        "-framework",
-        "CoreGraphics",
-        "-framework",
-        "CryptoKit",
-        "-o",
-        devBin,
-      ],
-      { timeout: 60_000 },
-      (err, _stdout, stderr) => {
-        if (err) {
-          reject(new Error(`swiftc_build_failed:${stderr || err.message}`));
-          return;
-        }
-        resolve();
-      },
-    );
-  });
+  return await compileDevHelperOnce(devBin, (outPath) =>
+    new Promise<void>((resolve, reject) => {
+      NodeChildProcess.execFile(
+        "xcrun",
+        [
+          "swiftc",
+          "-swift-version",
+          "5",
+          "-O",
+          ...sourceFiles,
+          "-framework",
+          "AppKit",
+          "-framework",
+          "ApplicationServices",
+          "-framework",
+          "AVFoundation",
+          "-framework",
+          "Speech",
+          "-framework",
+          "ScreenCaptureKit",
+          "-framework",
+          "CoreGraphics",
+          "-framework",
+          "CryptoKit",
+          "-o",
+          outPath,
+        ],
+        { timeout: 60_000 },
+        (err, _stdout, stderr) => {
+          if (err) {
+            reject(new Error(`swiftc_build_failed:${stderr || err.message}`));
+            return;
+          }
+          resolve();
+        },
+      );
+    }),
+  );
+}
 
-  return isExecutableFile(devBin) ? devBin : null;
+const devCompilesInFlight = new Map<string, Promise<string | null>>();
+
+/**
+ * Builds the dev helper at most once at a time per output path, into a private temporary file
+ * that is renamed over `devBin` only once complete. A concurrent start waits for the same build,
+ * and another process never sees, or runs, a half-written binary.
+ */
+export function compileDevHelperOnce(
+  devBin: string,
+  compile: (outPath: string) => Promise<void>,
+): Promise<string | null> {
+  const inFlight = devCompilesInFlight.get(devBin);
+  if (inFlight !== undefined) return inFlight;
+  const run = (async () => {
+    NodeFS.mkdirSync(NodePath.dirname(devBin), { recursive: true });
+    const tmpPath = `${devBin}.tmp-${NodeCrypto.randomUUID()}`;
+    try {
+      await compile(tmpPath);
+      if (!isExecutableFile(tmpPath)) return null;
+      NodeFS.renameSync(tmpPath, devBin);
+    } finally {
+      NodeFS.rmSync(tmpPath, { force: true });
+    }
+    return isExecutableFile(devBin) ? devBin : null;
+  })().finally(() => {
+    devCompilesInFlight.delete(devBin);
+  });
+  devCompilesInFlight.set(devBin, run);
+  return run;
 }
 
 export type Jarvis2NativeEventListener = (event: Jarvis2NativeEvent) => void;
 export type Jarvis2NativeExitListener = (code: number | null) => void;
+
+/** Requests that press a key or mouse button inside the helper until it answers. */
+const INPUT_HOLDING_OPS: ReadonlySet<Jarvis2NativeRequest["op"]> = new Set<
+  Jarvis2NativeRequest["op"]
+>(["click", "type_text", "hotkey", "drag", "draw"]);
 
 export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
   private readonly binaryPath: string;
   private readonly minimalEnv: Record<string, string>;
   private shutdownSeq = 0;
   private stopped = false;
+  private stopping: Promise<void> | null = null;
+  /** Input requests the helper has not answered yet, kept past a timeout until it answers. */
+  private readonly unansweredInput = new Set<string>();
+  private inputHeldAtExit = false;
   private child: NodeChildProcess.ChildProcessWithoutNullStreams | null = null;
   private readonly pending = new Map<
     string,
@@ -200,6 +240,14 @@ export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
 
   get isStopped(): boolean {
     return this.stopped;
+  }
+
+  /**
+   * True when the helper ended while an input request (click, keys, drag, draw) was unanswered,
+   * so a key or mouse button it pressed may still be down.
+   */
+  get mayHaveLeftInputHeld(): boolean {
+    return this.inputHeldAtExit;
   }
 
   onEvent(listener: Jarvis2NativeEventListener): () => void {
@@ -245,6 +293,7 @@ export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
       const event = decoded.value;
 
       if (event.event === "response") {
+        this.unansweredInput.delete(event.id);
         const entry = this.pending.get(event.id);
         if (entry !== undefined) {
           this.pending.delete(event.id);
@@ -263,11 +312,18 @@ export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
       }
     });
 
-    child.on("exit", (code) => {
+    // Exit listeners hear once per child: a spawn failure emits only "error", a crash "exit",
+    // and some failures emit both.
+    let ended = false;
+    const endChild = (code: number | null, err: Error) => {
+      if (ended) return;
+      ended = true;
       if (this.child === child) {
         this.child = null;
       }
-      this.rejectAllPending(new Error(`jarvis2_helper_exited:${code ?? "signal"}`));
+      if (this.unansweredInput.size > 0) this.inputHeldAtExit = true;
+      this.unansweredInput.clear();
+      this.rejectAllPending(err);
       for (const listener of Array.from(this.exitListeners)) {
         try {
           listener(code);
@@ -275,13 +331,19 @@ export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
           // ignore
         }
       }
+    };
+
+    child.on("exit", (code) => {
+      endChild(code, new Error(`jarvis2_helper_exited:${code ?? "signal"}`));
     });
 
     child.on("error", (err) => {
-      if (this.child === child) {
-        this.child = null;
+      // A failed kill or write leaves a live child: only a child that is gone has ended.
+      if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+        this.rejectAllPending(err);
+        return;
       }
-      this.rejectAllPending(err);
+      endChild(child.exitCode, err);
     });
   }
 
@@ -323,26 +385,45 @@ export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
       };
     }
 
+    // An id still waiting would have its answer delivered to the wrong caller.
+    if (this.pending.has(request.id)) {
+      return {
+        event: "response",
+        id: request.id,
+        ok: false,
+        detail: "native_helper_duplicate_request_id",
+      };
+    }
+
     const timeoutMs = options?.timeoutMs ?? REQUEST_TIMEOUT_MS;
     return await new Promise<Jarvis2NativeEvent>((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.pending.delete(request.id);
+        if (this.pending.get(request.id) === entry) this.pending.delete(request.id);
         reject(new Error(`jarvis2_helper_timeout:${request.op}`));
       }, timeoutMs);
+      const entry = { resolve, reject, timer };
 
-      this.pending.set(request.id, { resolve, reject, timer });
+      this.pending.set(request.id, entry);
+      if (INPUT_HOLDING_OPS.has(request.op)) this.unansweredInput.add(request.id);
       try {
         child.stdin.write(`${JSON.stringify(request)}\n`);
       } catch (err) {
         this.pending.delete(request.id);
+        this.unansweredInput.delete(request.id);
         clearTimeout(timer);
         reject(err instanceof Error ? err : new Error(String(err)));
       }
     });
   }
 
-  async stop(): Promise<void> {
+  /** Concurrent calls share one shutdown, so a second stop never kills early or returns early. */
+  stop(): Promise<void> {
     this.stopped = true;
+    this.stopping ??= this.shutdown();
+    return this.stopping;
+  }
+
+  private async shutdown(): Promise<void> {
     const child = this.child;
     if (!child) return;
     try {
@@ -376,10 +457,11 @@ export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
     } catch {
       // Best-effort graceful shutdown.
     }
-    if (this.child === child && child.exitCode === null) {
+    const alive = () => child.exitCode === null && child.signalCode === null;
+    if (this.child === child && alive()) {
       child.kill("SIGTERM");
       await new Promise<void>((resolve) => setTimeout(resolve, 150));
-      if (child.exitCode === null) {
+      if (alive()) {
         child.kill("SIGKILL");
       }
     }

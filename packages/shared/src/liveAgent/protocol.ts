@@ -5393,6 +5393,8 @@ export const LIVE_AGENT_START_REFUSALS = [
   "live_control_on",
   "project_call_on",
   "computer_action_on",
+  /** The new Persi Jarvis (Jarvis 2) holds this Mac's controls. */
+  "jarvis2_on",
   "gate_busy",
   "not_macos",
   "rules_hold",
