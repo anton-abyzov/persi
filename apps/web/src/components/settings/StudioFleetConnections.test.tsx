@@ -1145,6 +1145,69 @@ describe("the access level on a composed card's outgoing line", () => {
     expect(read().line!.workers).toEqual(answer);
   });
 
+  describe("on two machines before the list is read again", () => {
+    const m2 = EnvironmentId.make("env-m2");
+    const answer = { ...dated, access: "full-access" as const };
+    const cards = () => {
+      const byId = new Map<string, FleetMachineCardExtras>();
+      hooks.beginRender();
+      const wrapper = StudioFleetConnections({
+        environmentId: m4,
+        savedEnvironmentIds: [],
+        renderMachine: (id, _controls, _workers, extras) => {
+          if (extras) byId.set(id, extras);
+          return null;
+        },
+      });
+      StudioFleetRoster(wrapper.props);
+      return byId;
+    };
+    const line = (id: string) => cards().get(id)!.outgoing!;
+    const change = async (id: string) => {
+      line(id).onPick("full-access");
+      line(id).onConfirm();
+      await vi.waitFor(() => expect(line(id).busy).toBe(false));
+      expect(line(id).workers).toEqual(answer);
+    };
+    beforeEach(() => {
+      const granted = withGrant(dated);
+      runtime.snapshot = {
+        ...granted,
+        machines: [
+          ...granted.machines,
+          { ...granted.machines[1]!, id: "m2", environmentId: m2, label: "Mac M2" },
+        ],
+      };
+      runtime.allowWorkers.mockImplementation(async (_environmentId, input: { id: string }) => ({
+        id: input.id,
+        workers: answer,
+      }));
+      runtime.stopWorkers.mockReset();
+    });
+
+    it("keeps the first answer when the second one arrives", async () => {
+      await change(m1);
+      await change(m2);
+      expect(line(m1).workers).toEqual(answer);
+      expect(line(m2).workers).toEqual(answer);
+    });
+
+    it("drops only the answer of the machine that was stopped", async () => {
+      await change(m1);
+      await change(m2);
+      runtime.stopWorkers.mockResolvedValue({ id: "m2" });
+      const stop = visitElements(
+        cards().get(m2)!.menuItems!("Mac M4"),
+        (element) => element.props.children === "Stop Mac M4's workers on Mac M2",
+      )!;
+      (stop.props.onClick as () => void)();
+      await vi.waitFor(() => expect(runtime.stopWorkers).toHaveBeenCalledWith(m4, "m2"));
+      await vi.waitFor(() => expect(line(m2).busy).toBe(false));
+      expect(line(m2).workers).toEqual(dated);
+      expect(line(m1).workers).toEqual(answer);
+    });
+  });
+
   it("extends at the level in force", async () => {
     runtime.allowWorkers.mockResolvedValue({ id: "m1", workers: dated });
     read().line!.onConfirm();

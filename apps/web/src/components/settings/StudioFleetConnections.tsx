@@ -187,12 +187,16 @@ export function StudioFleetConnections({
 }: Props) {
   const { snapshot: rawSnapshot, loading, failed, refresh } = useStudioFleet(environmentId);
   const nickname = useMachineNicknames();
-  // What a change from a card's outgoing line was answered with, until the list is read again.
-  const [answered, setAnswered] = useState<{
-    readonly before: StudioFleetSnapshot | null;
-    readonly id: string;
-    readonly workers: StudioFleetWorkers;
-  } | null>(null);
+  // What a change from a card's outgoing line was answered with, by machine id, until the list
+  // is read again.
+  const [answered, setAnswered] = useState<
+    Readonly<
+      Record<
+        string,
+        { readonly before: StudioFleetSnapshot | null; readonly workers: StudioFleetWorkers }
+      >
+    >
+  >({});
   // Why the last change from a card's outgoing line did not take; it shows on that line.
   const [lineError, setLineError] = useState<{
     readonly id: string;
@@ -206,9 +210,8 @@ export function StudioFleetConnections({
         machines: rawSnapshot.machines.map((machine) => {
           const label = nickname(machine.environmentId, machine.label);
           const named = label === machine.label ? machine : { ...machine, label };
-          return answered?.before === rawSnapshot && answered.id === machine.id
-            ? { ...named, workers: answered.workers }
-            : named;
+          const answer = answered[machine.id];
+          return answer?.before === rawSnapshot ? { ...named, workers: answer.workers } : named;
         }),
       }
     : rawSnapshot;
@@ -321,6 +324,8 @@ export function StudioFleetConnections({
     try {
       if (action === "stop") {
         const stopped = await stopStudioFleetWorkers(environmentId, machine.id);
+        // Its last answer said allowed, which no longer holds.
+        setAnswered(({ [machine.id]: _stopped, ...others }) => others);
         if (stopped.remoteSessionKept)
           setNotice(
             `Workers are stopped here. ${machine.label} could not be told, so its access stays listed there until it expires; revoke it on ${machine.label} under Settings > Machines > Who can run work here.`,
@@ -333,12 +338,13 @@ export function StudioFleetConnections({
         });
         fail(fleetWorkersAllowFailure(allowed.workers, machine.label, txNow));
         // The list may have been read again since the press: the answer replaces what it says now.
-        if (onLine)
-          setAnswered({
-            before: readStudioFleetSnapshot(environmentId),
-            id: machine.id,
-            workers: allowed.workers,
-          });
+        if (onLine) {
+          const before = readStudioFleetSnapshot(environmentId);
+          setAnswered((current) => ({
+            ...current,
+            [machine.id]: { before, workers: allowed.workers },
+          }));
+        }
       }
       // A pasted code is single-use: never keep it once sent. A first Allow that was refused
       // keeps its level: without it the step would go back to Full access.
