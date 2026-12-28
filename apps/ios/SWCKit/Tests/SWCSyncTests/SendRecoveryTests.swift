@@ -57,7 +57,7 @@ import SWCWire
 
   /// A connected Office Mac. Between attempts the connection waits for ever, so
   /// only a nudge or a restart dials again, and time passes only by hand.
-  func harness(sendWaitLimit: Duration = .seconds(180)) async throws -> Harness {
+  func harness(sendWaitLimit: Duration = .seconds(180), retryDelay: Duration = .milliseconds(5)) async throws -> Harness {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("swcsend-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let registry = MachineRegistry(fileURL: directory.appendingPathComponent("machines.json"))
@@ -96,7 +96,7 @@ import SWCWire
         publishInterval: .milliseconds(5),
         socketWait: .milliseconds(50),
         sendWaitLimit: sendWaitLimit,
-        retryDelay: .milliseconds(5),
+        retryDelay: retryDelay,
         connection: MachineConnection.Configuration(probeStagger: .milliseconds(5), stableConnection: .zero, sleepBeforeRetry: { _ in try await Task.sleep(for: .seconds(3600)) }),
         monitorsNetwork: false,
         now: { clock.now }
@@ -122,11 +122,12 @@ import SWCWire
     var isFinished = false
   }
 
-  func send(_ h: Harness, images: [OutgoingImage] = [], to target: ChatTarget? = nil) -> Outcome {
+  func send(_ h: Harness, _ text: String = "Hello", images: [OutgoingImage] = [], modelSelection: ModelSelection? = nil, to target: ChatTarget? = nil, losingAnswer: Bool = false) -> Outcome {
+    if losingAnswer { h.machine.loseAnswer(to: call(for: target)) }
     let outcome = Outcome()
     let target = target ?? h.project
     Task {
-      do { try await h.engine.send("Hello", images: images, to: target) } catch { outcome.error = error }
+      do { try await h.engine.send(text, images: images, modelSelection: modelSelection, to: target) } catch { outcome.error = error }
       outcome.isFinished = true
     }
     return outcome
@@ -371,12 +372,38 @@ import SWCWire
 
   // MARK: - A lost answer
 
+  /// The call that carries a message to `target`; a project's chat by default.
+  func call(for target: ChatTarget?) -> String {
+    if case .thread? = target { "orchestration.dispatchCommand" } else { "projects.coordinatorSend" }
+  }
+
+  /// The messages that reached `target`'s machine, oldest first.
+  func messages(_ h: Harness, to target: ChatTarget? = nil) -> [JSONValue] {
+    guard case .thread? = target else { return h.sent }
+    return h.machine.payloads(call(for: target)).filter { $0["type"]?.stringValue == "message.dispatch" }
+  }
+
+  /// The message reached the machine, which has not answered yet.
+  func unanswered(_ h: Harness, _ text: String = "Hello", images: [OutgoingImage] = [], to target: ChatTarget? = nil) async throws -> Outcome {
+    h.machine.loseAnswer(to: call(for: target))
+    let count = messages(h, to: target).count
+    let outcome = send(h, text, images: images, to: target)
+    try #require(await until { messages(h, to: target).count == count + 1 })
+    return outcome
+  }
+
+  /// The machine ends the last message it got with `exit`.
+  func answerLast(_ h: Harness, _ exit: String, to target: ChatTarget? = nil) throws {
+    let id = try #require(h.machine.requests(call(for: target)).last?["id"]?.intValue)
+    try #require(h.connector.connections.values.last).push(#"{"_tag":"Exit","requestId":\#(id),"exit":\#(exit)}"#)
+  }
+
+  /// When the oldest unconfirmed message of the project's chat lost its answer.
+  func lostAt(_ h: Harness) -> ContinuousClock.Instant? { h.engine.unconfirmedSends[h.project]?.first?.at }
+
   /// The message reached the machine; the connection went before the answer came.
-  func loseAnswer(_ h: Harness, images: [OutgoingImage] = [], to target: ChatTarget? = nil) async throws -> Outcome {
-    h.machine.loseAnswer(to: "projects.coordinatorSend")
-    let sent = h.sent.count
-    let outcome = send(h, images: images, to: target)
-    try #require(await until { h.sent.count == sent + 1 })
+  func loseAnswer(_ h: Harness, _ text: String = "Hello", images: [OutgoingImage] = [], to target: ChatTarget? = nil) async throws -> Outcome {
+    let outcome = try await unanswered(h, text, images: images, to: target)
     try await drop(h, .down)
     return outcome
   }
@@ -438,12 +465,13 @@ import SWCWire
     #expect(await until { h.model.machine(env)?.status == .connected })
     try await h.engine.send("Something else", to: h.project)
     #expect(Set(h.sent.map { $0["commandId"]?.stringValue }).count == 2)
-    #expect(h.engine.unconfirmedSends.isEmpty)
+    // Only the first message's own answer ends its wait for a repeat.
+    #expect(lostAt(h) != nil)
   }
 
   /// A message that may have been sent, with the machine back.
-  func unconfirmed(_ h: Harness, images: [OutgoingImage] = []) async throws {
-    let outcome = try await loseAnswer(h, images: images)
+  func unconfirmed(_ h: Harness, _ text: String = "Hello", images: [OutgoingImage] = [], to target: ChatTarget? = nil) async throws {
+    let outcome = try await loseAnswer(h, text, images: images, to: target)
     await waitOut(h, outcome)
     #expect(outcome.error as? SendFailure == .mayHaveBeenSent)
     h.network.mode = .up
@@ -502,26 +530,30 @@ import SWCWire
   /// The machine reports the project paused or running again.
   func setPaused(_ h: Harness, _ paused: Bool) async throws {
     let entry = try #require(h.engine.machines[env])
-    let shellId = try #require(h.machine.requests("orchestration.subscribeShell").last?["id"]?.intValue)
-    let socket = try #require(h.connector.connections.values.last)
-    let sequence = try #require(entry.snapshot?.snapshotSequence) + 1
     let project = FixtureJSON.project.replacingOccurrences(of: #""paused": false"#, with: #""paused": \#(paused)"#)
-    socket.push(FakeMachine.chunk(shellId, #"{"kind":"project.updated","sequence":\#(sequence),"project":\#(project)}"#))
-    try #require(await until { entry.project("proj_1")?.isPaused == paused })
+    // A socket counts as online before it asks for the list, so the first word may come too early.
+    for _ in 0..<20 where entry.project("proj_1")?.isPaused != paused {
+      let shellId = try #require(h.machine.requests("orchestration.subscribeShell").last?["id"]?.intValue)
+      let sequence = try #require(entry.snapshot?.snapshotSequence) + 1
+      let update = FakeMachine.chunk(shellId, #"{"kind":"project.updated","sequence":\#(sequence),"project":\#(project)}"#)
+      for socket in h.connector.connections.values { socket.push(update) }
+      _ = await until(timeout: .milliseconds(250)) { entry.project("proj_1")?.isPaused == paused }
+    }
+    try #require(entry.project("proj_1")?.isPaused == paused)
   }
 
   @Test func aRepeatBlockedByAPausedProjectKeepsItsIds() async throws {
     let h = try await harness()
     defer { h.engine.setActive(false) }
     try await unconfirmed(h)
-    let lostAt = try #require(h.engine.unconfirmedSends[h.project]?.at)
+    let lost = try #require(lostAt(h))
     try await setPaused(h, true)
     h.clock.advance(.seconds(5))
     let reason = SyncError.sendBlocked("This project is paused. Resume it to send messages.")
     await #expect(throws: reason) { try await h.engine.send("Hello", to: h.project) }
     // Another message that never left changes nothing either.
     await #expect(throws: reason) { try await h.engine.send("Something else", to: h.project) }
-    #expect(h.engine.unconfirmedSends[h.project]?.at == lostAt)
+    #expect(lostAt(h) == lost)
     #expect(h.sent.count == 1)
 
     try await setPaused(h, false)
@@ -541,6 +573,651 @@ import SWCWire
     #expect(await until { outcome.isFinished })
     #expect((outcome.error as? SyncError)?.serverError != nil)
     #expect(h.sent.count == 2)
+  }
+
+  // MARK: - Refusals that say nothing about the message before
+
+  func workspaceError(_ code: String) -> String {
+    #"{"_tag":"ProjectWorkspaceError","projectId":"proj_1","code":"\#(code)"}"#
+  }
+
+  func commandIds(_ h: Harness, to target: ChatTarget? = nil) -> [String?] {
+    messages(h, to: target).map { $0["commandId"]?.stringValue }
+  }
+
+  /// The project was paused or lost its model elsewhere, and this device has
+  /// not heard. The machine refuses before it looks the command up.
+  @Test(arguments: [
+    "paused", "archived", "transferred", "not_found", "invalid_coordinator", "model_required", "provider_unavailable",
+    "coordinator_tools_required", "unsupported_provider", "update_in_progress", "operation_failed",
+  ]) func aRepeatRefusedBeforeTheLookupKeepsItsIds(code: String) async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    try await unconfirmed(h)
+    let lost = try #require(lostAt(h))
+    h.clock.advance(.seconds(5))
+    h.machine.fail("projects.coordinatorSend", with: workspaceError(code))
+    let refused = send(h)
+    #expect(await until { refused.isFinished })
+    #expect((refused.error as? SyncError)?.serverError?.kind == .projectWorkspace(code: code))
+    #expect(lostAt(h) == lost)
+
+    try await h.engine.send("Hello", to: h.project)
+    #expect(h.sent.count == 3)
+    #expect(Set(commandIds(h)).count == 1)
+    #expect(h.engine.unconfirmedSends.isEmpty)
+  }
+
+  @Test(arguments: ["attachment_unavailable", "conflict"]) func aRefusalAfterTheLookupSettlesTheMessage(code: String) async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    try await unconfirmed(h)
+    h.machine.fail("projects.coordinatorSend", with: workspaceError(code))
+    let refused = send(h)
+    #expect(await until { refused.isFinished })
+    #expect(h.engine.unconfirmedSends.isEmpty)
+    try await h.engine.send("Hello", to: h.project)
+    let ids = commandIds(h)
+    #expect(ids.count == 3)
+    #expect(ids[0] == ids[1])
+    #expect(ids[1] != ids[2])
+  }
+
+  /// The send's own retry is refused, so nobody has sent it again yet.
+  @Test func aRetryRefusedBeforeTheLookupKeepsItsIds() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    let outcome = try await loseAnswer(h)
+    h.machine.fail("projects.coordinatorSend", with: workspaceError("paused"))
+    h.network.mode = .up
+    h.engine.reconnect(machineId: env)
+    #expect(await until { outcome.isFinished })
+    #expect(outcome.error?.localizedDescription == "This project is paused. Resume it to send messages.")
+    #expect(h.sent.count == 2)
+    try await h.engine.send("Hello", to: h.project)
+    #expect(h.sent.count == 3)
+    #expect(Set(commandIds(h)).count == 1)
+  }
+
+  /// A thread's refusals share one error; the machine names the reason in its cause.
+  @Test(arguments: [
+    (#"{"name":"OrchestratorDispatchError","message":"m","cause":{"name":"ProjectWorkspaceError","message":"This project is paused."}}"#, true),
+    (#"{"name":"OrchestratorDispatchError","message":"m","cause":{"name":"ServiceUpdateInProgressError","message":"m"}}"#, true),
+    (#"{"name":"AttachmentClaimError","message":"m"}"#, true),
+    (#"{"name":"OrchestratorDispatchError","message":"m","cause":"The thread is archived."}"#, false),
+    (#"{"name":"OrchestratorCommandPreviouslyRejectedError","message":"m"}"#, false),
+    (#"{"name":"OrchestratorTeamRulesRefusedError","message":"m"}"#, false),
+  ]) func aThreadRefusalKeepsTheIdsOnlyBeforeTheLookup(cause: String, keeps: Bool) async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    let call = "orchestration.dispatchCommand"
+    let messages = { h.machine.payloads(call).filter { $0["type"]?.stringValue == "message.dispatch" } }
+    h.machine.loseAnswer(to: call)
+    let lost = send(h, to: h.thread)
+    try #require(await until { messages().count == 1 })
+    try await drop(h, .down)
+    await waitOut(h, lost)
+    #expect(lost.error as? SendFailure == .mayHaveBeenSent)
+    try await reconnect(h)
+
+    h.machine.fail(call, with: #"{"_tag":"OrchestrationV2DispatchCommandError","commandId":"c1","commandType":"message.dispatch","message":"Refused.","cause":\#(cause)}"#)
+    let refused = send(h, to: h.thread)
+    #expect(await until { refused.isFinished })
+    #expect(refused.error?.localizedDescription == "Refused.")
+    try await h.engine.send("Hello", to: h.thread)
+    #expect(messages().count == 3)
+    for key in ["commandId", "messageId"] {
+      #expect(Set(messages().map { $0[key]?.stringValue }).count == (keeps ? 1 : 2))
+    }
+  }
+
+  // MARK: - Another message in between
+
+  func reconnect(_ h: Harness) async throws {
+    h.network.mode = .up
+    h.engine.reconnect(machineId: env)
+    try #require(await until { h.model.machine(env)?.status == .connected && h.engine.machines[env]?.isOnline == true })
+  }
+
+  @Test func anotherMessageThatNeverLeftKeepsTheEarlierIds() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    let first = try await loseAnswer(h)
+    await waitOut(h, first)
+    let lost = try #require(lostAt(h))
+    let other = send(h, "Something else")
+    await waitOut(h, other)
+    #expect(other.error as? SyncError == offline)
+    #expect(lostAt(h) == lost)
+
+    try await reconnect(h)
+    try await h.engine.send("Hello", to: h.project)
+    #expect(h.sent.map { $0["prompt"]?.stringValue } == ["Hello", "Hello"])
+    #expect(Set(commandIds(h)).count == 1)
+    #expect(h.engine.unconfirmedSends.isEmpty)
+  }
+
+  @Test func anotherMessageTheMachineRefusedKeepsTheEarlierIds() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    try await unconfirmed(h)
+    h.machine.fail("projects.coordinatorSend", with: workspaceError("paused"))
+    let other = send(h, "Something else")
+    #expect(await until { other.isFinished })
+    #expect((other.error as? SyncError)?.serverError != nil)
+    try await h.engine.send("Hello", to: h.project)
+    let ids = commandIds(h)
+    #expect(ids.count == 3)
+    #expect(ids[0] == ids[2])
+    #expect(ids[0] != ids[1])
+  }
+
+  /// A sheet that closes cancels its send, which the machine may already have.
+  @Test func aCancelledSendKeepsItsIds() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    h.machine.loseAnswer(to: "projects.coordinatorSend")
+    let sending = Task { try await h.engine.send("Hello", to: h.project) }
+    try #require(await until { h.sent.count == 1 })
+    sending.cancel()
+    await #expect(throws: SendFailure.mayHaveBeenSent) { try await sending.value }
+    try await h.engine.send("Hello", to: h.project)
+    #expect(h.sent.count == 2)
+    #expect(Set(commandIds(h)).count == 1)
+  }
+
+  // MARK: - Several unconfirmed messages
+
+  /// B is still on its way, and later fails, while A is sent again.
+  @Test func aRepeatDuringAnotherSendKeepsItsIds() async throws {
+    let h = try await harness(retryDelay: .milliseconds(300))
+    defer { h.engine.setActive(false) }
+    try await unconfirmed(h)
+    h.network.failUploads(Set(1...50))
+    let other = send(h, "Look", images: [try PhotoAttachmentTests().image()])
+    #expect(await until { h.network.uploadAttempts >= 1 })
+    try await h.engine.send("Hello", to: h.project)
+    #expect(!other.isFinished)
+    #expect(await until { other.isFinished })
+    #expect(other.error is TransportError)
+
+    // The repeat was accepted, so the same words now are a new message.
+    try await h.engine.send("Hello", to: h.project)
+    let ids = commandIds(h)
+    #expect(ids.count == 3)
+    #expect(ids[0] == ids[1])
+    #expect(ids[1] != ids[2])
+    #expect(h.engine.unconfirmedSends.isEmpty)
+  }
+
+  /// Whether `outcome` is still open after a moment.
+  func staysOpen(_ outcome: Outcome) async -> Bool {
+    await !until(timeout: .milliseconds(100)) { outcome.isFinished }
+  }
+
+  let accepted = #"{"_tag":"Success","value":{"threadId":"thr_coord","created":false}}"#
+
+  @Test func aSecondTapDuringARepeatWaitsAndIsAcceptedWithIt() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    try await unconfirmed(h)
+    let again = try await unanswered(h)
+    let second = send(h)
+    let third = send(h)
+    #expect(await staysOpen(second))
+    #expect(await staysOpen(third))
+    #expect(!again.isFinished)
+
+    try answerLast(h, accepted)
+    #expect(await until { again.isFinished && second.isFinished && third.isFinished })
+    #expect(again.error == nil)
+    #expect(second.error == nil)
+    #expect(third.error == nil)
+    #expect(h.sent.count == 2)
+    #expect(h.engine.unconfirmedSends.isEmpty)
+    try await h.engine.send("Hello", to: h.project)
+    let ids = commandIds(h)
+    #expect(ids.count == 3)
+    #expect(ids[0] == ids[1])
+    #expect(ids[1] != ids[2])
+  }
+
+  /// `operation_failed` leaves the message open; `conflict` settles it.
+  @Test(arguments: [("operation_failed", true), ("conflict", false)]) func aSecondTapFailsWithTheRepeatItWaitedFor(code: String, keeps: Bool) async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    try await unconfirmed(h)
+    let again = try await unanswered(h)
+    let second = send(h)
+    #expect(await staysOpen(second))
+    try answerLast(h, #"{"_tag":"Failure","cause":[{"_tag":"Fail","error":\#(workspaceError(code))}]}"#)
+    #expect(await until { again.isFinished && second.isFinished })
+    #expect((again.error as? SyncError)?.serverError?.kind == .projectWorkspace(code: code))
+    #expect(second.error as? SyncError == again.error as? SyncError)
+    #expect(h.sent.count == 2)
+
+    try await h.engine.send("Hello", to: h.project)
+    #expect(h.sent.count == 3)
+    #expect(Set(commandIds(h)).count == (keeps ? 1 : 2))
+    #expect(h.engine.unconfirmedSends.isEmpty)
+  }
+
+  @Test func aCancelledSecondTapLeavesTheRepeatAlone() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    try await unconfirmed(h)
+    let again = try await unanswered(h)
+    let other = send(h)
+    #expect(await staysOpen(other))
+    let second = Task { try await h.engine.send("Hello", to: h.project) }
+    try await Task.sleep(for: .milliseconds(50))
+    second.cancel()
+    await #expect(throws: SendFailure.mayHaveBeenSent) { try await second.value }
+    // One cancelled before it began to wait must not hang either.
+    let early = Task { try await h.engine.send("Hello", to: h.project) }
+    early.cancel()
+    await #expect(throws: SendFailure.mayHaveBeenSent) { try await early.value }
+    #expect(!again.isFinished)
+    #expect(!other.isFinished)
+
+    try answerLast(h, accepted)
+    #expect(await until { again.isFinished && other.isFinished })
+    #expect(again.error == nil)
+    #expect(other.error == nil)
+    #expect(h.engine.unconfirmedWaits.isEmpty)
+    #expect(h.sent.count == 2)
+  }
+
+  /// The first send lost its answer and waits for the reconnect; nobody was told anything yet.
+  @Test(arguments: [false, true]) func aSecondTapWaitsForAFirstSendStillRetrying(isThread: Bool) async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    let target = isThread ? h.thread : h.project
+    let first = try await loseAnswer(h, to: target)
+    #expect(await until { h.engine.unconfirmedSends[target] != nil })
+    let second = send(h, to: target)
+    #expect(await staysOpen(second))
+    try await reconnect(h)
+    #expect(await until { first.isFinished && second.isFinished })
+    #expect(first.error == nil)
+    #expect(second.error == nil)
+    #expect(messages(h, to: target).count == 2)
+    #expect(Set(commandIds(h, to: target)).count == 1)
+    #expect(h.engine.unconfirmedSends.isEmpty)
+  }
+
+  @Test func aSecondTapFailsWithAFirstSendThatGivesUp() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    let first = try await loseAnswer(h)
+    #expect(await until { lostAt(h) != nil })
+    let second = send(h)
+    #expect(await staysOpen(second))
+    await waitOut(h, first)
+    #expect(await until { second.isFinished })
+    #expect(first.error as? SendFailure == .mayHaveBeenSent)
+    #expect(second.error as? SendFailure == .mayHaveBeenSent)
+    try await reconnect(h)
+    try await h.engine.send("Hello", to: h.project)
+    #expect(h.sent.count == 2)
+    #expect(Set(commandIds(h)).count == 1)
+    #expect(h.engine.unconfirmedSends.isEmpty)
+  }
+
+  /// The composer forgets the model by itself when the app leaves the front or a queued run starts.
+  @Test func aRepeatWithAnotherModelKeepsItsIds() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    let model = ModelSelection(instanceId: "codex", model: "gpt-5")
+    let outcome = send(h, modelSelection: model, to: h.thread, losingAnswer: true)
+    try #require(await until { messages(h, to: h.thread).count == 1 })
+    try await drop(h, .down)
+    await waitOut(h, outcome)
+    try await reconnect(h)
+    try await h.engine.send("Hello", images: [], modelSelection: nil, to: h.thread)
+    let sent = messages(h, to: h.thread)
+    #expect(sent.count == 2)
+    for key in ["commandId", "messageId"] { #expect(Set(sent.map { $0[key]?.stringValue }).count == 1, "\(key)") }
+    #expect(sent.first?["modelSelection"]?["model"]?.stringValue == "gpt-5")
+    // The choice of now, not the one it was first sent with.
+    #expect(sent.last?["modelSelection"]?["model"]?.stringValue == nil)
+    #expect(h.engine.unconfirmedSends.isEmpty)
+  }
+
+  /// The repeat reached the machine at 9:30 and lost its answer; that is the
+  /// news about when, whatever its own retry was told after it.
+  @Test(arguments: ["paused", "update_in_progress", "operation_failed"]) func aRepeatThatLostItsAnswerStartsTheTimeOver(code: String) async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    try await unconfirmed(h)
+    let lost = try #require(lostAt(h))
+    h.clock.advance(lost + .seconds(570) - h.clock.now)
+    let again = try await loseAnswer(h)
+    h.machine.fail("projects.coordinatorSend", with: workspaceError(code))
+    try await reconnect(h)
+    #expect(await until { again.isFinished })
+    #expect((again.error as? SyncError)?.serverError?.kind == .projectWorkspace(code: code))
+    h.clock.advance(lost + .seconds(605) - h.clock.now)
+    try await h.engine.send("Hello", to: h.project)
+    #expect(h.sent.count == 4)
+    #expect(Set(commandIds(h)).count == 1)
+  }
+
+  /// A send can stay open far past the limit while the app is in the
+  /// background; the time counts from when the person is told.
+  @Test func aMessageToldLateKeepsItsIdsFromThen() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    let outcome = try await loseAnswer(h)
+    #expect(await until { h.engine.unconfirmedSends[h.project] != nil })
+    h.engine.setActive(false)
+    h.clock.advance(.seconds(900))
+    #expect(await until { outcome.isFinished })
+    #expect(outcome.error != nil)
+    h.engine.setActive(true)
+    try await reconnect(h)
+    try await h.engine.send("Hello", to: h.project)
+    #expect(h.sent.count == 2)
+    #expect(Set(commandIds(h)).count == 1)
+  }
+
+  /// The chat already shows a message whose send is still retrying: the same
+  /// words are then a new message, not a tap that waits for the first.
+  @Test func theSameWordsAreNewOnceTheChatShowsAMessageStillRetrying() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    h.engine.open(h.model.session(for: h.project))
+    h.engine.open(h.model.session(for: h.thread))
+    #expect(await until { h.engine.controllers[h.thread]?.projection?.messages.contains { $0.role == .user } == true })
+    let first = try await unanswered(h)
+    let command = try #require(h.sent.first?["commandId"]?.stringValue)
+    var projection = try #require(h.engine.controllers[h.thread]?.projection)
+    var message = try #require(projection.messages.first { $0.role == .user })
+    message.id = "coordinator-send:proj_1:\(command)"
+    projection.messages.append(message)
+    try #require(h.engine.controllers[h.project]).projection = projection
+    try await drop(h, .down)
+    #expect(await until { h.engine.unconfirmedSends[h.project]?.isEmpty == false })
+    let second = send(h)
+    try await reconnect(h)
+    #expect(await until { first.isFinished && second.isFinished })
+    #expect(first.error == nil)
+    #expect(second.error == nil)
+    #expect(Set(commandIds(h)).count == 2)
+  }
+
+  // MARK: - Why a repeat cannot reach the machine
+
+  @Test func aRepeatThatCannotReachTheMachineSaysWhy() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    try await unconfirmed(h)
+    let lost = try #require(lostAt(h))
+    h.clock.advance(.seconds(5))
+    func expect(_ outcome: Outcome, _ reason: String) async {
+      #expect(await until { outcome.isFinished })
+      #expect(outcome.error?.localizedDescription == reason)
+      #expect(lostAt(h) == lost)
+    }
+    try await drop(h, .teamRules)
+    await expect(send(h), "Team rules turn off phones on this machine.")
+    try await reconnect(h)
+    try await drop(h, .approval)
+    await expect(send(h), "Type ABC234 on Office Mac.")
+
+    try await h.engine.setConnectionEnabled(false, machineId: env)
+    await expect(send(h), SyncError.machineDisconnected(label: "Office Mac").localizedDescription)
+    h.network.mode = .down
+    try await h.engine.setConnectionEnabled(true, machineId: env)
+    let waiting = await waitingSend(h)
+    let entry = h.engine.machines.removeValue(forKey: env)
+    await expect(waiting, SyncError.unknownMachine.localizedDescription)
+    h.engine.machines[env] = entry
+
+    try await reconnect(h)
+    try await h.engine.send("Hello", to: h.project)
+    #expect(h.sent.count == 2)
+    #expect(Set(commandIds(h)).count == 1)
+  }
+
+  /// Nobody has said yet that this one may be there, and that matters more.
+  @Test func aLostAnswerFollowedByARefusalStillSaysItMayHaveArrived() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    let first = try await unanswered(h)
+    try await drop(h, .teamRules)
+    #expect(await until { first.isFinished })
+    #expect(first.error as? SendFailure == .mayHaveBeenSent)
+    #expect(lostAt(h) != nil)
+  }
+
+  @Test func anotherMessageThatLosesItsOwnAnswerKeepsTheEarlierIds() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    try await unconfirmed(h)
+    try await unconfirmed(h, "Something else")
+    try await h.engine.send("Hello", to: h.project)
+    let ids = commandIds(h)
+    #expect(ids.count == 3)
+    #expect(ids[0] == ids[2])
+    #expect(ids[0] != ids[1])
+  }
+
+  @Test func twoUnconfirmedMessagesEachKeepTheirIds() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    try await unconfirmed(h, to: h.thread)
+    try await unconfirmed(h, "Something else", to: h.thread)
+    try await h.engine.send("Something else", to: h.thread)
+    try await h.engine.send("Hello", to: h.thread)
+    let sent = messages(h, to: h.thread)
+    #expect(sent.count == 4)
+    for key in ["commandId", "messageId"] {
+      let ids = sent.map { $0[key]?.stringValue }
+      #expect(ids[0] == ids[3])
+      #expect(ids[1] == ids[2])
+      #expect(ids[0] != ids[1])
+    }
+    #expect(h.engine.unconfirmedSends.isEmpty)
+  }
+
+  /// The other message's own retry gets the machine's last word on that message only.
+  @Test(arguments: [
+    (false, #"{"_tag":"ProjectWorkspaceError","projectId":"proj_1","code":"attachment_unavailable"}"#),
+    (true, #"{"_tag":"OrchestrationV2DispatchCommandError","message":"m","cause":{"name":"OrchestratorDispatchError","message":"m","cause":"The thread is archived."}}"#),
+    (true, #"{"_tag":"OrchestrationV2DispatchCommandError","message":"m","cause":{"name":"OrchestratorCommandPreviouslyRejectedError","message":"m"}}"#),
+    (true, #"{"_tag":"OrchestrationV2DispatchCommandError","message":"m","cause":{"name":"OrchestratorTeamRulesRefusedError","message":"m"}}"#),
+  ]) func anotherMessageSettledByARefusalKeepsTheEarlierIds(isThread: Bool, refusal: String) async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    let target = isThread ? h.thread : h.project
+    try await unconfirmed(h, to: target)
+    let other = try await loseAnswer(h, "Something else", to: target)
+    h.machine.fail(call(for: target), with: refusal)
+    try await reconnect(h)
+    #expect(await until { other.isFinished })
+    #expect((other.error as? SyncError)?.serverError != nil)
+    try await h.engine.send("Hello", to: target)
+    try await h.engine.send("Something else", to: target)
+    let ids = commandIds(h, to: target)
+    #expect(ids.count == 5)
+    #expect(ids[1] == ids[2])
+    #expect(ids[0] == ids[3])
+    #expect(!ids[0..<4].contains(ids[4]))
+    #expect(h.engine.unconfirmedSends.isEmpty)
+  }
+
+  /// The machine can store the message and fail after that, with the connection up all along.
+  @Test(arguments: [
+    (false, #"[{"_tag":"Fail","error":{"_tag":"ProjectWorkspaceError","projectId":"proj_1","code":"operation_failed"}}]"#),
+    (false, #"[{"_tag":"Die","defect":"Unexpected."}]"#),
+    (false, #"[{"_tag":"Interrupt"}]"#),
+    (true, #"[{"_tag":"Die","defect":"Unexpected."}]"#),
+    (true, #"[{"_tag":"Fail","error":{"_tag":"OrchestrationV2DispatchCommandError","message":"m","cause":{"name":"OrchestratorDispatchError","message":"m","cause":{"name":"SqlError","message":"m"}}}}]"#),
+  ]) func aFirstSendWithAnUnclearAnswerKeepsItsIds(isThread: Bool, cause: String) async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    let target = isThread ? h.thread : h.project
+    let first = try await unanswered(h, to: target)
+    try answerLast(h, #"{"_tag":"Failure","cause":\#(cause)}"#, to: target)
+    #expect(await until { first.isFinished })
+    #expect((first.error as? SyncError)?.serverError != nil, "the machine's own words are shown")
+    try await h.engine.send("Hello", to: target)
+    try await h.engine.send("Hello", to: target)
+    let ids = commandIds(h, to: target)
+    #expect(ids.count == 3)
+    #expect(ids[0] == ids[1])
+    #expect(ids[1] != ids[2])
+  }
+
+  /// Refused before it could run: nothing is unconfirmed, and nothing says "may have been sent" later.
+  @Test func aFirstSendRefusedBeforeItRanIsNotKept() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    for (target, refusal) in [
+      (h.project, workspaceError("paused")),
+      (h.thread, #"{"_tag":"OrchestrationV2DispatchCommandError","message":"m","cause":{"name":"AttachmentClaimError","message":"m","cause":{"name":"PlatformError","message":"m"}}}"#),
+    ] {
+      h.machine.fail(call(for: target), with: refusal)
+      let refused = send(h, to: target)
+      #expect(await until { refused.isFinished })
+      #expect(refused.error is SyncError)
+      #expect(h.engine.unconfirmedSends.isEmpty)
+    }
+  }
+
+  /// The call succeeded, so the message is there whatever the answer looks like.
+  @Test func anAcceptedMessageWithAnUnreadableAnswerCountsAsSent() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    let session = h.model.session(for: h.project)
+    h.engine.open(session)
+    h.machine.answer("projects.coordinatorSend", with: "{}")
+    let first = send(h)
+    #expect(await until { first.isFinished })
+    #expect(first.error == nil)
+    #expect(session.lastError == nil)
+    #expect(h.engine.unconfirmedSends.isEmpty)
+
+    // The same for a repeat, which it settles.
+    try await unconfirmed(h, "Something else")
+    let again = send(h, "Something else")
+    #expect(await until { again.isFinished })
+    #expect(again.error == nil)
+    #expect(h.engine.unconfirmedSends.isEmpty)
+    let last = send(h, "Something else")
+    #expect(await until { last.isFinished })
+    let ids = commandIds(h)
+    #expect(ids.count == 4)
+    #expect(ids[1] == ids[2])
+    #expect(Set(ids).count == 3)
+  }
+
+  @Test func aSendCancelledBeforeItWentOutIsNotUnconfirmed() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    let early = Task { try await h.engine.send("Hello", to: h.project) }
+    early.cancel()
+    await #expect(throws: CancellationError.self) { try await early.value }
+    #expect(h.sent.isEmpty)
+    #expect(h.engine.unconfirmedSends.isEmpty)
+
+    // A repeat stopped there is as unconfirmed as it was.
+    try await unconfirmed(h)
+    let lost = try #require(lostAt(h))
+    h.clock.advance(.seconds(5))
+    let again = Task { try await h.engine.send("Hello", to: h.project) }
+    again.cancel()
+    await #expect(throws: SendFailure.mayHaveBeenSent) { try await again.value }
+    #expect(h.sent.count == 1)
+    #expect(lostAt(h) == lost)
+    try await h.engine.send("Hello", to: h.project)
+    #expect(Set(commandIds(h)).count == 1)
+  }
+
+  /// Only a repeat that went out itself, and lost its answer too, starts the time over.
+  @Test func aRepeatThatNeverLeftKeepsItsTime() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    try await unconfirmed(h)
+    let lost = try #require(lostAt(h))
+    try await drop(h, .down)
+    let offline = send(h)
+    await waitOut(h, offline)
+    #expect(offline.error as? SendFailure == .mayHaveBeenSent)
+    #expect(h.sent.count == 1)
+    #expect(lostAt(h) == lost)
+
+    try await reconnect(h)
+    try await unconfirmed(h)
+    #expect(h.sent.count == 2)
+    #expect(try #require(lostAt(h)) > lost)
+    try await h.engine.send("Hello", to: h.project)
+    #expect(Set(commandIds(h)).count == 1)
+  }
+
+  /// An answer that leaves open whether the message ran.
+  func unclear(_ h: Harness, _ text: String) async {
+    h.machine.fail("projects.coordinatorSend", with: workspaceError("operation_failed"))
+    let outcome = send(h, text)
+    #expect(await until { outcome.isFinished })
+    #expect(outcome.error != nil)
+  }
+
+  @Test func onlyTheOldMessageExpires() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    await unclear(h, "Hello")
+    h.clock.advance(.seconds(400))
+    await unclear(h, "Something else")
+    h.clock.advance(.seconds(201))
+    try await h.engine.send("Hello", to: h.project)
+    try await h.engine.send("Something else", to: h.project)
+    let ids = commandIds(h)
+    #expect(ids.count == 4)
+    #expect(ids[0] != ids[2])
+    #expect(ids[1] == ids[3])
+    #expect(h.engine.unconfirmedSends.isEmpty)
+  }
+
+  @Test func aChatKeepsItsLastEightUnconfirmedMessages() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    for number in 0..<9 { await unclear(h, "Message \(number)") }
+    for number in 0..<9 { try await h.engine.send("Message \(number)", to: h.project) }
+    let ids = commandIds(h)
+    #expect(ids.count == 18)
+    #expect(ids[0] != ids[9], "the oldest made room")
+    for number in 1..<9 { #expect(ids[number] == ids[number + 9]) }
+  }
+
+  @Test func aNinthMessageIsKeptWhileTheEightAreOnTheirWay() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    for number in 0..<8 { await unclear(h, "Message \(number)") }
+    var repeats: [Outcome] = []
+    for number in 0..<8 { repeats.append(try await unanswered(h, "Message \(number)")) }
+    let requests = h.machine.requests("projects.coordinatorSend").suffix(8).compactMap { $0["id"]?.intValue }
+    await unclear(h, "Message 8")
+    #expect(h.engine.unconfirmedSends[h.project]?.count == 9)
+    try await h.engine.send("Message 8", to: h.project)
+    let ids = commandIds(h)
+    #expect(ids.count == 18)
+    #expect(ids[16] == ids[17])
+
+    let socket = try #require(h.connector.connections.values.last)
+    for id in requests { socket.push(#"{"_tag":"Exit","requestId":\#(id),"exit":\#(accepted)}"#) }
+    #expect(await until { repeats.allSatisfy(\.isFinished) })
+    #expect(repeats.allSatisfy { $0.error == nil })
+    #expect(h.engine.unconfirmedSends.isEmpty)
+  }
+
+  @Test func theSameWordsAfterAnAcceptedMessageAreANewOne() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    try await unconfirmed(h, "Something else")
+    for _ in 0..<2 { try await h.engine.send("Hello", to: h.project) }
+    #expect(Set(commandIds(h)).count == 3)
   }
 
   // MARK: - The watch and words said aloud

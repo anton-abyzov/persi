@@ -128,8 +128,11 @@ public final class LiveEngine: AppEngine {
   /// "sending" row: the machine may hold the first, and its chat will show it.
   var attemptedUtterances: Set<String> = []
   /// Sends that may have reached the machine without an answer, by chat. The
-  /// same message sent again goes under the same ids and runs once.
-  var unconfirmedSends: [ChatTarget: UnconfirmedSend] = [:]
+  /// same message sent again goes under the same ids and runs once. A chat
+  /// without any has no key. See `LiveEngine+Unconfirmed`.
+  var unconfirmedSends: [ChatTarget: [UnconfirmedSend]] = [:]
+  /// Repeats waiting for the same message already on its way, by its command id.
+  var unconfirmedWaits: [String: [UUID: CheckedContinuation<Void, any Error>]] = [:]
   /// Thread state of recently closed conversations, so reopening one resumes
   /// with `afterSequence` instead of downloading the snapshot again.
   var retainedThreads: [ChatTarget: RetainedThread] = [:]

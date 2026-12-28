@@ -625,11 +625,18 @@ extension LiveEngine {
     let sendId = UUID()
     let aloud = utterance != nil || spoken != nil
     let patience = SendPatience(startedAt: options.now(), isBrief: aloud)
-    let unconfirmed = unconfirmedSends[target]
-    let repeated = aloud ? nil : takeUnconfirmed(target, words: words, images: images, modelSelection: modelSelection)
-    patience.mayHaveArrived = repeated != nil
+    let repeated: UnconfirmedSend?
+    switch aloud ? .new : claimUnconfirmed(target, words: words, images: images) {
+    case .new: repeated = nil
+    case let .again(entry): repeated = entry
+    // That send shows its row and its error; this one only ends as it does.
+    case let .onItsWay(command): return try await awaitUnconfirmed(command)
+    }
     patience.attachments = repeated?.attachments
     let ids = repeated?.ids ?? Self.sendIds(utterance: utterance)
+    if repeated == nil, !aloud {
+      patience.unlisted = (target, UnconfirmedSend(words: words, images: images.map(\.id), ids: ids, at: patience.startedAt))
+    }
     let sendingSession = controller?.session ?? model?.cachedSession(for: target)
     sendingSession?.suggestion.begin(sendId)
 
@@ -664,13 +671,17 @@ extension LiveEngine {
           if shell.isPaused { throw SyncError.sendBlocked("This project is paused. Resume it to send messages.") }
         }
         let rowId = again ? nil : addPending(controller, text: text, messageId: nil, attachments: previews)
-        let result: CoordinatorResult
+        let answer: JSONValue
         do {
           let attachments = try await upload(images, to: entry, patience: patience)
           let input = CoordinatorSendInput(projectId: project.projectId, commandId: ids.command, prompt: text, attachments: attachments.isEmpty ? nil : attachments, spoken: origin)
-          result = try await deliver(project.environmentId, patience: patience) { socket in
-            try await Self.decode(CoordinatorResult.self, from: socket.call(tag: RpcMethod.coordinatorSend.rawValue, payload: JSONValue.from(input)))
+          let payload = try JSONValue.from(input)
+          answer = try await deliver(project.environmentId, patience: patience) { socket in
+            try await socket.call(tag: RpcMethod.coordinatorSend.rawValue, payload: payload)
           }
+          // Words said aloud keep their own ids however often they are said,
+          // so for them an answer that names no thread stays an error.
+          if aloud { _ = try await Self.decode(CoordinatorResult.self, from: answer) }
         } catch {
           if let rowId {
             controller?.pending.removeAll { $0.rowId == rowId }
@@ -678,20 +689,32 @@ extension LiveEngine {
           }
           throw error
         }
-        if let controller = controllers[target] { bind(controller, to: result.threadId) }
+        // The machine has the message, whatever its answer looks like: an error
+        // here would hand the words back to be sent again. Without the thread's
+        // id the chat stays where it is and follows the project's own word.
+        let result = try? await Self.decode(CoordinatorResult.self, from: answer)
+        if let controller = controllers[target] {
+          if let result { bind(controller, to: result.threadId) } else { pump(controller) }
+        }
       }
+      if !aloud { settleUnconfirmed(target, command: ids.command, .success(())) }
       sendingSession?.suggestion.finish(sendId, accepted: true)
     } catch {
       sendingSession?.suggestion.finish(sendId, accepted: false)
       var error = SyncError.wrap(error)
-      if case SyncError.sendBlocked = error {
-        // Stopped here, before anything went out: an earlier message is as unconfirmed as it was.
-        unconfirmedSends[target] = unconfirmed
-      } else if patience.mayHaveArrived, !Self.settlesSend(error) {
-        error = SendFailure.mayHaveBeenSent
-        if !aloud {
-          unconfirmedSends[target] = UnconfirmedSend(words: words, images: images.map(\.id), attachments: patience.attachments ?? [], modelSelection: modelSelection, ids: ids, at: options.now())
+      if Self.settlesSend(error) {
+        if !aloud { settleUnconfirmed(target, command: ids.command, .failure(error)) }
+      } else if repeated != nil || patience.mayHaveArrived {
+        // A reason of its own says more than "may have been sent".
+        let hasReason = switch error {
+        case SyncError.server, SyncError.sendBlocked, SyncError.unreadableAnswer: true
+        // Why it cannot get there. A first send says "may have been sent"
+        // instead, which nobody has told the person yet.
+        case SyncError.machineDisconnected, SyncError.unknownMachine, TransportError.teamRules, TransportError.awaitingApproval: repeated != nil
+        default: false
         }
+        if !hasReason { error = SendFailure.mayHaveBeenSent }
+        if !aloud { keepUnconfirmed(target, command: ids.command, lostAt: patience.lostAt, error) }
       }
       controllers[target]?.session.lastError = error.localizedDescription
       throw error
@@ -943,8 +966,12 @@ extension LiveEngine {
     let isBrief: Bool
     /// How long it has waited for its machine with the app in front.
     var waited = Duration.zero
-    /// The message went out and no answer came back: it may be on the machine.
+    /// It went out, and no answer said what became of it: it may be on the machine.
     var mayHaveArrived = false
+    /// When a call last ended without any answer: lost, or cancelled on its way.
+    var lostAt: ContinuousClock.Instant?
+    /// A new message, to be listed as unconfirmed once it may have arrived.
+    var unlisted: (target: ChatTarget, entry: UnconfirmedSend)?
     /// The photos as the machine staged them, once all are there.
     var attachments: [ChatAttachment]?
 
@@ -954,53 +981,40 @@ extension LiveEngine {
     }
   }
 
-  /// A message that may be on the machine under `ids`.
-  struct UnconfirmedSend {
-    let words: String
-    /// The photos' own ids, not their bytes.
-    let images: [String]
-    /// The same photos as the machine staged them.
-    let attachments: [ChatAttachment]
-    let modelSelection: ModelSelection?
-    let ids: (command: String, message: String)
-    let at: ContinuousClock.Instant
-  }
-
-  /// This chat's unconfirmed message when `words` and the rest are
-  /// that same message, sent again soon and not in the chat yet. Any other
-  /// send ends the wait for a repeat.
-  private func takeUnconfirmed(_ target: ChatTarget, words: String, images: [OutgoingImage], modelSelection: ModelSelection?) -> UnconfirmedSend? {
-    guard let earlier = unconfirmedSends.removeValue(forKey: target),
-          earlier.words == words, earlier.images == images.map(\.id), earlier.modelSelection == modelSelection,
-          options.now() - earlier.at < options.sendAgeLimit else { return nil }
-    // A coordinator's message id ends in the command id, or with photos has
-    // it before a fingerprint of the message.
-    let received = controllers[target]?.projection.map(TranscriptMapper.receivedUserMessages) ?? []
-    let command = earlier.ids.command
-    guard !received.contains(where: { $0.messageId == earlier.ids.message || $0.messageId.hasSuffix(command) || $0.messageId.contains(":\(command):") }) else { return nil }
-    return earlier
-  }
-
-  /// Hands a message to the machine. A call that got no answer may have run
-  /// there, and the send remembers that whatever happens next.
+  /// Hands a message to the machine. A call that got no answer, or one that
+  /// leaves it open, may have run there, and the send remembers that whatever
+  /// happens next.
   private func deliver<T: Sendable>(_ env: String, patience: SendPatience?, _ body: (RpcSocket) async throws -> T) async throws -> T {
     try await withRetry(env, patience: patience) { socket in
+      // Stopped by now, it never went out.
+      try Task.checkCancellation()
       do {
         return try await body(socket)
       } catch let error as TransportError where [.closed, .timedOut].contains(error) {
-        patience?.mayHaveArrived = true
+        noteUnconfirmed(patience, isLost: true)
+        throw error
+      } catch let error as CancellationError {
+        // Whoever sent it stopped listening; the machine may have it.
+        noteUnconfirmed(patience, isLost: true)
+        throw error
+      } catch let error as ServerError where Self.mayHaveRun(error) {
+        noteUnconfirmed(patience, isLost: false)
         throw error
       }
     }
   }
 
-  /// Whether `error` says what became of a message sent earlier under the same
-  /// ids: the machine answered. A refused or missing connection does not.
-  private static func settlesSend(_ error: Error) -> Bool {
-    switch error {
-    case SyncError.server, SyncError.unreadableAnswer: true
-    default: false
-    }
+  /// The message may be on the machine from here on. A new one is listed at
+  /// once, so the same words sent while this send still retries find it.
+  private func noteUnconfirmed(_ patience: SendPatience?, isLost: Bool) {
+    guard let patience else { return }
+    patience.mayHaveArrived = true
+    if isLost { patience.lostAt = options.now() }
+    guard var (target, entry) = patience.unlisted else { return }
+    patience.unlisted = nil
+    entry.attachments = patience.attachments ?? []
+    entry.at = options.now()
+    addUnconfirmed(target, entry)
   }
 
   /// Runs a call on the machine's socket, waiting briefly for one, and retries
