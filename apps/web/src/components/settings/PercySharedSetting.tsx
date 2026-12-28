@@ -437,7 +437,7 @@ export function PercySharedSetting() {
     setAllowOutcome(null);
     const asked = requestConfirmDialog(
       `${tx("Allow work between {here} and {machine}?", { here: ownLabel, machine: label })}\n${tx(
-        "One of the two machines receives a key to the other for a year: terminals, files, settings and sign-ins, plus access, updates and skills, at Full access. Project limits stay in force. Change or stop it in Settings > Machines.",
+        "One of the two machines receives a key to the other for a year: terminals, files, settings and sign-ins, plus access, updates and skills, at Full access. It may use every project and sign-in there; limits set before are cleared. Change or stop it in Settings > Machines.",
       )}`,
     );
     // No dialog host: say so, never a press that does nothing.

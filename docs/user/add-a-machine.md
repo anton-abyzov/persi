@@ -58,12 +58,32 @@ can start work on Studio Mac".
   until you do.
 - **Extend it.** When Work Laptop cannot renew the access by itself, the line shows the day it ends.
   Choose **Extend** to allow it again at the same access.
-- **If it asks for a code**, Work Laptop cannot renew its access by itself any more. Without a code
-  from Studio Mac, choose Work Laptop again there, under **Let another of your machines run work
-  here**.
+- **When it cannot be renewed from Work Laptop**, ask Studio Mac. See the next section.
 
 You need **Manage access** on Work Laptop to change it. If a change does not take, the line says why
 and shows the access still in force.
+
+### Ask the other machine to allow this one
+
+Access that does not renew by itself lasts 30 days. In its last week Work Laptop shows a notice, with
+**Extend** when its own key to Studio Mac still works, or **Ask Studio Mac** when it does not. There
+is no code to look for on Studio Mac.
+
+1. On Work Laptop, open **Settings > Machines**. On Studio Mac's card, on the line "Work Laptop can't
+   start work on Studio Mac", choose **Ask Studio Mac**.
+2. On Studio Mac, a notice says "Work Laptop asks to start work here". Choose **Allow…** and confirm.
+   The request can take a minute to arrive.
+
+The request itself gives no access: only **Allow…** on Studio Mac does. It ends after a day. **Not
+now** hides requests from that machine for an hour, and Work Laptop then says so.
+
+If there is no **Ask** button, Studio Mac cannot read a request from Work Laptop. The line then says
+what to do instead: on Studio Mac, open **Settings > Machines** and choose **Allow…** on Work
+Laptop's card.
+
+**Use a code from the terminal** is only for a machine without an app window. Make the code in that
+machine's terminal with `persi auth pairing create --coordinator '<sending-machine-environment-id>'`.
+It works once, for a few minutes, and only for the machine it was made for.
 
 ### What Allow gives
 
@@ -71,6 +91,7 @@ and shows the access still in force.
   stop it.
 - **A management key, for a year.** It covers terminals, files, settings and sign-ins on this
   machine, plus access, updates and skills. So allow only a computer that is yours.
+- **Every project and sign-in here.** Limits you set before for that machine are cleared.
 - **Secret files ask first.** Each transfer of a secret file asks you, on the machine that asks for
   it.
 - **The live voice key does not ask.** See the next section.

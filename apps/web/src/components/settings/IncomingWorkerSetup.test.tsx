@@ -466,6 +466,24 @@ describe("incoming worker setup view", () => {
     expect(html).toMatch(/<button(?![^>]* disabled="")[^>]*>Allow m1<\/button>/);
     expect(html).not.toContain("Join one of your machines");
   });
+  it("needs no window connection to m1 while this machine's server reaches it (2089)", () => {
+    vi.mocked(useEnvironmentScope).mockImplementation((environmentId) => environmentId === here);
+    const view = (serverReaches: boolean) =>
+      renderToStaticMarkup(
+        <IncomingWorkerAction
+          here={here}
+          coordinator={coordinator}
+          hereLabel="m4"
+          coordinatorLabel="m1"
+          connected={false}
+          serverReaches={serverReaches}
+          coordinatorFleetId="m1-line"
+          onGranted={vi.fn()}
+        />,
+      );
+    expect(view(true)).toMatch(/<button(?![^>]* disabled="")[^>]*>Allow m1<\/button>/);
+    expect(view(false)).toContain("Connect to m1 first.");
+  });
   it("stays disabled without manage access here, even when it lists m1", () => {
     vi.mocked(useEnvironmentScope).mockReturnValue(false);
     const html = action(true, "m1");

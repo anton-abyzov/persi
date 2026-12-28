@@ -25,6 +25,7 @@ import {
 import { loadOrCreateFleetProofKey, tokenProofThumbprint } from "./fleetProofKey.ts";
 import { type FleetLink, makeFleetLink } from "./fleetTransport.ts";
 import * as FleetTargets from "./FleetTargets.ts";
+import { askForWork, readWorkerAsks } from "./workerAsks.ts";
 import * as FleetWorkerGrants from "./FleetWorkerGrants.ts";
 
 const NOW = Date.parse("2026-10-12T00:00:00.000Z");
@@ -361,6 +362,45 @@ describe("FleetWorkerGrants", () => {
       // A refused mint issued nothing, so retrying at once is not rate-limited.
       const retried = yield* grants.allow({ machineId: "m1", access: "auto" });
       expect(retried.problem).toBe("unsupported");
+    }).pipe(Effect.provide(makeLayer({ machine })));
+  });
+
+  it.effect("ends an ask when access is gained or renewed, never when Allow is refused", () => {
+    const base = fakeMachine({ sessionTokens: true });
+    let offline = false;
+    const machine = {
+      ...base,
+      fetcher: (async (input, init) => {
+        if (offline) throw new TypeError("offline");
+        return base.fetcher(input, init);
+      }) as typeof fetch,
+    };
+    return Effect.gen(function* () {
+      yield* setNow(NOW);
+      const grants = yield* FleetWorkerGrants.FleetWorkerGrants;
+      const { baseDir } = yield* ServerConfig.ServerConfig;
+      const ask = Effect.promise(() =>
+        askForWork(baseDir, { environmentId: target.environmentId, heldUntil: null }),
+      );
+      const asked = Effect.promise(async () => (await readWorkerAsks(baseDir)).sent.length);
+      yield* ask;
+      yield* grants.allow({ machineId: "m1", access: "auto" });
+      expect(yield* asked).toBe(0);
+
+      yield* ask;
+      yield* setNow(NOW + Duration.toMillis(Duration.days(25)));
+      offline = true;
+      // The access held before still works, but this Allow was refused.
+      expect(yield* grants.allow({ machineId: "m1", access: "full-access" })).toMatchObject({
+        status: "allowed",
+        problem: "unreachable",
+      });
+      expect(yield* asked).toBe(1);
+      offline = false;
+      yield* TestClock.adjust(Duration.seconds(61));
+      yield* grants.renewDue;
+      expect(base.renewed()).toBe(1);
+      expect(yield* asked).toBe(0);
     }).pipe(Effect.provide(makeLayer({ machine })));
   });
 

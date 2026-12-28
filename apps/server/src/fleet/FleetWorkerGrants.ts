@@ -19,6 +19,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { FleetError, type FleetTarget } from "../studioFleet.ts";
 import * as FleetTargets from "./FleetTargets.ts";
@@ -34,6 +35,7 @@ import {
   WorkerGrantMintError,
   workerClientName,
 } from "./workerGrantMint.ts";
+import { forgetSentAsk } from "./workerAsks.ts";
 
 /** Renewal starts this long before a grant expires. */
 const RENEW_BEFORE = Duration.days(7);
@@ -141,6 +143,7 @@ const make = Effect.gen(function* () {
   const targets = yield* FleetTargets.FleetTargets;
   const link = FleetTargets.linkOf(targets);
   const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const { baseDir } = yield* ServerConfig.ServerConfig;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const localEnvironmentId = yield* environment.getEnvironmentId;
   const clientName = workerClientName(localEnvironmentId);
@@ -196,6 +199,13 @@ const make = Effect.gen(function* () {
     secrets
       .set(secretName(grant.machineId), new TextEncoder().encode(encodeStoredGrant(grant)))
       .pipe(Effect.mapError((cause) => new FleetWorkerGrantError({ reason: "storage", cause })));
+
+  /**
+   * Access was just gained there, so an ask to that machine is answered (2089). Here, not in the
+   * routes: a renewal ends it too, a refused Allow does not, and no window need be open.
+   */
+  const endAsk = (target: FleetTarget) =>
+    Effect.tryPromise(() => forgetSentAsk(baseDir, target.environmentId)).pipe(Effect.ignore);
 
   const describe = (target: FleetTarget, grant: StoredGrant | undefined, now: number) =>
     Effect.gen(function* () {
@@ -327,6 +337,7 @@ const make = Effect.gen(function* () {
         mintedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
         status: "active",
       });
+      yield* endAsk(target);
       yield* setProblem(target.id, null);
       // An explicit Allow replaces the old session there. Renewal retains its ID.
       yield* revokeSessions(target, {
@@ -386,6 +397,7 @@ const make = Effect.gen(function* () {
         accessToken: renewed.success.accessToken,
         expiresAt: renewed.success.expiresAt,
       });
+      yield* endAsk(target);
       yield* setProblem(target.id, null);
     });
 

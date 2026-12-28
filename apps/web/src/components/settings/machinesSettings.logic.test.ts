@@ -714,13 +714,13 @@ describe("buildMachineRows project lists", () => {
         hostBlocks: [],
         workGrants,
       }).map((row) => row.canAllowBack);
-    // This machine, the connected one without a grant, and one this app cannot see.
-    expect(rows(none)).toEqual([false, true, false]);
-    expect(rows(none, "connecting")).toEqual([false, false, false]);
+    // This machine, the connected one without a grant, and one only this machine's server reaches.
+    expect(rows(none)).toEqual([false, true, true]);
+    expect(rows(none, "connecting")).toEqual([false, true, true]);
     // Without a grants answer yet, "no grant" means nothing.
     expect(rows(null)).toEqual([false, false, false]);
     for (const status of ["active", "revoked", "expired"] as const)
-      expect(rows(grantFrom(m3, status))).toEqual([false, false, false]);
+      expect(rows(grantFrom(m3, status))).toEqual([false, false, true]);
     const grantWithRenews = (
       coordinatorEnvironmentId: EnvironmentId,
       status: "active" | "revoked" | "expired",
@@ -730,12 +730,12 @@ describe("buildMachineRows project lists", () => {
       return { ...base, grants: base.grants.map((entry) => ({ ...entry, renews })) };
     };
     // After Stop or expiry with no renewing key, Allow back is offered again.
-    expect(rows(grantWithRenews(m3, "revoked", false))).toEqual([false, true, false]);
-    expect(rows(grantWithRenews(m3, "expired", false))).toEqual([false, true, false]);
+    expect(rows(grantWithRenews(m3, "revoked", false))).toEqual([false, true, true]);
+    expect(rows(grantWithRenews(m3, "expired", false))).toEqual([false, true, true]);
     // Still active or still renewable keeps Allow back hidden.
-    expect(rows(grantWithRenews(m3, "active", false))).toEqual([false, false, false]);
-    expect(rows(grantWithRenews(m3, "revoked", true))).toEqual([false, false, false]);
-    expect(rows(grantWithRenews(m3, "expired", true))).toEqual([false, false, false]);
+    expect(rows(grantWithRenews(m3, "active", false))).toEqual([false, false, true]);
+    expect(rows(grantWithRenews(m3, "revoked", true))).toEqual([false, false, true]);
+    expect(rows(grantWithRenews(m3, "expired", true))).toEqual([false, false, true]);
     expect(rows(grantFrom(m1, "active"))).toEqual([false, true, false]);
     expect(
       canAllowBack({

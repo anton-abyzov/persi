@@ -53,6 +53,18 @@ const SCENES = {
   code: { needsCode: true },
   /** Garden Mac is listed here but has not allowed this machine yet. */
   "not-allowed": { allowed: false },
+  /** Access ran out both ways; the key here no longer works there, so nothing renewed (2089). */
+  "ran-out": { ranOut: true, asks: { canAsk: true } },
+  /** The same, asked from here: not read there yet, read there, and turned down. */
+  "ask-waiting": { ranOut: true, asks: { canAsk: true, state: "waiting" } },
+  "ask-received": { ranOut: true, asks: { canAsk: true, state: "received" } },
+  "ask-declined": { ranOut: true, asks: { canAsk: true, state: "declined" } },
+  /** Garden Mac has no key here, so it cannot read an ask. */
+  "cannot-ask": { ranOut: true, asks: { canAsk: false } },
+  /** Garden Mac asks to start work here. */
+  "asked-here": { ranOut: true, asks: { canAsk: true, here: true } },
+  /** Access there ends in 3 days and does not renew. */
+  ending: { ending: true, asks: { canAsk: true } },
   "screen-ready": { screen: "ready" },
   /** Sharing is on there, but macOS does not let Persi record the screen. */
   "screen-blocked": { screen: "blocked" },
@@ -72,6 +84,13 @@ interface Scene {
   readonly needsCode?: boolean;
   /** Garden Mac lets this machine start work there. */
   readonly allowed?: boolean;
+  readonly ranOut?: boolean;
+  readonly ending?: boolean;
+  readonly asks?: {
+    readonly canAsk: boolean;
+    readonly state?: "waiting" | "received" | "declined";
+    readonly here?: boolean;
+  };
   /** What Garden Mac answers about its screen; sharing is off there when absent. */
   readonly screen?: "ready" | "blocked" | "refused";
 }
@@ -328,6 +347,17 @@ const NOT_ALLOWED: StudioFleetWorkers = {
   renewable: false,
   problem: null,
 };
+const RAN_OUT: StudioFleetWorkers = {
+  ...ALLOWED,
+  status: "expired",
+  expiresAt: "2026-12-27T08:20:00.000Z",
+  problem: "pairing_unavailable",
+};
+const ENDING: StudioFleetWorkers = {
+  ...ALLOWED,
+  status: "expiring",
+  expiresAt: "2026-12-30T15:00:00.000Z",
+};
 const garden: StudioFleetMachine = {
   id: "garden-mac",
   label: "Garden Mac",
@@ -338,7 +368,13 @@ const garden: StudioFleetMachine = {
   status: scene.offline ? "unreachable" : "reachable",
   pairingConfigured: scene.needsCode !== true,
   machineName: "Garden MacBook Pro",
-  workers: scene.allowed === false ? NOT_ALLOWED : ALLOWED,
+  workers: scene.ranOut
+    ? RAN_OUT
+    : scene.ending
+      ? ENDING
+      : scene.allowed === false
+        ? NOT_ALLOWED
+        : ALLOWED,
   hardware: hardware("Apple M4 Pro", 14, 48, "laptop"),
 };
 const grantToGarden: StudioWorkGrant = {
@@ -351,14 +387,14 @@ const grantToGarden: StudioWorkGrant = {
   runtimeCap: "full-access",
   expiresAt: null,
   endsAt: null,
-  status: "active",
+  status: scene.ranOut ? "expired" : "active",
   revokedAt: null,
   interruptAt: null,
   runningThreads: 0,
   legacy: false,
   routines: true,
   kind: "own",
-  renews: true,
+  renews: scene.ranOut !== true,
 };
 
 /** One value the page reads and its calls change. */
@@ -379,12 +415,35 @@ function store<T>(initial: T) {
       }, read),
   };
 }
+const askSent = (state: "waiting" | "received" | "declined") => ({
+  environmentId: GARDEN,
+  askedAt: "2026-12-27T14:59:00.000Z",
+  state,
+  askAgainAt: state === "declined" ? "2026-12-27T15:59:00.000Z" : null,
+});
 const fleet = store<StudioFleetSnapshot>({
   configured: true,
   connectPermission: "access:write",
   observedAt: "2026-12-27T14:59:30.000Z",
   listener: "network",
   machines: [garden],
+  ...(scene.asks
+    ? {
+        workerAsks: {
+          canAsk: scene.asks.canAsk ? [GARDEN] : [],
+          sent: scene.asks.state ? [askSent(scene.asks.state)] : [],
+          received: scene.asks.here
+            ? [
+                {
+                  environmentId: GARDEN,
+                  id: "ask-garden-1",
+                  receivedAt: "2026-12-27T14:58:00.000Z",
+                },
+              ]
+            : [],
+        },
+      }
+    : {}),
   localHardware: hardware("Apple M4 Max", 16, 64, "desktop"),
 });
 const grants = store<StudioWorkGrantsSnapshot>({
@@ -448,6 +507,33 @@ export async function allowStudioFleetWorkers(
       problem: null,
     }),
   };
+}
+/** The ask is left here at once; Garden Mac reads it within a minute. */
+export async function askMachineToAllow(_here: EnvironmentId, target: EnvironmentId) {
+  record("askMachine", { target });
+  await answered();
+  const now = fleet.read();
+  fleet.set({
+    ...now,
+    workerAsks: { canAsk: [GARDEN], received: [], sent: [askSent("waiting")] },
+  });
+}
+export async function declineMachineAsk(
+  _here: EnvironmentId,
+  coordinator: EnvironmentId,
+  id: string,
+) {
+  record("declineAsk", { coordinator, id });
+  await answered();
+}
+export async function allowIncomingStudioFleetWorkers(
+  _here: EnvironmentId,
+  id: string,
+  access: StudioFleetWorkers["access"],
+): Promise<StudioFleetWorkersResult> {
+  record("allowIncoming", { id, access });
+  await answered();
+  return { id, workers: { ...ALLOWED, access } };
 }
 export async function stopStudioFleetWorkers(
   _environmentId: EnvironmentId,

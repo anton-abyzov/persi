@@ -6,6 +6,7 @@ import { settingsAreasZh } from "./settingsAreas/zh";
 import { syncZh } from "./sync/zh";
 import { handoffZh } from "./handoff/zh";
 import { iphoneZh } from "./iphone/zh";
+import { machineAccessZh } from "./machineAccess/zh";
 import { machineLabelsZh } from "./machineLabels/zh";
 import { machineAccountsZh } from "./machineAccounts/zh";
 import { actionMachineZh } from "./actionMachine/zh";
@@ -66,6 +67,7 @@ export const zh: PhraseCatalog = {
   ...usageAccountsZh,
   ...handoffZh,
   ...iphoneZh,
+  ...machineAccessZh,
   ...machineLabelsZh,
   ...machineAccountsZh,
   ...actionMachineZh,
@@ -5201,8 +5203,6 @@ export const zh: PhraseCatalog = {
   "Deny turns it away for a day.": "拒绝后，它一天内无法连接。",
   "Devices that can use this machine": "可以使用这台电脑的设备",
   "First seen {date}": "首次出现于 {date}",
-  "It also gets a key to this machine for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Project limits stay in force.":
-    "它还会获得这台电脑的密钥，有效期一年：终端、文件、设置和登录，以及权限、更新和技能。项目限制仍然有效。",
   "It stops using {machine} right away. To use it again, it asks with a new code.":
     "它会立即停止使用 {machine}。要再次使用，它需要用新代码申请。",
   "Its app was approved here with a code, so it can open this machine. Agents here can now run work on {label}; its agents can't run work here unless you allow that in Settings > Machines. To open {label} from this app, type the code shown here into {label} once.":
@@ -5241,8 +5241,6 @@ export const zh: PhraseCatalog = {
   "6 characters": "6 个字符",
   "another device": "另一台设备",
   "the update": "更新",
-  "{coordinatorLabel} receives a key to {hereLabel} for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Its work is capped at {cap}. Project limits stay in force. Each secret transfer asks first, on {coordinatorLabel}.":
-    "{coordinatorLabel} 会获得 {hereLabel} 的密钥，有效期一年：终端、文件、设置和登录，以及权限、更新和技能。它的工作上限为 {cap}。项目限制仍然有效。每次传输机密都会先在 {coordinatorLabel} 上询问。",
   "{count} devices waiting": "{count} 台设备在等待",
   "{device} can now use {machine}": "{device} 现在可以使用 {machine}",
   "{device} is asking. It signed in to Persi as {account}.":
@@ -5805,8 +5803,6 @@ export const zh: PhraseCatalog = {
   "Ends {date}. {here} cannot renew it by itself.": "{date} 结束。{here} 无法自动续期。",
   Extend: "延长",
   "Extend {here}'s access to {there}": "延长 {here} 对 {there} 的访问权限",
-  "Connection code made on {there}": "在 {there} 上生成的连接码",
-  "Code made on {there} for this machine": "在 {there} 上为这台电脑生成的代码",
   "Only on {machine}": "仅在 {machine} 上",
   "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
     "{there} 可以在 {here} 上开始工作：{there} 上的智能体可以在 {here} 的项目中开始线程。停止会立即拒绝新工作；已在运行的线程会在 2 分钟后停止。{here} 可以在 {there} 上开始工作：{here} 上的智能体可以在那里开始线程，权限以该行所选的为上限。你可以在任意一台电脑上选择。",
@@ -6114,10 +6110,6 @@ export const zh: PhraseCatalog = {
     "那台机器上的 Persi 版本过旧，无法为其他机器运行工作节点。",
   "That machine answers on a different address than configured here.":
     "那台机器的响应地址与此处配置的不同。",
-  "This machine's key there cannot make a code. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
-    "此机器在那里的密钥无法生成代码。请在那台机器上打开 设置 > 机器 > 让你的另一台电脑在这里运行工作，然后选择此机器。",
-  "That machine did not accept the code. A code from Create link does not work here. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
-    "那台机器未接受该代码。“创建链接”生成的代码在这里无效。请在那台机器上打开 设置 > 机器 > 让你的另一台电脑在这里运行工作，然后选择此机器。",
   "That machine could not be reached.": "无法连接到那台机器。",
   "A different Persi answers at that machine's address.":
     "在那台机器的地址上响应的是另一个 Persi。",

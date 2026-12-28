@@ -6,6 +6,7 @@ import { settingsAreasPt } from "./settingsAreas/pt";
 import { syncPt } from "./sync/pt";
 import { handoffPt } from "./handoff/pt";
 import { iphonePt } from "./iphone/pt";
+import { machineAccessPt } from "./machineAccess/pt";
 import { machineLabelsPt } from "./machineLabels/pt";
 import { machineAccountsPt } from "./machineAccounts/pt";
 import { actionMachinePt } from "./actionMachine/pt";
@@ -66,6 +67,7 @@ export const pt: PhraseCatalog = {
   ...usageAccountsPt,
   ...handoffPt,
   ...iphonePt,
+  ...machineAccessPt,
   ...machineLabelsPt,
   ...machineAccountsPt,
   ...actionMachinePt,
@@ -5415,8 +5417,6 @@ export const pt: PhraseCatalog = {
   "Deny turns it away for a day.": "Negar recusa o dispositivo por um dia.",
   "Devices that can use this machine": "Dispositivos que podem usar esta máquina",
   "First seen {date}": "Visto pela primeira vez em {date}",
-  "It also gets a key to this machine for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Project limits stay in force.":
-    "Ele também recebe uma chave desta máquina por um ano: terminais, arquivos, configurações e logins, além de acesso, atualizações e habilidades. Os limites do projeto continuam valendo.",
   "It stops using {machine} right away. To use it again, it asks with a new code.":
     "Ele para de usar {machine} na hora. Para usar de novo, ele pede com um novo código.",
   "Its app was approved here with a code, so it can open this machine. Agents here can now run work on {label}; its agents can't run work here unless you allow that in Settings > Machines. To open {label} from this app, type the code shown here into {label} once.":
@@ -5456,8 +5456,6 @@ export const pt: PhraseCatalog = {
   "6 characters": "6 caracteres",
   "another device": "outro dispositivo",
   "the update": "atualização",
-  "{coordinatorLabel} receives a key to {hereLabel} for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Its work is capped at {cap}. Project limits stay in force. Each secret transfer asks first, on {coordinatorLabel}.":
-    "{coordinatorLabel} recebe uma chave de {hereLabel} por um ano: terminais, arquivos, configurações e logins, além de acesso, atualizações e habilidades. O trabalho tem limite de {cap}. Os limites do projeto continuam valendo. Cada transferência de segredos pede permissão antes, em {coordinatorLabel}.",
   "{count} devices waiting": "{count} dispositivos aguardando",
   "{device} can now use {machine}": "{device} já pode usar {machine}",
   "{device} is asking. It signed in to Persi as {account}.":
@@ -6054,8 +6052,6 @@ export const pt: PhraseCatalog = {
     "Termina em {date}. {here} não pode renovar isso sozinho.",
   Extend: "Estender",
   "Extend {here}'s access to {there}": "Estender o acesso de {here} a {there}",
-  "Connection code made on {there}": "Código de conexão criado em {there}",
-  "Code made on {there} for this machine": "Código criado em {there} para esta máquina",
   "Only on {machine}": "Só em {machine}",
   "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
     "{there} pode iniciar trabalho em {here}: os agentes de {there} podem iniciar threads nos projetos de {here}. Parar recusa trabalho novo na hora; threads que já estão rodando param 2 minutos depois. {here} pode iniciar trabalho em {there}: os agentes de {here} podem iniciar threads lá, até o acesso escolhido nessa linha. Você pode escolhê-lo em qualquer uma das máquinas.",
@@ -6377,10 +6373,6 @@ export const pt: PhraseCatalog = {
     "O Persi dessa máquina é antigo demais para executar workers de outra máquina.",
   "That machine answers on a different address than configured here.":
     "Essa máquina responde em um endereço diferente do configurado aqui.",
-  "This machine's key there cannot make a code. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
-    "A chave desta máquina não consegue criar um código lá. Nessa máquina, abra Configurações > Máquinas > Permitir que outra das suas máquinas execute trabalho aqui e escolha esta máquina.",
-  "That machine did not accept the code. A code from Create link does not work here. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
-    "Essa máquina não aceitou o código. Um código de Criar link não funciona aqui. Nessa máquina, abra Configurações > Máquinas > Permitir que outra das suas máquinas execute trabalho aqui e escolha esta máquina.",
   "That machine could not be reached.": "Não foi possível acessar essa máquina.",
   "A different Persi answers at that machine's address.":
     "Outro Persi responde no endereço dessa máquina.",

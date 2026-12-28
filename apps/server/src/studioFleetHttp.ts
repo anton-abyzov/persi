@@ -20,6 +20,7 @@ import { ConnectDevicesApproveResult } from "@specweave-studio/contracts/connect
 import {
   type StudioFleetInviteInput,
   type StudioFleetWorkerAccess,
+  type StudioFleetWorkers,
   StudioFleetWorkersResult,
   StudioFleetWorkersSelfAllowInput,
 } from "@specweave-studio/contracts/studioFleet";
@@ -60,6 +61,16 @@ import {
 import { requestRemoteAddress } from "./auth/utils.ts";
 import * as Config from "./config.ts";
 import { readAccountJoins, recordAccountJoin } from "./fleet/accountJoins.ts";
+import {
+  askAnswered,
+  askForWork,
+  forgetReceivedAsk,
+  forgetSentAsk,
+  readWorkerAsks,
+  receiveAsk,
+  silenceAsk,
+  workerAsksView,
+} from "./fleet/workerAsks.ts";
 import * as FleetDiskRoom from "./fleet/fleetDiskRoom.ts";
 import * as FleetSkills from "./fleet/fleetSkills.ts";
 import * as FleetUpdate from "./fleet/fleetUpdate.ts";
@@ -108,6 +119,7 @@ import { defaultLocalMachineFacts } from "./fleet/machineProbeFacts.ts";
 import * as PhoneLinks from "./fleet/phoneLinks.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as WorkGrants from "./fleet/WorkGrants.ts";
+import { coordinatorOfPrincipal, managingCoordinators } from "./fleet/workGrantPolicy.ts";
 import { coordinatorLabels, workGrantsSnapshot } from "./fleet/workGrantsSnapshot.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
@@ -512,6 +524,75 @@ export const layer = HttpApiBuilder.group(
           });
         return { grant };
       });
+    const askFailure = () =>
+      new EnvironmentHttpInternalServerError({
+        message: "Could not save this ask on this machine. Try again.",
+      });
+    /** The machines whose own key here lets them read an ask and then allow this one. */
+    const askableMachines = environmentAuth.listSessions().pipe(
+      Effect.map((sessions) => [
+        ...managingCoordinators(
+          sessions.filter((session) => session.scopes.includes(AuthAccessWriteScope)),
+          EnvironmentAuth.FLEET_INVITATION_SUBJECT,
+        ),
+      ]),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
+    /** Both sides of the asks as the app shows them; an ask that was allowed is taken back. */
+    const readAsks = (
+      machines: ReadonlyArray<{
+        readonly environmentId: string;
+        readonly workers: StudioFleetWorkers;
+      }>,
+    ) =>
+      Effect.gen(function* () {
+        const file = yield* Effect.promise(() => readWorkerAsks(config.baseDir));
+        const workersOf = (environmentId: string) =>
+          machines.find((machine) => machine.environmentId === environmentId)?.workers;
+        for (const ask of file.sent)
+          if (askAnswered(ask, workersOf(ask.environmentId)))
+            yield* Effect.tryPromise(() =>
+              forgetSentAsk(config.baseDir, ask.environmentId, ask.id),
+            ).pipe(Effect.ignore);
+        const sessions = yield* environmentAuth
+          .listSessions()
+          .pipe(Effect.orElseSucceed((): ReadonlyArray<never> => []));
+        /** When the machine last got worker access here, however it was allowed. */
+        const allowedAt = (environmentId: string) =>
+          Math.max(
+            0,
+            ...sessions.flatMap((session) =>
+              session.subject === EnvironmentAuth.MCP_CLIENT_SUBJECT &&
+              coordinatorOfPrincipal(session.principal) === environmentId
+                ? [DateTime.toEpochMillis(session.issuedAt)]
+                : [],
+            ),
+          );
+        // Dropped, not only hidden: stopping that access later must not bring it back.
+        for (const ask of file.received)
+          if (allowedAt(ask.environmentId) > ask.receivedAt)
+            yield* Effect.tryPromise(() =>
+              forgetReceivedAsk(config.baseDir, { environmentId: ask.environmentId, id: ask.id }),
+            ).pipe(Effect.ignore);
+        return workerAsksView(file, {
+          canAsk: yield* askableMachines,
+          allowedAt,
+          fleet: new Set(machines.map((machine) => machine.environmentId)),
+          workersOf,
+        });
+      });
+    /** The same, for the answer to a press. */
+    const currentAsks = Effect.gen(function* () {
+      const fleetConfig = yield* attempt(() => readFleetConfig(config.baseDir));
+      return yield* readAsks(
+        yield* Effect.forEach(fleetConfig?.machines ?? [], (machine) =>
+          Effect.map(grants.status(machine.id), (workers) => ({
+            environmentId: machine.environmentId,
+            workers,
+          })),
+        ),
+      );
+    });
     return (
       handlers
         .handle("fleet", () =>
@@ -571,10 +652,12 @@ export const layer = HttpApiBuilder.group(
               { concurrency: 4 },
             );
             const accountJoins = yield* Effect.promise(() => readAccountJoins(config.baseDir));
+            const workerAsks = yield* readAsks(machines);
             return {
               ...snapshot,
               machines,
               ...(accountJoins.length === 0 ? {} : { accountJoins }),
+              workerAsks,
               ...(localFacts?.hardware === undefined ? {} : { localHardware: localFacts.hardware }),
               ...(localFacts?.load === undefined ? {} : { localLoad: localFacts.load }),
             };
@@ -1049,11 +1132,55 @@ export const layer = HttpApiBuilder.group(
                 message: `${target.label} gave no answer about its workers.`,
               });
             }
+            // Answered: gone here at once, not at the next read of that machine.
+            if (result.value.workers.problem === null)
+              yield* Effect.tryPromise(() =>
+                receiveAsk(config.baseDir, { environmentId: target.environmentId, id: null }),
+              ).pipe(Effect.ignore);
             yield* Effect.logInfo("Asked a fleet machine to add and allow this one.", {
               machine: target.id,
               workers: result.value.workers.status,
             });
             return result.value;
+          }),
+        )
+        // The waiting side: leaves an ask that the other machine reads with its own key here.
+        .handle("askFleetWorkers", ({ payload }) =>
+          Effect.gen(function* () {
+            yield* noStore;
+            yield* requireGrantManager;
+            yield* refuseByTeamRules(teamRulesMachineLinkRefusal);
+            if (!(yield* askableMachines).includes(payload.environmentId))
+              return yield* new EnvironmentHttpBadRequestError({
+                message:
+                  "That machine has no key to this one, so it cannot read an ask. On that machine, open Settings > Machines and allow this machine there.",
+              });
+            const fleetConfig = yield* attempt(() => readFleetConfig(config.baseDir));
+            const target = fleetConfig?.machines.find(
+              (machine) => machine.environmentId === payload.environmentId,
+            );
+            const held = target === undefined ? null : yield* grants.status(target.id);
+            yield* Effect.tryPromise({
+              try: () =>
+                askForWork(config.baseDir, {
+                  environmentId: payload.environmentId,
+                  heldUntil: held?.expiresAt ?? null,
+                }),
+              catch: askFailure,
+            });
+            return { asks: yield* currentAsks };
+          }),
+        )
+        // Not now, on the machine that was asked.
+        .handle("declineFleetWorkersAsk", ({ payload }) =>
+          Effect.gen(function* () {
+            yield* noStore;
+            yield* requireGrantManager;
+            yield* Effect.tryPromise({
+              try: () => silenceAsk(config.baseDir, payload),
+              catch: askFailure,
+            });
+            return { asks: yield* currentAsks };
           }),
         )
         .handle("stopFleetWorkers", ({ payload }) =>

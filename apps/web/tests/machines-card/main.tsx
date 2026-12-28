@@ -1,6 +1,7 @@
 // Another machine's card in Settings > Machines (2081), in the real Settings sheet, on invented
 // machines. Query:
 //   ?scene=<a name in SCENES, mocks.tsx>&theme=light|dark&sheets=<how many sheets are open, 1>
+//   &notice=1 shows the shell's notice about access between machines (2089)
 //   &nav=<the settings page the sheet's nav shows as open, /settings/machines>
 // verify.mjs opens the card and its Set up and repair fold by pressing the page's own buttons.
 import {
@@ -14,6 +15,7 @@ import { useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { ConfirmDialogHost } from "../../src/components/ConfirmDialogHost";
+import { MachineAccessNotice } from "../../src/components/MachineAccessNotice";
 import { MachinesSettingsPanel } from "../../src/components/settings/MachinesSettings";
 import { SettingsAreaTabs } from "../../src/components/settings/SettingsAreaTabs";
 import { SettingsBreadcrumb } from "../../src/components/settings/SettingsBreadcrumb";
@@ -98,6 +100,12 @@ function Settings() {
               >
                 {null}
               </AppSheet>
+            ) : null}
+            {query.get("notice") === "1" ? (
+              // The lane AppSidebarLayout gives the shell's notices.
+              <div className="pointer-events-none fixed inset-x-0 top-12 z-40 mx-auto flex w-[min(30rem,calc(100%-2rem))] flex-col gap-2">
+                <MachineAccessNotice onOpenMachines={() => void fixture.opened.push("machines")} />
+              </div>
             ) : null}
           </SidebarProvider>
           <ConfirmDialogHost />

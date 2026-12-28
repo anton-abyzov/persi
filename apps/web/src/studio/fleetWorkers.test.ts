@@ -33,7 +33,7 @@ describe("fleet workers row", () => {
       "M5",
     );
     expect(refused).toContain("M5 did not allow workers");
-    expect(refused).toContain("Let another of your machines run work here");
+    expect(refused).toContain("choose Allow… on this machine's card");
     expect(fleetWorkersAllowFailure({ ...base, status: "revoked" }, "M5")).toContain("retry");
     expect(fleetWorkersAllowFailure({ ...base, status: "allowed" }, "M5")).toBeNull();
     expect(fleetWorkersAllowFailure({ ...base, status: "expiring" }, "M5")).toBeNull();
@@ -75,7 +75,7 @@ describe("fleet workers row", () => {
     for (const problem of ["pairing_unavailable", "pairing_code_rejected"] as const) {
       const view = fleetWorkersView({ ...base, renewable: false, problem }, true);
       expect(view.codeNeeded).toBe(true);
-      expect(view.problem).toContain("Let another of your machines run work here");
+      expect(view.problem).toContain("choose Allow… on this machine's card");
     }
     expect(
       fleetWorkersView(
@@ -86,7 +86,7 @@ describe("fleet workers row", () => {
     expect(
       fleetWorkersView({ ...base, renewable: false, problem: "pairing_code_rejected" }, true)
         .problem,
-    ).toContain("A code from Create link does not work here");
+    ).toContain("only for this machine");
   });
 
   it("shows the access ceiling and offers Stop once allowed", () => {

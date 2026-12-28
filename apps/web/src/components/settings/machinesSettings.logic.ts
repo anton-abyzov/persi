@@ -711,7 +711,7 @@ export function buildMachineRows(input: {
       canAllowBack: canAllowBack({
         environmentId: environment.environmentId,
         primaryEnvironmentId: input.primaryEnvironmentId,
-        connected,
+        connected: connected || serverReaches(fleetMachine),
         workGrants: input.workGrants,
       }),
       ...(isThisMachine
@@ -756,11 +756,24 @@ export function buildMachineRows(input: {
       connectBothWays: false,
       ...peerRulesFields(machine.label, undefined, machine),
       canAddForAgents: false,
-      canAllowBack: false,
+      canAllowBack: canAllowBack({
+        environmentId: machine.environmentId,
+        primaryEnvironmentId: input.primaryEnvironmentId,
+        connected: serverReaches(machine),
+        workGrants: input.workGrants,
+      }),
     });
   }
   return rows;
 }
+
+/**
+ * This machine's own server reaches that one and holds a key to it, so it can hand over
+ * an Allow with no connection from this window.
+ */
+export const serverReaches = (
+  machine: Pick<StudioFleetMachine, "status" | "pairingConfigured"> | null | undefined,
+): boolean => machine?.status === "reachable" && machine.pairingConfigured;
 
 /**
  * Whether to offer letting another machine run work on this one. A stopped or
@@ -771,6 +784,7 @@ export function buildMachineRows(input: {
 export function canAllowBack(input: {
   readonly environmentId: EnvironmentId;
   readonly primaryEnvironmentId: EnvironmentId | null;
+  /** This window or this machine's server reaches it. */
   readonly connected: boolean;
   readonly workGrants: StudioWorkGrantsSnapshot | null | undefined;
 }): boolean {

@@ -6,6 +6,7 @@ import { settingsAreasJa } from "./settingsAreas/ja";
 import { syncJa } from "./sync/ja";
 import { handoffJa } from "./handoff/ja";
 import { iphoneJa } from "./iphone/ja";
+import { machineAccessJa } from "./machineAccess/ja";
 import { machineLabelsJa } from "./machineLabels/ja";
 import { machineAccountsJa } from "./machineAccounts/ja";
 import { actionMachineJa } from "./actionMachine/ja";
@@ -66,6 +67,7 @@ export const ja: PhraseCatalog = {
   ...usageAccountsJa,
   ...handoffJa,
   ...iphoneJa,
+  ...machineAccessJa,
   ...machineLabelsJa,
   ...machineAccountsJa,
   ...actionMachineJa,
@@ -5413,8 +5415,6 @@ export const ja: PhraseCatalog = {
   "Deny turns it away for a day.": "拒否すると、1 日接続できなくなります。",
   "Devices that can use this machine": "このマシンを使えるデバイス",
   "First seen {date}": "初回検出 {date}",
-  "It also gets a key to this machine for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Project limits stay in force.":
-    "さらに、このマシンのキーを 1 年間受け取ります。対象はターミナル、ファイル、設定、サインインに加え、アクセス、アップデート、スキルです。プロジェクトの制限は引き続き適用されます。",
   "It stops using {machine} right away. To use it again, it asks with a new code.":
     "すぐに {machine} を使えなくなります。再び使うには、新しいコードで申請します。",
   "Its app was approved here with a code, so it can open this machine. Agents here can now run work on {label}; its agents can't run work here unless you allow that in Settings > Machines. To open {label} from this app, type the code shown here into {label} once.":
@@ -5456,8 +5456,6 @@ export const ja: PhraseCatalog = {
   "6 characters": "6文字",
   "another device": "別のデバイス",
   "the update": "アップデート",
-  "{coordinatorLabel} receives a key to {hereLabel} for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Its work is capped at {cap}. Project limits stay in force. Each secret transfer asks first, on {coordinatorLabel}.":
-    "{coordinatorLabel} は {hereLabel} のキーを 1 年間受け取ります。対象はターミナル、ファイル、設定、サインインに加え、アクセス、アップデート、スキルです。作業の上限は {cap} です。プロジェクトの制限は引き続き適用されます。シークレットの転送は毎回まず {coordinatorLabel} で確認されます。",
   "{count} devices waiting": "{count} 台のデバイスが待機中",
   "{device} can now use {machine}": "{device} が {machine} を使えるようになりました",
   "{device} is asking. It signed in to Persi as {account}.":
@@ -6062,8 +6060,6 @@ export const ja: PhraseCatalog = {
     "{date} に終了します。{here} だけでは更新できません。",
   Extend: "延長",
   "Extend {here}'s access to {there}": "{here} の {there} へのアクセスを延長",
-  "Connection code made on {there}": "{there} で作成した接続コード",
-  "Code made on {there} for this machine": "{there} でこのマシン用に作成したコード",
   "Only on {machine}": "{machine} のみ",
   "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
     "{there} は {here} で作業を開始できます: {there} のエージェントは {here} のプロジェクトでスレッドを開始できます。停止すると新しい作業はすぐに拒否され、実行中のスレッドは 2 分後に停止します。{here} は {there} で作業を開始できます: {here} のエージェントは その行で選んだアクセスの範囲で、そこでスレッドを開始できます。アクセスはどちらのマシンでも選べます。",
@@ -6387,10 +6383,6 @@ export const ja: PhraseCatalog = {
     "そのマシンの Persi は古すぎるため、別のマシンのワーカーを実行できません。",
   "That machine answers on a different address than configured here.":
     "そのマシンは、ここで設定されているものとは別のアドレスで応答しています。",
-  "This machine's key there cannot make a code. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
-    "このマシンのキーでは、そのマシンでコードを作成できません。そのマシンで 設定 > マシン > 自分の別のマシンにここで作業を実行させる を開き、このマシンを選んでください。",
-  "That machine did not accept the code. A code from Create link does not work here. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
-    "そのマシンはコードを受け付けませんでした。「リンクを作成」のコードはここでは使えません。そのマシンで 設定 > マシン > 自分の別のマシンにここで作業を実行させる を開き、このマシンを選んでください。",
   "That machine could not be reached.": "そのマシンに接続できませんでした。",
   "A different Persi answers at that machine's address.":
     "そのマシンのアドレスで別の Persi が応答しています。",

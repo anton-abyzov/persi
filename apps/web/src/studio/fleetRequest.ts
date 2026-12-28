@@ -12,6 +12,7 @@ import type {
   StudioFleetRemoteWorkersResult,
   StudioFleetWorkersAccountJoinInput,
   StudioFleetWorkersAllowInput,
+  StudioFleetWorkersAskDeclineInput,
   StudioFleetWorkersIncomingInput,
   StudioWorkGrantUpdateInput,
 } from "@specweave-studio/contracts/studioFleet";
@@ -234,6 +235,41 @@ export function requestFleetWorkersAccountJoin(
       // That machine checks this one's address and redeems the line first.
       timeoutMs: 90000,
       request: ({ client, headers }) => client.accountJoinFleetWorkers({ headers, payload: input }),
+    });
+  });
+}
+/** Leaves an ask to start work on `target`, or answers one from it with Not now. */
+export function requestFleetWorkersAsk(
+  prepared: PreparedConnection,
+  input:
+    | { readonly action: "ask"; readonly environmentId: EnvironmentId }
+    | ({ readonly action: "decline" } & Pick<
+        StudioFleetWorkersAskDeclineInput,
+        "environmentId" | "id"
+      >),
+) {
+  return Effect.gen(function* () {
+    const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+    const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
+    const { environmentId } = input;
+    return yield* executeAuthenticatedEnvironmentHttpRequest({
+      prepared,
+      signer,
+      remoteAuthorization,
+      group: "studioFleet",
+      method: "POST",
+      url: (base) =>
+        environmentEndpointUrl(
+          base,
+          input.action === "ask"
+            ? "/api/studio/fleet/workers/ask"
+            : "/api/studio/fleet/workers/ask/decline",
+        ),
+      timeoutMs: 15000,
+      request: ({ client, headers }) =>
+        input.action === "ask"
+          ? client.askFleetWorkers({ headers, payload: { environmentId } })
+          : client.declineFleetWorkersAsk({ headers, payload: { environmentId, id: input.id } }),
     });
   });
 }

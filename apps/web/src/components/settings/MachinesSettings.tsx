@@ -188,6 +188,7 @@ export function MachinesSettingsPanel() {
       bare={bare}
       hereLabel={hereLabel}
       primaryEnvironmentId={fleet.primaryEnvironmentId}
+      asks={grantChanges.canManage ? fleet.snapshot?.workerAsks : undefined}
       grantChanges={grantChanges}
       durations={grants.snapshot?.durations === true}
       workersControl={workersControl}

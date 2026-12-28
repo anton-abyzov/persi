@@ -132,6 +132,7 @@ vi.mock("./settingsLayout", () => ({
   SettingsSection: () => null,
   TeamRulesLabel: () => null,
 }));
+import { TerminalCodeField } from "./MachineCardDirections";
 import { MachineTerminal, MachineTerminalButton } from "./MachineTerminal";
 import { ConnectDeregisterHint } from "./ConnectDeregisterHint";
 import { OtherAccountJoinFold } from "./OtherAccountJoinFold";
@@ -810,7 +811,7 @@ describe("workers on private machines", () => {
     expect(runtime.allowWorkers).toHaveBeenCalledWith(m4, { id: "m1", access: "full-access" });
   });
 
-  it("says when workers there run below Full access, and asks for a code to change it when needed", () => {
+  it("says when workers there run below Full access, and offers the terminal code only without a key there", () => {
     const props = {
       machine: {
         ...withWorkers.machines[1]!,
@@ -838,14 +839,11 @@ describe("workers on private machines", () => {
       );
     expect(hint(FleetWorkersRow(props))?.props.children).toContain("Supervised");
     const code = (tree: unknown) =>
-      visitElements(
-        tree,
-        (element) => element.props["aria-label"] === "Connection code made on Mac M1",
-      );
+      visitElements(tree, (element) => element.type === TerminalCodeField);
     expect(code(FleetWorkersRow(props))).toBeNull();
     const raised = FleetWorkersRow({ ...props, draft: { access: "full-access", pairingCode: "" } });
     expect(code(raised)).not.toBeNull();
-    expect(button(raised, "Change access")?.props.disabled).toBe(true);
+    expect(button(raised, "Change access")?.props.disabled).toBe(false);
     // With a key there the change needs nothing pasted.
     const keyed = FleetWorkersRow({
       ...props,
@@ -911,15 +909,12 @@ describe("workers on private machines", () => {
         workers: { ...props.machine.workers, problem: "pairing_unavailable" as const },
       },
     });
-    const field = visitElements(
-      refused,
-      (element) => element.props["aria-label"] === "Connection code made on Mac M1",
-    );
-    expect(field?.props.placeholder).toBe("Code made on Mac M1 for this machine");
-    expect(button(refused, "Allow workers")?.props.disabled).toBe(true);
+    const field = visitElements(refused, (element) => element.type === TerminalCodeField);
+    expect(field?.props.there).toBe("Mac M1");
+    expect(button(refused, "Allow workers")?.props.disabled).toBe(false);
   });
 
-  it("needs a pasted code before Allow when this server cannot pair there", () => {
+  it("never holds Allow back for a code when this server cannot pair there", () => {
     const props = {
       machine: {
         ...withWorkers.machines[1]!,
@@ -932,9 +927,7 @@ describe("workers on private machines", () => {
       onDraftChange: vi.fn(),
       onAction: vi.fn(),
     };
-    expect(button(FleetWorkersRow(props), "Allow workers")?.props.disabled).toBe(true);
-    const ready = FleetWorkersRow({ ...props, draft: { access: "auto", pairingCode: "code" } });
-    const allow = button(ready, "Allow workers")!;
+    const allow = button(FleetWorkersRow(props), "Allow workers")!;
     expect(allow.props.disabled).toBe(false);
     (allow.props.onClick as () => void)();
     expect(props.onAction).toHaveBeenCalledExactlyOnceWith("allow");
@@ -1227,7 +1220,7 @@ describe("the access level on a composed card's outgoing line", () => {
     await vi.waitFor(() => expect(read().line!.error).toBe(wait));
     await vi.waitFor(() => expect(read().line!.busy).toBe(false));
     expect(read()).toMatchObject({
-      line: { view: { level: "auto", confirm: "extend", ready: true } },
+      line: { view: { level: "auto", confirm: "extend" } },
       bottom: null,
     });
     // The grant ended meanwhile, and its line with it: the reason is still said.
@@ -1248,7 +1241,7 @@ describe("the access level on a composed card's outgoing line", () => {
     await vi.waitFor(() => expect(read().line!.busy).toBe(false));
     expect(read().line!.error).toContain("did not allow workers from this machine");
     read().line!.onPairingCode(" code ");
-    expect(read().line!.view).toMatchObject({ confirm: "extend", ready: true });
+    expect(read().line!.view).toMatchObject({ confirm: "extend" });
     read().line!.onConfirm();
     await vi.waitFor(() =>
       expect(runtime.allowWorkers).toHaveBeenLastCalledWith(m4, {

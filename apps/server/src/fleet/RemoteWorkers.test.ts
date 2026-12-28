@@ -391,12 +391,12 @@ describe("RemoteWorkers", () => {
           environmentId: "env-m3",
           status: "needs_reverse_grant",
           allow:
-            'On the machine that sends work here, open Settings > Machines and choose "Allow M4" on M4\'s card, on the line "Agents on M4 can start work on the machine that sends work here" (if the machine that sends work here lists M4 as revoked or expired under Who can run work here, allow it again there).',
+            "On the machine that sends work here, open Settings > Machines, open M4's card and choose Allow… on the line \"M4 can't start work on the machine that sends work here\".",
         },
       ]);
       const asked = yield* workers.resolveMachine("env-m3").pipe(Effect.flip);
       expect(asked.code).toBe("machine_not_authorized");
-      expect(asked.message).toContain('"Allow M4"');
+      expect(asked.message).toContain("open M4's card and choose Allow…");
       const unknown = yield* workers.resolveMachine("laptop").pipe(Effect.flip);
       expect(unknown.code).toBe("unknown_machine");
       expect(unknown.message).toContain("under incoming");
@@ -1023,7 +1023,7 @@ describe("RemoteWorkers", () => {
       expect(missing.code).toBe("machine_not_authorized");
       // A relayed error keeps the step on the machine it is done on: this one, not the target.
       const step =
-        "On Machine A, open Settings > Machines, expand Machine B’s card and choose Set up… for work from Machine A to Machine B. In Set up and repair, choose Allow under “Most access for agents from Machine A”. This requires Manage access.";
+        "On Machine A, open Settings > Machines, open Machine B’s card and use the button on the line “Machine A can't start work on Machine B”: Ask Machine B (then choose Allow… on Machine B) or Set up…. Without a button there: on Machine B, open Settings > Machines and choose Allow… on Machine A’s card. Both need Manage access.";
       expect(missing.message).toContain(`Workers are not allowed on Machine B yet. ${step}`);
       expect(missing.message).not.toContain("this machine");
       const personal = launchInput({ machine: { ...M1, label: "Machine B" } });

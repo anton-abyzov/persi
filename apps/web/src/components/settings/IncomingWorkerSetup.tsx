@@ -220,6 +220,8 @@ export interface IncomingWorkerAllowInput {
    * with Manage access is needed there.
    */
   coordinatorFleetId?: string | undefined;
+  /** This machine's server reaches the coordinator now, so this window need not be connected. */
+  serverReaches?: boolean | undefined;
   /**
    * The coordinator takes this machine's line from a sign-in through its own
    * Persi account (`fleetAccountJoinWorkers`). With neither a
@@ -258,6 +260,7 @@ export function useIncomingWorkerAllow({
   connected,
   approvalCode,
   coordinatorFleetId,
+  serverReaches = false,
   accountJoin,
   confirm,
   access: controlledAccess,
@@ -283,15 +286,16 @@ export function useIncomingWorkerAllow({
   };
   const [error, setError] = useState<string | null>(null);
   // Without a sign-in there, this machine's server asks the coordinator itself.
-  const fromHere = !manageThere && coordinatorFleetId !== undefined;
+  const viaServer = !connected && serverReaches && coordinatorFleetId !== undefined;
+  const fromHere = viaServer || (!manageThere && coordinatorFleetId !== undefined);
   // With neither, the two machines' shared Persi account carries the line.
-  const accountRoute = accountJoin === true && operateThere;
+  const accountRoute = connected && accountJoin === true && operateThere;
   const throughAccount = !manageThere && coordinatorFleetId === undefined && accountRoute;
   const unavailable = !isElectron
     ? tx("Open the installed desktop app to set this up.")
-    : !connected && approvalCode !== undefined
+    : !connected && !viaServer && approvalCode !== undefined
       ? tx("Open Persi on {machine} and type this code:", { machine: coordinatorLabel })
-      : !connected
+      : !connected && !viaServer
         ? tx("Connect to {coordinatorLabel} first.", { coordinatorLabel })
         : !manageHere
           ? tx("Manage access is needed on {hereLabel}.", { hereLabel })
@@ -335,7 +339,7 @@ export function useIncomingWorkerAllow({
           FLEET_WORKER_ACCESS_CHOICES.find((choice) => choice.value === access)?.label ?? access;
         const confirmed = await requestConfirmDialog(
           `${tx("Allow {coordinatorLabel} to run work on {hereLabel}?", { coordinatorLabel, hereLabel })}\n${tx(
-            "{coordinatorLabel} receives a key to {hereLabel} for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Its work is capped at {cap}. Project limits stay in force. Each secret transfer asks first, on {coordinatorLabel}.",
+            "{coordinatorLabel} receives a key to {hereLabel} for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Its work is capped at {cap}. It may use every project and sign-in here; limits set before are cleared. Each secret transfer asks first, on {coordinatorLabel}.",
             { coordinatorLabel, hereLabel, cap },
           )}`,
         );
@@ -373,7 +377,7 @@ export function useIncomingWorkerAllow({
     }
   }
   // While the coordinator waits for its code, the code is the whole message.
-  const waitingCode = !connected && isElectron ? approvalCode : undefined;
+  const waitingCode = !connected && !viaServer && isElectron ? approvalCode : undefined;
   return { access, setAccess, pending, error, unavailable, waitingCode, throughAccount, allow };
 }
 

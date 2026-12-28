@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId } from "@specweave-studio/contracts";
 import type { StudioFleetWorkers, StudioWorkGrant } from "@specweave-studio/contracts/studioFleet";
 import {
+  type OutgoingAsk,
   type AccessDraft,
   accessInForce,
   draftsAfterAnswer,
@@ -220,6 +221,76 @@ describe("outgoingLine", () => {
   });
 });
 
+describe("asking the other machine", () => {
+  const ended = (status: "expired" | "not_allowed", extra: Partial<StudioFleetWorkers> = {}) =>
+    ({
+      status: "not-allowed",
+      label: "",
+      detail: "",
+      workers: {
+        status,
+        access: "auto",
+        expiresAt: null,
+        renewable: false,
+        problem: null,
+        ...extra,
+      },
+    }) as MachineWorkerGrant;
+  const askedAt = "2026-12-28T13:24:00.000Z";
+  const sent = (
+    state: "waiting" | "received" | "declined",
+    askAgainAt: string | null = null,
+  ): OutgoingAsk => ({
+    canAsk: true,
+    sent: { environmentId: "env-laptop" as never, askedAt, state, askAgainAt } as never,
+  });
+  const line = (
+    workers: MachineWorkerGrant | null,
+    ask: OutgoingAsk | null,
+    more: { canSetUp?: boolean; onlyThere?: boolean } = {},
+  ) =>
+    outgoingLine({
+      there: "Work laptop",
+      here: "Studio Mac",
+      workers,
+      canSetUp: true,
+      levelOnLine: false,
+      ask,
+      ...more,
+    });
+  const free: OutgoingAsk = { canAsk: true, sent: null };
+
+  it("offers Ask where this machine cannot be sure to allow itself", () => {
+    expect(line(ended("expired"), free).action).toBe("ask");
+    expect(line(ended("not_allowed"), free, { onlyThere: true }).action).toBe("ask");
+    expect(line(null, free, { canSetUp: false }).action).toBe("ask");
+    // A working key here needs nobody else.
+    expect(line(ended("not_allowed"), free).action).toBe("set-up");
+  });
+
+  it("names the machine, page and button when that machine cannot read an ask", () => {
+    const manual = line(ended("expired"), { canAsk: false, sent: null }, { onlyThere: true });
+    expect(manual.action).toBeNull();
+    expect(manual.note).toBe(
+      "Its access ran out. On Work laptop, open Settings > Machines and choose Allow… on Studio Mac's card.",
+    );
+  });
+
+  it("says how far the ask is, with the manual steps until it was read", () => {
+    const waiting = line(ended("expired"), sent("waiting"));
+    expect(waiting.action).toBeNull();
+    expect(waiting.note).toContain("has not read this yet");
+    expect(waiting.note).toContain("On Work laptop, open Settings > Machines");
+    expect(line(ended("expired"), sent("received")).note).toBe(
+      "Its access ran out. Work laptop has the request. Choose Allow… there.",
+    );
+    const declined = line(ended("expired"), sent("declined", askedAt));
+    expect(declined).toMatchObject({ action: null });
+    expect(declined.note).toContain("chose Not now");
+    expect(line(ended("expired"), sent("declined")).action).toBe("ask");
+  });
+});
+
 describe("outgoingAccess", () => {
   const grant = (extra: Partial<StudioFleetWorkers> = {}): StudioFleetWorkers => ({
     status: "allowed",
@@ -242,7 +313,7 @@ describe("outgoingAccess", () => {
   const dated = grant({ renewable: false });
 
   it("offers nothing on a renewable grant until another level is picked", () => {
-    const nothing = { level: "auto", confirm: null, needsCode: false, ready: false };
+    const nothing = { level: "auto", confirm: null, needsCode: false };
     expect(view(grant())).toEqual(nothing);
     expect(view(grant(), picked("auto"))).toEqual(nothing);
     // Its automatic renewal failed, and Persi retries it.
@@ -251,7 +322,6 @@ describe("outgoingAccess", () => {
       level: "full-access",
       confirm: "change",
       needsCode: false,
-      ready: true,
     });
   });
 
@@ -260,7 +330,6 @@ describe("outgoingAccess", () => {
       level: "auto",
       confirm: "extend",
       needsCode: false,
-      ready: true,
     });
     expect(view(grant({ status: "expiring", renewable: false })).confirm).toBe("extend");
     // One button at a time: changing the level starts a new term too.
@@ -272,22 +341,18 @@ describe("outgoingAccess", () => {
     });
   });
 
-  it("asks for a code when this server cannot make one, and waits for it", () => {
+  it("can take a terminal code when this server has no key, and never waits for it", () => {
     const noKey = { pairingConfigured: false };
     expect(view(dated, undefined, noKey)).toMatchObject({
       confirm: "extend",
       needsCode: true,
-      ready: false,
     });
-    expect(view(dated, picked("auto", "  "), noKey).ready).toBe(false);
     expect(view(dated, picked("auto", "code"), noKey)).toMatchObject({
       confirm: "extend",
-      ready: true,
     });
     expect(view(dated, picked("full-access", "code"), noKey)).toMatchObject({
       confirm: "change",
       needsCode: true,
-      ready: true,
     });
     // The key there could not make one: a code is needed even with it.
     expect(view(grant({ renewable: false, problem: "pairing_unavailable" })).needsCode).toBe(true);
@@ -300,7 +365,6 @@ describe("outgoingAccess", () => {
       level: "auto",
       confirm: null,
       needsCode: false,
-      ready: false,
     });
   });
 

@@ -1,7 +1,10 @@
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
 import type { EnvironmentId } from "@specweave-studio/contracts";
-import type { StudioFleetMachine } from "@specweave-studio/contracts/studioFleet";
+import type {
+  StudioFleetMachine,
+  StudioFleetWorkerAsks,
+} from "@specweave-studio/contracts/studioFleet";
 import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon } from "lucide-react";
 import {
   createContext,
@@ -33,6 +36,7 @@ import { ArchivedDisclosure } from "./ArchivedDisclosure";
 import { DetailLine } from "./DetailLine";
 import { AccountsLine } from "./MachineAccountsLine";
 import {
+  AskButton,
   DirectionRow,
   IncomingButton,
   OutgoingAccessControls,
@@ -41,7 +45,9 @@ import {
   type WorkGrantChanges,
 } from "./MachineCardDirections";
 import { MachineColorButton } from "./MachineColor";
-import { incomingLine, outgoingLine } from "./machineDirections.logic";
+import { askMachineToAllow } from "../../studio/fleet";
+import { fleetWorkersView } from "../../studio/fleetWorkers";
+import { askNote, incomingLine, outgoingAskOf, outgoingLine } from "./machineDirections.logic";
 import { MachineSetupAndRepair, useAddForAgentsAllowed } from "./MachineSetupAndRepair";
 import {
   cardConnectSource,
@@ -314,6 +320,7 @@ export function MachineRow({
   allowBack,
   addProject,
   primaryEnvironmentId,
+  asks,
   grantChanges = null,
   durations = false,
   bare = false,
@@ -344,6 +351,8 @@ export function MachineRow({
   addProject?: ReactNode;
   /** This machine's id, for whether this app can add the card's machine from here. */
   primaryEnvironmentId?: EnvironmentId | null;
+  /** Asks between this machine and others; absent where this window may not change access. */
+  asks?: StudioFleetWorkerAsks | undefined;
 }) {
   const tx = useTx();
   const gone = fleet?.gone;
@@ -420,8 +429,30 @@ export function MachineRow({
   // Only for a grant in force: until then the line offers Set up… and the panel its step.
   const access =
     row.workers && row.workers.status !== "not-allowed" ? (fleet?.outgoing ?? null) : null;
+  const ask = outgoingAskOf(asks, row.environmentId);
+  const [asking, setAsking] = useState(false);
+  const [askError, setAskError] = useState<string | null>(null);
+  const sendAsk = async () => {
+    if (asking || !primaryEnvironmentId) return;
+    setAsking(true);
+    setAskError(null);
+    try {
+      await askMachineToAllow(primaryEnvironmentId, row.environmentId);
+    } catch (failure) {
+      setAskError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setAsking(false);
+    }
+  };
+  const outgoingWorkers = access?.workers ?? row.workers?.workers;
   const outgoing = outgoingLine(
     {
+      ask,
+      onlyThere:
+        outgoingWorkers !== undefined &&
+        (outgoingWorkers.status === "allowed" || outgoingWorkers.status === "expiring"
+          ? fleetWorkersView(outgoingWorkers, row.fleetMachine?.pairingConfigured).changeCodeNeeded
+          : fleetWorkersView(outgoingWorkers, row.fleetMachine?.pairingConfigured).codeNeeded),
       there: nickname,
       here: hereLabel,
       workers: row.workers && access ? { ...row.workers, workers: access.workers } : row.workers,
@@ -430,6 +461,10 @@ export function MachineRow({
     },
     tx,
   );
+  const askButton =
+    outgoing.action === "ask" ? (
+      <AskButton here={hereLabel} there={nickname} busy={asking} onAsk={() => void sendAsk()} />
+    ) : null;
   const message =
     grantChanges && grantChanges.about === row.environmentId
       ? grantChanges.error
@@ -500,7 +535,13 @@ export function MachineRow({
   const directions = gone
     ? []
     : [incoming, outgoing].flatMap((line) =>
-        line.allowed ? [line.sentence] : line.note ? [line.note] : [],
+        line.allowed
+          ? line.warn && line.note
+            ? [line.sentence, line.note]
+            : [line.sentence]
+          : line.note
+            ? [line.note]
+            : [],
       );
   const summary = foldable
     ? [
@@ -682,9 +723,23 @@ export function MachineRow({
                 direction="outgoing"
                 line={outgoing}
                 wide={access !== null}
+                message={askError ? { text: tx(askError), alert: true } : null}
                 button={
                   access ? (
-                    <OutgoingAccessControls access={access} here={hereLabel} there={nickname} />
+                    <>
+                      <OutgoingAccessControls
+                        access={access}
+                        here={hereLabel}
+                        there={nickname}
+                        asks={
+                          outgoing.action === "ask" ||
+                          askNote(ask, { there: nickname, here: hereLabel }, tx) !== null
+                        }
+                      />
+                      {askButton}
+                    </>
+                  ) : outgoing.action === "ask" ? (
+                    askButton
                   ) : (
                     <OutgoingButton
                       line={outgoing}
@@ -696,7 +751,7 @@ export function MachineRow({
                   )
                 }
               >
-                {access ? <OutgoingAccessNotes access={access} /> : null}
+                {access ? <OutgoingAccessNotes access={access} there={nickname} /> : null}
               </DirectionRow>
               {screenReadiness ? (
                 // Empty, and so hidden, for a machine that has nothing to say about its screen.

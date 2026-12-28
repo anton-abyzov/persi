@@ -47,6 +47,7 @@ import {
   requestFleetWorkersAccountJoin,
   requestApproveDeviceOnFleetMachine,
   requestFleetWorkersAllow,
+  requestFleetWorkersAsk,
   requestFleetWorkersIncoming,
   requestFleetWorkersStop,
   requestDismissRemoteWorker,
@@ -385,6 +386,12 @@ export const ALLOW_WORKERS_REFUSALS = [
   "Private machine configuration could not be read securely.",
 ] as const;
 
+/** The same for a refused ask, worded in the server's `studioFleetHttp.ts`. */
+export const ASK_REFUSALS = [
+  "Could not save this ask on this machine. Try again.",
+  "That machine has no key to this one, so it cannot read an ask. On that machine, open Settings > Machines and allow this machine there.",
+] as const;
+
 /** Why Allow was refused, in the server's words: a second change within a minute has to wait. */
 export function allowWorkersFailureMessage(cause: Cause.Cause<unknown>): string {
   return (
@@ -635,6 +642,43 @@ export async function dismissStudioRemoteWorker(
   }
   return result.value;
 }
+
+async function sendWorkerAsk(
+  here: EnvironmentId,
+  input: Parameters<typeof requestFleetWorkersAsk>[1],
+  failed: string,
+): Promise<void> {
+  const action = connectionAtomRuntime.atom(
+    requestFleetWorkersAsk(preparedForWorkers(here), input),
+  );
+  const result = await executeAtomQuery(appAtomRegistry, action, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  appAtomRegistry.refresh(fleetAtom(here));
+  if (result._tag === "Failure")
+    throw new Error(
+      messageOfDeclared(result.cause, [
+        "EnvironmentHttpBadRequestError",
+        "EnvironmentHttpForbiddenError",
+        "EnvironmentHttpInternalServerError",
+      ]) ?? failed,
+    );
+}
+/** Asks `target` to let `here` start work there. That machine's owner still chooses Allow. */
+export const askMachineToAllow = (here: EnvironmentId, target: EnvironmentId) =>
+  sendWorkerAsk(
+    here,
+    { action: "ask", environmentId: target },
+    "Could not ask that machine. Refresh, then retry.",
+  );
+/** Not now, to the ask `id` from `coordinator`. */
+export const declineMachineAsk = (here: EnvironmentId, coordinator: EnvironmentId, id: string) =>
+  sendWorkerAsk(
+    here,
+    { action: "decline", environmentId: coordinator, id },
+    "Could not save this answer. Try again.",
+  );
 
 /** Stops new workers there and revokes this server's grant on that machine. */
 export async function stopStudioFleetWorkers(
@@ -908,9 +952,12 @@ export function useMachineWorkGrants(environmentId: EnvironmentId | null) {
     snapshot: Option.getOrNull(AsyncResult.value(result)),
     loading: result.waiting,
     failed: result._tag === "Failure",
-    refresh: () => appAtomRegistry.refresh(workGrantsAtom(environmentId)),
+    refresh: () => refreshMachineWorkGrants(environmentId),
   };
 }
+/** Reads "Who can run work here" again, for a change made outside that list. */
+export const refreshMachineWorkGrants = (environmentId: EnvironmentId | null) =>
+  appAtomRegistry.refresh(workGrantsAtom(environmentId));
 
 function failureMessage(cause: unknown, fallback: string) {
   return badRequestMessage(cause as Cause.Cause<unknown>) ?? fallback;

@@ -234,6 +234,7 @@ async function setupFleetApi(options: {
     Layer.provide(AuthHttp.layerAuthenticatedAuth),
     Layer.provide(
       Layer.mock(Auth.EnvironmentAuth)({
+        listSessions: () => Effect.succeed([]),
         authenticateHttpRequest: () =>
           Effect.succeed({
             sessionId: AuthSessionId.make("synthetic-session"),

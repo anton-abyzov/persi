@@ -59,9 +59,9 @@ const PROBLEMS: Record<NonNullable<StudioFleetWorkers["problem"]>, string> = {
   unsupported: "That machine's Persi is too old to run workers for another machine.",
   route_mismatch: "That machine answers on a different address than configured here.",
   pairing_unavailable:
-    "This machine's key there cannot make a code. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.",
+    "This machine's key there does not work any more, so it cannot renew by itself. On that machine, open Settings > Machines and choose Allow… on this machine's card.",
   pairing_code_rejected:
-    "That machine did not accept the code. A code from Create link does not work here. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.",
+    "That machine did not accept the code. A code works once, for a few minutes, and only for this machine. Without a code: on that machine, open Settings > Machines and choose Allow… on this machine's card.",
   unreachable: "That machine could not be reached.",
   identity_mismatch: "A different Persi answers at that machine's address.",
 };
@@ -101,7 +101,10 @@ export interface FleetWorkersView {
   /** Why the last attempt did not finish, when it did not. */
   readonly problem: string | null;
   readonly action: "allow" | "stop";
-  /** Allowing needs a pairing code made on that machine. */
+  /**
+   * This machine cannot allow itself there: only that machine can, or a code from its
+   * terminal. Never a reason to turn a button off.
+   */
   readonly codeNeeded: boolean;
   /**
    * An allowed grant's access can be changed by allowing again; that needs a

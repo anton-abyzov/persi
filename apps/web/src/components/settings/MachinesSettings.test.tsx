@@ -36,6 +36,7 @@ const runtime = vi.hoisted(() => ({
   // The calls the allow step makes on the other machine.
   readMachines: vi.fn(async (): Promise<unknown[]> => []),
   addMachine: vi.fn(async (): Promise<unknown> => ({})),
+  askMachine: vi.fn(async () => undefined),
   allowWorkers: vi.fn(async (): Promise<unknown> => ({})),
 }));
 
@@ -139,6 +140,7 @@ vi.mock("../../studio/fleet", () => ({
   readStudioFleetMachines: runtime.readMachines,
   addVisibleMachineToStudioFleet: runtime.addMachine,
   allowStudioFleetWorkers: runtime.allowWorkers,
+  askMachineToAllow: runtime.askMachine,
 }));
 vi.mock("../studio/shell/HostLimits", () => ({ useHostLimitBlocks: () => runtime.blocks }));
 vi.mock("../../connection/desktopLocal", () => ({ isThisMachineTarget: () => false }));
@@ -256,6 +258,7 @@ function OpenCardsPanel() {
   );
 }
 import { requestConfirmDialog } from "../../confirmDialog";
+import { getLocalePreference, loadLocaleCatalogs, setLocalePreference } from "../../i18n";
 import { toastManager } from "../ui/toast";
 import { teamRulesMachineLock } from "../../teamRules/teamRulesView";
 
@@ -659,7 +662,7 @@ describe("the access level on the outgoing line", () => {
       renewable: false,
       problem: null,
     },
-    view: { level: "auto", confirm: "extend", needsCode: false, ready: true },
+    view: { level: "auto", confirm: "extend", needsCode: false },
     pairingCode: "",
     busy: false,
     canManage: true,
@@ -672,13 +675,21 @@ describe("the access level on the outgoing line", () => {
     onConfirm: vi.fn(),
     ...extra,
   });
-  const mount = async (line: OutgoingAccessLine | null, arrange?: () => void) => {
+  const mount = async (
+    line: OutgoingAccessLine | null,
+    arrange?: () => void,
+    machineExtra: Partial<StudioFleetMachine> = {},
+  ) => {
     setUp();
     arrange?.();
     runtime.nicknames = { [m4]: "Studio Mac", [m3]: "Work laptop" };
     runtime.fleet = {
       ...(runtime.fleet as object),
-      snapshot: { ...snapshot, machines: [snapshot.machines[0]!] },
+      snapshot: {
+        ...snapshot,
+        machines: [{ ...snapshot.machines[0]!, ...machineExtra }],
+        workerAsks: (runtime.fleet as { asks?: unknown }).asks,
+      },
     };
     if (line) runtime.card = { outgoing: line };
     const { createRoot } = await import("react-dom/client");
@@ -716,21 +727,78 @@ describe("the access level on the outgoing line", () => {
     await done();
   });
 
-  it("asks for the code beside the confirm button and says why a change did not take", async () => {
+  it("hides Extend only while an ask is live, not after the quiet hour of a Not now", async () => {
+    const withAsk = (askAgainAt: string | null) => () => {
+      runtime.fleet = {
+        ...(runtime.fleet as object),
+        asks: {
+          canAsk: [],
+          received: [],
+          sent: [
+            {
+              environmentId: m3,
+              askedAt: "2026-12-28T13:00:00.000Z",
+              state: "declined",
+              askAgainAt,
+            },
+          ],
+        },
+      };
+    };
+    for (const [again, offered] of [
+      ["2026-12-28T15:00:00.000Z", false],
+      [null, true],
+    ] as const) {
+      const { outgoing, done } = await mount(access(), withAsk(again));
+      expect(outgoing.querySelector('[data-direction-action="extend"]') !== null).toBe(offered);
+      await done();
+    }
+  });
+
+  it("says a refused ask in the chosen language, on the line", async () => {
+    const before = getLocalePreference();
+    runtime.askMachine.mockRejectedValueOnce(
+      new Error("Could not ask that machine. Refresh, then retry."),
+    );
+    await loadLocaleCatalogs("de");
+    setLocalePreference("de");
+    try {
+      const { outgoing, done } = await mount(
+        access({ view: { level: "auto", confirm: null, needsCode: true } }),
+        () => {
+          runtime.fleet = {
+            ...(runtime.fleet as object),
+            asks: { canAsk: [m3], received: [], sent: [] },
+          };
+        },
+        { pairingConfigured: false },
+      );
+      const ask = outgoing.querySelector<HTMLButtonElement>('[data-direction-action="ask"]')!;
+      await act(async () => ask.click());
+      expect(outgoing.textContent).toContain("Jener Rechner konnte nicht gefragt werden.");
+      await done();
+    } finally {
+      setLocalePreference(before);
+    }
+  });
+
+  it("keeps the terminal code folded beside the confirm button and says why a change did not take", async () => {
     const { outgoing, done } = await mount(
       access({
-        view: { level: "full-access", confirm: "change", needsCode: true, ready: false },
+        view: { level: "full-access", confirm: "change", needsCode: true },
         error: "Wait a minute.",
       }),
     );
     expect(level(outgoing)!.textContent).toBe("Full access");
-    const code = outgoing.querySelector('[aria-label="Connection code made on Work laptop"]')!;
-    expect(code.getAttribute("placeholder")).toBe("Code made on Work laptop for this machine");
+    const code = outgoing.querySelector('[aria-label="Code from Work laptop\'s terminal"]')!;
+    // Only a machine without an app window needs one, so it stays folded.
+    expect(code.closest("details")!.open).toBe(false);
     const change = outgoing.querySelector<HTMLButtonElement>(
       '[data-direction-action="change-access"]',
     )!;
     expect(change.textContent).toBe("Change access");
-    expect(change.disabled).toBe(true);
+    // The other machine answers for itself; the code is only a way around it.
+    expect(change.disabled).toBe(false);
     expect(outgoing.querySelector('[role="alert"]')!.textContent).toBe("Wait a minute.");
     await done();
   });
@@ -739,7 +807,7 @@ describe("the access level on the outgoing line", () => {
     const { outgoing, done } = await mount(
       access({
         canManage: false,
-        view: { level: "auto", confirm: null, needsCode: false, ready: false },
+        view: { level: "auto", confirm: null, needsCode: false },
       }),
     );
     expect(level(outgoing)!.hasAttribute("data-disabled")).toBe(true);
