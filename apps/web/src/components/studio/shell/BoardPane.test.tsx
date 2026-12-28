@@ -562,9 +562,25 @@ describe("BoardPane", () => {
     await render();
     runtime.pending = true;
     await render();
-    await act(async () => vi.advanceTimersByTime(85_000));
+    // Ticks fall at 120, 150, 180 and 210 s: under 2 minutes of this read each time.
+    await act(async () => vi.advanceTimersByTime(116_000));
     expect(runtime.refresh).not.toHaveBeenCalled();
-    await act(async () => vi.advanceTimersByTime(31_000));
+    // The tick at 240 s finds it pending for 145 s.
+    await act(async () => vi.advanceTimersByTime(30_000));
+    expect(runtime.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives a search typed while the first read is pending its own 2 minutes", async () => {
+    runtime.pending = true;
+    await render();
+    await act(async () => vi.advanceTimersByTime(95_000));
+    // A new query starts for the search; the board stays pending throughout.
+    await type("0002");
+    // Ticks at 120, 150 and 180 s: the search's read is 25, 55 and 85 s old.
+    await act(async () => vi.advanceTimersByTime(86_000));
+    expect(runtime.refresh).not.toHaveBeenCalled();
+    // The tick at 240 s finds it pending for 145 s.
+    await act(async () => vi.advanceTimersByTime(60_000));
     expect(runtime.refresh).toHaveBeenCalledTimes(1);
   });
 

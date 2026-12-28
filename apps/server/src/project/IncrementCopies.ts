@@ -1199,7 +1199,8 @@ async function ledgerBytes(copies: BoardCopies, id: string, copy: IncrementCopy)
 /**
  * Whether a folder copy has its `spec.md`, by path and the copy's metadata
  * (status, reopens, time): a reopen or any metadata change asks again.
- * Trusted for SPEC_SEEN_MS.
+ * Trusted for SPEC_SEEN_MS by lists; opening or moving one increment
+ * (`quietForMs` 0) always looks.
  */
 const specSeen = new Map<string, { readonly at: number; readonly has: boolean }>();
 /**
@@ -1215,7 +1216,7 @@ async function hasSpec(copies: BoardCopies, id: string, copy: IncrementCopy): Pr
   const key = [path, copy.meta.status, copy.meta.reopened, copy.meta.updatedAt ?? ""].join(
     "\u0000",
   );
-  const seen = specSeen.get(key);
+  const seen = copies.quietForMs > 0 ? specSeen.get(key) : undefined;
   if (seen !== undefined && Date.now() - seen.at < SPEC_SEEN_MS) return seen.has;
   const stat = await NodeFSP.stat(path).catch(() => null);
   const has = stat?.isFile() === true;
