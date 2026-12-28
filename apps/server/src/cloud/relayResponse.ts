@@ -4,6 +4,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { isHttpClientError } from "effect/http/HttpClientError";
+import { currentCliName } from "../cli/cliName.ts";
 
 /**
  * A relay request that did not succeed. `unavailable` means it may succeed on
@@ -47,7 +48,7 @@ function recoveryHint(error: RelayProtectedError): string {
     case "RelayAuthInvalidError":
       if (error.independentVerificationRequired)
         return "Use an independently approved key for this operation.";
-      return "Run `specweave-studio connect login` to check this machine's authorization. If the stored credential was revoked, sign out with `specweave-studio connect logout`, then run `specweave-studio connect` again. Restart Persi after signing in.";
+      return `Run \`${currentCliName()} connect login\` to check this machine's authorization. If the stored credential was revoked, sign out with \`${currentCliName()} connect logout\`, then run \`${currentCliName()} connect\` again. Restart Persi after signing in.`;
     case "RelayEnvironmentLinkProofExpiredError":
     case "RelayEnvironmentLinkProofInvalidError":
       return "Check this machine's date and time, update Persi, then restart it.";

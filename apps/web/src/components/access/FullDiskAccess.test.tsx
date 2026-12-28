@@ -78,13 +78,24 @@ it("asks System Settings to offer the agents' executable, or the app itself", ()
     pane: "full-disk-access",
     agentHost: { path: "/opt/node/bin/node", name: "node" },
   });
+  for (const name of ["Persi", "Persi (Nightly)", "SpecWithCode", "SpecWithCode (Nightly)"]) {
+    expect(
+      settingsRequestFor(
+        access({ agentHost: { kind: "app", path: `/Applications/${name}.app`, name } }),
+      ),
+    ).toBe("full-disk-access");
+  }
+  // Another app whose name only starts with the same letters is not Persi.
   expect(
     settingsRequestFor(
       access({
-        agentHost: { kind: "app", path: "/Applications/SpecWithCode.app", name: "SpecWithCode" },
+        agentHost: { kind: "app", path: "/Applications/Persistence.app", name: "Persistence" },
       }),
     ),
-  ).toBe("full-disk-access");
+  ).toEqual({
+    pane: "full-disk-access",
+    agentHost: { path: "/Applications/Persistence.app", name: "Persistence" },
+  });
   expect(
     settingsRequestFor(
       access({

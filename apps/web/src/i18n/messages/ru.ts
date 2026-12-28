@@ -124,13 +124,14 @@ export const ru: Messages = {
   "wizard.connect.noComputers": "Пока нет привязанных компьютеров.",
   "wizard.connect.runThis":
     "Выполните эту команду на каждом компьютере, который хотите подключить. Компьютер станет доступен с других ваших устройств без Tailscale и проброса портов.",
+  "wizard.connect.olderCommand": "На том компьютере нет команды {persi}? Используйте {legacy}.",
   "wizard.connect.keepRunning":
     "Не закрывайте Persi. Выберите выше компьютеры, которые хотите настроить.",
 
-  "wizard.pairing.failed": "Не удалось выполнить сопряжение.",
-  "wizard.pairing.label": "Ссылка для сопряжения",
-  "wizard.pairing.need": "Нужна ссылка для сопряжения?",
-  "wizard.pairing.pairing": "Сопряжение...",
+  "wizard.pairing.failed": "Не удалось подключиться.",
+  "wizard.pairing.label": "Ссылка для подключения",
+  "wizard.pairing.need": "Нужна ссылка для подключения?",
+  "wizard.pairing.pairing": "Подключение...",
   "wizard.pairing.pair": "Подключить",
   "wizard.pairing.runThis": "Выполните эту команду на компьютере с вашим кодом.",
   "wizard.pairing.startFirst":

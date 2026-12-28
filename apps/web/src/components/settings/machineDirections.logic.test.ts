@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId } from "@specweave-studio/contracts";
-import type { StudioWorkGrant } from "@specweave-studio/contracts/studioFleet";
-import { incomingLine, outgoingLine } from "./machineDirections.logic";
+import type { StudioFleetWorkers, StudioWorkGrant } from "@specweave-studio/contracts/studioFleet";
+import {
+  type AccessDraft,
+  accessInForce,
+  draftsAfterAnswer,
+  incomingLine,
+  liveDraft,
+  outgoingAccess,
+  outgoingLine,
+} from "./machineDirections.logic";
 import type { MachineWorkerGrant, MachineWorkHere } from "./machinesSettings.logic";
 
 const m4 = EnvironmentId.make("env-m4");
@@ -146,40 +154,49 @@ describe("outgoingLine", () => {
     } as MachineWorkerGrant["workers"],
   });
 
-  const line = (workers: MachineWorkerGrant | null, canSetUp: boolean) =>
-    outgoingLine({ there: "m4", here: "linux-mini", workers, canSetUp });
+  const line = (workers: MachineWorkerGrant | null, canSetUp: boolean, levelOnLine = false) =>
+    outgoingLine({ there: "Work laptop", here: "Studio Mac", workers, canSetUp, levelOnLine });
 
-  it("names the access this machine has there and offers Change…", () => {
+  it("names the access this machine has there, or leaves it to the control on the line", () => {
     expect(line(workers("allowed"), true)).toEqual({
       allowed: true,
-      sentence: "linux-mini can start work on m4",
+      sentence: "Studio Mac can start work on Work laptop",
       facts: ["Full access", "renews by itself"],
       note: null,
-      action: "change",
+      action: null,
     });
+    expect(line(workers("allowed"), true, true).facts).toEqual(["renews by itself"]);
   });
 
-  it("names the day access there ends when this machine cannot renew it", () => {
-    const expiresAt = "2027-01-02T05:09:10.526Z";
-    expect(line(workers("allowed", { renewable: false, expiresAt }), true).facts).toEqual([
-      "Full access",
-      `until ${day(expiresAt)}`,
-    ]);
-    expect(line(workers("allowed", { renewable: false }), true).facts).toEqual(["Full access"]);
+  it("names the day access there ends only when this machine cannot renew it", () => {
+    const expiresAt = "2027-01-26T15:00:00.000Z";
+    const date = new Date(expiresAt).toLocaleDateString(undefined, {
+      month: "long",
+      day: "numeric",
+    });
+    expect(line(workers("allowed", { renewable: false, expiresAt }), true, true)).toMatchObject({
+      facts: [],
+      note: `Ends ${date}. Studio Mac cannot renew it by itself.`,
+    });
+    expect(line(workers("allowed", { expiresAt }), true, true).note).toBeNull();
+    expect(line(workers("allowed", { renewable: false }), true)).toMatchObject({
+      facts: ["Full access"],
+      note: null,
+    });
   });
 
   it("says Not set up with Set up…, and who stopped it", () => {
     expect(line(null, true)).toMatchObject({
-      sentence: "linux-mini can't start work on m4",
+      sentence: "Studio Mac can't start work on Work laptop",
       facts: ["Not set up"],
       action: "set-up",
     });
     expect(line(workers("not-allowed", { status: "not_allowed" }), false)).toMatchObject({
-      note: "m4 has not allowed it yet.",
+      note: "Work laptop has not allowed it yet.",
       action: null,
     });
     expect(line(workers("not-allowed", { status: "revoked" }), false)).toMatchObject({
-      note: "m4 stopped it.",
+      note: "Work laptop stopped it.",
       action: null,
     });
     expect(line(workers("not-allowed", { status: "allowed" }), false)).toMatchObject({
@@ -195,11 +212,114 @@ describe("outgoingLine", () => {
   it("says where to allow it, with no button, when this app cannot set it up", () => {
     expect(line(null, false)).toEqual({
       allowed: false,
-      sentence: "linux-mini can't start work on m4",
-      facts: ["Allow it on m4 in Settings > Machines"],
+      sentence: "Studio Mac can't start work on Work laptop",
+      facts: ["Allow it on Work laptop in Settings > Machines"],
       note: null,
       action: null,
     });
   });
+});
 
+describe("outgoingAccess", () => {
+  const grant = (extra: Partial<StudioFleetWorkers> = {}): StudioFleetWorkers => ({
+    status: "allowed",
+    access: "auto",
+    expiresAt: "2027-01-26T15:00:00.000Z",
+    renewable: true,
+    problem: null,
+    ...extra,
+  });
+  const picked = (access: AccessDraft["access"], pairingCode = ""): AccessDraft => ({
+    access,
+    pairingCode,
+    over: "auto",
+  });
+  const view = (
+    workers: StudioFleetWorkers,
+    draft?: AccessDraft,
+    { pairingConfigured = true, canChange = true } = {},
+  ) => outgoingAccess({ workers, pairingConfigured, draft, canChange });
+  const dated = grant({ renewable: false });
+
+  it("offers nothing on a renewable grant until another level is picked", () => {
+    const nothing = { level: "auto", confirm: null, needsCode: false, ready: false };
+    expect(view(grant())).toEqual(nothing);
+    expect(view(grant(), picked("auto"))).toEqual(nothing);
+    // Its automatic renewal failed, and Persi retries it.
+    expect(view(grant({ status: "expiring" }))).toEqual(nothing);
+    expect(view(grant(), picked("full-access"))).toEqual({
+      level: "full-access",
+      confirm: "change",
+      needsCode: false,
+      ready: true,
+    });
+  });
+
+  it("offers Extend at the level in force on a grant that cannot renew", () => {
+    expect(view(dated)).toEqual({
+      level: "auto",
+      confirm: "extend",
+      needsCode: false,
+      ready: true,
+    });
+    expect(view(grant({ status: "expiring", renewable: false })).confirm).toBe("extend");
+    // One button at a time: changing the level starts a new term too.
+    expect(view(dated, picked("full-access")).confirm).toBe("change");
+    // With the level unknown there is no same level to send.
+    expect(view(grant({ renewable: false, access: null }))).toMatchObject({
+      level: null,
+      confirm: null,
+    });
+  });
+
+  it("asks for a code when this server cannot make one, and waits for it", () => {
+    const noKey = { pairingConfigured: false };
+    expect(view(dated, undefined, noKey)).toMatchObject({
+      confirm: "extend",
+      needsCode: true,
+      ready: false,
+    });
+    expect(view(dated, picked("auto", "  "), noKey).ready).toBe(false);
+    expect(view(dated, picked("auto", "code"), noKey)).toMatchObject({
+      confirm: "extend",
+      ready: true,
+    });
+    expect(view(dated, picked("full-access", "code"), noKey)).toMatchObject({
+      confirm: "change",
+      needsCode: true,
+      ready: true,
+    });
+    // The key there could not make one: a code is needed even with it.
+    expect(view(grant({ renewable: false, problem: "pairing_unavailable" })).needsCode).toBe(true);
+    // Nothing to press, so nothing to paste.
+    expect(view(grant({ problem: "pairing_unavailable" })).needsCode).toBe(false);
+  });
+
+  it("shows the level in force and no button without Manage access", () => {
+    expect(view(dated, picked("full-access", "code"), { canChange: false })).toEqual({
+      level: "auto",
+      confirm: null,
+      needsCode: false,
+      ready: false,
+    });
+  });
+
+  it("ignores a pick made over a level that changed since, or before anything was allowed", () => {
+    expect(view(grant({ access: "approval-required" }), picked("full-access"))).toMatchObject({
+      level: "approval-required",
+      confirm: null,
+    });
+    const beforeAllow: AccessDraft = { access: "full-access", pairingCode: "", over: null };
+    expect(view(grant(), beforeAllow).level).toBe("auto");
+    expect(liveDraft(beforeAllow, grant({ status: "revoked" }))).toBe(beforeAllow);
+    expect(accessInForce(grant({ status: "expired" }))).toBeNull();
+    // The standalone roster marks none of its drafts, so they stay.
+    const unmarked: AccessDraft = { access: "full-access", pairingCode: "" };
+    expect(liveDraft(unmarked, grant())).toBe(unmarked);
+  });
+
+  it("drops that machine's draft once the change was answered", () => {
+    const drafts = { garden: picked("full-access", "code"), attic: picked("auto") };
+    expect(draftsAfterAnswer(drafts, "garden")).toEqual({ attic: drafts.attic });
+  });
 });

@@ -43,7 +43,7 @@ class MachineRecoveryTest {
         assertEquals("Update needed", base.copy(status = MachineStatus.Unsupported).recoveryTitle)
         assertEquals("Waiting for approval on Office Mac", base.copy(deviceApprovalCode = "BWQ35F").recoveryTitle)
         assertTrue(base.copy(viaConnect = false).recoveryMessage.startsWith("Use Persi to reach this computer."))
-        assertTrue(base.recoveryMessage.contains("ready for your phone"))
+        assertTrue(base.recoveryMessage.contains("Persi remote access is on"))
         // No banner while the first attempt is still inside the connecting grace.
         assertFalse(base.copy(status = MachineStatus.Connecting, isSettling = true).showsRecovery)
         assertTrue(base.copy(status = MachineStatus.Connected, isDisconnected = true).showsRecovery)

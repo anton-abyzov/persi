@@ -244,13 +244,13 @@ class FixtureSmokeTest {
             // Twelve characters, but 0, 1, I and O are not in the code alphabet.
             compose.onNodeWithTag("pairing.manual.code").performTextClearance()
             compose.onNodeWithTag("pairing.manual.code").performTextInput("ABCD-EFGH-IJK0")
-            compose.onNodeWithText("Use the 12-character code shown on your computer.").assertExists()
+            compose.onNodeWithText("Use the 12 characters at the end of the connection link.").assertExists()
             compose.onNodeWithTag("pairing.connect").assertIsNotEnabled()
 
             // A valid code, typed lower case with dashes.
             compose.onNodeWithTag("pairing.manual.code").performTextClearance()
             compose.onNodeWithTag("pairing.manual.code").performTextInput("abcd-efgh-jkmn")
-            compose.waitUntilDoesNotExist(hasText("Use the 12-character code shown on your computer."), timeoutMillis = 5_000)
+            compose.waitUntilDoesNotExist(hasText("Use the 12 characters at the end of the connection link."), timeoutMillis = 5_000)
             compose.onNodeWithTag("pairing.connect").performScrollTo()
             if (live) {
                 compose.onNodeWithTag("pairing.connect").assertIsEnabled()

@@ -2,7 +2,7 @@ import type { MachineConnect, MachinePhones, MachinePhrase } from "./machineNext
 import { PHONE_APP_URL } from "./PhoneConnect.logic";
 
 /** Where a new computer gets the desktop app: macOS, Windows and Linux. */
-export const DESKTOP_APP_URL = "https://specwithcode.com/download";
+export const DESKTOP_APP_URL = "https://persi.dev/download";
 
 /** What the person is adding. */
 export type AddDeviceChoice = "phone" | "computer";
@@ -22,8 +22,8 @@ export interface AddDevicePlan {
   readonly needsConnect: boolean;
   /** The link the code opens, for the choice. */
   readonly url: string;
-  /** The link as a person types it. */
-  readonly shownUrl: string;
+  /** The link as a person types it. Null for a phone, whose stores are searched by name. */
+  readonly shownUrl: string | null;
   /** What to do on the new device, in order. */
   readonly steps: ReadonlyArray<MachinePhrase>;
   /** The way in without Connect or for another account, as the quiet last line. */
@@ -79,7 +79,7 @@ export function addDevicePlan(input: {
       ready,
       needsConnect: connect.kind !== "unavailable" && !on,
       url: PHONE_APP_URL,
-      shownUrl: "specwithcode.com/get",
+      shownUrl: null,
       steps: [
         {
           text: "Scan the code with the phone's camera. It opens the App Store on an iPhone and Google Play on Android.",
@@ -91,8 +91,8 @@ export function addDevicePlan(input: {
         },
       ],
       fallback: {
-        text: { text: "Cannot use Connect? Pair over your own network." },
-        action: { text: "Pair with a private QR code" },
+        text: { text: "No account? Connect with a QR code." },
+        action: { text: "Show QR code" },
         target: PRIVATE_PAIRING_TARGET,
         quiet: false,
       },
@@ -102,9 +102,9 @@ export function addDevicePlan(input: {
     ready,
     needsConnect: connect.kind !== "unavailable" && !on,
     url: DESKTOP_APP_URL,
-    shownUrl: "specwithcode.com/download",
+    shownUrl: "persi.dev/download",
     steps: [
-      { text: "On the new computer, open specwithcode.com/download and install Persi." },
+      { text: "On the new computer, open persi.dev/download and install Persi." },
       signIn,
       {
         text: "Pick {machine} as the main machine and press Allow there. It shows up here by itself.",

@@ -10,6 +10,8 @@ import {
   askTime,
   machineReadinessModel,
   readinessWithoutAsking,
+  viewScreenAction,
+  viewScreenState,
 } from "./screenShareReadiness.logic";
 
 const MACHINE = "Mac Studio";
@@ -189,6 +191,81 @@ describe("a Linux machine's readiness (2018)", () => {
     ]);
     const helper = linux({ screenRecording: false, control: "helper_missing" });
     expect(helper.lines.map(fill).join(" ")).not.toContain("Viewing ready");
+  });
+});
+
+describe("the screen button (2081)", () => {
+  const state = (answer: Parameters<typeof viewScreenState>[0]) => viewScreenState(answer, true);
+  const closed = { app: "not_running", supported: false, enabled: false } as const;
+  const linux = (
+    readiness: Partial<ScreenShareReadiness> = {},
+    over: Partial<ScreenShareMachineReadiness> = {},
+  ) => attached(over, { controlList: "", platform: "linux", ...readiness });
+
+  it("views a screen that can be shown, also when only control is missing", () => {
+    expect(state(attached())).toBe("ready");
+    expect(state(attached({}, { control: "accessibility" }))).toBe("ready");
+    expect(state(linux())).toBe("ready");
+    expect(state(linux({ control: "helper_missing" }))).toBe("ready");
+    // A device allowed at the login screen may view it; the viewer refuses any other.
+    expect(state(linux({ control: "login_screen" }))).toBe("ready");
+  });
+
+  it("tells sharing that is off from a screen that cannot be shown", () => {
+    expect(state(attached({ enabled: false }))).toBe("off");
+    expect(state(attached({ enabled: false }, { screenRecording: false }))).toBe("off");
+    expect(state(linux({}, { enabled: false }))).toBe("off");
+    expect(state({ ...closed, platform: "linux", reason: "service_off" })).toBe("off");
+    expect(state(attached({}, { screenRecording: false }))).toBe("cannot");
+    // A closed app reports sharing as off without knowing.
+    expect(state(closed)).toBe("cannot");
+    expect(state({ ...closed, platform: "linux" })).toBe("cannot");
+    expect(state(attached({ supported: false }))).toBe("cannot");
+    expect(state(linux({ reason: "no_display", control: "no_display" }))).toBe("cannot");
+    expect(state(linux({ control: "other_session" }))).toBe("cannot");
+  });
+
+  it("claims nothing for a machine that has not said", () => {
+    expect(state(undefined)).toBe("unknown");
+    for (const answer of ["old", "refused", "unreachable", "unsupported"] as const)
+      expect(state(answer)).toBe("unknown");
+    expect(state({ ...closed, app: "connecting" })).toBe("unknown");
+    expect(state(attached({ enabled: false }, null))).toBe("unknown");
+  });
+
+  it("is offline without a connection, whatever was read before", () => {
+    for (const answer of [undefined, "refused", attached(), attached({ enabled: false })] as const)
+      expect(viewScreenState(answer, false)).toBe("offline");
+  });
+
+  it("opens the screen only where it may show, else the card's line", () => {
+    const view = { label: "View screen", enabled: true, press: "view", ways: true };
+    expect(viewScreenAction("ready")).toEqual(view);
+    expect(viewScreenAction("unknown")).toEqual(view);
+    expect(viewScreenAction("offline")).toMatchObject({ label: "View screen", enabled: false });
+    expect(viewScreenAction("off")).toEqual({
+      label: "Screen is off",
+      enabled: true,
+      press: "line",
+      ways: false,
+    });
+    expect(viewScreenAction("cannot")).toMatchObject({ label: "Can't view yet", press: "line" });
+  });
+
+  it("never leads to a line that says the screen is ready", () => {
+    const unviewable = [
+      attached({ enabled: false }),
+      attached({}, { screenRecording: false }),
+      attached({ supported: false }),
+      closed,
+      linux({}, { enabled: false }),
+      linux({ reason: "no_display" }),
+      linux({ control: "other_session" }),
+    ];
+    for (const answer of unviewable) {
+      expect(viewScreenAction(state(answer)).press).toBe("line");
+      expect(machineReadinessModel(answer, MACHINE).tone).not.toBe("ready");
+    }
   });
 });
 

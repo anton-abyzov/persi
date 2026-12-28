@@ -39,6 +39,11 @@ import { readFile } from "node:fs/promises";
 import { fleetProbeFetch, probeFleetList, renderFleetTable } from "../fleet/fleetListTable.ts";
 import { makeFleetLink } from "../fleet/fleetTransport.ts";
 import {
+  addFleetWorkFallback,
+  FleetWorkFallbackError,
+  removeFleetWorkFallbackOf,
+} from "../fleet/fleetWorkFallback.ts";
+import {
   StudioFleetDiskRoomFullRead,
   StudioFleetUpdateVersion,
 } from "@specweave-studio/contracts/studioFleet";
@@ -63,7 +68,7 @@ import {
   removeFleetMachineEverywhere,
   revokeWorkerAccessByLabel,
 } from "../studioFleetJoin.ts";
-import { crossMachineCliName, invokedCliName } from "./cliName.ts";
+import { crossMachineCliName, currentCliName } from "./cliName.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
 import { type FleetInviteVia, fleetInviteLabel } from "../studioFleetInvite.ts";
 import {
@@ -75,9 +80,6 @@ import {
   LiveServiceUnsupportedError,
 } from "./liveService.ts";
 import { type DiscoveredPairTarget, discoverPairTarget, makePairServerConfig } from "./pair.ts";
-
-/** The name the user typed, so printed commands can be pasted as they are. */
-const cliName = () => invokedCliName({ env: process.env.STUDIO_CLI_NAME, argv1: process.argv[1] });
 
 export class FleetCommandError extends Schema.TaggedError<FleetCommandError>()(
   "FleetCommandError",
@@ -91,7 +93,9 @@ export class FleetCommandError extends Schema.TaggedError<FleetCommandError>()(
 const fleetFailure = (error: unknown) =>
   new FleetCommandError({
     detail:
-      error instanceof FleetJoinError || error instanceof FleetError
+      error instanceof FleetJoinError ||
+      error instanceof FleetError ||
+      error instanceof FleetWorkFallbackError
         ? error.message
         : "The private machine list could not be changed.",
   });
@@ -229,14 +233,14 @@ const inviteCommand = Command.make("invite", {
           ? `${url} (private to your tailnet)`
           : `${url} (Persi)`;
       const revoke = invitation.sessionId
-        ? `Revoke it with \`${cliName()} auth session revoke ${invitation.sessionId}\`.`
-        : `Use it within an hour, by ${invitation.redeemBy ?? "then"}; it works once, and anyone who sees it first can use it from the internet. Revoke it unused with \`${cliName()} auth pairing revoke ${invitation.pairingId ?? "<id>"}\`.`;
+        ? `Revoke it with \`${currentCliName()} auth session revoke ${invitation.sessionId}\`.`
+        : `Use it within an hour, by ${invitation.redeemBy ?? "then"}; it works once, and anyone who sees it first can use it from the internet. Revoke it unused with \`${currentCliName()} auth pairing revoke ${invitation.pairingId ?? "<id>"}\`.`;
       // A v2 line (no session id) needs a main machine from this release on.
       const compatibility = invitation.sessionId
         ? []
         : [
             "",
-            `Note: a main machine on an older Persi does not accept this line. Update it, or run \`${cliName()} fleet invite --via tailscale\` for a Tailscale-only line.`,
+            `Note: a main machine on an older Persi does not accept this line. Update it, or run \`${currentCliName()} fleet invite --via tailscale\` for a Tailscale-only line.`,
           ];
       yield* Console.log(
         [
@@ -245,7 +249,7 @@ const inviteCommand = Command.make("invite", {
           "On your primary machine, run:",
           "",
           // Run on the primary machine, which may predate the persi name.
-          `  ${crossMachineCliName(cliName())} fleet add ${code}`,
+          `  ${crossMachineCliName(currentCliName())} fleet add ${code}`,
           "",
           "or paste the line below into Settings > Machines > Add a machine there.",
           "",
@@ -317,6 +321,76 @@ const addCommand = Command.make("add", {
   ),
 );
 
+const addAddressCommand = Command.make("add-address", {
+  baseDir: baseDirFlag,
+  check: Flag.Boolean("check").pipe(
+    Flag.withDescription("Check that the address can be saved, and change nothing."),
+    Flag.withDefault(false),
+  ),
+  machine: Argument.String("machine").pipe(
+    Argument.withDescription("The machine's id or name, as `fleet list` shows it."),
+  ),
+  address: Argument.String("address").pipe(
+    Argument.withDescription("Its Tailscale address, such as https://studio-mac.example.ts.net."),
+  ),
+}).pipe(
+  Command.withDescription(
+    "On the primary machine: save a Tailscale address that agents here fall back to when a machine added over Persi does not answer there. Browsers and phones do not use it, and no access changes.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const baseDir = yield* resolveFleetBaseDir(flags.baseDir);
+      const added = yield* Effect.tryPromise({
+        try: () =>
+          addFleetWorkFallback({
+            baseDir,
+            machine: flags.machine,
+            address: flags.address,
+            check: flags.check,
+            link: makeFleetLink({ fetch: globalThis.fetch, baseDir }),
+          }),
+        catch: fleetFailure,
+      });
+      yield* Console.log(
+        [
+          `${added.tailscaleUrl} answers as ${added.label} (${added.environmentId}).`,
+          added.change === "checked"
+            ? "It can be saved. Nothing was changed."
+            : added.change === "unchanged"
+              ? "It was already saved. Nothing was changed."
+              : `Saved. Agents here use it when ${added.label} does not answer over Persi. Remove it with \`${currentCliName()} fleet remove-address ${added.id}\`.`,
+          "",
+        ].join("\n"),
+      );
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+  ),
+);
+
+const removeAddressCommand = Command.make("remove-address", {
+  baseDir: baseDirFlag,
+  machine: Argument.String("machine").pipe(
+    Argument.withDescription("The machine's id or name, as `fleet list` shows it."),
+  ),
+}).pipe(
+  Command.withDescription(
+    "On the primary machine: forget the address `add-address` saved. The machine and its access stay.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const baseDir = yield* resolveFleetBaseDir(flags.baseDir);
+      const { label, removed } = yield* Effect.tryPromise({
+        try: () => removeFleetWorkFallbackOf(baseDir, flags.machine),
+        catch: fleetFailure,
+      });
+      yield* Console.log(
+        removed
+          ? `Removed the Tailscale address saved for ${label}.\n`
+          : `No Tailscale address was saved for ${label}. Nothing was changed.\n`,
+      );
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+  ),
+);
+
 /** This machine's environment id from the file in its home; empty when there is none. */
 const environmentIdFile = (baseDir: string) =>
   Effect.tryPromise(() => readFile(join(baseDir, "userdata", "environment-id"), "utf8")).pipe(
@@ -357,7 +431,7 @@ const listCommand = Command.make("list", { baseDir: baseDirFlag }).pipe(
           return;
         }
         yield* Console.log(
-          `No other machines are configured. Run \`${crossMachineCliName(cliName())} fleet invite --coordinator '<main-machine-environment-id>'\` on one. Replace <main-machine-environment-id> with the environment ID from Settings > Machines on your main machine. This explicitly approves that machine to manage access here. Then \`fleet add\` here.\n`,
+          `No other machines are configured. Run \`${crossMachineCliName(currentCliName())} fleet invite --coordinator '<main-machine-environment-id>'\` on one. Replace <main-machine-environment-id> with the environment ID from Settings > Machines on your main machine. This explicitly approves that machine to manage access here. Then \`fleet add\` here.\n`,
         );
         return;
       }
@@ -485,7 +559,7 @@ const removeCommand = Command.make("remove", {
         });
       }
       // Its one command runs on the removed machine, which may predate the persi name.
-      yield* Console.log(`${fleetRemoveSummary(removed, crossMachineCliName(cliName()))}\n`);
+      yield* Console.log(`${fleetRemoveSummary(removed, crossMachineCliName(currentCliName()))}\n`);
       const sent = yield* Effect.promise(() => secretsSentTo(baseDir, removed.environmentId));
       if (sent.length > 0)
         yield* Console.log(
@@ -972,6 +1046,8 @@ export const fleetCommand = Command.make("fleet").pipe(
   Command.withSubcommands([
     inviteCommand,
     addCommand,
+    addAddressCommand,
+    removeAddressCommand,
     listCommand,
     removeCommand,
     updateCommand,

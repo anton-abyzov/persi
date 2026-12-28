@@ -117,14 +117,16 @@ export const es: Messages = {
   "wizard.connect.noComputers": "Aún no hay equipos vinculados.",
   "wizard.connect.runThis":
     "Ejecuta esto en cada equipo que quieras conectar. El equipo será accesible desde tus otros dispositivos, sin Tailscale ni redirección de puertos.",
+  "wizard.connect.olderCommand":
+    "¿Ese equipo no tiene el comando {persi}? Usa {legacy} en su lugar.",
   "wizard.connect.keepRunning":
     "Mantén Persi abierto. Selecciona arriba los equipos que quieres configurar.",
 
-  "wizard.pairing.failed": "No se pudo emparejar.",
-  "wizard.pairing.label": "Enlace de emparejamiento",
-  "wizard.pairing.need": "¿Necesitas un enlace de emparejamiento?",
-  "wizard.pairing.pairing": "Emparejando...",
-  "wizard.pairing.pair": "Emparejar",
+  "wizard.pairing.failed": "No se pudo conectar.",
+  "wizard.pairing.label": "Enlace de conexión",
+  "wizard.pairing.need": "¿Necesitas un enlace de conexión?",
+  "wizard.pairing.pairing": "Conectando...",
+  "wizard.pairing.pair": "Conectar",
   "wizard.pairing.runThis": "Ejecuta esto en el equipo donde está tu código.",
   "wizard.pairing.startFirst":
     "Primero abre Persi o ejecuta {serve}. Añade {tailscale} para usar tu tailnet.",

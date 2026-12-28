@@ -70,6 +70,7 @@ import * as ServerHttp from "./http.ts";
 import { layerApiBodyLimit } from "./httpBodyLimit.ts";
 import { guardHttpResponseWriteErrors, holdEarlyHttpRequests } from "./httpResponseErrorGuard.ts";
 import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
+import { adoptServerCliName } from "./cli/cliName.ts";
 import { fixPath } from "./os-jank.ts";
 import { noteServerPathRead } from "./serverPath.ts";
 import * as ReadinessSweep from "./machineTools/readinessSweep.ts";
@@ -1548,6 +1549,8 @@ const layerMakeServer = Layer.unwrap(
     yield* noteServerPathRead;
     // After fixPath, so tools the app installed come after the person's own.
     yield* seedManagedToolPath(config.baseDir);
+    // After fixPath, so the lookup sees the commands the person's own shell finds.
+    yield* Effect.sync(adoptServerCliName);
     // After fixPath, so the shim wraps the git the user's shell finds.
     const hostEnvironment = yield* HostProcessEnvironment;
     const hostPlatform = yield* HostProcessPlatform;

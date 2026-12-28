@@ -3401,10 +3401,10 @@
     },
     {
       "id": "pair-phone-private",
-      "name": "Pair a phone with a private QR code",
+      "name": "Connect a phone with a QR code",
       "benefit": "Connect a phone over your own Wi-Fi or Tailscale without a Persi account.",
       "area": "phone-and-watch",
-      "where": "Settings > Machines > Your phone > Pair with a private QR code; iPhone: Pair with a link or QR code; Android: Pair with a QR code or link",
+      "where": "Settings > Machines > Add a device or machine > A phone > Show QR code; iPhone: Scan QR code; Android: Connect with a QR code or link",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
       "guide": "remote-access"
     },
@@ -3420,9 +3420,9 @@
     {
       "id": "phone-machines-screen",
       "name": "Machines on your phone",
-      "benefit": "On the phone, see which computers are online, choose one, pause its connection or pair again.",
+      "benefit": "On the phone, see which computers are online, choose one, pause its connection or connect again.",
       "area": "phone-and-watch",
-      "where": "Phone app drawer > Machines > a computer > Disconnect, Reconnect or Pair again",
+      "where": "Phone app drawer > Machines > a computer > Disconnect, Reconnect or Connect again",
       "platforms": ["ios", "android"],
       "guide": "remote-access"
     },
@@ -3638,7 +3638,7 @@
       "name": "Persi in the phone's browser",
       "benefit": "Open your computer's Persi page on a phone without installing an app.",
       "area": "phone-and-watch",
-      "where": "Settings > Machines > Your phone > Pair with a private QR code > Computer address · no pairing code; open it in the phone's browser",
+      "where": "Settings > Machines > Add a device or machine > A phone > Show QR code > Copy computer address; open it in the phone's browser",
       "platforms": ["web"],
       "guide": "remote-access"
     },
@@ -3818,7 +3818,7 @@
       "name": "Terminal on another machine",
       "benefit": "Open a shell on a linked computer inside Persi, without setting up SSH.",
       "area": "your-machines-and-remote-access",
-      "where": "Settings > Machines > Other machines > a machine's card > ⋯ > Connection details > Terminal on <machine>",
+      "where": "Settings > Machines > Other machines > a machine's card > Set up and repair > Terminal",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "add-a-machine#open-its-terminal"
     },
@@ -3827,7 +3827,7 @@
       "name": "Check readiness",
       "benefit": "See what a computer still needs before agents can work on it: sign-ins, Git, GitHub and command-line tools.",
       "area": "your-machines-and-remote-access",
-      "where": "Settings > Machines > Other machines > a machine's card > ⋯ > Connection details > Check readiness",
+      "where": "Settings > Machines > Other machines > a machine's card > Set up and repair > Check readiness",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "add-a-machine#give-it-a-project-and-check-it"
     },
@@ -3836,7 +3836,7 @@
       "name": "Remove a machine",
       "benefit": "Unlink a computer you no longer use. An old record left by a computer you set up again can be cleared too.",
       "area": "your-machines-and-remote-access",
-      "where": "Settings > Machines > Other machines > a machine's card > ⋯ > Connection details > ⋯ > Remove machine; phone: a machine's page > Remove machine; Terminal: persi fleet remove <machine>",
+      "where": "Settings > Machines > Other machines > a machine's card > ⋯ > Remove machine; phone: a machine's page > Remove machine; Terminal: persi fleet remove <machine>",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
       "guide": "add-a-machine#remove-a-machine"
     },
@@ -3870,8 +3870,8 @@
     },
     {
       "id": "authorized-clients",
-      "name": "Authorized clients and pairing links",
-      "benefit": "See the browsers and apps allowed to open this computer, make a one-time pairing link, and revoke access.",
+      "name": "Authorized clients and connection links",
+      "benefit": "See the browsers and apps allowed to open this computer, make a one-time connection link, and revoke access.",
       "area": "your-machines-and-remote-access",
       "where": "Settings > Machines > Advanced > Advanced: run agents on this machine, network access, … > Authorized clients > Create link",
       "platforms": ["mac", "windows", "linux", "web"],
@@ -3880,7 +3880,7 @@
     {
       "id": "hosted-web-app",
       "name": "Open your machines in a browser",
-      "benefit": "Open a computer's Persi in a browser elsewhere with a pairing link, with nothing to install there.",
+      "benefit": "Open a computer's Persi in a browser elsewhere with a connection link, with nothing to install there.",
       "area": "your-machines-and-remote-access",
       "where": "Settings > Machines > Advanced > Advanced: run agents on this machine, network access, … > Authorized clients > Create link > Share, then open the link in a browser",
       "platforms": ["web"],
@@ -3959,7 +3959,7 @@
       "name": "Provision a machine",
       "benefit": "Checks a Mac or Linux computer, installs the tools it is missing where it can, and shows what needs your help, such as Git on a Mac.",
       "area": "your-machines-and-remote-access",
-      "where": "Settings > Machines > Other machines > a machine's card > ⋯ > Connection details > Provision; Terminal: persi provision",
+      "where": "Settings > Machines > Other machines > a machine's card > Set up and repair > Install tools; Terminal: persi provision",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "provision-a-machine"
     },
@@ -4131,7 +4131,7 @@
       "name": "Remind a machine to set up screen sharing",
       "benefit": "See what another computer still needs for screen sharing and leave a reminder in Persi there, then see whether it was seen.",
       "area": "your-machines-and-remote-access",
-      "where": "Settings > Machines > Other machines > a machine's card > Remind me on <machine> (shown when something is missing)",
+      "where": "Settings > Machines > Other machines > a machine's card > the arrow that opens it > Remind me on <machine> (shown when something is missing)",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "shared-desktop#use-it"
     },

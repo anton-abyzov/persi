@@ -124,14 +124,16 @@ export const de: Messages = {
   "wizard.connect.noComputers": "Noch keine Computer verknüpft.",
   "wizard.connect.runThis":
     "Führe das auf jedem Computer aus, den du verbinden willst. Dann ist er von deinen anderen Geräten erreichbar, ohne Tailscale oder Portweiterleitung.",
+  "wizard.connect.olderCommand":
+    "Kein Befehl {persi} auf diesem Computer? Verwende stattdessen {legacy}.",
   "wizard.connect.keepRunning":
     "Lass Persi laufen. Wähle oben die Computer aus, die du einrichten willst.",
 
-  "wizard.pairing.failed": "Kopplung fehlgeschlagen.",
-  "wizard.pairing.label": "Kopplungslink",
-  "wizard.pairing.need": "Brauchst du einen Kopplungslink?",
-  "wizard.pairing.pairing": "Kopple...",
-  "wizard.pairing.pair": "Koppeln",
+  "wizard.pairing.failed": "Verbindung fehlgeschlagen.",
+  "wizard.pairing.label": "Verbindungslink",
+  "wizard.pairing.need": "Brauchst du einen Verbindungslink?",
+  "wizard.pairing.pairing": "Verbinde...",
+  "wizard.pairing.pair": "Verbinden",
   "wizard.pairing.runThis": "Führe das auf dem Computer mit deinem Code aus.",
   "wizard.pairing.startFirst":
     "Starte zuerst Persi oder führe {serve} aus. Füge {tailscale} hinzu, um dein Tailnet zu nutzen.",

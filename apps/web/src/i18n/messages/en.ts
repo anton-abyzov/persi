@@ -124,14 +124,15 @@ export const en = {
   "wizard.connect.noComputers": "No computers linked yet.",
   "wizard.connect.runThis":
     "Run this on each computer you want to connect. It makes the computer reachable from your other devices, with no Tailscale or port forwarding.",
+  "wizard.connect.olderCommand": "No {persi} command on that computer? Use {legacy} instead.",
   "wizard.connect.keepRunning":
     "Keep Persi running. Select the computers you want to set up above.",
 
-  "wizard.pairing.failed": "Pairing failed.",
-  "wizard.pairing.label": "Pairing link",
-  "wizard.pairing.need": "Need a pairing link?",
-  "wizard.pairing.pairing": "Pairing...",
-  "wizard.pairing.pair": "Pair",
+  "wizard.pairing.failed": "Could not connect.",
+  "wizard.pairing.label": "Connection link",
+  "wizard.pairing.need": "Need a connection link?",
+  "wizard.pairing.pairing": "Connecting...",
+  "wizard.pairing.pair": "Connect",
   "wizard.pairing.runThis": "Run this on the computer with your code.",
   "wizard.pairing.startFirst":
     "Start Persi first, or run {serve}. Add {tailscale} to use your tailnet.",

@@ -306,9 +306,12 @@ export function ProvisionMachineSheet({
 export function ProvisionMachineButton({
   environmentId,
   environmentLabel,
+  label,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
+  /** The button's own words, already translated; "Provision" otherwise. */
+  readonly label?: string | undefined;
 }) {
   const tx = useTx();
   const supported =
@@ -327,7 +330,7 @@ export function ProvisionMachineButton({
         onClick={() => setOpen(true)}
       >
         <PackageIcon aria-hidden />
-        {tx("Provision")}
+        {label ?? tx("Provision")}
       </Button>
       {open ? (
         <ProvisionMachineSheet

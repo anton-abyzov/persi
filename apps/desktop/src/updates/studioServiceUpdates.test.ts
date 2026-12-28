@@ -16,8 +16,8 @@ import {
   hasPendingForcedInstall,
   SERVICE_INSTALL_REQUEST_TTL_MAX_MS,
   launchdFailureReason,
-  LINUX_SERVICE_REPAIR_MESSAGE,
-  LINUX_SERVICE_UPDATES_MESSAGE,
+  linuxServiceRepairMessage,
+  linuxServiceUpdatesMessage,
   makeServiceUpdateController,
   parseServiceInstallOptions,
   postponeAutomaticPauseChange,
@@ -1292,10 +1292,10 @@ describe("studioServiceUpdates", () => {
         status: "manual-required",
         identity: null,
         installedVersion: "1.0.62",
-        message: LINUX_SERVICE_UPDATES_MESSAGE,
+        message: linuxServiceUpdatesMessage(),
       });
-      expect(LINUX_SERVICE_UPDATES_MESSAGE).toContain("specweave-studio update");
-      expect(LINUX_SERVICE_UPDATES_MESSAGE).not.toMatch(/launchctl|launchd|Mac/);
+      expect(linuxServiceUpdatesMessage("persi")).toContain("`persi update`");
+      expect(linuxServiceUpdatesMessage()).not.toMatch(/launchctl|launchd|Mac/);
       expect(controller.pendingForcedInstall(Date.parse("2026-10-20T12:00:00.000Z"))).toBe(false);
     });
 
@@ -1312,10 +1312,10 @@ describe("studioServiceUpdates", () => {
       await expect(linuxController("/home/a/.specwithcode").repairAgent()).rejects.toMatchObject({
         _tag: "ServiceAgentError",
         step: "repair",
-        message: LINUX_SERVICE_REPAIR_MESSAGE,
+        message: linuxServiceRepairMessage(),
       });
-      expect(LINUX_SERVICE_REPAIR_MESSAGE).toContain("systemctl --user restart studio.service");
-      expect(LINUX_SERVICE_REPAIR_MESSAGE).not.toMatch(/launchctl|this Mac/);
+      expect(linuxServiceRepairMessage()).toContain("systemctl --user restart studio.service");
+      expect(linuxServiceRepairMessage()).not.toMatch(/launchctl|this Mac/);
     });
 
     it("stays not managed without an attached installed service", () => {

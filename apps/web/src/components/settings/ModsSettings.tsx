@@ -270,9 +270,7 @@ export function ModsSettingsPanel() {
                     "Ask your agent to validate the folder, then refresh this list and review the files and permissions.",
                   )}
                 </p>
-                <code className="block break-all text-xs">
-                  specweave-studio mods validate &lt;folder&gt;
-                </code>
+                <code className="block break-all text-xs">persi mods validate &lt;folder&gt;</code>
               </div>
             </details>
           </div>

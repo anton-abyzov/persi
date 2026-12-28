@@ -284,8 +284,8 @@ export const zh: PhraseCatalog = {
   "Other thread alerts": "其他会话提醒",
   Overrides: "覆盖设置",
   "Paid API models": "付费 API 模型",
-  "Pair a phone": "配对手机",
-  "Pair a phone with a private QR code": "用私有二维码配对手机",
+  "Connect a phone": "连接手机",
+  "Connect a phone with a QR code": "用二维码连接手机",
   "Panel animations": "面板动画",
   "Pause running work after": "多久后暂停运行中的工作",
   Permissions: "权限",
@@ -1308,7 +1308,7 @@ export const zh: PhraseCatalog = {
   "Show less": "收起",
   "Connect a machine to see its MCP servers.": "连接一台电脑以查看其 MCP 服务器。",
   "Granted scopes": "已授予的权限",
-  "Pairing link scopes": "配对链接权限",
+  "Connection link scopes": "连接链接权限",
   "Create a new link to share from this client.": "创建一个新链接以从此客户端分享。",
   "No address another machine can open yet. Turn on Persi remote access, Tailscale HTTPS or Network access above for a shareable link, or copy the code and enter it with this machine's address.":
     "还没有其他电脑可以打开的地址。请在上方开启 Persi 远程访问、Tailscale HTTPS 或网络访问以获得可分享的链接，或复制代码并与此电脑的地址一起输入。",
@@ -1316,15 +1316,16 @@ export const zh: PhraseCatalog = {
   "Copy code": "复制代码",
   "Show link": "显示链接",
   "Show code": "显示代码",
-  "Hosted app pairing link": "托管应用配对链接",
-  "Pairing link": "配对链接",
+  "Hosted app connection link": "托管应用连接链接",
+  "Connection code": "连接码",
+  "Connection link": "连接链接",
   "Clipboard copy is unavailable here. Open or manually copy this hosted app link on the device you want to connect.":
     "此处无法复制到剪贴板。请在要连接的设备上打开或手动复制此托管应用链接。",
-  "Clipboard copy is unavailable here. Open or manually copy this full pairing URL on the device you want to connect.":
-    "此处无法复制到剪贴板。请在要连接的设备上打开或手动复制此完整配对 URL。",
+  "Clipboard copy is unavailable here. Open or manually copy this full connection link on the device you want to connect.":
+    "此处无法复制到剪贴板。请在要连接的设备上打开或手动复制此完整连接链接。",
   "Clipboard copy is unavailable here. Manually copy this code into another client.":
     "此处无法复制到剪贴板。请手动将此代码复制到另一个客户端。",
-  "Pairing link — scan to open on another device": "配对链接：扫描后在另一台设备上打开",
+  "QR code to open on another device": "用于在另一台设备上打开的二维码",
   "Revoking…": "正在撤销…",
   Revoke: "撤销",
   "Endpoint the pairing QR code and URL use": "配对二维码和 URL 使用的地址",
@@ -1338,14 +1339,14 @@ export const zh: PhraseCatalog = {
   "Revoke {count} unused": "撤销 {count} 个未使用的登录",
   "Computer sign-ins paired by link or code with no connection for 24 hours":
     "通过链接或代码配对且 24 小时无连接的电脑登录",
-  "Revoke {count} computer sign-ins that have had no connection for 24 hours? A computer that was only switched off for a day is among them and will need a new pairing link or code. This app, connected clients, phones, your other machines and their keys are kept.":
-    "要撤销 {count} 个 24 小时无连接的电脑登录吗？只是关机一天的电脑也在其中，之后需要新的配对链接或代码。此应用、已连接的客户端、手机、你的其他机器及其密钥会保留。",
+  "Revoke {count} computer sign-ins that have had no connection for 24 hours? A computer that was only switched off for a day is among them and will need a new connection link or code. This app, connected clients, phones, your other machines and their keys are kept.":
+    "要撤销 {count} 个 24 小时无连接的电脑登录吗？只是关机一天的电脑也在其中，之后需要新的连接链接或代码。此应用、已连接的客户端、手机、你的其他机器及其密钥会保留。",
   "Revoked {count} unused sign-ins": "已撤销 {count} 个未使用的登录",
   "Could not revoke {count} sign-ins": "无法撤销 {count} 个登录",
   "Create link": "创建链接",
-  "Create pairing link": "创建配对链接",
-  "Generate a one-time link that another device can use to pair with this backend as an authorized client.":
-    "生成一个一次性链接，另一台设备可用它作为授权客户端与此后端配对。",
+  "Create connection link": "创建连接链接",
+  "Make a one-time link that connects another device to this computer.":
+    "创建一次性链接，将另一台设备连接到这台电脑。",
   "Client label (optional)": "客户端标签（可选）",
   "e.g. Living room iPad": "例如：客厅的 iPad",
   "Limit what the paired client can do.": "限制已配对客户端可以执行的操作。",
@@ -1355,7 +1356,7 @@ export const zh: PhraseCatalog = {
   "This client can create or revoke access for other devices.":
     "此客户端可以为其他设备创建或撤销访问权限。",
   "Creating…": "正在创建…",
-  "No pairing links or client sessions.": "没有配对链接或客户端会话。",
+  "No connection links or client sessions.": "没有连接链接或客户端会话。",
   "Setup required": "需要设置",
   "Set as default": "设为默认",
   "Reachable at": "访问地址",
@@ -1374,8 +1375,8 @@ export const zh: PhraseCatalog = {
   "Remove from this device…": "从此设备移除…",
   "Sign in": "登录",
   Host: "主机",
-  "Paste a full pairing URL here to fill both fields automatically.":
-    "在此粘贴完整的配对 URL，即可自动填写两个字段。",
+  "Paste a full connection link here to fill in both fields.":
+    "在此粘贴完整的连接链接，即可填写两个字段。",
   "This machine is on your Persi account. This app can open it through Connect too.":
     "这台电脑在你的 Persi 账户中。此应用也可以通过 Connect 打开它。",
   "Add Persi": "添加 Persi",
@@ -1445,8 +1446,8 @@ export const zh: PhraseCatalog = {
   "HTTPS endpoint": "HTTPS 地址",
   "Pending MagicDNS endpoint": "等待中的 MagicDNS 地址",
   Enable: "启用",
-  "Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.":
-    "通过另一个地址（例如其 Tailscale 名称）重新配对这台电脑。它会加入现有路由，而不是添加第二台电脑。",
+  "Connect this computer again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second computer.":
+    "通过另一个地址（例如它的 Tailscale 名称）再次连接这台电脑。它会加入现有路由，而不会添加第二台电脑。",
   value: "值",
   "Choice value": "选项值",
   "Choice label": "选项标签",
@@ -1883,9 +1884,7 @@ export const zh: PhraseCatalog = {
   "Could not read who can run work here. Refresh to retry.":
     "无法读取谁可以在这里运行工作。请刷新重试。",
   "Checking who can run work here…": "正在检查谁可以在这里运行工作…",
-  "Checking your machines…": "正在检查你的电脑…",
   "No machines yet.": "还没有电脑。",
-  "Advanced connection settings": "高级连接设置",
   "also on {value}": "也在 {value} 上",
   "also on": "也在",
   "Same account on {value}": "{value} 上的同一账户",
@@ -1993,20 +1992,22 @@ export const zh: PhraseCatalog = {
   "Turning on…": "正在开启…",
   "This phone": "这部手机",
   "Remove phone": "移除手机",
-  "Pair with a private QR code": "使用私有二维码配对",
-  "Computer address · no pairing code": "电脑地址 · 无配对码",
+  "Show QR code": "显示二维码",
+  "Or search for Persi in the App Store or Google Play.":
+    "或在 App Store 或 Google Play 中搜索 Persi。",
   "Copy computer address": "复制电脑地址",
-  "This window cannot create pairing codes. Reopen Persi with access to this computer.":
-    "此窗口无法创建配对码。请以可访问这台电脑的方式重新打开 Persi。",
-  "Ready to scan. The phone has not confirmed a connection yet.": "可以扫描了。手机尚未确认连接。",
-  "This code expired. Generate a new code when your phone is ready.":
-    "此代码已过期。手机准备好后请生成新代码。",
-  "The computer address changed. Generate a new code for this address.":
-    "电脑地址已改变。请为此地址生成新代码。",
+  "This window cannot make a QR code. Reopen Persi with access to this computer.":
+    "此窗口无法创建二维码。请以对这台电脑的访问权限重新打开 Persi。",
+  "Works once, until {time}": "仅可使用一次，{time} 前有效",
+  "This QR code expired. Show a new one when the phone is ready.":
+    "此二维码已过期。手机准备好后请显示新的二维码。",
+  "This computer's address changed. Show a new QR code for it.":
+    "这台电脑的地址已更改。请为它显示新的二维码。",
   "Set up Tailscale HTTPS": "设置 Tailscale HTTPS",
-  "Copy pairing link": "复制配对链接",
-  "Generate pairing code": "生成配对码",
-  "Generate new code": "生成新代码",
+  "Copy connection link": "复制连接链接",
+  "Get Persi on the phone: search for it in the App Store or Google Play.":
+    "在手机上获取 Persi：在 App Store 或 Google Play 中搜索。",
+  "Show a new QR code": "显示新的二维码",
   "This is the entire report. It contains versions, diagnostic counts, and failure categories. Conversation content, raw logs, files, credentials, paths, and identifiers are excluded.":
     "这就是完整报告。其中包含版本、诊断计数和失败类别。不包括对话内容、原始日志、文件、凭据、路径和标识符。",
   "Diagnostics report preview": "诊断报告预览",
@@ -3642,8 +3643,8 @@ export const zh: PhraseCatalog = {
     "当 Persi 窗口打开或最小化时，在此设备上接收来自已连接机器的提醒。无需移动应用。",
   "Alerts on this device from connected machines while this browser page is open. Closing it stops delivery.":
     "当此浏览器页面打开时，在此设备上接收来自已连接机器的提醒。关闭页面会停止推送。",
-  "This window cannot create pairing codes. Quit and reopen Persi so it signs in with full access to this computer.":
-    "此窗口无法创建配对码。请退出并重新打开 Persi，让它以对这台电脑的完全访问权限登录。",
+  "This window cannot make a QR code. Quit and reopen Persi so it signs in with full access to this computer.":
+    "此窗口无法创建二维码。请退出并重新打开 Persi，让它以对这台电脑的完全访问权限登录。",
   "Selected environment: local tracing on; external diagnostic export configured.":
     "所选环境：本地追踪开启；外部诊断导出已配置。",
   "Selected environment: local tracing on; external diagnostic export off.":
@@ -3949,7 +3950,7 @@ export const zh: PhraseCatalog = {
   "Sign-in did not load": "登录未能加载",
   "Connect sign-in did not load, so check this computer's network.":
     "Connect 登录未能加载，请检查这台电脑的网络。",
-  "You can add a computer with a pairing link instead.": "你也可以改用配对链接添加电脑。",
+  "You can add a computer with a connection link instead.": "你也可以改用连接链接添加电脑。",
   "Continue without an agent": "不使用智能体继续",
   "Checking which agents can run…": "正在检查哪些智能体可以运行…",
   "No agent is ready yet, so chats will not start. Sign in or install one above.":
@@ -4092,8 +4093,8 @@ export const zh: PhraseCatalog = {
     "在下方选择它并按“允许”。无需复制或粘贴。",
   "If this is your first machine, there is nothing to choose: continue.":
     "如果这是你的第一台电脑，就没有可选的：请继续。",
-  "Your phone: get Persi at specwithcode.com/get and sign in as {account}. This {machine} shows up there by itself.":
-    "手机：在 specwithcode.com/get 获取 Persi，并以 {account} 登录。这台{machine}会自动出现在那里。",
+  "Your phone: get Persi from the App Store or Google Play and sign in as {account}. This {machine} shows up there by itself, with every other computer on this account.":
+    "手机：在 App Store 或 Google Play 获取 Persi，并以 {account} 登录。这台{machine}会自动出现在那里，此账号的其他电脑也会一起出现。",
   "Sign in once. This {machine} then links to your account and lists your other machines by itself.":
     "登录一次。这台{machine}随后会自动关联到你的账户，并列出你的其他电脑。",
   "Turn on Persi remote access": "开启 Persi 远程访问",
@@ -4204,7 +4205,7 @@ export const zh: PhraseCatalog = {
     "一键将 {machine} 关联到你的账户。无需 VPN、开放端口或终端。",
   "Linked as {account}. Reachable from anywhere, by your account only.":
     "已关联为 {account}。可从任何地方访问，但仅限你的账户。",
-  "Pair over your own network instead.": "改为通过你自己的网络配对。",
+  "Connect with a QR code instead.": "请改用二维码连接。",
   "Reachable from anywhere, by its account only.": "可从任何地方访问，仅限其所属账户。",
   "Scan this with the phone's camera. It opens the App Store on an iPhone and Google Play on Android. Or search the store for “Persi”.":
     "用手机相机扫描此码。iPhone 上会打开 App Store，Android 上会打开 Google Play。也可以在应用商店中搜索“Persi”。",
@@ -4220,8 +4221,8 @@ export const zh: PhraseCatalog = {
   "iPhone or Android. The store code shows here once this machine is on Persi.":
     "iPhone 或 Android。这台电脑接入 Persi 后，应用商店二维码会显示在这里。",
   "{machine} is on Persi": "{machine} 已接入 Persi",
-  "{machine} shows up on the phone by itself, and the phone shows up here. Nothing to scan or type.":
-    "{machine} 会自动出现在手机上，手机也会自动出现在这里。无需扫描或输入。",
+  "{machine} shows up on the phone by itself, with every other computer signed in to this account. A computer may ask for a short approval code once.":
+    "{machine} 会自动出现在手机上，登录此账号的其他电脑也会一起出现。电脑可能会要求输入一次简短的批准码。",
   "{machine} shows up there by itself.": "{machine} 会自动出现在那里。",
   "Next step": "下一步",
   "Open Persi on {machine} to do this.": "请在 {machine} 上打开 Persi 来完成此操作。",
@@ -4239,23 +4240,24 @@ export const zh: PhraseCatalog = {
   "Code that opens the App Store or Google Play": "打开 App Store 或 Google Play 的二维码",
   "Main machine ID": "主电脑 ID",
   "This machine’s ID: {code}": "这台电脑的 ID：{code}",
-  "Copy the computer address below and open it in the phone's browser. If it does not load, check Tailscale on both devices before making a code.":
-    "复制下方的电脑地址，并在手机浏览器中打开。如果无法加载，请在生成代码之前检查两台设备上的 Tailscale。",
-  "For when you cannot use Persi. Your phone must reach this computer directly, on the same network or over Tailscale. Prepare the connection first, then make a one-time code.":
-    "无法使用 Persi 时的备用方式。你的手机必须能直接访问这台电脑，在同一网络中或通过 Tailscale。请先准备好连接，然后生成一次性代码。",
-  "If scanning fails, check the address in the phone's browser, the VPN connection and the code's expiry. A working address on this computer does not prove your phone can reach it.":
-    "如果扫描失败，请检查手机浏览器中的地址、VPN 连接和代码是否过期。地址在这台电脑上可用，并不代表你的手机能访问它。",
+  "One QR code connects one computer. For another computer, show a QR code there too. Computers linked to this one may join by themselves.":
+    "一个二维码连接一台电脑。要连接另一台电脑，请在那台电脑上也显示二维码。与这台电脑关联的电脑可能会自动加入。",
+  "No account needed. The phone connects straight to this computer.":
+    "无需账号。手机会直接连接到这台电脑。",
+  "Not connecting? Open this address in the phone's browser. If it does not load, the phone cannot reach this computer yet.":
+    "无法连接？在手机浏览器中打开此地址。如果无法加载，说明手机还连不上这台电脑。",
   "Install Tailscale on your phone. Sign in to the same Tailscale network as this computer and turn the VPN on.":
     "在手机上安装 Tailscale。登录与这台电脑相同的 Tailscale 网络并开启 VPN。",
   "Network access, for a phone on the same Wi-Fi or network.":
     "网络访问，适用于处于同一 Wi-Fi 或网络的手机。",
-  "Open Persi on your phone, choose Pair a machine, then Scan QR code.":
-    "在手机上打开 Persi，选择“配对电脑”，然后选择“扫描二维码”。",
-  "Open the computer address in the phone's browser. Once it loads, open Persi and choose Pair a machine, then Scan QR code.":
-    "在手机浏览器中打开电脑地址。加载完成后，打开 Persi，选择“配对电脑”，然后选择“扫描二维码”。",
-  "Pair over your own network": "通过你自己的网络配对",
-  "Pairing code for the Persi phone app": "Persi 手机应用的配对码",
-  "Scan with your phone": "用手机扫描",
+  "Open Persi. On an iPhone, tap “Connect your computers”, then “Scan QR code”. On Android, tap “Connect with a QR code or link”.":
+    "打开 Persi。在 iPhone 上，轻点“Connect your computers”，再轻点“Scan QR code”。在 Android 上，轻点“Connect with a QR code or link”。",
+  "Already using Persi on this phone? Go to Settings > “Add another computer”.":
+    "已在这部手机上使用 Persi？前往 Settings >“Add another computer”。",
+  "Connect with a QR code": "用二维码连接",
+  "QR code for the Persi phone app": "用于 Persi 手机应用的二维码",
+  "One phone can connect to several computers. Show a QR code on each one.":
+    "一部手机可以连接多台电脑。请在每台电脑上显示二维码。",
   "Show Network access and Tailscale HTTPS": "显示“网络访问”和 Tailscale HTTPS",
   "Tailscale HTTPS, for a phone on your Tailscale network, anywhere.":
     "Tailscale HTTPS，适用于在你的 Tailscale 网络中的手机，随处可用。",
@@ -4264,8 +4266,6 @@ export const zh: PhraseCatalog = {
   "Turn on Network access": "开启“网络访问”",
   "Your phone needs an address for this computer. Turn on one of these first:":
     "你的手机需要这台电脑的地址。请先开启以下其中一项：",
-  "Add a machine, manage its routes and allow or stop workers in {link}. Machines that may run work here are under Who can run work here. To disconnect one, use its card there: Remove machine stops agents here from using it, and Remove under Saved connections stops this app seeing it.":
-    "在{link}中添加电脑、管理其路由，以及允许或停止工作者。可以在这里运行工作的电脑位于“谁可以在这里运行工作”下。要断开某台电脑，请使用那里的卡片：“移除电脑”会让这里的智能体停止使用它，“已保存的连接”下的“移除”会让此应用不再看到它。",
   "Projects and accounts on this machine": "这台电脑上的项目和账户",
   "Activity for phone notifications": "手机通知的活动",
   "Machine icon": "电脑图标",
@@ -4286,33 +4286,32 @@ export const zh: PhraseCatalog = {
   "Your phone and your other machines reach this machine from anywhere. Turn off and they can no longer reach it this way.":
     "你的手机和其他电脑可从任何地方访问这台电脑。关闭后，它们将无法再以这种方式访问。",
   "Current machine": "当前电脑",
-  "To connect one, open a pairing link from this server’s owner with {value}, or use Add connection with that machine’s own link.":
-    "要连接一台电脑，请打开此服务器所有者提供的、带有 {value} 的配对链接，或通过“添加连接”使用那台电脑自己的链接。",
-  "Cannot use Connect? Pair over your own network": "无法使用 Connect？通过你自己的网络配对",
-  "Cannot use Connect? Pair over your own network.": "无法使用 Connect？通过你自己的网络配对。",
-  "Scan a one-time code with the Persi app on your phone. It connects to {url}.":
-    "用手机上的 Persi 应用扫描一次性代码。它会连接到 {url}。",
-  "To pair over your own network, open these settings in the Persi desktop app on this computer and turn on Network access or Tailscale HTTPS.":
-    "要通过你自己的网络配对，请在这台电脑上的 Persi 桌面应用中打开这些设置，并开启“网络访问”或 Tailscale HTTPS。",
-  "To pair over your own network, your phone needs an address for this computer. Turn on Network access or Tailscale HTTPS first.":
-    "要通过你自己的网络配对，你的手机需要这台电脑的地址。请先开启“网络访问”或 Tailscale HTTPS。",
-  "Your phone must be able to open this address. Keep this computer awake and online.":
-    "你的手机必须能打开此地址。请保持这台电脑唤醒并联网。",
-  "Your phone needs the Tailscale app, signed in to the same Tailscale network as this computer.":
-    "你的手机需要 Tailscale 应用，并登录与这台电脑相同的 Tailscale 网络。",
-  "Your phone needs to be on the same Wi-Fi as this computer. To reach it from anywhere, sign in to Persi instead.":
-    "你的手机需要与这台电脑处于同一 Wi-Fi。要从任何地方访问，请改为登录 Persi。",
+  "To connect one, open a connection link from this server’s owner with {value}, or use Add connection with that machine’s own link.":
+    "要连接一台电脑，请打开此服务器所有者提供的、带有 {value} 的连接链接，或通过“添加连接”使用那台电脑自己的链接。",
+  "One phone works with all your computers. Every computer signed in to this account shows up on it.":
+    "一部手机即可用于你的所有电脑。登录此账号的每台电脑都会显示在手机上。",
+  "No account? Connect with a QR code.": "没有账号？用二维码连接。",
+  "Scan a one-time QR code with Persi on the phone. It connects to {url}.":
+    "用手机上的 Persi 扫描一次性二维码。它会连接到 {url}。",
+  "To connect with a QR code, open these settings in the Persi desktop app on this computer and turn on Network access or Tailscale HTTPS.":
+    "要用二维码连接，请在这台电脑上的 Persi 桌面应用中打开这些设置，并开启“网络访问”或 Tailscale HTTPS。",
+  "To connect with a QR code, the phone needs an address for this computer. Turn on Network access or Tailscale HTTPS first.":
+    "要用二维码连接，手机需要这台电脑的地址。请先开启“网络访问”或 Tailscale HTTPS。",
+  "Keep this computer awake and online.": "让这台电脑保持唤醒并联网。",
+  "This build works without an account. Connect a phone with a QR code.":
+    "此版本无需账号即可使用。请用二维码连接手机。",
+  "Connect the phone to the same Wi-Fi as this computer.": "将手机连接到与这台电脑相同的 Wi-Fi。",
   "Add a connection": "添加连接",
   "Add connection": "添加连接",
-  "Click “Add connection” to pair another machine, or connect one from Persi.":
-    "点击“添加连接”配对另一台电脑，或通过 Persi 连接。",
-  "Click “Add connection” to pair another machine.": "点击“添加连接”配对另一台电脑。",
+  "Click “Add connection” to connect another computer, or pick one from Persi.":
+    "点击“添加连接”连接另一台电脑，或从 Persi 中选择。",
+  "Click “Add connection” to connect another computer.": "点击“添加连接”连接另一台电脑。",
   "Connect a machine to see its settings and access.": "连接一台电脑以查看其设置和访问权限。",
   "No machine connected": "没有已连接的电脑",
   "No saved connections": "没有已保存的连接",
   "Not encrypted: anyone on the same network can capture the sign-in. Turn off and only this machine can open the app. For remote access, use Persi or Tailscale HTTPS.":
     "未加密：同一网络中的任何人都可能截获登录信息。关闭后，只有这台电脑能打开应用。如需远程访问，请使用 Persi 或 Tailscale HTTPS。",
-  "Pair another machine with this app.": "用此应用配对另一台电脑。",
+  "Connect another computer to this app.": "将另一台电脑连接到此应用。",
   "Run only the WSL backend. Turn off and the Windows backend runs beside it again. Persi restarts when this changes.":
     "仅运行 WSL 后端。关闭后，Windows 后端会再次与它并行运行。更改后 Persi 会重启。",
   "Turn on to reach this machine at an HTTPS address on your tailnet, through Tailscale Serve.":
@@ -4592,7 +4591,6 @@ export const zh: PhraseCatalog = {
     "在上方它的卡片上，于“这里的智能体在它上面开始工作”那一行选择“允许”。",
   Chosen: "已选",
   "Chosen projects": "已选项目",
-  "Connection details": "连接详情",
   "Connects this app to your machines that answer, so their projects show here. Off: you connect each one yourself. Changes no permissions. This device only.":
     "将此应用连接到有响应的电脑，让它们的项目显示在这里。关闭时，需要你逐台自行连接。不会更改任何权限。仅限此设备。",
   "Could not open {label} through Persi. Check that it is online, then choose it again.":
@@ -4605,7 +4603,6 @@ export const zh: PhraseCatalog = {
     "已过期：那台电脑需要再次允许这里的工作节点",
   Filter: "筛选",
   "Filter: {label}": "筛选：{label}",
-  "Its app sees this machine": "它的应用能看到这台电脑",
   "Its work may use any sign-in on this machine.": "它的工作可以使用这台电脑上的任何登录。",
   "Its work may use no sign-in here, so every launch is refused.":
     "它的工作不能使用这里的任何登录，因此每次启动都会被拒绝。",
@@ -4623,7 +4620,7 @@ export const zh: PhraseCatalog = {
   "Linked projects": "关联的项目",
   "Linked to it": "已与它关联",
   "Looking for your other machines…": "正在查找你的其他电脑…",
-  "Make pairing link": "生成配对链接",
+  "Make connection link": "创建连接链接",
   "Most access for agents from {hereLabel}": "来自 {hereLabel} 的智能体的最高访问权限",
   "Most its work may do": "它的工作最多可以做的事",
   "My machine": "我的电脑",
@@ -4646,8 +4643,6 @@ export const zh: PhraseCatalog = {
   "No sign-ins on this machine yet. Add one under Settings > Providers.":
     "这台电脑上还没有登录。请在 设置 > 提供方 中添加。",
   "No sign-ins: every launch is refused": "没有登录：每次启动都会被拒绝",
-  "No. To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "否。要从 {machineLabel} 打开这台电脑的项目，请在这里生成一次性链接，然后在那里打开。",
   "Not set up yet.": "尚未设置。",
   "Nothing allowed yet: tick a project or pick All projects":
     "尚未允许任何内容：请勾选一个项目或选择“所有项目”",
@@ -5017,7 +5012,6 @@ export const zh: PhraseCatalog = {
   "Change…": "更改…",
   "Allow {there} to start work here for": "允许 {there} 在这里开始工作的时长",
   "More for {machine}": "{machine} 的更多选项",
-  "Hide connection details": "隐藏连接详情",
   "Let {thereLabel} start work here": "让 {thereLabel} 在这里开始工作",
   "Allow {there} to start work here": "允许 {there} 在此开始工作",
   "Stop {there} starting work here": "停止 {there} 在此开始工作",
@@ -5808,10 +5802,14 @@ export const zh: PhraseCatalog = {
   "{from} can't start work on {to}": "{from} 不能在 {to} 上开始工作",
   "Allow it on {there} in Settings > Machines": "请在 {there} 的 设置 > 机器 中允许",
   "Set up {here} to start work on {there}": "设置 {here}，使其可以在 {there} 上开始工作",
-  "Change what {here} may do on {there}": "更改 {here} 在 {there} 上可以做的事",
+  "Ends {date}. {here} cannot renew it by itself.": "{date} 结束。{here} 无法自动续期。",
+  Extend: "延长",
+  "Extend {here}'s access to {there}": "延长 {here} 对 {there} 的访问权限",
+  "Connection code made on {there}": "在 {there} 上生成的连接码",
+  "Code made on {there} for this machine": "在 {there} 上为这台电脑生成的代码",
   "Only on {machine}": "仅在 {machine} 上",
-  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access {there} allows.":
-    "{there} 可以在 {here} 上开始工作：{there} 上的智能体可以在 {here} 的项目中开始线程。停止会立即拒绝新工作；已在运行的线程会在 2 分钟后停止。{here} 可以在 {there} 上开始工作：{here} 上的智能体可以在那里开始线程，权限以 {there} 允许的为上限。",
+  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
+    "{there} 可以在 {here} 上开始工作：{there} 上的智能体可以在 {here} 的项目中开始线程。停止会立即拒绝新工作；已在运行的线程会在 2 分钟后停止。{here} 可以在 {there} 上开始工作：{here} 上的智能体可以在那里开始线程，权限以该行所选的为上限。你可以在任意一台电脑上选择。",
   "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
     "只有 {machineLabel} 能允许此操作。在 {machineLabel} 上打开 设置 > 机器，找到 {hereLabel} 的卡片：如果它显示“连接”，先连接，再选择“允许…”。",
   "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":
@@ -6018,6 +6016,9 @@ export const zh: PhraseCatalog = {
   "Permission required": "需要权限",
   "Existing copies on {machine} have not been checked yet.": "尚未检查 {machine} 上的现有副本。",
   "Screen sharing:": "屏幕共享：",
+  "View screen": "查看屏幕",
+  "Screen is off": "屏幕共享已关闭",
+  "Can't view yet": "暂时无法查看",
   "You can't view {machine}'s screen yet": "还不能查看 {machine} 的屏幕",
   "Remind me on {machine}": "在 {machine} 上提醒",
   "Screen sharing is off there. It is turned on at {machine}, with Touch ID or the password.":
@@ -6070,4 +6071,54 @@ export const zh: PhraseCatalog = {
   "Turn on…": "开启…",
   "Open Screen sharing": "打开屏幕共享",
   "{device} wants to control this Mac": "{device} 想控制这台 Mac",
+  "Set up and repair": "设置和修复",
+  "Tools on {machine}": "{machine} 上的工具",
+  "Install tools": "安装工具",
+  Terminal: "终端",
+  "This app reaches {machine} at an address this machine's list does not have, so its tools are hidden.":
+    "此应用连接 {machine} 所用的地址不在这台电脑的列表中，因此其工具已隐藏。",
+  "Choose {action} on this card to add the listed address.":
+    "在此卡片上选择“{action}”以添加列表中的地址。",
+  "Reached through Persi": "通过 Persi 连接",
+  "Reached through Tailscale": "通过 Tailscale 连接",
+  "Reached at": "连接地址",
+  "Last address": "上次的地址",
+  "The address {here}'s server has for it. This window may use another.":
+    "{here} 的服务器所记录的地址。此窗口可能使用其他地址。",
+  "Through {machine}, port {port}": "通过 {machine}，端口 {port}",
+  "Copy address {host}": "复制地址 {host}",
+  "Accounts on {machine}": "{machine} 上的账户",
+  "1 provider signed in": "1 个提供方已登录",
+  "{count} providers signed in": "{count} 个提供方已登录",
+  "Open in Providers": "在“提供方”中打开",
+  "Stop {here}'s workers on {there}": "停止 {here} 在 {there} 上的 worker",
+  "Address needs attention": "地址需要处理",
+  "Let its app open this machine": "让对方的应用打开这台电脑",
+  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
+    "要从 {machineLabel} 打开这台电脑的项目，请在这里生成一次性链接，然后在那里打开。",
+  "Could not change access on {machine}.": "无法更改 {machine} 上的权限。",
+  "{machine} did not allow workers from this machine.": "{machine} 未允许来自此机器的工作节点。",
+  "Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where.":
+    "让那台电脑上的 Persi 应用打开这台电脑的项目。这只涉及你本人，不涉及智能体，因此不会改变谁可以在哪里开始工作。",
+  "Wait a minute before allowing workers on this machine again.":
+    "请等待一分钟，再重新允许这台电脑上的工作节点。",
+  "This machine is not configured.": "这台电脑尚未配置。",
+  "The worker grant could not be saved.": "无法保存工作节点的授权。",
+  "Private machine configuration could not be read securely.": "无法安全读取私有电脑的配置。",
+  "Could not allow workers on this machine. Refresh, then retry.":
+    "无法允许这台电脑上的工作节点。请刷新后重试。",
+  "Allowing workers on another machine needs Manage access on this server.":
+    "要允许另一台电脑上的工作节点，需要此服务器上的管理访问权限。",
+  "Refresh, then retry.": "请刷新后重试。",
+  "That machine's Persi is too old to run workers for another machine.":
+    "那台机器上的 Persi 版本过旧，无法为其他机器运行工作节点。",
+  "That machine answers on a different address than configured here.":
+    "那台机器的响应地址与此处配置的不同。",
+  "This machine's key there cannot make a code. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "此机器在那里的密钥无法生成代码。请在那台机器上打开 设置 > 机器 > 让你的另一台电脑在这里运行工作，然后选择此机器。",
+  "That machine did not accept the code. A code from Create link does not work here. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "那台机器未接受该代码。“创建链接”生成的代码在这里无效。请在那台机器上打开 设置 > 机器 > 让你的另一台电脑在这里运行工作，然后选择此机器。",
+  "That machine could not be reached.": "无法连接到那台机器。",
+  "A different Persi answers at that machine's address.":
+    "在那台机器的地址上响应的是另一个 Persi。",
 };

@@ -54,7 +54,7 @@ public enum MachineStatus: String, Sendable, Codable {
     case .connecting: "Connecting"
     case .connected: "Online"
     case .reconnecting: "Reconnecting"
-    case .needsRepair: "Pair again"
+    case .needsRepair: "Connect again"
     case .unsupported: "Update needed"
     }
   }
@@ -732,7 +732,7 @@ public protocol AppEngine: AnyObject {
   func setActive(_ active: Bool)
 
   func pair(link: String) async throws -> MachineSummary
-  /// "Pair again" on a known machine: a link to another machine fails before
+  /// "Connect again" on a known machine: a link to another machine fails before
   /// its one-time code is spent.
   func pair(link: String, expectedEnvironmentId: String?) async throws -> MachineSummary
   func removeMachine(id: String)

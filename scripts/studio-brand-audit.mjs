@@ -41,6 +41,7 @@ const { dirname, join, resolve } = NodePath;
 const { fileURLToPath } = NodeURL;
 import {
   scan as scanBrandMentions,
+  scanIosProductNames,
   scanSiSpellings,
   scanSpellings,
 } from "./brand/persi-rename.mjs";
@@ -949,6 +950,11 @@ check("the earlier product name stays out of visible text", () => {
     `${visible.length} visible mention(s) of the earlier name; rename them or add a keep rule`,
   );
   assert.deepEqual(scanSpellings(root).slice(0, 20), [], "another spelling of the earlier name");
+  assert.deepEqual(
+    scanIosProductNames(root).slice(0, 20),
+    [],
+    "an iPhone or Watch bundle, executable or process is named after the earlier product",
+  );
   assert.deepEqual(
     scanSiSpellings(root).slice(0, 20),
     [],

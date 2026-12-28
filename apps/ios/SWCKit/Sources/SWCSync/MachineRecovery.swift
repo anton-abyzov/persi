@@ -29,32 +29,32 @@ extension MachineSummary {
 
   public var recoveryMessage: String {
     if isDisconnected {
-      return "Automatic retries are paused. Reconnect when you're ready. Your pairing, saved conversations and drafts stay on this phone."
+      return "Automatic retries are paused. Reconnect when you're ready. Your connection, saved conversations and drafts stay on this phone."
     }
     if let deviceApprovalCode {
       return "Open Persi on \(displayName) and type this code: \(deviceApprovalCode). This phone connects on its own once \(displayName) allows it."
     }
     if let teamRulesRefusal {
-      return "\(teamRulesRefusal) Your pairing stays on this phone, and the app connects again when the rule is removed."
+      return "\(teamRulesRefusal) This phone keeps the connection, and the app connects again when the rule is removed."
     }
     if needsSignIn {
-      return "Open Persi below and sign in with the same account as your computer. A network outage does not require a new pairing."
+      return "Open Persi below and sign in with the same account as your computer. A network outage does not mean you have to connect again."
     }
     if status == .unsupported {
       return "Update Persi on this phone and on \(displayName), then reconnect."
     }
     if isRefusingSignIns {
-      return "\(displayName) is up, but it stopped accepting sign-ins from your network for a few minutes after too many failed attempts, usually from another device on the same Wi-Fi with an old pairing. You are still signed in. The app tries again on its own; updating Persi on \(displayName) stops one device from locking out the others."
+      return "\(displayName) is up, but it stopped accepting sign-ins from your network for a few minutes after too many failed attempts, usually from another device on the same Wi-Fi with an old connection. You are still signed in. The app tries again on its own; updating Persi on \(displayName) stops one device from locking out the others."
     }
     if status == .needsRepair {
       if viaConnect {
-        return "Check your account in Persi, and on the computer check that Settings > Machines > Your phones says it is ready for your iPhone. As a fallback, you can pair with a fresh link or QR code from that computer."
+        return "Check your account in Persi, and on the computer check that Persi remote access is on in Settings > Machines. Or connect with a new QR code from that computer."
       }
-      return "Use Persi to restore access. The fallback pairing is expired or no longer accepted. To refresh that fallback, open Settings > Machines on the computer, choose Pair a phone, then Use a private QR code instead, and use its new link or QR code here."
+      return "The direct connection expired or is no longer accepted. On the computer, open Settings > Machines, press Add a device or machine, choose A phone, then Show QR code. Scan it here with Connect again."
     }
     if viaConnect {
-      return "Persi is the primary connection. Check that the computer is awake, Persi is running, and its Settings > Machines > Your phones says it is ready for your iPhone. A saved Wi-Fi or Tailscale pairing is used only as a fallback."
+      return "Persi is the primary connection. Check that the computer is awake, Persi is running, and Persi remote access is on in its Settings > Machines. A saved direct connection over Wi-Fi or Tailscale is used only as a fallback."
     }
-    return "Use Persi to reach this computer. On the computer, open Settings > Machines > Your phones, sign in and turn it on. Then sign in with the same account on this phone. Keep the computer awake with Persi running. Wi-Fi or Tailscale pairing is only a fallback."
+    return "Use Persi to reach this computer. On the computer, sign in and turn on Persi remote access in Settings > Machines. Then sign in with the same account on this phone. Keep the computer awake with Persi running. A direct connection over Wi-Fi or Tailscale is only a fallback."
   }
 }

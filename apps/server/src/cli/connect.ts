@@ -5,6 +5,7 @@ import {
 } from "@specweave-studio/contracts";
 import { RelayOkResponse } from "@specweave-studio/contracts/relay";
 import { teamRulesReachRefusal } from "@specweave-studio/shared/teamRules";
+import { currentCliName } from "./cliName.ts";
 import { CloudLinkTeamRulesRefusedError } from "../cloud/CloudLink.ts";
 import { readMachineTeamRules } from "../teamRules/TeamRules.ts";
 import * as RelayClient from "@specweave-studio/shared/relayClient";
@@ -195,9 +196,9 @@ function formatCloudStatus(status: CloudCliStatus, options?: { readonly json?: b
       ? "pending server startup"
       : "not provisioned";
   const nextStep = !status.authenticated
-    ? "Run `specweave-studio connect link` to authorize and enable remote access."
+    ? `Run \`${currentCliName()} connect link\` to authorize and enable remote access.`
     : !status.desired
-      ? "Run `specweave-studio connect link` to enable remote access."
+      ? `Run \`${currentCliName()} connect link\` to enable remote access.`
       : !status.linked
         ? "Start Persi to provision the environment link and launch its managed tunnel."
         : undefined;
@@ -212,7 +213,7 @@ function formatCloudStatus(status: CloudCliStatus, options?: { readonly json?: b
     `  Publish agent activity: ${status.publishAgentActivity ? "enabled" : "disabled"}`,
     ...formatRelayClientStatus(status.relayClient),
     "",
-    "This is saved setup, not a live connection check. Check the background service with `specweave-studio service status`.",
+    `This is saved setup, not a live connection check. Check the background service with \`${currentCliName()} service status\`.`,
     ...(nextStep ? ["", `Next: ${nextStep}`] : []),
   ].join("\n");
 }
@@ -382,7 +383,7 @@ export const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconne
       yield* Console.warn(
         input.clearAuthorization
           ? "Could not revoke the relay-side environment record before signing out.\nThe stored CLI authorization was still removed locally."
-          : "Could not revoke the relay-side environment record yet.\nRun `specweave-studio connect unlink` again when the relay is reachable.",
+          : `Could not revoke the relay-side environment record yet.\nRun \`${currentCliName()} connect unlink\` again when the relay is reachable.`,
       );
     } else if (input.relayResult.value.status === "admin-proof-required") {
       yield* Console.warn(
@@ -415,7 +416,7 @@ const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (options: {
 
   if (options.clearAuthorization) {
     yield* Console.log(
-      "Signed out of Persi locally.\nThe background service is managed separately with `specweave-studio service`.",
+      `Signed out of Persi locally.\nThe background service is managed separately with \`${currentCliName()} service\`.`,
     );
   }
 });
@@ -659,7 +660,7 @@ const connectPublishCommand = Command.make("publish", {
         // out of band without Studio Connect.
         if (!(yield* tokens.hasCredential)) {
           yield* Console.log(
-            "Run `specweave-studio connect login` first so this environment can be authorized to publish.",
+            `Run \`${currentCliName()} connect login\` first so this environment can be authorized to publish.`,
           );
           return;
         }

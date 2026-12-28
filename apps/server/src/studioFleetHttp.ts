@@ -30,6 +30,7 @@ import {
   type TeamRulesState,
 } from "@specweave-studio/shared/teamRules";
 import { DEFAULT_TAILSCALE_SERVE_PORT } from "@specweave-studio/tailscale";
+import { currentCliName } from "./cli/cliName.ts";
 import { currentTeamRules } from "./teamRules/TeamRules.ts";
 import { isConnectSubject, isPhoneSession } from "./teamRules/TeamRulesReach.ts";
 import * as Clock from "effect/Clock";
@@ -667,7 +668,7 @@ export const layer = HttpApiBuilder.group(
               yield* refuseByTeamRules((state) => teamRulesReachRefusal(state, "connect"));
             }
             yield* requireInviteMaker(
-              "Inviting this machine hands out full access to it, so it needs a sign-in that has full access here. Use Join one of your machines in the Persi app on this machine, or run `specwithcode fleet invite --coordinator '<main-machine-environment-id>'` there. Replace <main-machine-environment-id> with the environment ID from Settings > Machines on your main machine. This explicitly approves that machine to manage access here.",
+              `Inviting this machine hands out full access to it, so it needs a sign-in that has full access here. Use Join one of your machines in the Persi app on this machine, or run \`${currentCliName()} fleet invite --coordinator '<main-machine-environment-id>'\` there. Replace <main-machine-environment-id> with the environment ID from Settings > Machines on your main machine. This explicitly approves that machine to manage access here.`,
             );
             return yield* issueInvitation(payload);
           }),

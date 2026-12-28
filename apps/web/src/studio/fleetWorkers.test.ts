@@ -37,10 +37,16 @@ describe("fleet workers row", () => {
     expect(fleetWorkersAllowFailure({ ...base, status: "revoked" }, "M5")).toContain("retry");
     expect(fleetWorkersAllowFailure({ ...base, status: "allowed" }, "M5")).toBeNull();
     expect(fleetWorkersAllowFailure({ ...base, status: "expiring" }, "M5")).toBeNull();
-    // A refused new key there leaves the old grant's status: the press still failed.
+    // A failed new key there leaves the old grant's status: the press still failed.
     expect(
       fleetWorkersAllowFailure({ ...base, status: "allowed", problem: "unreachable" }, "M5"),
-    ).toBe("M5 did not allow workers from this machine. That machine could not be reached.");
+    ).toBe("Could not change access on M5. That machine could not be reached.");
+    // Only a machine that answered no is said to have refused.
+    const lead = (problem: StudioFleetWorkers["problem"]) =>
+      fleetWorkersAllowFailure({ ...base, status: "allowed", problem }, "M5")?.split(". ")[0];
+    expect(lead("pairing_code_rejected")).toBe("M5 did not allow workers from this machine");
+    for (const problem of ["unsupported", "route_mismatch", "identity_mismatch"] as const)
+      expect(lead(problem)).toBe("Could not change access on M5");
   });
 
   it("offers Allow without a code when this server can pair there itself", () => {

@@ -78,16 +78,16 @@ x64 PC joins as a worker through the desktop app instead ([Add a machine](./add-
 
 4. **Provision.** Either:
    - on your main machine, open **Settings > Machines**, find the machine
-     under **Other machines**, choose **Connection details** in its **…** menu
-     and press **Provision**; or
+     under **Other machines**, open **Set up and repair** on its card
+     and press **Install tools**; or
    - on the machine itself, run `persi provision`.
 5. **Do your steps** from the readback: run the root line if there is one, sign
    in to the provider CLIs, then choose **Set up…** and **Allow** on the
    machine's card on your main machine.
 
-## The Provision button
+## The Install tools button
 
-The button appears in a machine's **Connection details** when that machine's
+The button appears in **Set up and repair** on a machine's card when that machine's
 server is new enough to provision itself, and only for a browser allowed to
 maintain that machine. It opens a sheet that first checks the machine and shows,
 for every item, what is installed and what would change (`18.19.1 → 22.20.0`). **Provision \<machine\>**

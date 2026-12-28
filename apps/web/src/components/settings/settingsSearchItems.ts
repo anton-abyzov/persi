@@ -1306,7 +1306,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Hold webhooks while offline",
     to: "/settings/machines",
     targetId: "connections-environment",
-    searchTerms: ["webhook automations offline queue mailbox specweave-studio connect"],
+    searchTerms: ["webhook automations offline queue mailbox persi specweave-studio connect"],
     cloudOnly: true,
     managedTunnelOnly: true,
   },
@@ -1321,10 +1321,10 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "pair-phone",
-    title: "Pair a phone with a private QR code",
+    title: "Connect a phone with a QR code",
     to: "/settings/machines",
     searchTerms: [
-      "phone iphone ios mobile app pair pairing qr code scan link tailscale network direct",
+      "phone iphone ios android mobile app connect pair a phone pairing link private qr code connection link scan tailscale network direct",
     ],
   },
   {
@@ -1332,7 +1332,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "This machine",
     to: "/settings/machines",
     searchTerms: [
-      "connections server backend local remote access administrative permissions scope pairing links qr code authorized clients sessions revoke endpoint",
+      "connections server backend local remote access administrative permissions scope connection links pairing links qr code authorized clients sessions revoke endpoint",
     ],
   },
   {
@@ -1365,7 +1365,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Saved connections",
     to: "/settings/machines",
     searchTerms: [
-      "environments remote add pair backend host code ssh config agent tunnel saved specweave-studio connect",
+      "environments remote add pair backend host code ssh config agent tunnel saved persi specweave-studio connect",
     ],
   },
   {

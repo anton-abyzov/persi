@@ -370,10 +370,15 @@ export const restoreMissingWorktree = Effect.fn("ThreadWorkspaceRestore.restoreM
       });
       return unreachable(ownerRecord);
     }
-    const candidates = yield* worktreeRepositoryCandidates({
-      ...input,
-      ownerRepository: ownerRecord,
-    });
+    // An owner record decides alone: skip sibling scanning and avoid a second
+    // existence check that could drop it and fall through to other clones.
+    const candidates: ReadonlyArray<WorktreeRepositoryCandidate> =
+      ownerRecord !== null
+        ? [{ repository: ownerRecord, source: "owner-record", authoritative: true }]
+        : yield* worktreeRepositoryCandidates({
+            ...input,
+            ownerRepository: null,
+          });
     const formerRoots = candidates
       .filter((candidate) => candidate.source === "former-project")
       .map((candidate) => candidate.repository);
