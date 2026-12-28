@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import type { DesktopJarvis2Bridge, DesktopJarvis2Event } from "@specweave-studio/contracts";
-import { JARVIS2_DEFAULT_CONFIG, JARVIS2_SECRET_SLOTS } from "@specweave-studio/shared/jarvis2/protocol";
+import {
+  JARVIS2_DEFAULT_CONFIG,
+  JARVIS2_SECRET_SLOTS,
+} from "@specweave-studio/shared/jarvis2/protocol";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -61,9 +64,7 @@ function makeMockBridge(
       speechRecognition: "not_determined",
     },
   }));
-  const start = vi.fn(
-    options?.start ?? (async () => ({ ok: true as const, value: {} })),
-  );
+  const start = vi.fn(options?.start ?? (async () => ({ ok: true as const, value: {} })));
   const stop = vi.fn(async () => ({ ok: true as const, value: {} }));
   const runTurn = vi.fn(options?.runTurn ?? (async () => ({ ok: true as const, value: {} })));
   const bridge: DesktopJarvis2Bridge = {
@@ -123,7 +124,12 @@ function makeMockBridge(
   };
 }
 
-const classicStub = <section data-testid="classic">Classic settings stub</section>;
+const renderClassic = (alongsideJarvis2: boolean) => (
+  <>
+    {alongsideJarvis2 ? <h2>Classic Persi Jarvis</h2> : null}
+    <section data-testid="classic">Classic settings stub</section>
+  </>
+);
 
 function headingOrder(): string[] {
   return Array.from(container.querySelectorAll("h2, [data-testid=classic]")).map(
@@ -140,17 +146,18 @@ describe("JarvisSettingsSections", () => {
           onThisMac
           clientPlatformOverride="darwin"
           bridgeOverride={bridge}
-          classic={classicStub}
+          renderClassic={renderClassic}
         />,
       );
     });
     expect(headingOrder()).toEqual([
       "Persi Jarvis (new)",
+      "Model and speed",
+      "Voice",
       "Classic Persi Jarvis",
       "Classic settings stub",
     ]);
-    const group = container.querySelector('[role="group"][aria-label="Classic Persi Jarvis"]');
-    expect(group?.querySelector("[data-testid=classic]")).not.toBeNull();
+    expect(container.querySelectorAll("[data-testid=classic]")).toHaveLength(1);
     expect(container.querySelector('[aria-label="Use classic Persi Jarvis"]')).not.toBeNull();
     expect(saveConfig).not.toHaveBeenCalled();
   });
@@ -163,7 +170,7 @@ describe("JarvisSettingsSections", () => {
           onThisMac={false}
           clientPlatformOverride="darwin"
           bridgeOverride={bridge}
-          classic={classicStub}
+          renderClassic={renderClassic}
         />,
       );
     });
@@ -184,7 +191,7 @@ describe("JarvisSettingsSections", () => {
           onThisMac
           clientPlatformOverride="win32"
           bridgeOverride={bridge}
-          classic={classicStub}
+          renderClassic={renderClassic}
         />,
       );
     });

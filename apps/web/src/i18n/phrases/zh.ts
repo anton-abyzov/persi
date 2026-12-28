@@ -1,3 +1,4 @@
+import { jarvisSettingsZh } from "./jarvisSettings/zh";
 import { shareBundlesZh } from "./shareBundles/zh";
 import type { PhraseCatalog } from "../phrases";
 import { sharedModelSetupZh } from "./sharedModelSetup/zh";
@@ -39,6 +40,7 @@ import { usageAccountsZh } from "./usageAccounts/zh";
 
 /** Simplified Chinese Settings titles and labels. "会话" for thread, as in the message catalog. */
 export const zh: PhraseCatalog = {
+  ...jarvisSettingsZh,
   ...shareBundlesZh,
   ...sharedModelSetupZh,
   ...projectModelsZh,

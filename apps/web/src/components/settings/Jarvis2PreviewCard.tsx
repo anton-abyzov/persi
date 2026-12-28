@@ -17,7 +17,6 @@ import {
   JARVIS2_MODEL_CATALOG,
   JARVIS2_SPEECH_INPUT_CATALOG,
   JARVIS2_TEXT_PARSER_CATALOG,
-  JARVIS2_CLOUD_VOICE_BILLING_NOTE,
   JARVIS2_VOICE_OUTPUT_CATALOG,
   type Jarvis2CapabilityState,
   type Jarvis2Config,
@@ -32,6 +31,9 @@ import {
 } from "@specweave-studio/shared/jarvis2/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useTx } from "../../i18n";
+import { cloudVoiceBilling, optionNames, speechNotes, parserNotes } from "./jarvis2SettingsCopy";
+import { SettingsGroup } from "./SettingsGroup";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -93,22 +95,23 @@ interface Jarvis2RuntimeStatus {
 function talkShortcutSourceLabel(source: Jarvis2TalkShortcutSource): string {
   switch (source) {
     case "jarvis2":
-      return "Persi Jarvis setting";
+      return "Custom";
     case "persi-jarvis":
-      return "Kept from Persi Jarvis";
+      return "From classic";
     case "default":
       return "Default";
   }
 }
 
-function talkShortcutStateBadge(
-  state: Jarvis2TalkShortcutRuntime["state"] | undefined,
-): { readonly label: string; readonly variant: "success" | "warning" | "secondary" } {
+function talkShortcutStateBadge(state: Jarvis2TalkShortcutRuntime["state"] | undefined): {
+  readonly label: string;
+  readonly variant: "success" | "warning" | "secondary";
+} {
   switch (state) {
     case "active":
-      return { label: "Active", variant: "success" };
+      return { label: "Shortcut active", variant: "success" };
     case "held_by_persi_jarvis":
-      return { label: "Used by Persi Jarvis", variant: "warning" };
+      return { label: "Used by classic", variant: "warning" };
     case "in_use":
       return { label: "Shortcut in use", variant: "warning" };
     default:
@@ -181,18 +184,22 @@ function Jarvis2KeyRow({
   readonly onSave: () => void;
   readonly onRemove: () => void;
 }) {
+  const tx = useTx();
   return (
     <SettingsRow
       title={title}
       description={description}
       control={
-        <div className="flex items-center gap-1.5" data-jarvis2-key-slot={slot}>
+        <div
+          className="flex min-w-0 flex-wrap items-center gap-1.5 [&_input]:min-w-24 [&_input]:flex-1"
+          data-jarvis2-key-slot={slot}
+        >
           <Input
             type="password"
             size="sm"
-            aria-label={ariaLabel}
+            aria-label={tx(ariaLabel)}
             autoComplete="off"
-            placeholder={configured ? "Saved (enter to replace)" : "Paste key"}
+            placeholder={tx(configured ? "Saved (enter to replace)" : "Paste key")}
             value={draft}
             onChange={(e) => onDraftChange(e.target.value)}
           />
@@ -202,11 +209,11 @@ function Jarvis2KeyRow({
             disabled={busy || draft.trim().length === 0}
             onClick={onSave}
           >
-            Save
+            {tx("Save")}
           </Button>
           {configured ? (
             <Button size="sm" variant="destructive-outline" disabled={busy} onClick={onRemove}>
-              Remove
+              {tx("Remove")}
             </Button>
           ) : null}
         </div>
@@ -222,6 +229,7 @@ export function Jarvis2PreviewCard({
   readonly onThisMac: boolean;
   readonly bridgeOverride?: DesktopJarvis2Bridge;
 }) {
+  const tx = useTx();
   const bridge = bridgeOverride ?? getJarvis2Bridge();
   const [config, setConfig] = useState<Jarvis2Config>(JARVIS2_DEFAULT_CONFIG);
   const [keys, setKeys] = useState<Readonly<Record<Jarvis2SecretSlot, boolean>> | null>(null);
@@ -349,11 +357,7 @@ export function Jarvis2PreviewCard({
   if (!onThisMac || !bridge) {
     return (
       <SettingsSection title="Persi Jarvis (new)">
-        <SettingsRow
-          title="Mac Only for Now"
-          description="Available only in the Persi desktop app on macOS. Windows and Linux follow after Mac verification."
-          control={<Badge variant="secondary">Mac first</Badge>}
-        />
+        <SettingsRow title="Mac only" description="Open Persi on this Mac to use Jarvis 2." />
       </SettingsSection>
     );
   }
@@ -367,7 +371,7 @@ export function Jarvis2PreviewCard({
             description="Persi could not read which Persi Jarvis is in use on this Mac. Nothing was changed. Try again."
             status={
               <span role="alert" className="text-2xs text-destructive-foreground">
-                Settings unavailable
+                {tx("Settings unavailable")}
               </span>
             }
             control={
@@ -379,7 +383,7 @@ export function Jarvis2PreviewCard({
                   void loadAll();
                 }}
               >
-                Retry
+                {tx("Retry")}
               </Button>
             }
           />
@@ -387,7 +391,7 @@ export function Jarvis2PreviewCard({
           <SettingsRow
             title="Loading Persi Jarvis Settings"
             description="Reading the saved Persi Jarvis settings on this Mac."
-            control={<Badge variant="secondary">Loading</Badge>}
+            control={<Badge variant="secondary">{tx("Loading")}</Badge>}
           />
         )}
       </SettingsSection>
@@ -401,7 +405,9 @@ export function Jarvis2PreviewCard({
     try {
       const res = await bridge.saveConfig(patch);
       if (!res.ok) {
-        setErrorMsg(`Could not save Persi Jarvis setting: ${jarvis2ErrorDetail(res.error, res.refusedReason)}`);
+        setErrorMsg(
+          `Could not save Persi Jarvis setting: ${jarvis2ErrorDetail(res.error, res.refusedReason)}`,
+        );
         return false;
       }
       await loadAll();
@@ -563,550 +569,646 @@ export function Jarvis2PreviewCard({
   const showStopControl = isRunning || turnRunning;
 
   return (
-    <SettingsSection
-      title="Persi Jarvis (new)"
-      headerAction={
-        <Badge variant={config.previewEnabled ? (isRunning ? "success" : "info") : "secondary"}>
-          {!config.previewEnabled ? "Off" : isRunning ? "Active" : "Ready"}
-        </Badge>
-      }
-    >
-      <SettingsRow
-        title="Use Classic Persi Jarvis"
-        description={
-          config.previewEnabled
-            ? "The new Persi Jarvis is the default on this Mac. Switch this on to go back to Classic Persi Jarvis; its settings stay exactly as you left them, and only one of the two runs at a time."
-            : "Classic Persi Jarvis is in use. Switch this off to use the new Persi Jarvis again."
+    <>
+      <SettingsSection
+        title="Persi Jarvis (new)"
+        headerAction={
+          <Badge variant={config.previewEnabled ? (isRunning ? "success" : "info") : "secondary"}>
+            {tx(!config.previewEnabled ? "Off" : isRunning ? "Active" : "On")}
+          </Badge>
         }
-        control={
-          <Switch
-            aria-label="Use classic Persi Jarvis"
-            checked={!config.previewEnabled}
-            disabled={busy}
-            onCheckedChange={(checked) => {
-              void patchConfig({ previewEnabled: !checked });
-            }}
-          />
-        }
-      />
-
-      {errorMsg ? (
-        <div
-          role="alert"
-          className="mx-3 mb-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-foreground sm:mx-4"
-        >
-          {errorMsg}
-        </div>
-      ) : null}
-
-      {config.previewEnabled ? (
-        <>
-          {!consentValid && recipients.length > 0 ? (
-            <div
-              role="region"
-              aria-label="Persi Jarvis recipient consent"
-              className="mx-3 mb-2 rounded-lg border border-warning/50 bg-warning/10 p-3 text-xs sm:mx-4"
-            >
-              <div className="font-medium text-foreground">
-                Approve Screen &amp; Audio Data Recipients
-              </div>
-              <div className="mt-1 text-muted-foreground">
-                Visual turns and cloud voice send screenshots or audio only when you trigger a turn
-                to: <span className="font-medium text-foreground">{recipients.join(", ")}</span>.
-                Switching to a new provider clears approval and asks again.
-              </div>
-              <div className="mt-2">
-                <Button
-                  size="sm"
-                  variant="default"
-                  disabled={busy}
-                  onClick={() => void patchConfig({ agreeRecipients: true })}
-                >
-                  Approve Screen &amp; Audio Recipients
-                </Button>
-              </div>
-            </div>
-          ) : null}
-
-          <SettingsRow
-            title="Planner Model (Replaceable)"
-            description={selectedModelDesc.notes}
-            status={
-              <span className="inline-flex flex-wrap items-center gap-1.5">
-                <Badge size="sm" variant={capabilityBadgeVariant(selectedModelDesc.status)}>
-                  {capabilityLabel(selectedModelDesc.status)}
-                </Badge>
-                <Badge size="sm" variant="outline">
-                  {selectedModelDesc.billing === "subscription"
-                    ? "Machine plan (no API spend)"
-                    : selectedModelDesc.billing === "local_free"
-                      ? "Local free"
-                      : activeSlotConfigured
-                        ? "Isolated key saved"
-                        : "Key required"}
-                </Badge>
-              </span>
-            }
-            control={
-              <select
-                aria-label="Persi Jarvis planner model provider"
-                className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
-                disabled={busy}
-                value={config.modelProvider}
-                onChange={(e) => {
-                  const provider = e.target.value as Jarvis2ModelProviderId;
-                  const desc = JARVIS2_MODEL_CATALOG[provider];
-                  if (desc.status === "blocked_tos") {
-                    setErrorMsg(desc.notes);
-                    return;
-                  }
-                  // A key typed for one provider must never be saved into another's slot.
-                  clearDraft(activeSecretSlot);
-                  void patchConfig({
-                    modelProvider: provider,
-                    modelName: desc.defaultModel,
-                  });
-                }}
-              >
-                {(Object.keys(JARVIS2_MODEL_CATALOG) as Jarvis2ModelProviderId[]).map((id) => {
-                  const item = JARVIS2_MODEL_CATALOG[id];
-                  return (
-                    <option key={id} value={id} disabled={item.status === "blocked_tos"}>
-                      {item.label} ({capabilityLabel(item.status)})
-                    </option>
-                  );
-                })}
-              </select>
-            }
-          />
-
-          {activeSecretSlot !== null ? (
-            <Jarvis2KeyRow
-              title="Isolated Provider API Key"
-              description={`Stored only in isolated slot ${activeSecretSlot}. Zero silent fallback to other providers.`}
-              ariaLabel="Persi Jarvis provider API key"
-              slot={activeSecretSlot}
-              configured={activeSlotConfigured}
-              draft={draftOf(activeSecretSlot)}
-              busy={busy}
-              onDraftChange={(value) => setDraft(activeSecretSlot, value)}
-              onSave={() => void handleSetApiKey(activeSecretSlot, draftOf(activeSecretSlot))}
-              onRemove={() => void handleSetApiKey(activeSecretSlot, null)}
+      >
+        <SettingsRow
+          title="Use classic Persi Jarvis"
+          description={
+            config.previewEnabled
+              ? "Switch versions without losing your settings. Only one can run at a time."
+              : "Classic is selected. Switch this off to use Jarvis 2."
+          }
+          control={
+            <Switch
+              aria-label={tx("Use classic Persi Jarvis")}
+              checked={!config.previewEnabled}
+              disabled={busy}
+              onCheckedChange={(checked) => {
+                void patchConfig({ previewEnabled: !checked });
+              }}
             />
-          ) : null}
+          }
+        />
 
-          {selectedModelDesc.billing === "api_key" ? (
-            <SettingsRow
-              title="Monthly Spend Cap"
-              description={`This cap covers per-token planner calls only. They are off until you set a cap above $0. Persi Jarvis refuses a planner call before sending it when its worst case at the model's list rates would pass this cap, and refuses models with no listed price. This month (estimate): $${(spend?.usd ?? 0).toFixed(2)} over ${spend?.calls ?? 0} planner calls. The ChatGPT plan and local models are not metered. ${JARVIS2_CLOUD_VOICE_BILLING_NOTE}`}
-              control={
-                <div className="flex items-center gap-1.5">
-                  <Input
-                    aria-label="Persi Jarvis monthly spend cap in US dollars"
-                    type="number"
+        {errorMsg ? (
+          <div
+            role="alert"
+            className="mx-3 mb-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-foreground sm:mx-4"
+          >
+            {errorMsg}
+          </div>
+        ) : null}
+
+        {config.previewEnabled ? (
+          <>
+            {!consentValid && recipients.length > 0 ? (
+              <div
+                role="region"
+                aria-label={tx("Persi Jarvis recipient consent")}
+                className="mx-3 my-2 rounded-lg border border-warning/50 bg-warning/10 p-3 text-xs sm:mx-4"
+              >
+                <div className="font-medium text-foreground">
+                  {tx("Approve Screen & Audio Data Recipients")}
+                </div>
+                <div className="mt-1 text-muted-foreground">
+                  {tx(
+                    "When you make a request, screenshots or audio may go to {recipients}. A new provider requires approval again.",
+                    { recipients: recipients.join(", ") },
+                  )}
+                </div>
+                <div className="mt-2">
+                  <Button
                     size="sm"
-                    min={0}
-                    step={1}
-                    value={capDraft ?? String(config.monthlySpendCapUsd)}
-                    onChange={(e) => setCapDraft(e.target.value)}
+                    variant="default"
+                    disabled={busy}
+                    onClick={() => void patchConfig({ agreeRecipients: true })}
+                  >
+                    {tx("Approve Screen & Audio Recipients")}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
+            <SettingsRow
+              title="Session"
+              description="Press Esc twice or move the mouse to stop. A screen change cancels the action."
+              control={
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {!showStopControl ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="default"
+                        disabled={busy}
+                        onClick={() => void handleStart(false)}
+                      >
+                        {tx("Start")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => void handleStart(true)}
+                      >
+                        {tx("Start with Mic")}
+                      </Button>
+                    </>
+                  ) : (
+                    <Button size="sm" variant="destructive" onClick={() => void handleStop()}>
+                      {tx("Stop Persi Jarvis")}
+                    </Button>
+                  )}
+                </div>
+              }
+            />
+
+            {pendingApproval ? (
+              <div
+                role="alert"
+                className="mx-3 my-2 rounded-lg border border-warning/50 bg-warning/10 p-3 text-xs sm:mx-4"
+              >
+                <div className="max-h-40 overflow-y-auto whitespace-pre-wrap break-all font-medium text-foreground">
+                  {tx("Physical Click Required")}: {pendingApproval.summary}
+                </div>
+                <div className="mt-1 text-muted-foreground">
+                  {pendingApproval.reason}{" "}
+                  {tx(
+                    "Click Approve on the floating Persi Jarvis panel. Voice cannot approve irreversible actions.",
+                  )}
+                </div>
+                <div className="mt-2 flex items-center gap-2">
+                  <Button size="sm" variant="outline" onClick={() => void handleApproval(false)}>
+                    {tx("Cancel Action")}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
+            <SettingsRow
+              title="Type a request"
+              description="Press Enter to run without a microphone."
+              control={
+                <div className="flex w-full min-w-0 items-center gap-1.5">
+                  <Input
+                    size="sm"
+                    aria-label={tx("Persi Jarvis command input")}
+                    placeholder={tx("Open Calculator")}
+                    readOnly={busy}
+                    value={turnInput}
+                    onChange={(e) => setTurnInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      // Enter that confirms an input-method composition is not a submit.
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy) {
+                        void handleRunTurn();
+                      }
+                    }}
                   />
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={busy || capDraft === null || capDraft.trim() === ""}
-                    onClick={() => {
-                      const next = Number(capDraft);
-                      if (!Number.isFinite(next) || next < 0) {
-                        setErrorMsg("Enter a spend cap of $0 or more.");
-                        return;
-                      }
-                      // The draft stays when the save fails, so the field does not jump back.
-                      void patchConfig({ monthlySpendCapUsd: next }).then((saved) => {
-                        if (saved) setCapDraft(null);
-                      });
-                    }}
+                    disabled={busy || turnInput.trim().length === 0}
+                    onClick={() => void handleRunTurn()}
                   >
-                    Save
+                    {tx("Run")}
                   </Button>
                 </div>
               }
             />
-          ) : null}
 
-          {timings && (timings.total?.count ?? 0) > 0 ? (
-            <SettingsRow
-              title="Stage Timings"
-              description={TIMING_STAGE_LABELS.filter(([key]) => (timings[key]?.count ?? 0) > 0)
-                .map(
-                  ([key, label]) =>
-                    `${label} p50 ${timings[key]!.p50Ms} ms, p90 ${timings[key]!.p90Ms} ms`,
-                )
-                .join(" · ")}
-              control={<Badge variant="outline">{timings.total!.count} turns</Badge>}
-            />
-          ) : null}
-
-          <SettingsRow
-            title="Speed Mode"
-            description="Ultra Fast mode requests fast tier when supported; sustained throughput on real visual loops is still unverified."
-            control={
-              <select
-                aria-label="Persi Jarvis speed mode"
-                className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
-                disabled={busy}
-                value={config.speedMode}
-                onChange={(e) =>
-                  void patchConfig({ speedMode: e.target.value as Jarvis2SpeedMode })
-                }
+            {turnRefusal ? (
+              <div
+                role="status"
+                data-jarvis2-refusal=""
+                className="mx-3 my-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-xs text-foreground sm:mx-4"
               >
-                <option value="balanced">Balanced (Verified)</option>
-                <option value="ultra-fast">Ultra Fast (Unverified)</option>
-              </select>
-            }
-          />
+                {turnRefusal}
+              </div>
+            ) : null}
 
-          <SettingsRow
-            title="Speech Input (Replaceable)"
-            description={JARVIS2_SPEECH_INPUT_CATALOG[config.speechInput].notes}
-            control={
-              <select
-                aria-label="Persi Jarvis speech input"
-                className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
-                disabled={busy}
-                value={config.speechInput}
-                onChange={(e) =>
-                  void patchConfig({ speechInput: e.target.value as Jarvis2SpeechInputId })
-                }
-              >
-                {(Object.keys(JARVIS2_SPEECH_INPUT_CATALOG) as Jarvis2SpeechInputId[]).map((id) => {
-                  const item = JARVIS2_SPEECH_INPUT_CATALOG[id];
-                  return (
-                    <option key={id} value={id}>
-                      {item.label} ({capabilityLabel(item.status)})
-                    </option>
-                  );
-                })}
-              </select>
-            }
-          />
-
-          {speechInputSlot !== null ? (
-            <Jarvis2KeyRow
-              title="Speech Input API Key"
-              description={`Stored only in isolated slot ${speechInputSlot}. Zero silent fallback to other providers.`}
-              ariaLabel="Persi Jarvis speech input API key"
-              slot={speechInputSlot}
-              configured={keys?.[speechInputSlot] === true}
-              draft={draftOf(speechInputSlot)}
-              busy={busy}
-              onDraftChange={(value) => setDraft(speechInputSlot, value)}
-              onSave={() => void handleSetApiKey(speechInputSlot, draftOf(speechInputSlot))}
-              onRemove={() => void handleSetApiKey(speechInputSlot, null)}
-            />
-          ) : null}
-
-          <SettingsRow
-            title="Text Parser (Replaceable)"
-            description={JARVIS2_TEXT_PARSER_CATALOG[config.textParser].notes}
-            control={
-              <select
-                aria-label="Persi Jarvis text parser"
-                className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
-                disabled={busy}
-                value={config.textParser}
-                onChange={(e) =>
-                  void patchConfig({ textParser: e.target.value as Jarvis2TextParserId })
-                }
-              >
-                {(Object.keys(JARVIS2_TEXT_PARSER_CATALOG) as Jarvis2TextParserId[]).map((id) => {
-                  const item = JARVIS2_TEXT_PARSER_CATALOG[id];
-                  return (
-                    <option key={id} value={id}>
-                      {item.label} ({capabilityLabel(item.status)})
-                    </option>
-                  );
-                })}
-              </select>
-            }
-          />
-
-          <SettingsRow
-            title="Output Voice (Replaceable)"
-            description={JARVIS2_VOICE_OUTPUT_CATALOG[config.voiceOutput].notes}
-            control={
-              <select
-                aria-label="Persi Jarvis output voice"
-                className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
-                disabled={busy}
-                value={config.voiceOutput}
-                onChange={(e) =>
-                  void patchConfig({ voiceOutput: e.target.value as Jarvis2VoiceOutputId })
-                }
-              >
-                {(Object.keys(JARVIS2_VOICE_OUTPUT_CATALOG) as Jarvis2VoiceOutputId[]).map((id) => {
-                  const item = JARVIS2_VOICE_OUTPUT_CATALOG[id];
-                  return (
-                    <option key={id} value={id}>
-                      {item.label} ({capabilityLabel(item.status)})
-                    </option>
-                  );
-                })}
-              </select>
-            }
-          />
-
-          {voiceOutputSlot !== null ? (
-            <Jarvis2KeyRow
-              title="Output Voice API Key"
-              description={`Stored only in isolated slot ${voiceOutputSlot}. Zero silent fallback to other providers.`}
-              ariaLabel="Persi Jarvis output voice API key"
-              slot={voiceOutputSlot}
-              configured={keys?.[voiceOutputSlot] === true}
-              draft={draftOf(voiceOutputSlot)}
-              busy={busy}
-              onDraftChange={(value) => setDraft(voiceOutputSlot, value)}
-              onSave={() => void handleSetApiKey(voiceOutputSlot, draftOf(voiceOutputSlot))}
-              onRemove={() => void handleSetApiKey(voiceOutputSlot, null)}
-            />
-          ) : null}
-
-          <SettingsRow
-            title="Mac Permissions (Read-Only Check)"
-            description="Screenshots run only on demand, never continuously. Checking permissions never opens macOS prompts; Start with Mic asks macOS only when Microphone or Speech is not yet determined."
-            status={
-              permissions ? (
-                <div className="space-y-2 pt-1">
-                  <div className="flex flex-wrap gap-1.5">
-                    <Badge size="sm" variant={permissionBadgeVariant(permissions.accessibility)}>
-                      Accessibility: {permissions.accessibility}
-                    </Badge>
-                    <Badge size="sm" variant={permissionBadgeVariant(permissions.screenRecording)}>
-                      Screen: {permissions.screenRecording}
-                    </Badge>
-                    <Badge size="sm" variant={permissionBadgeVariant(permissions.microphone)}>
-                      Mic: {permissions.microphone}
-                    </Badge>
-                    <Badge size="sm" variant={permissionBadgeVariant(permissions.speechRecognition)}>
-                      Speech: {permissions.speechRecognition}
-                    </Badge>
-                  </div>
-                  {permissions.microphone === "denied" || permissions.speechRecognition === "denied" ? (
-                    <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
-                      <span>
-                        Voice permission denied in macOS. Allow Persi in System Settings, then click
-                        Refresh; text-turn mode stays available.
-                      </span>
-                      {permissions.microphone === "denied" ? (
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          onClick={() => void handleOpenPermissionSettings("microphone")}
-                        >
-                          Open Microphone Settings
-                        </Button>
-                      ) : null}
-                      {permissions.speechRecognition === "denied" ? (
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          onClick={() => void handleOpenPermissionSettings("speech-recognition")}
-                        >
-                          Open Speech Settings
-                        </Button>
-                      ) : null}
-                    </div>
-                  ) : null}
-                  {permissions.microphone === "restricted" ||
-                  permissions.speechRecognition === "restricted" ? (
-                    <div className="text-2xs text-muted-foreground">
-                      Voice permission is restricted by macOS policy on this Mac; text-turn mode
-                      stays available.
-                    </div>
-                  ) : null}
+            {events.length > 0 ? (
+              <div className="mx-3 mb-3 rounded-lg border border-border/60 bg-muted/20 p-2.5 text-xs sm:mx-4">
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="font-medium text-foreground">{tx("Recent activity")}</span>
+                  <Button size="xs" variant="outline" onClick={() => setEvents([])}>
+                    {tx("Clear")}
+                  </Button>
                 </div>
-              ) : (
-                "Checking macOS permissions..."
-              )
-            }
-            control={
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => void loadAll()}>
-                Refresh
-              </Button>
-            }
-          />
-
-          <SettingsRow
-            title="Talk Shortcut"
-            description={
-              talkShortcut
-                ? `${talkShortcut.accelerator} (${talkShortcutSourceLabel(talkShortcut.source)}). Press it anywhere to start or stop listening; the File menu has Talk to Persi Jarvis and Type a request too. Changing it here never changes Persi Jarvis.`
-                : "Press it anywhere to start or stop listening; the File menu has Talk to Persi Jarvis and Type a request too."
-            }
-            status={
-              <span className="inline-flex flex-wrap items-center gap-1.5">
-                <Badge
-                  size="sm"
-                  variant={talkShortcutStateBadge(status?.talkShortcut?.state).variant}
-                >
-                  {talkShortcutStateBadge(status?.talkShortcut?.state).label}
-                </Badge>
-                {status?.talkShortcut?.message ? (
-                  <span className="text-2xs text-muted-foreground">
-                    {status.talkShortcut.message} The File menu and this page still work.
-                  </span>
-                ) : null}
-              </span>
-            }
-            control={
-              <div className="flex items-center gap-1.5">
-                <Input
-                  size="sm"
-                  aria-label="Persi Jarvis talk shortcut"
-                  placeholder={talkShortcut?.accelerator ?? "Control+Alt+H"}
-                  value={shortcutDraft}
-                  onChange={(e) => setShortcutDraft(e.target.value)}
-                />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy || shortcutDraft.trim().length === 0}
-                  onClick={() => {
-                    const next = shortcutDraft.trim();
-                    void patchConfig({ talkShortcut: next }).then((saved) => {
-                      if (saved) setShortcutDraft("");
-                    });
-                  }}
-                >
-                  Save
-                </Button>
-                {talkShortcut?.source === "jarvis2" ? (
+                <ul className="space-y-1 font-mono text-2xs text-muted-foreground">
+                  {events.slice(0, 8).map(({ seqId, event }) => (
+                    <li key={seqId}>
+                      [{event.kind}] {event.detail}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            <SettingsRow
+              title="Talk shortcut"
+              description={
+                talkShortcut
+                  ? tx("{shortcut} starts or stops listening from any app.", {
+                      shortcut: talkShortcut.accelerator,
+                    })
+                  : tx("Start or stop listening from any app.")
+              }
+              status={
+                <span className="inline-flex flex-wrap items-center gap-1.5">
+                  <Badge
+                    size="sm"
+                    variant={talkShortcutStateBadge(status?.talkShortcut?.state).variant}
+                  >
+                    {tx(talkShortcutStateBadge(status?.talkShortcut?.state).label)}
+                  </Badge>
+                  {talkShortcut ? (
+                    <span>{tx(talkShortcutSourceLabel(talkShortcut.source))}</span>
+                  ) : null}
+                  {status?.talkShortcut?.message ? (
+                    <span className="text-2xs text-muted-foreground">
+                      {status.talkShortcut.message} {tx("The File menu and this page still work.")}
+                    </span>
+                  ) : null}
+                </span>
+              }
+              control={
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <Input
+                    className="min-w-28 flex-1"
+                    size="sm"
+                    aria-label={tx("Persi Jarvis talk shortcut")}
+                    placeholder={talkShortcut?.accelerator ?? "Control+Alt+H"}
+                    value={shortcutDraft}
+                    onChange={(e) => setShortcutDraft(e.target.value)}
+                  />
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={busy}
-                    onClick={() => void patchConfig({ talkShortcut: null })}
+                    disabled={busy || shortcutDraft.trim().length === 0}
+                    onClick={() => {
+                      const next = shortcutDraft.trim();
+                      void patchConfig({ talkShortcut: next }).then((saved) => {
+                        if (saved) setShortcutDraft("");
+                      });
+                    }}
                   >
-                    Reset
+                    {tx("Save")}
                   </Button>
-                ) : null}
-              </div>
-            }
-          />
-
-          <SettingsRow
-            title="Live Preview Session"
-            description="Esc twice, moving the mouse, or clicking Stop halts immediately. Actions cancel automatically if the screen changes."
-            control={
-              <div className="flex flex-wrap items-center gap-1.5">
-                {!showStopControl ? (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="default"
-                      disabled={busy}
-                      onClick={() => void handleStart(false)}
-                    >
-                      Start Preview
-                    </Button>
+                  {talkShortcut?.source === "jarvis2" ? (
                     <Button
                       size="sm"
                       variant="outline"
                       disabled={busy}
-                      onClick={() => void handleStart(true)}
+                      onClick={() => void patchConfig({ talkShortcut: null })}
                     >
-                      Start with Mic
+                      {tx("Reset")}
                     </Button>
-                  </>
+                  ) : null}
+                </div>
+              }
+            />
+
+            <SettingsRow
+              title="Mac permissions"
+              description="Screenshots are on demand. Refresh never asks for access. Start with Mic may ask for microphone and speech access."
+              status={
+                permissions ? (
+                  <div className="space-y-2 pt-1">
+                    <div className="flex flex-wrap gap-1.5">
+                      <Badge size="sm" variant={permissionBadgeVariant(permissions.accessibility)}>
+                        {tx("Accessibility")}:{" "}
+                        {tx(
+                          permissions.accessibility === "not_determined"
+                            ? "Not requested"
+                            : permissions.accessibility,
+                        )}
+                      </Badge>
+                      <Badge
+                        size="sm"
+                        variant={permissionBadgeVariant(permissions.screenRecording)}
+                      >
+                        {tx("Screen")}:{" "}
+                        {tx(
+                          permissions.screenRecording === "not_determined"
+                            ? "Not requested"
+                            : permissions.screenRecording,
+                        )}
+                      </Badge>
+                      <Badge size="sm" variant={permissionBadgeVariant(permissions.microphone)}>
+                        {tx("Mic")}:{" "}
+                        {tx(
+                          permissions.microphone === "not_determined"
+                            ? "Not requested"
+                            : permissions.microphone,
+                        )}
+                      </Badge>
+                      <Badge
+                        size="sm"
+                        variant={permissionBadgeVariant(permissions.speechRecognition)}
+                      >
+                        {tx("Speech")}:{" "}
+                        {tx(
+                          permissions.speechRecognition === "not_determined"
+                            ? "Not requested"
+                            : permissions.speechRecognition,
+                        )}
+                      </Badge>
+                    </div>
+                    {permissions.microphone === "denied" ||
+                    permissions.speechRecognition === "denied" ? (
+                      <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
+                        <span>
+                          {tx(
+                            "Allow voice access in System Settings, then click Refresh. You can still type.",
+                          )}
+                        </span>
+                        {permissions.microphone === "denied" ? (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => void handleOpenPermissionSettings("microphone")}
+                          >
+                            {tx("Open Microphone Settings")}
+                          </Button>
+                        ) : null}
+                        {permissions.speechRecognition === "denied" ? (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => void handleOpenPermissionSettings("speech-recognition")}
+                          >
+                            {tx("Open Speech Settings")}
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {permissions.microphone === "restricted" ||
+                    permissions.speechRecognition === "restricted" ? (
+                      <div className="text-2xs text-muted-foreground">
+                        {tx("Voice access is restricted by macOS policy. You can still type.")}
+                      </div>
+                    ) : null}
+                  </div>
                 ) : (
-                  <Button size="sm" variant="destructive" onClick={() => void handleStop()}>
-                    Stop Persi Jarvis
-                  </Button>
-                )}
-              </div>
-            }
-          />
-
-          {pendingApproval ? (
-            <div
-              role="alert"
-              className="mx-3 mb-2 rounded-lg border border-warning/50 bg-warning/10 p-3 text-xs sm:mx-4"
-            >
-              <div className="max-h-40 overflow-y-auto whitespace-pre-wrap break-all font-medium text-foreground">
-                Physical Click Required: {pendingApproval.summary}
-              </div>
-              <div className="mt-1 text-muted-foreground">
-                {pendingApproval.reason} Click Approve on the floating Persi Jarvis HUD panel at the top
-                of the screen so the active app keeps focus. Voice approval is disabled for
-                irreversible actions.
-              </div>
-              <div className="mt-2 flex items-center gap-2">
-                <Button size="sm" variant="outline" onClick={() => void handleApproval(false)}>
-                  Cancel Action
+                  tx("Checking macOS permissions...")
+                )
+              }
+              control={
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => void loadAll()}>
+                  {tx("Refresh")}
                 </Button>
-              </div>
-            </div>
-          ) : null}
-
-          <SettingsRow
-            title="Run One Preview Command"
-            description='Try an instant command like "Open Calculator" or a visual turn on the active window.'
-            control={
-              <div className="flex w-full items-center gap-1.5">
-                <Input
-                  size="sm"
-                  aria-label="Persi Jarvis command input"
-                  placeholder="Open Calculator"
-                  readOnly={busy}
-                  value={turnInput}
-                  onChange={(e) => setTurnInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    // Enter that confirms an input-method composition is not a submit.
-                    if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy) {
-                      void handleRunTurn();
+              }
+            />
+          </>
+        ) : null}
+      </SettingsSection>
+      {config.previewEnabled ? (
+        <>
+          <SettingsSection title="Model and speed">
+            <SettingsRow
+              title="Planning model"
+              description={<span>{config.modelName}</span>}
+              status={
+                <span className="inline-flex flex-wrap items-center gap-1.5">
+                  <Badge size="sm" variant={capabilityBadgeVariant(selectedModelDesc.status)}>
+                    {tx(capabilityLabel(selectedModelDesc.status))}
+                  </Badge>
+                  <Badge size="sm" variant="outline">
+                    {tx(
+                      selectedModelDesc.billing === "subscription"
+                        ? "Included in your plan"
+                        : selectedModelDesc.billing === "local_free"
+                          ? "Local free"
+                          : activeSlotConfigured
+                            ? "Key saved"
+                            : "Key required",
+                    )}
+                  </Badge>
+                </span>
+              }
+              control={
+                <select
+                  aria-label={tx("Persi Jarvis planner model provider")}
+                  className="h-8 w-full min-w-0 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                  disabled={busy}
+                  value={config.modelProvider}
+                  onChange={(e) => {
+                    const provider = e.target.value as Jarvis2ModelProviderId;
+                    const desc = JARVIS2_MODEL_CATALOG[provider];
+                    if (desc.status === "blocked_tos") {
+                      setErrorMsg(desc.notes);
+                      return;
                     }
+                    // A key typed for one provider must never be saved into another's slot.
+                    clearDraft(activeSecretSlot);
+                    void patchConfig({
+                      modelProvider: provider,
+                      modelName: desc.defaultModel,
+                    });
                   }}
-                />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy || turnInput.trim().length === 0}
-                  onClick={() => void handleRunTurn()}
                 >
-                  Run
-                </Button>
-              </div>
-            }
-          />
+                  {(Object.keys(JARVIS2_MODEL_CATALOG) as Jarvis2ModelProviderId[]).map((id) => {
+                    const item = JARVIS2_MODEL_CATALOG[id];
+                    return (
+                      <option key={id} value={id} disabled={item.status === "blocked_tos"}>
+                        {tx(optionNames[id])}
+                        {item.status === "verified" ? "" : ` (${tx(capabilityLabel(item.status))})`}
+                      </option>
+                    );
+                  })}
+                </select>
+              }
+            />
 
-          {turnRefusal ? (
-            <div
-              role="status"
-              data-jarvis2-refusal=""
-              className="mx-3 mb-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-xs text-foreground sm:mx-4"
-            >
-              {turnRefusal}
-            </div>
-          ) : null}
+            {activeSecretSlot !== null ? (
+              <Jarvis2KeyRow
+                title="Provider API key"
+                description={tx(
+                  "Only used for {service}. Persi never switches providers automatically.",
+                  { service: selectedModelDesc.recipient },
+                )}
+                ariaLabel="Persi Jarvis provider API key"
+                slot={activeSecretSlot}
+                configured={activeSlotConfigured}
+                draft={draftOf(activeSecretSlot)}
+                busy={busy}
+                onDraftChange={(value) => setDraft(activeSecretSlot, value)}
+                onSave={() => void handleSetApiKey(activeSecretSlot, draftOf(activeSecretSlot))}
+                onRemove={() => void handleSetApiKey(activeSecretSlot, null)}
+              />
+            ) : null}
 
-          {events.length > 0 ? (
-            <div className="mx-3 mb-3 rounded-lg border border-border/60 bg-muted/20 p-2.5 text-xs sm:mx-4">
-              <div className="mb-1.5 flex items-center justify-between">
-                <span className="font-medium text-foreground">Visible Activity Stream</span>
-                <Button size="xs" variant="outline" onClick={() => setEvents([])}>
-                  Clear
-                </Button>
-              </div>
-              <ul className="space-y-1 font-mono text-2xs text-muted-foreground">
-                {events.slice(0, 8).map(({ seqId, event }) => (
-                  <li key={seqId}>
-                    [{event.kind}] {event.detail}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
+            {selectedModelDesc.billing === "api_key" ? (
+              <SettingsRow
+                title="Monthly spend cap"
+                description={
+                  <span className="grid gap-1">
+                    <span>
+                      {tx(
+                        "This cap covers per-token planner calls only. $0 blocks them. Persi rejects unpriced calls and calls that could exceed the cap.",
+                      )}
+                    </span>
+                    <span>
+                      {tx("Estimated this month: ${amount} ({count} calls).", {
+                        amount: (spend?.usd ?? 0).toFixed(2),
+                        count: spend?.calls ?? 0,
+                      })}
+                    </span>
+                    <span>{tx(cloudVoiceBilling)}</span>
+                  </span>
+                }
+                control={
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <Input
+                      aria-label={tx("Persi Jarvis monthly spend cap in US dollars")}
+                      type="number"
+                      size="sm"
+                      min={0}
+                      step={1}
+                      value={capDraft ?? String(config.monthlySpendCapUsd)}
+                      onChange={(e) => setCapDraft(e.target.value)}
+                    />
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy || capDraft === null || capDraft.trim() === ""}
+                      onClick={() => {
+                        const next = Number(capDraft);
+                        if (!Number.isFinite(next) || next < 0) {
+                          setErrorMsg(tx("Enter a spend cap of $0 or more."));
+                          return;
+                        }
+                        // The draft stays when the save fails, so the field does not jump back.
+                        void patchConfig({ monthlySpendCapUsd: next }).then((saved) => {
+                          if (saved) setCapDraft(null);
+                        });
+                      }}
+                    >
+                      {tx("Save")}
+                    </Button>
+                  </div>
+                }
+              />
+            ) : null}
+
+            <SettingsRow
+              title="Model speed"
+              description="Ultra Fast requests a faster tier when available. Actual speed varies."
+              control={
+                <select
+                  aria-label={tx("Persi Jarvis speed mode")}
+                  className="h-8 w-full min-w-0 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                  disabled={busy}
+                  value={config.speedMode}
+                  onChange={(e) =>
+                    void patchConfig({ speedMode: e.target.value as Jarvis2SpeedMode })
+                  }
+                >
+                  <option value="balanced">{tx("Balanced (Verified)")}</option>
+                  <option value="ultra-fast">{tx("Ultra Fast (Unverified)")}</option>
+                </select>
+              }
+            />
+          </SettingsSection>
+          <SettingsSection title="Voice">
+            <SettingsRow
+              title="Speech to text"
+              description={tx(speechNotes[config.speechInput])}
+              control={
+                <select
+                  aria-label={tx("Persi Jarvis speech input")}
+                  className="h-8 w-full min-w-0 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                  disabled={busy}
+                  value={config.speechInput}
+                  onChange={(e) =>
+                    void patchConfig({ speechInput: e.target.value as Jarvis2SpeechInputId })
+                  }
+                >
+                  {(Object.keys(JARVIS2_SPEECH_INPUT_CATALOG) as Jarvis2SpeechInputId[]).map(
+                    (id) => {
+                      const item = JARVIS2_SPEECH_INPUT_CATALOG[id];
+                      return (
+                        <option key={id} value={id}>
+                          {tx(optionNames[id])} ({tx(capabilityLabel(item.status))})
+                        </option>
+                      );
+                    },
+                  )}
+                </select>
+              }
+            />
+
+            {speechInputSlot !== null ? (
+              <Jarvis2KeyRow
+                title="Speech API key"
+                description={tx(
+                  "Only used for {service}. Persi never switches providers automatically.",
+                  { service: JARVIS2_SPEECH_INPUT_CATALOG[config.speechInput].recipient },
+                )}
+                ariaLabel="Persi Jarvis speech input API key"
+                slot={speechInputSlot}
+                configured={keys?.[speechInputSlot] === true}
+                draft={draftOf(speechInputSlot)}
+                busy={busy}
+                onDraftChange={(value) => setDraft(speechInputSlot, value)}
+                onSave={() => void handleSetApiKey(speechInputSlot, draftOf(speechInputSlot))}
+                onRemove={() => void handleSetApiKey(speechInputSlot, null)}
+              />
+            ) : null}
+
+            <SettingsRow
+              title="Reply voice"
+              description={
+                voiceOutputSlot
+                  ? tx(cloudVoiceBilling)
+                  : tx(
+                      config.voiceOutput === "macos-avspeech"
+                        ? "Uses the built-in Mac voice."
+                        : "Requires a local voice model.",
+                    )
+              }
+              control={
+                <select
+                  aria-label={tx("Persi Jarvis output voice")}
+                  className="h-8 w-full min-w-0 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                  disabled={busy}
+                  value={config.voiceOutput}
+                  onChange={(e) =>
+                    void patchConfig({ voiceOutput: e.target.value as Jarvis2VoiceOutputId })
+                  }
+                >
+                  {(Object.keys(JARVIS2_VOICE_OUTPUT_CATALOG) as Jarvis2VoiceOutputId[]).map(
+                    (id) => {
+                      const item = JARVIS2_VOICE_OUTPUT_CATALOG[id];
+                      return (
+                        <option key={id} value={id}>
+                          {tx(optionNames[id])} ({tx(capabilityLabel(item.status))})
+                        </option>
+                      );
+                    },
+                  )}
+                </select>
+              }
+            />
+
+            {voiceOutputSlot !== null ? (
+              <Jarvis2KeyRow
+                title="Voice API key"
+                description={tx(
+                  "Only used for {service}. Persi never switches providers automatically.",
+                  { service: JARVIS2_VOICE_OUTPUT_CATALOG[config.voiceOutput].recipient },
+                )}
+                ariaLabel="Persi Jarvis output voice API key"
+                slot={voiceOutputSlot}
+                configured={keys?.[voiceOutputSlot] === true}
+                draft={draftOf(voiceOutputSlot)}
+                busy={busy}
+                onDraftChange={(value) => setDraft(voiceOutputSlot, value)}
+                onSave={() => void handleSetApiKey(voiceOutputSlot, draftOf(voiceOutputSlot))}
+                onRemove={() => void handleSetApiKey(voiceOutputSlot, null)}
+              />
+            ) : null}
+          </SettingsSection>
+          <details id="jarvis2-advanced" className="min-w-0">
+            <summary className="cursor-pointer rounded-md px-3 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-ring sm:px-4">
+              {tx("Advanced")}
+              <span className="ml-2 text-xs font-normal text-muted-foreground">
+                {timings?.total?.count ? tx("Text parser and timing") : tx("Text parser")}
+              </span>
+            </summary>
+            <SettingsGroup className="mt-2">
+              <SettingsRow
+                title="Text parser"
+                description={tx(parserNotes[config.textParser])}
+                control={
+                  <select
+                    aria-label={tx("Persi Jarvis text parser")}
+                    className="h-8 w-full min-w-0 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                    disabled={busy}
+                    value={config.textParser}
+                    onChange={(e) =>
+                      void patchConfig({ textParser: e.target.value as Jarvis2TextParserId })
+                    }
+                  >
+                    {(Object.keys(JARVIS2_TEXT_PARSER_CATALOG) as Jarvis2TextParserId[]).map(
+                      (id) => {
+                        const item = JARVIS2_TEXT_PARSER_CATALOG[id];
+                        return (
+                          <option key={id} value={id}>
+                            {tx(optionNames[id])} ({tx(capabilityLabel(item.status))})
+                          </option>
+                        );
+                      },
+                    )}
+                  </select>
+                }
+              />
+
+              {timings && (timings.total?.count ?? 0) > 0 ? (
+                <SettingsRow
+                  title="Response time"
+                  description={TIMING_STAGE_LABELS.filter(([key]) => (timings[key]?.count ?? 0) > 0)
+                    .map(
+                      ([key, label]) =>
+                        `${tx(label)} p50 ${timings[key]!.p50Ms} ms, p90 ${timings[key]!.p90Ms} ms`,
+                    )
+                    .join(" · ")}
+                  control={
+                    <Badge variant="outline">
+                      {tx("Requests: {count}", { count: timings.total!.count })}
+                    </Badge>
+                  }
+                />
+              ) : null}
+            </SettingsGroup>
+          </details>
         </>
       ) : null}
-    </SettingsSection>
+    </>
   );
 }

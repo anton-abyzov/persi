@@ -246,6 +246,7 @@ const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" 
  * is write-only: the bridge only says whether one is saved.
  */
 export function LiveAgentSettings(props: {
+  readonly alongsideJarvis2?: boolean;
   readonly onThisMac: boolean;
   /** Whether this build offers OpenAI speech; tests set it so they do not depend on the build. */
   readonly cloud?: boolean;
@@ -267,7 +268,7 @@ export function LiveAgentSettings(props: {
   return (
     <SettingsSection
       id="live-agent"
-      title={LIVE_AGENT_SETTINGS_LABEL}
+      title={props.alongsideJarvis2 ? tx("Classic Persi Jarvis") : LIVE_AGENT_SETTINGS_LABEL}
       literal
       icon={<AskPersiMark small className="w-4 shrink-0" />}
     >
@@ -281,6 +282,7 @@ export function LiveAgentSettings(props: {
         />
       ) : (
         <LiveAgentControls
+          alongsideJarvis2={props.alongsideJarvis2 === true}
           bridge={bridge}
           cloud={props.cloud ?? LIVE_AGENT_CLOUD_SPEECH}
           live={props.live ?? LIVE_AGENT_LIVE_VOICE}
@@ -293,12 +295,14 @@ export function LiveAgentSettings(props: {
 }
 
 function LiveAgentControls({
+  alongsideJarvis2,
   bridge,
   cloud,
   live,
   planVoice,
   platform,
 }: {
+  readonly alongsideJarvis2: boolean;
   readonly bridge: HandsBridge;
   readonly cloud: boolean;
   readonly live: boolean;
@@ -426,7 +430,6 @@ function LiveAgentControls({
   useEffect(() => {
     if (jevSeen.current === jevKey) return;
     jevSeen.current = jevKey;
-    // oxlint-disable-next-line react/set-state-in-effect -- state changes only after the bridge answers.
     void load();
   }, [jevKey, load]);
   // The setup window saves on its own: read again once it closes, and the plan's last choice too.
@@ -884,6 +887,9 @@ function LiveAgentControls({
       ?.focus({ preventScroll: true });
   }
 
+  const enableLabel = alongsideJarvis2
+    ? tx("Enable classic controls")
+    : tx("Use {name}", { name: LIVE_AGENT_NAME });
   const shortcutRow = (
     <SettingsRow
       id="live-agent-shortcut"
@@ -1022,7 +1028,7 @@ function LiveAgentControls({
       ) : null}
       <SettingsRow
         id="live-agent-enabled"
-        title={tx("Use {name}", { name: LIVE_AGENT_NAME })}
+        title={enableLabel}
         literal
         description={tx(
           "Ask out loud or type, and Persi does it on your screen. Move the pointer to pause or press Esc twice to stop.",
@@ -1031,7 +1037,7 @@ function LiveAgentControls({
           <Switch
             checked={config.enabled}
             disabled={busy}
-            aria-label={tx("Use {name}", { name: LIVE_AGENT_NAME })}
+            aria-label={enableLabel}
             onCheckedChange={(enabled) => void save({ enabled })}
           />
         }
@@ -1041,7 +1047,9 @@ function LiveAgentControls({
         <>
           <SettingsRow
             id="live-agent-start"
-            title={tx("Start {name}", { name: LIVE_AGENT_NAME })}
+            title={tx("Start {name}", {
+              name: alongsideJarvis2 ? tx("Classic Persi Jarvis") : LIVE_AGENT_NAME,
+            })}
             literal
             description={
               <span className="grid gap-1">
@@ -1432,7 +1440,8 @@ function LiveAgentControls({
                   return (
                     <Button
                       key={model.value}
-                      variant="outline"
+                      variant={selected ? "secondary" : "outline"}
+                      size="sm-multiline"
                       disabled={busy}
                       aria-pressed={selected}
                       onClick={async () => {
@@ -1440,7 +1449,7 @@ function LiveAgentControls({
                         if (await save({ model: model.value, prices: model.prices }))
                           setCustomModel(false);
                       }}
-                      className="h-auto flex-wrap justify-between gap-y-1 whitespace-normal py-2 text-left aria-pressed:border-primary aria-pressed:bg-primary/8 sm:h-auto"
+                      className="flex-wrap justify-between text-left"
                     >
                       <span className="grid gap-0.5">
                         <span>

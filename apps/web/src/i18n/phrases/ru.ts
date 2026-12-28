@@ -1,3 +1,4 @@
+import { jarvisSettingsRu } from "./jarvisSettings/ru";
 import { shareBundlesRu } from "./shareBundles/ru";
 import type { PhraseCatalog } from "../phrases";
 import { sharedModelSetupRu } from "./sharedModelSetup/ru";
@@ -39,6 +40,7 @@ import { usageAccountsRu } from "./usageAccounts/ru";
 
 /** Russian Settings titles and labels. "тред" for thread, as in the message catalog. */
 export const ru: PhraseCatalog = {
+  ...jarvisSettingsRu,
   ...shareBundlesRu,
   ...sharedModelSetupRu,
   ...projectModelsRu,
