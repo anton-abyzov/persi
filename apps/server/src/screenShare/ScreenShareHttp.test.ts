@@ -1068,7 +1068,7 @@ describe.each(NO_HOST_ANSWERS)("the readiness and setup-ask routes (1519) on $ma
           SCREEN_SHARE_ASK_SETUP_PATH,
           yield* asDevice(SCREEN_SHARE_ASK_SETUP_PATH),
         );
-        const tooSoon = JSON.parse(again.body) as { retryInMs: number };
+        const tooSoon = JSON.parse(again.body) as Record<string, unknown> & { retryInMs: number };
         assert.deepStrictEqual(tooSoon, {
           asked: false,
           reason: "too_soon",

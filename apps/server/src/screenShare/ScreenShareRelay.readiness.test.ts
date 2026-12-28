@@ -320,6 +320,42 @@ describe("ScreenShareRelay asks an app that answers (2081)", () => {
     expect(host.json().some((message) => message.t === "setup_request")).toBe(false);
   });
 
+  it("joins a second press to the ask that is still waiting", async () => {
+    const { relay, host, hostIn } = answeringHost();
+    const first = relay.askSetup(DEVICE);
+    const second = relay.askSetup(DEVICE);
+    expect(host.json().filter((message) => message.t === "setup_request")).toHaveLength(1);
+    hostIn.text(ack(lastAsk(host), "queued"));
+    expect(await first).toEqual({ asked: true, delivery: "queued" });
+    expect(await second).toEqual({ asked: true, delivery: "queued" });
+    expect(await relay.askSetup(DEVICE)).toMatchObject({ reason: "too_soon" });
+  });
+
+  it("keeps the limit while the app is closed, and holds nothing then", async () => {
+    const { relay, host, hostIn } = answeringHost();
+    const asked = relay.askSetup(DEVICE);
+    hostIn.text(ack(lastAsk(host), "shown"));
+    await asked;
+    hostIn.closed();
+    expect(await relay.askSetup(DEVICE)).toMatchObject({ asked: false, reason: "too_soon" });
+    expect(relay.readiness(DEVICE.thumbprint).ask?.state).toBe("shown");
+  });
+
+  it("drops an ask kept for an app that opens with nothing missing, or that cannot share", async () => {
+    const ready = { ...answering, enabled: true, readiness: { ...missing, control: null } };
+    for (const opened of [ready, { ...answering, supported: false }]) {
+      const relay = new ScreenShareRelay({ now: () => 1 });
+      await relay.askSetup(DEVICE);
+      const host = peer();
+      const hostIn = relay.attachHost(host.end, "proof");
+      hostIn.text(status({ ...opened, answersAsks: true }));
+      expect(relay.readiness(DEVICE.thumbprint).ask).toBeUndefined();
+      // Sharing going off later sends nothing for the ask that was dropped.
+      hostIn.text(status({ ...answering, answersAsks: true }));
+      expect(host.json().some((message) => message.t === "setup_request")).toBe(false);
+    }
+  });
+
   it("forgets an answered ask once nothing is missing", async () => {
     const { relay, host, hostIn } = answeringHost();
     const asked = relay.askSetup(DEVICE);

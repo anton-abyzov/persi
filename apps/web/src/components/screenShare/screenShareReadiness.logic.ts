@@ -224,8 +224,8 @@ export function machineReadinessModel(
           ? []
           : [{ text: "Persi is not open on {machine}. Open it there.", params: at }],
       // The server there keeps an ask for 24 hours and hands it over when Persi opens. One it
-      // already has needs no second.
-      askable: answer.ask === undefined,
+      // is keeping needs no second; one that was answered earlier may be followed by another.
+      askable: answer.ask?.state !== "held",
     };
   if (answer.app === "connecting")
     return {

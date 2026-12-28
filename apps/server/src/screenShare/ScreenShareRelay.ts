@@ -141,6 +141,8 @@ interface Ask {
   seenAt?: number;
   /** Ends the wait of the request that sent it; null once it was answered or timed out. */
   settle: ((end: AskEnd) => void) | null;
+  /** What that request is told. A second press while it waits gets the same answer. */
+  answer: Promise<ScreenShareAskSetupResult> | null;
 }
 
 /** Reasons a refusal may carry before a session exists; anything else reads as ended. */
@@ -289,7 +291,16 @@ export class ScreenShareRelay<Standing = unknown> {
     const host = this.host;
     const now = this.now();
     this.forgetOldAsks(now);
-    if (host === null || host.status === null) return Promise.resolve(this.hold(device, now));
+    const stamped = this.asks.get(device.thumbprint);
+    const tooSoon = (): Promise<ScreenShareAskSetupResult> =>
+      Promise.resolve({
+        asked: false,
+        reason: "too_soon",
+        retryInMs: Math.max(0, SCREEN_SHARE_ASK_SETUP_EVERY_MS - (now - (stamped ?? now))),
+      });
+    if (host === null || host.status === null)
+      // The limit holds while the app is closed too: an ask it already took is not kept twice.
+      return stamped === undefined ? Promise.resolve(this.hold(device, now)) : tooSoon();
     // A machine that cannot share its screen has nothing setup could fix: no notice goes up.
     // The answer uses a reason every viewer can read; the card's next reading says why.
     if (!host.status.supported) return Promise.resolve({ asked: false, reason: "nothing_missing" });
@@ -298,13 +309,12 @@ export class ScreenShareRelay<Standing = unknown> {
     if (readiness === undefined) return Promise.resolve({ asked: false, reason: "old_app" });
     if (!somethingMissing(host.status, readiness))
       return Promise.resolve({ asked: false, reason: "nothing_missing" });
-    const stamped = this.asks.get(device.thumbprint);
-    if (stamped !== undefined)
-      return Promise.resolve({
-        asked: false,
-        reason: "too_soon",
-        retryInMs: Math.max(0, SCREEN_SHARE_ASK_SETUP_EVERY_MS - (now - stamped)),
-      });
+    if (stamped !== undefined) return tooSoon();
+    // A second press while the app is still being waited on joins the first: one ask, one
+    // notification, and the limit starts when the app answers it.
+    const waiting = this.sent.get(device.thumbprint);
+    if (waiting !== undefined && waiting.settle !== null && waiting.answer !== null)
+      return waiting.answer;
     this.held.delete(device.thumbprint);
     return this.send(host, device, now);
   }
@@ -345,7 +355,7 @@ export class ScreenShareRelay<Standing = unknown> {
       host.peer.sendText(JSON.stringify(inbound));
       return Promise.resolve({ asked: true });
     }
-    const ask: Ask = { id, at: now, state: "sent", settle: null };
+    const ask: Ask = { id, at: now, state: "sent", settle: null, answer: null };
     while (this.sent.size >= ASKS_KEPT) {
       const oldest = this.sent.entries().next().value;
       if (oldest === undefined) break;
@@ -369,6 +379,7 @@ export class ScreenShareRelay<Standing = unknown> {
         );
       };
     });
+    ask.answer = answer;
     host.peer.sendText(JSON.stringify(inbound));
     return answer;
   }
@@ -504,10 +515,15 @@ export class ScreenShareRelay<Standing = unknown> {
           };
           // Turned off while a session runs: the app ends it too, this is the belt.
           if (!envelope.status.enabled) this.endAll("turned_off");
-          // Nothing left to set up: an answered ask has nothing more to say.
-          if (readiness !== undefined && !somethingMissing(host.status, readiness)) {
+          // Nothing left to set up, or nothing setup could fix: an answered ask has nothing more
+          // to say, and one kept for this app is not sent later for something that changed since.
+          if (
+            !host.status.supported ||
+            (readiness !== undefined && !somethingMissing(host.status, readiness))
+          ) {
             for (const [thumbprint, ask] of this.sent)
               if (ask.settle === null) this.sent.delete(thumbprint);
+            this.held.clear();
           }
           this.sendHeld(host);
         } else if (

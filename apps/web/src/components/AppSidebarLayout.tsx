@@ -488,8 +488,8 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
               here it joins the flow and never lies over the reminder. */}
           <div className="pointer-events-none fixed inset-x-0 top-[calc(var(--workspace-controls-top,0px)+var(--workspace-topbar-height,2.5rem)+0.5rem)] z-40 mx-auto flex w-[min(30rem,calc(100%-2rem))] flex-col gap-2 [&>[data-low-disk-space-banner]]:static [&>[data-low-disk-space-banner]]:w-full">
             <ScreenShareReminder
-              // Settings and Usage open as a sheet over the shell.
-              covered={/^\/(settings|usage)(\/|$)/.test(pathname)}
+              // Settings and Usage open as a sheet over the shell, and so does the welcome.
+              covered={handsOpen || /^\/(settings|usage)(\/|$)/.test(pathname)}
               onOpenSettings={openScreenShareSettings}
             />
             <LowDiskSpaceBanner />

@@ -125,11 +125,13 @@ describe("reminding a machine whose Persi is closed (2081)", () => {
   const askable = (over: Partial<ScreenShareMachineReadiness> = {}, os = "darwin") =>
     machineReadinessModel({ ...closed, ...over }, MACHINE, os).askable;
 
-  it("offers it on a Mac until that machine has an ask", () => {
+  it("offers it on a Mac unless its server already keeps this device's ask", () => {
     expect(askable()).toBe(true);
     expect(askable({ ask: { state: "held", at: 1 } })).toBe(false);
-    expect(askable({ ask: { state: "queued", at: 1 } })).toBe(false);
-    expect(askable({ ask: { state: "shown", at: 1, seenAt: 2 } })).toBe(false);
+    // An earlier ask that Persi there took (and may have closed with Not now) can be followed
+    // by another: the server answers with the minutes left, or keeps the new one.
+    expect(askable({ ask: { state: "queued", at: 1 } })).toBe(true);
+    expect(askable({ ask: { state: "shown", at: 1, seenAt: 2 } })).toBe(true);
   });
 
   it("does not offer it to a Linux machine or while the app connects", () => {
