@@ -247,10 +247,7 @@ export const shareBundlesKo = {
     "상대방은 브라우저에서 링크를 열고 'Open in Persi'를 선택해 사본을 보관합니다. Persi의 설정 > 연동 > 공유 > 링크로 받기에 붙여 넣을 수도 있습니다.",
   "This makes a private link and a passcode. Send them to the person separately. Anyone with both can open it. Sending to a named Persi account is not available yet.":
     "비공개 링크와 암호를 만듭니다. 상대방에게 따로따로 보내세요. 둘 다 가진 사람은 누구나 열 수 있습니다. 특정 Persi 계정으로 보내기는 아직 지원되지 않습니다.",
-  "Open Machines settings":
-    "컴퓨터 설정 열기",
-  "Restore selection":
-    "선택 복원",
-  "Undo the last change":
-    "마지막 변경 취소",
+  "Open Machines settings": "컴퓨터 설정 열기",
+  "Restore selection": "선택 복원",
+  "Undo the last change": "마지막 변경 취소",
 };

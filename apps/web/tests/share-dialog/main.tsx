@@ -19,9 +19,11 @@ setLocalePreference("en");
 
 const pageItem = { kind: "html-render", threadId: "thread", attachmentId: "page-attachment" };
 const fileItem = { kind: "path", relativePath: "docs" };
-const items = (
-  scene === "single-page" ? [pageItem] : scene === "links-off" ? [pageItem] : [fileItem]
-) as unknown as ShareSelectionItem[];
+const items = (scene === "single-page"
+  ? [pageItem]
+  : scene === "links-off"
+    ? [pageItem]
+    : [fileItem]) as unknown as ShareSelectionItem[];
 
 createRoot(document.getElementById("root")!).render(
   <section data-scene={scene} className="p-6">

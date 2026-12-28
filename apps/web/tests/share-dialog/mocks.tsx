@@ -85,7 +85,12 @@ function previewOf(input: {
     generated,
     excluded: [...(scene === "excluded" ? excludedRows : []), ...left],
     findings: [],
-    scan: { checked: pages.length + files.length, partlyChecked: 0, notCheckedBinary: 0, notCheckedBudget: 0 },
+    scan: {
+      checked: pages.length + files.length,
+      partlyChecked: 0,
+      notCheckedBinary: 0,
+      notCheckedBudget: 0,
+    },
   } as unknown as SharePreview;
 }
 

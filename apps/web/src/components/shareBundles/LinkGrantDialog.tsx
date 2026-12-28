@@ -389,11 +389,7 @@ export function LinkGrantDialog({
       <DialogPopup showCloseButton={!pending}>
         <DialogHeader>
           <DialogTitle>
-            {person
-              ? tx("Share with a person")
-              : isPublic
-                ? tx("Public link")
-                : tx("Private link")}
+            {person ? tx("Share with a person") : isPublic ? tx("Public link") : tx("Private link")}
           </DialogTitle>
         </DialogHeader>
         <DialogPanel>

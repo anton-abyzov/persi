@@ -467,7 +467,8 @@ export function PreviewDetails({
       <details
         open={excludedOpen}
         onToggle={(event) => {
-          if (event.currentTarget.open !== excludedOpen) setExcludedChoice(event.currentTarget.open);
+          if (event.currentTarget.open !== excludedOpen)
+            setExcludedChoice(event.currentTarget.open);
         }}
       >
         <summary className="cursor-pointer font-medium">

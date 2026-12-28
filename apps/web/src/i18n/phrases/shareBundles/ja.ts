@@ -252,10 +252,7 @@ export const shareBundlesJa = {
     "相手はブラウザーでリンクを開き、「Open in Persi」を選んでコピーを保存します。Persi の 設定 > 連携 > 共有 > リンクから受け取る に貼り付けることもできます。",
   "This makes a private link and a passcode. Send them to the person separately. Anyone with both can open it. Sending to a named Persi account is not available yet.":
     "非公開リンクとパスコードを作成します。相手には別々に送ってください。両方を持つ人は誰でも開けます。特定の Persi アカウントへの送信はまだ利用できません。",
-  "Open Machines settings":
-    "マシンの設定を開く",
-  "Restore selection":
-    "選択を元に戻す",
-  "Undo the last change":
-    "直前の変更を取り消す",
+  "Open Machines settings": "マシンの設定を開く",
+  "Restore selection": "選択を元に戻す",
+  "Undo the last change": "直前の変更を取り消す",
 };

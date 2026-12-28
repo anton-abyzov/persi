@@ -250,10 +250,7 @@ export const shareBundlesFr = {
     "La personne ouvre le lien dans un navigateur et choisit « Open in Persi » pour garder une copie. Dans Persi, elle peut aussi le coller dans Réglages > Intégrations > Partage > Recevoir via un lien.",
   "This makes a private link and a passcode. Send them to the person separately. Anyone with both can open it. Sending to a named Persi account is not available yet.":
     "Cela crée un lien privé et un code d’accès. Envoyez-les séparément à la personne. Toute personne qui a les deux peut l’ouvrir. L’envoi à un compte Persi précis n’est pas encore disponible.",
-  "Open Machines settings":
-    "Ouvrir les réglages Machines",
-  "Restore selection":
-    "Rétablir la sélection",
-  "Undo the last change":
-    "Annuler la dernière modification",
+  "Open Machines settings": "Ouvrir les réglages Machines",
+  "Restore selection": "Rétablir la sélection",
+  "Undo the last change": "Annuler la dernière modification",
 };

@@ -57,10 +57,7 @@ const TITLE = "Release notes";
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const text = (page) => page.evaluate(() => document.body.innerText);
 const calls = (page, name) =>
-  page.evaluate(
-    (wanted) => window.shareDialogCalls.filter((call) => call.name === wanted),
-    name,
-  );
+  page.evaluate((wanted) => window.shareDialogCalls.filter((call) => call.name === wanted), name);
 /** The form a channel opens: the topmost dialog. */
 const form = (page) => page.getByRole("dialog").last();
 const create = (page) => form(page).getByRole("button", { name: "Create link", exact: true });
@@ -86,14 +83,17 @@ const SCENES = {
     await channels(page, true);
     await says(page, "Web links is off on this machine", ["connect this machine to Connect"]);
     // The reason sits under the four actions, not between them.
-    const edges = await page.evaluate((names) => {
-      const footer = document.querySelector("[data-slot=dialog-footer]");
-      const bottoms = [...footer.querySelectorAll("button")]
-        .filter((node) => names.includes(node.textContent))
-        .map((node) => node.getBoundingClientRect().bottom);
-      const hint = footer.querySelector("[data-link-hint]");
-      return { bottoms, hint: hint?.getBoundingClientRect().top ?? null };
-    }, ["Save as zip", ...CHANNELS]);
+    const edges = await page.evaluate(
+      (names) => {
+        const footer = document.querySelector("[data-slot=dialog-footer]");
+        const bottoms = [...footer.querySelectorAll("button")]
+          .filter((node) => names.includes(node.textContent))
+          .map((node) => node.getBoundingClientRect().bottom);
+        const hint = footer.querySelector("[data-link-hint]");
+        return { bottoms, hint: hint?.getBoundingClientRect().top ?? null };
+      },
+      ["Save as zip", ...CHANNELS],
+    );
     assert.equal(edges.bottoms.length, 4, "four actions in the footer");
     assert.ok(edges.hint !== null, "the reason is in the footer");
     assert.ok(

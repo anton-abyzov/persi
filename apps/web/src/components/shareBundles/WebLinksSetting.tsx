@@ -8,7 +8,10 @@ import { unwrap } from "./sharingModel";
 
 /** The machine's own words for refusing the change, such as "Only a person…". */
 function refusalOf(error: unknown) {
-  return error && typeof error === "object" && "refusal" in error && typeof error.refusal === "string"
+  return error &&
+    typeof error === "object" &&
+    "refusal" in error &&
+    typeof error.refusal === "string"
     ? error.refusal
     : "";
 }

@@ -238,10 +238,7 @@ export const shareBundlesZh = {
     "对方在浏览器中打开链接并选择“Open in Persi”以保留副本。在 Persi 中，也可以将链接粘贴到 设置 > 集成 > 共享 > 通过链接接收。",
   "This makes a private link and a passcode. Send them to the person separately. Anyone with both can open it. Sending to a named Persi account is not available yet.":
     "这会创建一个私密链接和一个口令。请分别发送给对方。同时拥有两者的任何人都可以打开。暂不支持发送到指定的 Persi 账号。",
-  "Open Machines settings":
-    "打开电脑设置",
-  "Restore selection":
-    "恢复选择",
-  "Undo the last change":
-    "撤销上次更改",
+  "Open Machines settings": "打开电脑设置",
+  "Restore selection": "恢复选择",
+  "Undo the last change": "撤销上次更改",
 };
