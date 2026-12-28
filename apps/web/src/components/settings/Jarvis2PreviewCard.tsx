@@ -705,7 +705,7 @@ export function Jarvis2PreviewCard({
             <div className="mx-3 mb-3 rounded-lg border border-border/60 bg-muted/20 p-2.5 text-xs sm:mx-4">
               <div className="mb-1.5 flex items-center justify-between">
                 <span className="font-medium text-foreground">Visible Activity Stream</span>
-                <Button size="xs" variant="ghost" onClick={() => setEvents([])}>
+                <Button size="xs" variant="outline" onClick={() => setEvents([])}>
                   Clear
                 </Button>
               </div>
