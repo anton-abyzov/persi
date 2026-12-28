@@ -564,20 +564,31 @@ describe("Jarvis 2 partial stop, corrections and post-approval checks", () => {
     expect(outcome.executedActionIds).toEqual(["u"]);
   });
 
-  it("helper sends approvedLocal only for an open_url approved by a physical click", async () => {
-    // mailto needs a physical click; a public https page is harmless_immediate.
+  it("helper sends approvedLocal only for a LAN open_url approved by a physical click", async () => {
+    // A LAN address needs a physical click; a public https page is harmless_immediate.
     const approved = harness({
       plan: async () => ({
         replyText: "",
-        actions: [{ id: "m", kind: "open_url", url: "mailto:team@example.com" }],
+        actions: [{ id: "m", kind: "open_url", url: "http://192.168.1.20/" }],
       }),
       approval: async () => ({ approved: true, method: "physical_click" }),
     });
-    expect((await approved.engine.handleUtterance("write an email to the team")).status).toBe(
+    expect((await approved.engine.handleUtterance("show the router admin screen please")).status).toBe(
       "completed_planned",
     );
     expect(approved.approvals.map((a) => a.id)).toEqual(["m"]);
     expect(approved.executeOptions).toEqual([{ approvedLocal: true }]);
+
+    // mailto and a public address approved for its query never unlock local DNS answers.
+    for (const url of ["mailto:team@example.com", "https://example.com/?q=secret"]) {
+      const clicked = harness({
+        plan: async () => ({ replyText: "", actions: [{ id: "q", kind: "open_url", url }] }),
+        approval: async () => ({ approved: true, method: "physical_click" }),
+      });
+      expect((await clicked.engine.handleUtterance("write an email to the team")).status, url).toBe("completed_planned");
+      expect(clicked.approvals.map((a) => a.id), url).toEqual(["q"]);
+      expect(clicked.executeOptions, url).toEqual([undefined]);
+    }
 
     const harmless = harness({
       plan: async () => ({

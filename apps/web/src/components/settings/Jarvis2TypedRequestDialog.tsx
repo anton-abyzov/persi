@@ -65,6 +65,18 @@ export async function runJarvis2TypedRequest(
   }
 }
 
+/** Cancels (never approves) a pending action; false when the desktop could not cancel it. */
+export async function cancelJarvis2PendingAction(
+  bridge: Pick<DesktopJarvis2Bridge, "approveAction">,
+  approvalId: string,
+): Promise<boolean> {
+  try {
+    return (await bridge.approveAction(approvalId, false)).ok;
+  } catch {
+    return false;
+  }
+}
+
 export function Jarvis2TypedRequestDialog({
   bridge,
   onClose,
@@ -107,6 +119,11 @@ export function Jarvis2TypedRequestDialog({
     }
   };
 
+  const cancelAction = async (shown: NonNullable<typeof approval>) => {
+    const ok = await cancelJarvis2PendingAction(bridge, shown.id);
+    if (!ok) setError("Could not cancel the action. Click Stop to halt Persi Jarvis.");
+  };
+
   const stop = async () => {
     try {
       await bridge.stop();
@@ -140,7 +157,8 @@ export function Jarvis2TypedRequestDialog({
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void submit();
+                // Enter that confirms an input-method composition is not a submit.
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) void submit();
               }}
             />
             {approval ? (
@@ -156,7 +174,7 @@ export function Jarvis2TypedRequestDialog({
                   className="mt-2"
                   size="sm"
                   variant="outline"
-                  onClick={() => void bridge.approveAction(approval.id, false)}
+                  onClick={() => void cancelAction(approval)}
                 >
                   Cancel Action
                 </Button>

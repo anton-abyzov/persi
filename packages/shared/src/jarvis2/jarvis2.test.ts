@@ -1186,7 +1186,7 @@ describe("Jarvis 2 gestures and open targets", () => {
 
   it("opens public web pages, asks for mailto, and blocks every other scheme, credentials and local hosts", () => {
     const decision = (url: string) => classifyJarvis2OpenUrl(url).decision;
-    expect(decision("https://example.com/docs?q=1")).toBe("harmless_immediate");
+    expect(decision("https://example.com/docs")).toBe("harmless_immediate");
     expect(decision("http://example.org")).toBe("harmless_immediate");
     expect(decision("mailto:someone@example.com")).toBe("confirm_physical_click");
     for (const url of [

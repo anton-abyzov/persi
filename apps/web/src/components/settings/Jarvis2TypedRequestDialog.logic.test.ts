@@ -1,7 +1,7 @@
 import type { DesktopJarvis2Result } from "@specweave-studio/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { runJarvis2TypedRequest } from "./Jarvis2TypedRequestDialog";
+import { cancelJarvis2PendingAction, runJarvis2TypedRequest } from "./Jarvis2TypedRequestDialog";
 
 function fakeBridge(result: DesktopJarvis2Result | Error) {
   const sent: string[] = [];
@@ -42,5 +42,29 @@ describe("runJarvis2TypedRequest", () => {
     if (outcome.kind === "error") expect(outcome.text).toMatch(/Persi Jarvis is running/);
     const thrown = fakeBridge(new Error("boom"));
     expect((await runJarvis2TypedRequest(thrown.bridge, "Open Notes")).kind).toBe("error");
+  });
+});
+
+describe("cancelJarvis2PendingAction", () => {
+  it("only ever sends a cancel and reports whether it went through", async () => {
+    const calls: Array<[string, boolean]> = [];
+    const ok = {
+      approveAction: async (id: string, approved: boolean) => {
+        calls.push([id, approved]);
+        return { ok: true as const, value: {} };
+      },
+    };
+    expect(await cancelJarvis2PendingAction(ok, "a1")).toBe(true);
+    expect(calls).toEqual([["a1", false]]);
+    const refused = {
+      approveAction: async () => ({ ok: false as const, error: "approval_not_found" }),
+    };
+    expect(await cancelJarvis2PendingAction(refused, "a1")).toBe(false);
+    const thrown = {
+      approveAction: async (): Promise<DesktopJarvis2Result> => {
+        throw new Error("ipc gone");
+      },
+    };
+    expect(await cancelJarvis2PendingAction(thrown, "a1")).toBe(false);
   });
 });

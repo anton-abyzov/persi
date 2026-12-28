@@ -269,16 +269,21 @@ export function Jarvis2PreviewCard({
     );
   }
 
-  const patchConfig = async (patch: Readonly<Record<string, unknown>>) => {
+  /** Saves a patch; true only when it was saved, so callers keep a draft that failed to save. */
+  const patchConfig = async (patch: Readonly<Record<string, unknown>>): Promise<boolean> => {
     setBusy(true);
     setErrorMsg(null);
     try {
       const res = await bridge.saveConfig(patch);
       if (!res.ok) {
         setErrorMsg(`Could not save Persi Jarvis setting: ${res.error}`);
-      } else {
-        await loadAll();
+        return false;
       }
+      await loadAll();
+      return true;
+    } catch {
+      setErrorMsg("Could not save Persi Jarvis setting.");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -288,20 +293,27 @@ export function Jarvis2PreviewCard({
   const activeSecretSlot = selectedModelDesc.secretSlot;
   const activeSlotConfigured = activeSecretSlot !== null && keys?.[activeSecretSlot] === true;
 
-  const handleSaveApiKey = async () => {
+  /** Stores the draft key, or removes the saved one (null), in the slot shown right now. */
+  const handleSetApiKey = async (value: string | null) => {
     if (!activeSecretSlot) return;
-    const trimmed = apiKeyDraft.trim();
-    if (!trimmed) return;
+    const trimmed = value?.trim() ?? null;
+    if (trimmed === "") return;
     setBusy(true);
     setErrorMsg(null);
     try {
       const res = await bridge.setKey(activeSecretSlot, trimmed);
       if (!res.ok) {
-        setErrorMsg(`Could not store API key: ${res.error}`);
+        setErrorMsg(
+          trimmed === null
+            ? `Could not remove API key: ${res.error}`
+            : `Could not store API key: ${res.error}`,
+        );
       } else {
         setApiKeyDraft("");
         await loadAll();
       }
+    } catch {
+      setErrorMsg(trimmed === null ? "Could not remove API key." : "Could not store API key.");
     } finally {
       setBusy(false);
     }
@@ -320,6 +332,8 @@ export function Jarvis2PreviewCard({
         );
       }
       await loadAll();
+    } catch {
+      setErrorMsg("Could not start Persi Jarvis.");
     } finally {
       setBusy(false);
     }
@@ -352,6 +366,8 @@ export function Jarvis2PreviewCard({
         setTurnInput("");
         await loadAll();
       }
+    } catch {
+      setErrorMsg("Turn failed.");
     } finally {
       setTurnRunning(false);
       setBusy(false);
@@ -360,9 +376,19 @@ export function Jarvis2PreviewCard({
 
   const handleApproval = async (approved: boolean) => {
     if (!pendingApproval) return;
-    const id = pendingApproval.id;
+    const shown = pendingApproval;
     setPendingApproval(null);
-    await bridge.approveAction(id, approved);
+    let ok = false;
+    try {
+      ok = (await bridge.approveAction(shown.id, approved)).ok;
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      // Put the card back unless a newer approval or the end of the turn replaced it meanwhile.
+      setPendingApproval((current) => current ?? shown);
+      setErrorMsg("Could not cancel the action. Click Stop Persi Jarvis to halt it.");
+    }
   };
 
   const handleOpenPermissionSettings = async (
@@ -487,6 +513,8 @@ export function Jarvis2PreviewCard({
                     setErrorMsg(desc.notes);
                     return;
                   }
+                  // A key typed for one provider must never be saved into another's slot.
+                  setApiKeyDraft("");
                   void patchConfig({
                     modelProvider: provider,
                     modelName: desc.defaultModel,
@@ -514,6 +542,8 @@ export function Jarvis2PreviewCard({
                   <Input
                     type="password"
                     size="sm"
+                    aria-label="Persi Jarvis provider API key"
+                    autoComplete="off"
                     placeholder={activeSlotConfigured ? "Saved (enter to replace)" : "Paste key"}
                     value={apiKeyDraft}
                     onChange={(e) => setApiKeyDraft(e.target.value)}
@@ -522,10 +552,20 @@ export function Jarvis2PreviewCard({
                     size="sm"
                     variant="outline"
                     disabled={busy || apiKeyDraft.trim().length === 0}
-                    onClick={() => void handleSaveApiKey()}
+                    onClick={() => void handleSetApiKey(apiKeyDraft)}
                   >
                     Save
                   </Button>
+                  {activeSlotConfigured ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => void handleSetApiKey(null)}
+                    >
+                      Remove
+                    </Button>
+                  ) : null}
                 </div>
               }
             />
@@ -552,8 +592,14 @@ export function Jarvis2PreviewCard({
                     disabled={busy || capDraft === null || capDraft.trim() === ""}
                     onClick={() => {
                       const next = Number(capDraft);
-                      setCapDraft(null);
-                      void patchConfig({ monthlySpendCapUsd: next });
+                      if (!Number.isFinite(next) || next < 0) {
+                        setErrorMsg("Enter a spend cap of $0 or more.");
+                        return;
+                      }
+                      // The draft stays when the save fails, so the field does not jump back.
+                      void patchConfig({ monthlySpendCapUsd: next }).then((saved) => {
+                        if (saved) setCapDraft(null);
+                      });
                     }}
                   >
                     Save
@@ -772,8 +818,9 @@ export function Jarvis2PreviewCard({
                   disabled={busy || shortcutDraft.trim().length === 0}
                   onClick={() => {
                     const next = shortcutDraft.trim();
-                    setShortcutDraft("");
-                    void patchConfig({ talkShortcut: next });
+                    void patchConfig({ talkShortcut: next }).then((saved) => {
+                      if (saved) setShortcutDraft("");
+                    });
                   }}
                 >
                   Save
