@@ -332,6 +332,11 @@ describe("resolveInitialServerAuthGateState", () => {
 
   it.effect("retries the real desktop bearer HTTP adapter without minting a browser session", () =>
     Effect.gen(function* () {
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          vi.unstubAllGlobals();
+        }),
+      );
       vi.useFakeTimers();
       const testWindow = installTestBrowser("http://localhost/");
       const getBearer = vi
@@ -365,6 +370,7 @@ describe("resolveInitialServerAuthGateState", () => {
       const { __resetDesktopPrimaryAuthForTests } = yield* Effect.promise(
         () => import("./environments/primary/desktopAuth"),
       );
+      yield* Effect.addFinalizer(() => Effect.sync(__resetDesktopPrimaryAuthForTests));
       const { resolveInitialServerAuthGateState } = yield* Effect.promise(
         () => import("./environments/primary"),
       );
@@ -376,17 +382,12 @@ describe("resolveInitialServerAuthGateState", () => {
           effect.pipe(Effect.provide(clientLayer.pipe(Layer.provide(layerForCurrentOrigin())))),
         ),
       );
-      try {
-        const result = resolveInitialServerAuthGateState();
-        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(500));
-        expect(yield* Effect.promise(() => result)).toEqual({ status: "authenticated" });
-        expect(getBearer).toHaveBeenCalledTimes(2);
-        expect(fetch).toHaveBeenCalledTimes(1);
-        expect(String(fetch.mock.calls[0]?.[0])).toContain("/api/auth/session");
-      } finally {
-        __resetDesktopPrimaryAuthForTests();
-        vi.unstubAllGlobals();
-      }
+      const result = resolveInitialServerAuthGateState();
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(500));
+      expect(yield* Effect.promise(() => result)).toEqual({ status: "authenticated" });
+      expect(getBearer).toHaveBeenCalledTimes(2);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(String(fetch.mock.calls[0]?.[0])).toContain("/api/auth/session");
     }),
   );
 
