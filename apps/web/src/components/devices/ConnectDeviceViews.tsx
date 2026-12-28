@@ -86,15 +86,14 @@ function CodeForm({
   compact?: boolean;
 }) {
   const tx = useTx();
-  const [code, setCode] = useState("");
   const current = useMachineAction(approvalKey);
   const [error, setError] = useState<string | null>(null);
   // Discard a code when the waiting list changes, but keep the submission and
   // its reply mounted. Settings and the prompt may see different requests.
   const requestIds = JSON.stringify(requests.map((item) => item.id).sort());
-  useEffect(() => {
-    setCode("");
-  }, [requestIds]);
+  const [draft, setDraft] = useState<{ requestIds: string; value: string } | null>(null);
+  if (draft && draft.requestIds !== requestIds) setDraft(null);
+  const code = draft?.requestIds === requestIds ? draft.value : "";
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (autoFocus) input.current?.focus();
@@ -110,7 +109,7 @@ function CodeForm({
     try {
       const problem = await onApprove(code);
       setError(problem ?? null);
-      if (!problem) setCode("");
+      if (!problem) setDraft(null);
     } catch (failure) {
       setError(actionError(failure));
     } finally {
@@ -137,7 +136,7 @@ function CodeForm({
           maxLength={9}
           onChange={(event) => {
             // In capitals, like the code on the device; the machine accepts any case (1416).
-            setCode(event.target.value.toUpperCase());
+            setDraft({ requestIds, value: event.target.value.toUpperCase() });
             setError(null);
           }}
           placeholder={tx("6 characters")}

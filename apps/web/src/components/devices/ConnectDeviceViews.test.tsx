@@ -273,9 +273,11 @@ describe("one answer at a time (1406)", () => {
     const other = () => container.querySelector<HTMLButtonElement>("[data-device-deny]")!;
     const disabled = other().disabled;
     await draw([first, second]);
+    const codeAfterRefresh = codeBox().value;
     const siblingStatus = container.querySelector("button[type=submit]")?.textContent;
     await act(async () => finish("The code expired. Try again."));
     expect(disabled).toBe(true);
+    expect(codeAfterRefresh).toBe("");
     expect(siblingStatus).toBe("Allowing…");
     expect(other().disabled).toBe(false);
     expect(prompt()?.textContent).toContain("The code expired. Try again.");
