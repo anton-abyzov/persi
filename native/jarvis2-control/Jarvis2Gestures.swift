@@ -106,7 +106,8 @@ enum Jarvis2Gestures {
         return pressAndTrace(points, kind: "drew", generation: generation, takeover: takeover)
     }
 
-    /// Presses at the first point, traces the polyline and releases at the last point reached.
+    /// Presses at the first point and traces the polyline. A completed stroke releases at the last
+    /// point; any early exit returns to the start point before releasing (`Jarvis2StrokeRunner`).
     private static func pressAndTrace(
         _ points: [CGPoint],
         kind: String,
@@ -115,27 +116,24 @@ enum Jarvis2Gestures {
     ) -> (ok: Bool, detail: String) {
         guard AXIsProcessTrusted() else { return (false, "permission_required:accessibility") }
         guard validPolyline(points) else { return (false, "invalid_gesture") }
-        if isCancelled(since: generation) { return (false, "cancelled_before_gesture") }
-        let start = points[0]
-        guard post(.mouseMoved, at: start, takeover: takeover) else { return (false, "cgevent_create_failed") }
-        usleep(stepMicros)
-        if isCancelled(since: generation) { return (false, "cancelled_before_gesture") }
-        guard post(.leftMouseDown, at: start, takeover: takeover) else { return (false, "cgevent_create_failed") }
-        var last = start
-        defer {
-            // The button is released on every path out: done, cancelled or failed.
-            _ = post(.leftMouseUp, at: last, takeover: takeover)
-        }
-        usleep(stepMicros * 2)
-        let trace = path(along: points)
-        for point in trace {
-            if isCancelled(since: generation) { return (false, "cancelled_mid_stroke") }
-            guard post(.leftMouseDragged, at: point, takeover: takeover) else { return (false, "cgevent_create_failed") }
-            last = point
-            usleep(stepMicros)
-        }
-        usleep(stepMicros * 2)
-        return (true, "\(kind):\(trace.count)_steps")
+        return Jarvis2StrokeRunner.run(
+            start: points[0],
+            trace: path(along: points),
+            kind: kind,
+            stepMicros: stepMicros,
+            post: { step, point in
+                let type: CGEventType
+                switch step {
+                case .move: type = .mouseMoved
+                case .down: type = .leftMouseDown
+                case .drag: type = .leftMouseDragged
+                case .up: type = .leftMouseUp
+                }
+                return post(type, at: point, takeover: takeover)
+            },
+            isCancelled: { isCancelled(since: generation) },
+            pause: { usleep($0) }
+        )
     }
 }
 
@@ -246,6 +244,12 @@ enum Jarvis2OpenTargets {
     static func openURL(_ raw: String) -> (ok: Bool, detail: String) {
         if let refusal = urlRefusal(raw) { return (false, refusal) }
         guard let url = URL(string: raw) else { return (false, "invalid_url") }
+        // A public name can resolve to a local address (nip.io, lvh.me): every address it
+        // resolves to must be public, and a failed lookup is refused.
+        if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+            guard let host = URLComponents(string: raw)?.host else { return (false, "invalid_url") }
+            if let refusal = Jarvis2AddressPolicy.resolvedHostRefusal(host) { return (false, refusal) }
+        }
         // Always the default app for the scheme; the planner never picks the app.
         return NSWorkspace.shared.open(url) ? (true, "opened_url") : (false, "open_failed")
     }
@@ -253,12 +257,15 @@ enum Jarvis2OpenTargets {
     static func openPath(_ path: String) -> (ok: Bool, detail: String) {
         let home = NSHomeDirectory()
         if let refusal = pathRefusal(path, home: home) { return (false, refusal) }
+        // Finder aliases are refused outright: NSWorkspace would open their target.
+        if let refusal = Jarvis2PathLinks.aliasRefusal(path) { return (false, refusal) }
         // Links are resolved and the rules applied again, so a link inside home cannot reach
         // `.ssh`, Library, Persi's state or anything outside home. The resolved target is what opens.
         let resolvedHome = URL(fileURLWithPath: home).resolvingSymlinksInPath().standardizedFileURL.path
         let resolvedURL = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
         let resolved = resolvedURL.path
         if let refusal = pathRefusal(resolved, home: resolvedHome) { return (false, "resolved_\(refusal)") }
+        if let refusal = Jarvis2PathLinks.aliasRefusal(resolved) { return (false, "resolved_\(refusal)") }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: resolved, isDirectory: &isDirectory) else {
             return (false, "path_not_found")
