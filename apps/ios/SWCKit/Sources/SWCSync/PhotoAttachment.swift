@@ -10,6 +10,8 @@ public struct TranscriptAttachment: Hashable, Sendable, Identifiable {
   public let name: String
   public let mimeType: String
   public let isImage: Bool
+  /// A movie the app plays itself, whichever client attached it.
+  public var isVideo: Bool { !isImage && mimeType.lowercased().hasPrefix("video/") }
   /// A small local picture while the message is on its way; the machine serves the rest.
   public let preview: Data?
 
@@ -26,17 +28,61 @@ public struct TranscriptAttachment: Hashable, Sendable, Identifiable {
   }
 }
 
-/// A picture ready to send: encoded here, so HEIC and other camera formats never
-/// reach a provider, and its location and other metadata never leave the phone.
-public struct OutgoingImage: Hashable, Sendable, Identifiable {
+/// How much one message may carry from this phone.
+public enum MediaLimits {
+  /// Photos and videos together. The machine allows more; ten keeps a send quick on a phone.
+  public static let maximumPerMessage = 10
+  /// `PROVIDER_SEND_TURN_MAX_FILE_BYTES`: the machine refuses a larger file.
+  public static let maximumVideoBytes = 50 * 1024 * 1024
+  public static let tooMany = "You can attach up to \(maximumPerMessage) photos or videos per message."
+
+  /// How many more fit beside `count` already in the draft.
+  public static func remaining(after count: Int) -> Int { max(0, maximumPerMessage - count) }
+}
+
+/// A photo or a video ready to send. A photo is encoded here, so HEIC and other
+/// camera formats never reach a provider, and its location and other metadata
+/// never leave the phone. A video stays in a file: it is too large to hold in memory.
+public struct OutgoingMedia: Hashable, Sendable, Identifiable {
   public let id: String
   public let name: String
-  public let mimeType = "image/jpeg"
+  public let mimeType: String
+  /// The photo's bytes. Empty for a video.
   public let data: Data
   public let preview: Data
+  /// Where a video waits on this phone.
+  public let file: URL?
+  public let sizeBytes: Int
+
+  public var isVideo: Bool { file != nil }
+
+  /// A photo.
+  public init(id: String, name: String, data: Data, preview: Data) {
+    self.init(id: id, name: name, mimeType: "image/jpeg", data: data, preview: preview, file: nil, sizeBytes: data.count)
+  }
+
+  /// A video in `file`.
+  public init(id: String, name: String, mimeType: String, file: URL, sizeBytes: Int, preview: Data) {
+    self.init(id: id, name: name, mimeType: mimeType, data: Data(), preview: preview, file: file, sizeBytes: sizeBytes)
+  }
+
+  private init(id: String, name: String, mimeType: String, data: Data, preview: Data, file: URL?, sizeBytes: Int) {
+    self.id = id
+    self.name = name
+    self.mimeType = mimeType
+    self.data = data
+    self.preview = preview
+    self.file = file
+    self.sizeBytes = sizeBytes
+  }
+
+  /// The same photo or video under a new id, so a copied draft never refers to an earlier upload.
+  public func copy() -> OutgoingMedia {
+    OutgoingMedia(id: UUID().uuidString, name: name, mimeType: mimeType, data: data, preview: preview, file: file, sizeBytes: sizeBytes)
+  }
 
   var transcriptAttachment: TranscriptAttachment {
-    TranscriptAttachment(id: id, name: name, mimeType: mimeType, isImage: true, preview: preview)
+    TranscriptAttachment(id: id, name: name, mimeType: mimeType, isImage: !isVideo, preview: preview)
   }
 }
 
@@ -48,19 +94,21 @@ public enum PhotoAttachmentEncoder {
   /// `PROVIDER_SEND_TURN_MAX_IMAGE_BYTES` and `..._TOTAL_IMAGE_BYTES`.
   public static let maximumBytes = 10 * 1024 * 1024
   public static let maximumTotalBytes = 22 * 1024 * 1024
+  /// What one photo may weigh, so a full message of them fits the total.
+  public static let photoBudget = maximumTotalBytes / MediaLimits.maximumPerMessage
   static let attempts: [(pixels: Int, quality: Double)] = [(2048, 0.82), (2048, 0.6), (1600, 0.6), (1024, 0.5)]
 
   /// - Parameter data: The picture in any format the system decodes, HEIC included.
-  public static func encode(_ data: Data, index: Int = 1, now: Date = Date()) throws -> OutgoingImage {
+  public static func encode(_ data: Data, index: Int = 1, now: Date = Date()) throws -> OutgoingMedia {
     guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
           CGImageSourceGetCount(source) > 0 else {
       throw PhotoAttachmentError(errorDescription: "This photo could not be read. Try another one.")
     }
     for attempt in attempts {
-      if let jpeg = jpeg(source, maxPixels: attempt.pixels, quality: attempt.quality), jpeg.count <= maximumBytes {
+      if let jpeg = jpeg(source, maxPixels: attempt.pixels, quality: attempt.quality), jpeg.count <= photoBudget {
         let preview = Self.jpeg(source, maxPixels: 320, quality: 0.7) ?? jpeg
         let stamp = Int(now.timeIntervalSince1970)
-        return OutgoingImage(id: UUID().uuidString, name: "photo-\(stamp)-\(index).jpg", data: jpeg, preview: preview)
+        return OutgoingMedia(id: UUID().uuidString, name: "photo-\(stamp)-\(index).jpg", data: jpeg, preview: preview)
       }
     }
     throw PhotoAttachmentError(errorDescription: "This photo is too large to send. Try another one.")

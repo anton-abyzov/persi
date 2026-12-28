@@ -22,6 +22,8 @@
  * @module orchestration-v2/Adapters/OpenCode2AdapterV2
  */
 
+import * as NodeURL from "node:url";
+
 import {
   AbsolutePath,
   Agent,
@@ -70,6 +72,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { paginate, type OpenCode2StreamEvent } from "../../provider/opencode2/OpenCode2Client.ts";
 import * as OpenCode2Server from "../../provider/opencode2/OpenCode2Server.ts";
@@ -93,7 +96,10 @@ import {
 } from "@specweave-studio/shared/model";
 import { causeErrorTag } from "@specweave-studio/shared/observability";
 
-import { providerMessageTextWithAttachmentPaths } from "../AttachmentPrompt.ts";
+import {
+  isProviderNativeImageAttachment,
+  providerMessageTextWithAttachmentPaths,
+} from "../AttachmentPrompt.ts";
 import * as IdAllocator from "../IdAllocator.ts";
 import { backgroundWorkNotification, type BackgroundWorkReport } from "../Notification.ts";
 import * as ProviderContinuationRequests from "../ProviderContinuationRequests.ts";
@@ -3237,12 +3243,27 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
     });
 
-    const promptText = (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
-      providerMessageTextWithAttachmentPaths({
-        text: turnInput.message.text,
-        attachments: turnInput.message.attachments,
-        attachmentsDir: serverConfig.attachmentsDir,
-      }).trim();
+    /** A message's text with its attachment paths, and its images as native files. */
+    const promptContent = (
+      message: Pick<ProviderAdapter.ProviderAdapterV2TurnInput["message"], "text" | "attachments">,
+    ) => {
+      const { attachmentsDir } = serverConfig;
+      const files = message.attachments.flatMap((attachment) => {
+        if (!isProviderNativeImageAttachment(attachment)) return [];
+        const path = resolveAttachmentPath({ attachmentsDir, attachment });
+        return path === null
+          ? []
+          : [{ uri: NodeURL.pathToFileURL(path).href, name: attachment.name }];
+      });
+      return {
+        text: providerMessageTextWithAttachmentPaths({
+          text: message.text,
+          attachments: message.attachments,
+          attachmentsDir,
+        }).trim(),
+        ...(files.length === 0 ? {} : { files }),
+      };
+    };
 
     const removeMcp = (mcp: { readonly name: string; readonly directory: string }) =>
       Effect.suspend(() =>
@@ -3594,7 +3615,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         .prompt({
           sessionID,
           id,
-          text: promptText(turnInput),
+          ...promptContent(turnInput.message),
           ...(skills.length === 0
             ? {}
             : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
@@ -3934,11 +3955,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             .prompt({
               sessionID: Session.ID.make(sessionId),
               id: inboxID,
-              text: providerMessageTextWithAttachmentPaths({
-                text: steerInput.message.text,
-                attachments: steerInput.message.attachments,
-                attachmentsDir: serverConfig.attachmentsDir,
-              }).trim(),
+              ...promptContent(steerInput.message),
               delivery: "steer",
             })
             .pipe(

@@ -23,7 +23,7 @@ final class PopupPresentationTests: SWCUITestCase {
         tap(trigger)
         let library = button("Photo Library")
         waitForHittable(library)
-        let camera = button("Take Photo")
+        let camera = button("Take Photo or Video")
         waitFor(camera)
         let bounds = library.frame.union(camera.frame)
         XCTAssertTrue(app.windows.firstMatch.frame.contains(bounds), "Choices must fit in the viewport")

@@ -64,6 +64,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { attachmentPathLine } from "../AttachmentPrompt.ts";
 import * as ServerConfig from "../../config.ts";
 import { mcpToolPresentation } from "../../provider/McpToolPresentation.ts";
 import { fullAccessAskRefusal } from "../../mcp/fullAccessAskGuard.ts";
@@ -2293,7 +2294,7 @@ export function makePiAdapterV2(
               mimeType: attachment.mimeType,
             });
           } else {
-            extraLines.push(`[Attachment saved at ${path}]`);
+            extraLines.push(attachmentPathLine(attachment, path));
           }
         }
         const message =

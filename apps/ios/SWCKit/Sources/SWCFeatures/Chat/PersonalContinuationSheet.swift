@@ -40,7 +40,7 @@ struct PersonalContinuationSheet: View {
     if let reason = session.sendBlockedReason { return reason }
     if !session.isLoaded || session.isStale { return "Wait for this conversation to reconnect and try again." }
     if session.isRunning || session.queuedCount > 0 { return "Wait for the current reply and queued messages to finish." }
-    if router.pendingPhotoBatches[target, default: 0] > 0 { return "Wait for your photos to finish preparing." }
+    if router.pendingPhotoBatches[target, default: 0] > 0 { return "Wait for your attachments to finish preparing." }
     return nil
   }
 

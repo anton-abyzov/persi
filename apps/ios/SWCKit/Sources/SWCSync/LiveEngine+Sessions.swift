@@ -581,11 +581,11 @@ extension LiveEngine {
 
   // MARK: - Commands
 
-  public func send(_ text: String, images: [OutgoingImage], to target: ChatTarget) async throws {
+  public func send(_ text: String, images: [OutgoingMedia], to target: ChatTarget) async throws {
     try await send(text, images: images, modelSelection: nil, to: target)
   }
 
-  public func send(_ text: String, images: [OutgoingImage], modelSelection: ModelSelection?, to target: ChatTarget) async throws {
+  public func send(_ text: String, images: [OutgoingMedia], modelSelection: ModelSelection?, to target: ChatTarget) async throws {
     try await send(text, images: images, modelSelection: modelSelection, utterance: nil, to: target)
   }
 
@@ -604,13 +604,18 @@ extension LiveEngine {
     return ("utterance-\(key)", key)
   }
 
-  func send(_ text: String, images: [OutgoingImage], modelSelection: ModelSelection?, utterance: String?, spoken: SpokenSend? = nil, to target: ChatTarget) async throws {
+  func send(_ text: String, images: [OutgoingMedia], modelSelection: ModelSelection?, utterance: String?, spoken: SpokenSend? = nil, to target: ChatTarget) async throws {
     let ids = Self.sendIds(utterance: utterance)
     let again = utterance.map { !attemptedUtterances.insert($0).inserted } ?? false
     let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !words.isEmpty || !images.isEmpty else { throw SyncError.emptyMessage }
+    guard images.count <= MediaLimits.maximumPerMessage else { throw SyncError.sendBlocked(MediaLimits.tooMany) }
+    // Only photos share a total; a video has its own limit and counts for nothing here.
     guard images.reduce(0, { $0 + $1.data.count }) <= PhotoAttachmentEncoder.maximumTotalBytes else {
       throw SyncError.sendBlocked("These photos are too large to send together. Send fewer at once.")
+    }
+    guard images.allSatisfy({ !$0.isVideo || $0.sizeBytes <= MediaLimits.maximumVideoBytes }) else {
+      throw SyncError.sendBlocked(VideoAttachmentEncoder.tooLong.errorDescription ?? "")
     }
     guard let entry = machines[target.environmentId] else { throw SyncError.unknownMachine }
     guard entry.canOperate else { throw SyncError.sendBlocked(Self.readOnlyReason) }
@@ -701,24 +706,49 @@ extension LiveEngine {
     return (result.answer, result.request)
   }
 
-  /// Stages each image on the machine. A send claims the pending IDs into its thread;
-  /// abandoned uploads expire on the machine.
-  func upload(_ images: [OutgoingImage], to entry: MachineEntry) async throws -> [ChatAttachment] {
+  /// Stages each photo or video on the machine. A send claims the pending IDs into
+  /// its thread; abandoned uploads expire on the machine.
+  func upload(_ images: [OutgoingMedia], to entry: MachineEntry) async throws -> [ChatAttachment] {
     var attachments: [ChatAttachment] = []
-    for image in images {
+    for media in images {
+      // A video goes as a file, like every other client sends one: the machine
+      // keeps `video` for recorded memos, which it analyzes and never stores.
+      let type = media.isVideo ? "file" : "image"
       let payload: JSONValue = .object([
-        "type": .string("image"),
-        "name": .string(image.name),
-        "mimeType": .string(image.mimeType),
-        "sizeBytes": .number(Double(image.data.count)),
+        "type": .string(type),
+        "name": .string(media.name),
+        "mimeType": .string(media.mimeType),
+        "sizeBytes": .number(Double(media.sizeBytes)),
       ])
-      let ticket = try await withRetry(entry.environmentId) { socket in
-        try await Self.decode(AttachmentUploadTicket.self, from: socket.call(tag: RpcMethod.attachmentsCreateUploadUrl.rawValue, payload: payload))
+      // One more try with a new ticket: a dropped connection should not cost the whole message.
+      var attempt = 0
+      while true {
+        attempt += 1
+        do {
+          let ticket = try await withRetry(entry.environmentId) { socket in
+            try await Self.decode(AttachmentUploadTicket.self, from: socket.call(tag: RpcMethod.attachmentsCreateUploadUrl.rawValue, payload: payload))
+          }
+          if let file = media.file {
+            try await entry.connection.uploadSigned(file: file, sizeBytes: media.sizeBytes, contentType: media.mimeType, relativeURL: ticket.relativeUrl)
+          } else {
+            try await entry.connection.uploadSigned(media.data, contentType: media.mimeType, relativeURL: ticket.relativeUrl)
+          }
+          attachments.append(ChatAttachment(type: type, id: ticket.attachmentId, name: media.name, mimeType: media.mimeType, sizeBytes: media.sizeBytes))
+          break
+        } catch let error as TransportError where attempt < 2 && Self.isWorthAnotherUpload(error) {
+          continue
+        }
       }
-      try await entry.connection.uploadSigned(image.data, contentType: image.mimeType, relativeURL: ticket.relativeUrl)
-      attachments.append(ChatAttachment(type: "image", id: ticket.attachmentId, name: image.name, mimeType: image.mimeType, sizeBytes: image.data.count))
     }
     return attachments
+  }
+
+  /// A lost or slow connection may work a moment later. A refusal will not.
+  static func isWorthAnotherUpload(_ error: TransportError) -> Bool {
+    switch error {
+    case .timedOut, .unreachable, .closed: true
+    default: false
+    }
   }
 
   public func attachmentURL(_ attachment: TranscriptAttachment, on environmentId: String) async throws -> URL? {
