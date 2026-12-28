@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - filesystem fixtures for Windows process ledger regression tests.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -711,8 +712,14 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
               "SELECT ProcessId,ParentProcessId,CreationDate,CommandLine FROM Win32_Process",
             );
             expect(decoded).toContain(
-              "[System.Management.ManagementDateTimeConverter]::ToDateTime",
+              "[System.DateTime]::ParseExact($d.Substring(0,21),'yyyyMMddHHmmss.ffffff',$inv,",
             );
+            expect(decoded).toContain("[System.Globalization.DateTimeStyles]::AssumeUniversal");
+            expect(decoded).toContain("[System.Globalization.DateTimeStyles]::AdjustToUniversal");
+            expect(decoded).toContain(
+              "$u.AddMinutes(-[int]::Parse($d.Substring(21),$inv)).ToFileTimeUtc().ToString($inv)",
+            );
+            expect(decoded).not.toContain("ManagementDateTimeConverter");
             expect(decoded).toContain("[Console]::Out.WriteLine($sb.ToString())");
             expect(decoded).not.toContain("Import-Module");
           }
@@ -883,9 +890,162 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
           } finally {
             NodeFS.rmSync(parallelDir, { recursive: true, force: true });
           }
+
+          // 3. Same parallel-open key swap when Open B gets a READABLE table: exercises the final
+          //    liveMatching() re-check after initialMatching's unreadable-file key was replaced.
+          const parallelReadableDir = makeTempDir();
+          try {
+            const realParallelDir = NodeFS.realpathSync(parallelReadableDir);
+            const corruptDir = NodePath.join(realParallelDir, "provider-processes");
+            NodeFS.mkdirSync(corruptDir, { recursive: true });
+            const corruptPath = NodePath.join(corruptDir, "recovering-entry.json");
+            NodeFS.writeFileSync(corruptPath, "{not valid json", "utf8");
+
+            const parallelEntry: ProviderProcessEntry = {
+              ...entry,
+              stateDir: realParallelDir,
+            };
+            const tableRows: ReadonlyArray<ObservedProcess> = [
+              WIN_SERVER_ROW,
+              {
+                pid: 4300,
+                ppid: 1000,
+                pgid: null,
+                uid: null,
+                zombie: false,
+                startTime: ROOT_START,
+                command: '"C:\\Program Files\\nodejs\\node.exe" claude.js',
+              },
+            ];
+            const bEnteredRead = yield* Deferred.make<void>();
+            const releaseB = yield* Deferred.make<void>();
+            let gateNextOpenRead = false;
+            const parallelHost: ProviderProcessLedgerHost = {
+              platform: "win32",
+              serverPid: 5004,
+              uid: null,
+              ownerId: "owner-win",
+              readProcesses: Effect.gen(function* () {
+                if (gateNextOpenRead) {
+                  gateNextOpenRead = false;
+                  yield* Deferred.succeed(bEnteredRead, undefined);
+                  yield* Deferred.await(releaseB);
+                  return [...tableRows];
+                }
+                return [...tableRows];
+              }),
+              observePid: (pid) => Effect.succeed(tableRows.find((row) => row.pid === pid)),
+              signalPosix: () => {},
+              killWindowsVerified: () => Effect.void,
+              sleep: () => Effect.void,
+            };
+
+            const ledgerParallel = yield* ProviderProcessLedger.make({
+              stateDir: realParallelDir,
+              host: parallelHost,
+              options: { graceMs: 25, confirmMs: 25, pollIntervalMs: 25 },
+            });
+            yield* ledgerParallel.reapBeforeRecovery({ recoveringThreadIds: ["t-other"] });
+            NodeFS.writeFileSync(corruptPath, `${JSON.stringify(parallelEntry)}\n`, "utf8");
+            gateNextOpenRead = true;
+            const [resB, resA] = yield* Effect.all(
+              [
+                ledgerParallel.ensureClearedForThread({ threadId: "t-win-repeat-stop" }),
+                Effect.gen(function* () {
+                  yield* Deferred.await(bEnteredRead);
+                  const a = yield* ledgerParallel.ensureClearedForThread({
+                    threadId: "t-win-repeat-stop",
+                  });
+                  yield* Deferred.succeed(releaseB, undefined);
+                  return a;
+                }),
+              ],
+              { concurrency: 2 },
+            );
+            expect(resA.cleared).toBe(false);
+            expect(resB.cleared).toBe(false);
+          } finally {
+            NodeFS.rmSync(parallelReadableDir, { recursive: true, force: true });
+          }
         } finally {
           NodeFS.rmSync(stateDir, { recursive: true, force: true });
         }
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live(
+    "queries, parses non-UTC DMTF offsets, and kills a real child process via pure-.NET Windows PowerShell 5.1",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDefaultHostWithOptions({
+          processReadTimeout: "8 seconds",
+        }).pipe(Effect.provide(NodeServices.layer));
+        if (host.platform !== "win32") return;
+
+        // 1. Verify DMTF offset parsing produces identical UTC FILETIME across EST (-300), IST (+330), UTC (+000),
+        //    and distinguishes autumn DST fold (-240 vs -300 by exactly 1 hour = 36,000,000,000 ticks).
+        const psExe = NodePath.join(
+          process.env.SystemRoot ?? "C:\\Windows",
+          "System32",
+          "WindowsPowerShell",
+          "v1.0",
+          "powershell.exe",
+        );
+        const dmtfCheckScript = [
+          "$ErrorActionPreference='Stop'",
+          "$PSModuleAutoLoadingPreference='None'",
+          "$inv=[System.Globalization.CultureInfo]::InvariantCulture",
+          "$inputs=@('20261228120000.123456-300','20261228223000.123456+330','20261228170000.123456+000','20261101013000.000000-240','20261101013000.000000-300')",
+          "$out=foreach($d in $inputs){",
+          "$u=[System.DateTime]::ParseExact($d.Substring(0,21),'yyyyMMddHHmmss.ffffff',$inv,([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))",
+          "$u.AddMinutes(-[int]::Parse($d.Substring(21),$inv)).ToFileTimeUtc().ToString($inv)",
+          "}",
+          "[Console]::Out.WriteLine(($out -join ','))",
+        ].join("\n");
+        const dmtfRaw = NodeChildProcess.execFileSync(
+          psExe,
+          [...windowsPowerShellArgs(dmtfCheckScript)],
+          {
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+          },
+        ).trim();
+        const [estFt, istFt, utcFt, edtFold, estFold] = dmtfRaw.split(",");
+        expect(estFt).toBe(utcFt);
+        expect(istFt).toBe(utcFt);
+        expect(BigInt(estFold!) - BigInt(edtFold!)).toBe(36_000_000_000n);
+
+        // 2. Spawn a real child process, observe it via pure-.NET WMI, and terminate it via killWindowsVerified.
+        const child = NodeChildProcess.spawn(
+          process.execPath,
+          ["-e", "setInterval(() => {}, 1000)"],
+          {
+            stdio: "ignore",
+          },
+        );
+        const childExited = new Promise<boolean>((resolve) => {
+          child.once("exit", () => resolve(true));
+        });
+        try {
+          expect(child.pid).toBeDefined();
+          const observed = yield* host.observePid!(child.pid!);
+          expect(observed).toBeDefined();
+          expect(observed!.pid).toBe(child.pid);
+          expect(observed!.startTime).toMatch(/^\d+$/u);
+
+          yield* host.killWindowsVerified([{ pid: child.pid!, startTime: observed!.startTime }]);
+          const exited = yield* Effect.promise(() => childExited).pipe(
+            Effect.timeout("5 seconds"),
+            Effect.orElseSucceed(() => false),
+          );
+          expect(exited).toBe(true);
+        } finally {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // Already exited via killWindowsVerified.
+          }
+        }
+      }),
   );
 });

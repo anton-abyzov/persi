@@ -352,6 +352,14 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         const ok = yield* writeEntry(updatedEntry);
         if (ok) persistedPath = entryFilePath(updatedEntry.id);
       }
+      const existingBeforeSet = blockedByEntryId.get(updatedEntry.id);
+      if (
+        unverifiedUnreadableTable &&
+        existingBeforeSet?.kind === "entry" &&
+        !existingBeforeSet.unverifiedUnreadableTable
+      ) {
+        return;
+      }
       blockedByEntryId.set(updatedEntry.id, {
         kind: "entry",
         entry: updatedEntry,
@@ -1219,14 +1227,15 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         );
       const liveOwnerless = () =>
         [...blockedByEntryId.entries()].filter(([, item]) => isOwnerlessNonShared(item.blocked));
-      if (liveMatching().length === 0 && liveOwnerless().length === 0) {
+      const initialMatching = liveMatching();
+      const initialOwnerless = liveOwnerless();
+      if (initialMatching.length === 0 && initialOwnerless.length === 0) {
         return { cleared: true } as const;
       }
 
       const table = yield* host.readProcesses;
-      const matching = liveMatching();
-      const ownerless = liveOwnerless();
       if (table === undefined) {
+        const matching = liveMatching();
         const blocking = matching.filter(([, item]) => !isWindowsUnreadableDeferral(item));
         if (blocking.length === 0) {
           if (matching.length > 0 && host.platform === "win32") {
@@ -1366,7 +1375,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
           stillBlocked.push(record);
         });
 
-      for (const [entryId] of [...matching, ...ownerless]) {
+      for (const [entryId] of [...initialMatching, ...initialOwnerless]) {
         const item = blockedByEntryId.get(entryId);
         if (item === undefined) continue;
         if (item.kind === "unreadable-dir") {

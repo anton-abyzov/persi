@@ -1086,7 +1086,11 @@ const windowsWmiProcessJsonScript = (wql: string): string =>
     "$first=$false",
     "$st='null'",
     "$cd=$p['CreationDate']",
-    `if($null -ne $cd -and [string]$cd -ne ''){try{$st='"'+[System.Management.ManagementDateTimeConverter]::ToDateTime([string]$cd).ToFileTimeUtc().ToString($inv)+'"'}catch{}}`,
+    "if($null -ne $cd){$d=([string]$cd).Trim();if($d.Length -ge 25){try{" +
+      "$u=[System.DateTime]::ParseExact($d.Substring(0,21),'yyyyMMddHHmmss.ffffff',$inv," +
+      "([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal));" +
+      `$st='"'+$u.AddMinutes(-[int]::Parse($d.Substring(21),$inv)).ToFileTimeUtc().ToString($inv)+'"'` +
+      "}catch{}}}",
     "$c=$p['CommandLine'];$cmd='\"\"'",
     "if($null -ne $c){",
     String.raw`$esc=([string]$c).Replace('\','\\').Replace('"','\"').Replace([string][char]8,'\b').Replace([string][char]12,'\f').Replace([string][char]10,'\n').Replace([string][char]13,'\r').Replace([string][char]9,'\t')`,
