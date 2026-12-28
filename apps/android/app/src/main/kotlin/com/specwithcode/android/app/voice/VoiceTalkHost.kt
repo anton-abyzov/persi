@@ -318,8 +318,11 @@ class VoiceTalkHost(
     /** The Scribe switch shows where a turn can capture its own audio; sample data needs none. */
     private fun scribeShown(): Boolean = session?.isSample == true || devicePlatform().capturesAudio
 
-    /** Whether Talk asks for the microphone first: sample data hears scripted words and needs none. */
-    val needsMicrophone: Boolean get() = session?.isSample != true
+    /**
+     * Whether Talk asks for the microphone first: sample data hears scripted words and needs none.
+     * Read from the session on screen, as [currentTalk] is, because a Talk link asks this first.
+     */
+    val needsMicrophone: Boolean get() = !sessions.value.isSample
 
     private fun attach(next: AppSession) {
         if (next === session) return

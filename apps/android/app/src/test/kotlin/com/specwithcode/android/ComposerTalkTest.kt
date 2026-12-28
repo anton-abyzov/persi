@@ -174,6 +174,21 @@ class ComposerTalkTest {
         }
     }
 
+    /** The link asks about the microphone before the turn, in the same moment. */
+    @Test fun theMicrophoneRuleFollowsASessionSwitchAtOnce() = runTest {
+        val (sample) = sample(FixtureScenario.Default)
+        val live = AppSession(sample.model, EngineMode.Live, backgroundScope)
+        val sessions = MutableStateFlow(sample)
+        val host = VoiceTalkHost(sessions, MemoryPhonePreferences(), backgroundScope, platform = { CountingPlatform() }, now = { testScheduler.currentTime })
+        host.start()
+        runCurrent()
+        sessions.value = live
+        assertTrue(host.needsMicrophone, "real machines need the microphone")
+        runCurrent()
+        sessions.value = sample
+        assertFalse(host.needsMicrophone, "sample data needs none")
+    }
+
     /** "Stop reply" in the live panel is the one control that interrupts and keeps listening. */
     @Test fun stopReplyInterruptsAndKeepsTheLiveSession() = runTest {
         val relay = FixtureLiveRelay()
