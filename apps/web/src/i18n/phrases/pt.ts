@@ -6054,7 +6054,7 @@ export const pt: PhraseCatalog = {
     "Termina em {date}. {here} não pode renovar isso sozinho.",
   Extend: "Estender",
   "Extend {here}'s access to {there}": "Estender o acesso de {here} a {there}",
-  "Pairing code made on {there}": "Código de pareamento criado em {there}",
+  "Connection code made on {there}": "Código de conexão criado em {there}",
   "Code made on {there} for this machine": "Código criado em {there} para esta máquina",
   "Only on {machine}": "Só em {machine}",
   "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":

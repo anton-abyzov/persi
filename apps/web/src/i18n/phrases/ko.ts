@@ -5992,7 +5992,7 @@ export const ko: PhraseCatalog = {
     "{date}에 끝납니다. {here}에서 자동으로 갱신할 수 없습니다.",
   Extend: "연장",
   "Extend {here}'s access to {there}": "{there}에 대한 {here}의 권한 연장",
-  "Pairing code made on {there}": "{there}에서 만든 페어링 코드",
+  "Connection code made on {there}": "{there}에서 만든 연결 코드",
   "Code made on {there} for this machine": "{there}에서 이 컴퓨터용으로 만든 코드",
   "Only on {machine}": "{machine}에만 있음",
   "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":

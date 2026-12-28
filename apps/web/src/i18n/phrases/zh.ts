@@ -5805,7 +5805,7 @@ export const zh: PhraseCatalog = {
   "Ends {date}. {here} cannot renew it by itself.": "{date} 结束。{here} 无法自动续期。",
   Extend: "延长",
   "Extend {here}'s access to {there}": "延长 {here} 对 {there} 的访问权限",
-  "Pairing code made on {there}": "在 {there} 上生成的配对码",
+  "Connection code made on {there}": "在 {there} 上生成的连接码",
   "Code made on {there} for this machine": "在 {there} 上为这台电脑生成的代码",
   "Only on {machine}": "仅在 {machine} 上",
   "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":

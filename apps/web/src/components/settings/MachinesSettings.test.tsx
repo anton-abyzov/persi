@@ -707,7 +707,7 @@ describe("the access level on the outgoing line", () => {
       }),
     );
     expect(level(outgoing)!.textContent).toBe("Full access");
-    const code = outgoing.querySelector('[aria-label="Pairing code made on Work laptop"]')!;
+    const code = outgoing.querySelector('[aria-label="Connection code made on Work laptop"]')!;
     expect(code.getAttribute("placeholder")).toBe("Code made on Work laptop for this machine");
     const change = outgoing.querySelector<HTMLButtonElement>(
       '[data-direction-action="change-access"]',
@@ -837,12 +837,12 @@ describe("another machine's card and its Set up and repair fold", () => {
       runtime.discovering = false;
       const { fold, panel, redraw, done } = await mount({ route });
       await act(async () => fold!.click());
-      expect(panel()!.textContent!.includes("Make pairing link")).toBe(offered);
+      expect(panel()!.textContent!.includes("Make connection link")).toBe(offered);
       // The list is read again from empty: the last answer stands.
       runtime.discovered = new Map();
       runtime.discovering = true;
       await redraw();
-      expect(panel()!.textContent!.includes("Make pairing link")).toBe(offered);
+      expect(panel()!.textContent!.includes("Make connection link")).toBe(offered);
       await done();
     }
   });

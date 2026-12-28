@@ -6053,7 +6053,7 @@ export const ru: PhraseCatalog = {
     "Закончится {date}. {here} не может продлить это автоматически.",
   Extend: "Продлить",
   "Extend {here}'s access to {there}": "Продлить доступ {here} к {there}",
-  "Pairing code made on {there}": "Код связывания, созданный на {there}",
+  "Connection code made on {there}": "Код подключения, созданный на {there}",
   "Code made on {there} for this machine": "Код, созданный на {there} для этой машины",
   "Only on {machine}": "Только на {machine}",
   "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":

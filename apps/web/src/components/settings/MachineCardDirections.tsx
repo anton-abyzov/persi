@@ -499,7 +499,7 @@ export function OutgoingAccessControls({
             size="compact"
             font="mono"
             className="w-80 max-w-full"
-            aria-label={tx("Pairing code made on {there}", { there })}
+            aria-label={tx("Connection code made on {there}", { there })}
             placeholder={tx("Code made on {there} for this machine", { there })}
             autoComplete="off"
             spellCheck={false}

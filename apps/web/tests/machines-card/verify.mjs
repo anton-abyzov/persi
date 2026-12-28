@@ -372,8 +372,8 @@ async function foldParts({ card, name, scene }) {
   const text = await parts.innerText();
   check(`${name}: AC-10 no second status`, !/\bConnected\b|Garden MacBook Pro/.test(text), text);
   equal(
-    `${name}: AC-09 pairing link`,
-    [text.includes("Let its app open this machine"), text.includes("Make pairing link")],
+    `${name}: AC-09 connection link`,
+    [text.includes("Let its app open this machine"), text.includes("Make connection link")],
     scene.query === "other-account" ? [true, true] : [false, false],
   );
   check(`${name}: AC-09 never says No`, !/\bNo\b/.test(text), text);

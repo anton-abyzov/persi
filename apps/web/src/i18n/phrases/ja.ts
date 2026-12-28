@@ -6062,7 +6062,7 @@ export const ja: PhraseCatalog = {
     "{date} に終了します。{here} だけでは更新できません。",
   Extend: "延長",
   "Extend {here}'s access to {there}": "{here} の {there} へのアクセスを延長",
-  "Pairing code made on {there}": "{there} で作成したペアリングコード",
+  "Connection code made on {there}": "{there} で作成した接続コード",
   "Code made on {there} for this machine": "{there} でこのマシン用に作成したコード",
   "Only on {machine}": "{machine} のみ",
   "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
