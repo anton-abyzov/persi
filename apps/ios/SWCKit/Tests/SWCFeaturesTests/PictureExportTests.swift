@@ -181,12 +181,18 @@ struct PictureExportTests {
     #expect(offline.sharing == nil && offline.toast?.text == PictureExport.message(for: .unavailable))
 
     let sharing = PictureExporter()
+    var close: (@MainActor () -> Void)?
+    sharing.presentShare = { _, onClose in
+      close = onClose
+      return true
+    }
     sharing.run(.share, name: "photo.png") { .data(Self.png, mime: nil) }
     for _ in 0..<2_000 where sharing.busy != nil { await Task.yield() }
     let picture = try #require(sharing.sharing)
-    #expect(FileManager.default.fileExists(atPath: picture.url.path))
-    sharing.finishSharing(picture)
-    #expect(!FileManager.default.fileExists(atPath: picture.url.path))
+    #expect(picture.name == "photo.png" && FileManager.default.fileExists(atPath: picture.url.path))
+    // The copy lives exactly as long as the share sheet.
+    close?()
+    #expect(sharing.sharing == nil && !FileManager.default.fileExists(atPath: picture.url.path))
   }
 }
 

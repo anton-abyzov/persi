@@ -15,11 +15,13 @@ final class PictureExporter {
   private(set) var busy: Action?
   var toast: WeaveToastMessage?
   /// The staged copy the share sheet is showing.
-  var sharing: StagedPicture?
+  private(set) var sharing: StagedPicture?
   var showingDenied = false
 
   @ObservationIgnored var downloader = PictureDownloader()
   @ObservationIgnored var saver: (StagedPicture) async -> PictureExport.SaveResult = PictureExporter.photos
+  /// Shows the share sheet and calls back when it closes. False when nothing could show it.
+  @ObservationIgnored var presentShare: @MainActor (StagedPicture, @escaping @MainActor () -> Void) -> Bool = PictureExporter.shareSheet
   @ObservationIgnored private var task: Task<Void, Never>?
 
   private static let sweptOnce: Void = PictureExport.sweep()
@@ -40,6 +42,11 @@ final class PictureExporter {
         switch action {
         case .share:
           sharing = staged
+          let shown = presentShare(staged) { [weak self] in self?.finishSharing(staged) }
+          if !shown {
+            finishSharing(staged)
+            report(.other)
+          }
         case .save:
           let result = await saver(staged)
           staged.remove()
@@ -55,12 +62,13 @@ final class PictureExporter {
   }
 
   /// The share sheet closed: its copy is no longer needed.
-  func finishSharing(_ picture: StagedPicture) { picture.remove() }
-
-  func cancel() {
-    task?.cancel()
-    sharing?.remove()
+  func finishSharing(_ picture: StagedPicture) {
+    picture.remove()
+    if sharing == picture { sharing = nil }
   }
+
+  /// The screen went away. An open share sheet keeps its copy until it closes.
+  func cancel() { task?.cancel() }
 
   private func finish(_ result: PictureExport.SaveResult) {
     switch result {
@@ -72,6 +80,14 @@ final class PictureExporter {
 
   private func report(_ failure: PictureExport.Failure) {
     toast = WeaveToastMessage(PictureExport.message(for: failure), kind: .fail)
+  }
+
+  private static func shareSheet(_ picture: StagedPicture, onClose: @escaping @MainActor () -> Void) -> Bool {
+    #if os(iOS)
+    PictureShareSheet.present(picture, onClose: onClose)
+    #else
+    false
+    #endif
   }
 
   private static func photos(_ picture: StagedPicture) async -> PictureExport.SaveResult {
@@ -119,8 +135,7 @@ final class PictureExporter {
 }
 
 extension View {
-  /// Presents what `exporter` needs: the share sheet, the Photos-access alert
-  /// and its messages. A screen inside a sheet or a cover draws the messages
+  /// Presents what `exporter` needs: the Photos-access alert and its messages. A screen inside a sheet or a cover draws the messages
   /// itself; a chat passes the app's toast.
   func pictureExport(_ exporter: PictureExporter, toast: Binding<WeaveToastMessage?>? = nil) -> some View {
     modifier(PictureExportPresentation(exporter: exporter, appToast: toast))
@@ -141,11 +156,6 @@ private struct PictureExportPresentation: ViewModifier {
         appToast.wrappedValue = message
         exporter.toast = nil
       }
-      .sheet(item: $exporter.sharing, onDismiss: nil) { picture in
-        PictureShareSheet(picture: picture)
-          .presentationDetents([.medium, .large])
-          .onDisappear { exporter.finishSharing(picture) }
-      }
       .alert("Photos access is off", isPresented: $exporter.showingDenied) {
         Button("Open Settings") {
           #if os(iOS)
@@ -161,23 +171,24 @@ private struct PictureExportPresentation: ViewModifier {
 }
 
 #if os(iOS)
-/// The system share sheet for one staged file, so it carries the picture and its name, never a URL to it.
-private struct PictureShareSheet: UIViewControllerRepresentable {
-  let picture: StagedPicture
-  @Environment(\.dismiss) private var dismiss
-
-  func makeUIViewController(context: Context) -> UIActivityViewController {
+/// The system share sheet for one staged file, so it carries the picture and
+/// its name, never a URL to it. It goes on top of whatever is showing: the
+/// chat, the file viewer's sheet or a photo's full-screen view.
+enum PictureShareSheet {
+  static func present(_ picture: StagedPicture, onClose: @escaping @MainActor () -> Void) -> Bool {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+    guard var top = scene?.keyWindow?.rootViewController else { return false }
+    while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
     let controller = UIActivityViewController(activityItems: [picture.url], applicationActivities: nil)
-    controller.completionWithItemsHandler = { _, _, _, _ in dismiss() }
-    return controller
+    controller.completionWithItemsHandler = { _, _, _, _ in Task { @MainActor in onClose() } }
+    // An iPad shows it as a popover, which needs a place to point from.
+    controller.popoverPresentationController?.sourceView = top.view
+    controller.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+    controller.popoverPresentationController?.permittedArrowDirections = []
+    top.present(controller, animated: true)
+    return true
   }
-
-  func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
-}
-#else
-private struct PictureShareSheet: View {
-  let picture: StagedPicture
-  var body: some View { ShareLink(item: picture.url) }
 }
 #endif
 

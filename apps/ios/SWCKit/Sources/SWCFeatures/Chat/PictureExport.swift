@@ -129,7 +129,7 @@ nonisolated enum PictureExport {
     case .noSpace: "There isn't enough space on this iPhone to save the picture."
     case .restricted: "Saving to Photos is restricted on this iPhone."
     case .unavailable: "This picture is on a machine that isn't connected."
-    case .other: "The picture couldn't be saved. Try again."
+    case .other: "That didn't work. Try again."
     }
   }
 

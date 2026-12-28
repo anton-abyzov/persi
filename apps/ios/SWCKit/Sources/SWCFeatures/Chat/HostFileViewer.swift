@@ -47,6 +47,8 @@ struct HostFileViewer: View {
       Divider()
       content
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Messages show under the header, clear of its buttons.
+        .pictureExport(exporter)
     }
     .background(Color.weave.canvas)
     .accessibilityElement(children: .contain)
@@ -60,7 +62,6 @@ struct HostFileViewer: View {
       save: { image in exporter.run(.save, image: image, engine: model.engine, target: target) },
       share: { image in exporter.run(.share, image: image, engine: model.engine, target: target) }
     ))
-    .pictureExport(exporter)
   }
 
   /// A picture can be saved or shared once it is on screen.

@@ -50,11 +50,13 @@ final class PictureSaveUITests: SWCUITestCase {
 
     XCTAssertTrue(waitUntil { viewerShare.isEnabled })
     viewerShare.tap()
-    // The share sheet names the file it carries.
-    let sheet = element(containing: "sample-picture")
-    XCTAssertTrue(sheet.waitForExistence(timeout: 15), "The share sheet did not open with the picture")
+    // The system share sheet, carrying a file and so offering to save it.
+    let sheet = app.otherElements["ActivityListView"]
+    let opened = sheet.waitForExistence(timeout: 15)
     settle(1.5)
     capture("viewer-share")
+    XCTAssertTrue(opened, "The share sheet did not open")
+    XCTAssertTrue(element(containing: "Save Image").waitForExistence(timeout: 5), "The share sheet does not carry the picture as a file")
   }
 
   /// Waits for "Saved to Photos". The first save on a simulator asks for
