@@ -234,10 +234,12 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           working-directory: apps/android
-          # The package service can lag sys.boot_completed, and a hung system app can keep the focus.
+          # The package service can lag sys.boot_completed on CI emulators, and an Android system window,
+          # likely an "isn't responding" dialog, has kept input focus from every test. The first script
+          # waits for both, and has Android stop such an app instead of asking. The last lines say who had focus.
           script: |
             ./scripts/ready-test-phone.sh
-            ./gradlew --console=plain :app:connectedDebugAndroidTest
+            ./gradlew --console=plain :app:connectedDebugAndroidTest; code=$?; timeout 30 adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'; timeout 30 adb shell dumpsys activity lastanr | head -n 20; exit $code
 
       - name: Upload test results
         if: always()
