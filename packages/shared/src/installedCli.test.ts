@@ -84,6 +84,30 @@ describe("installedCliName", () => {
     ).toBe("persi");
   });
 
+  it("skips persi on Windows when another program's persi.exe runs before our persi.cmd", () => {
+    const shim = '@echo off\r\nset "STUDIO_CLI_NAME=persi"\r\n';
+    put("bin/persi.exe", "MZ another program");
+    put("bin/persi.cmd", shim);
+    put("bin/specweave-studio.cmd", shim);
+    const lookup = (env: Record<string, string>) =>
+      installedCliName({
+        env: { Path: NodePath.join(root, "bin"), ...env },
+        homeDir: root,
+        execPath: NodePath.join(root, "x/node.exe"),
+        platform: "win32",
+      });
+    expect(lookup({})).toBe("specweave-studio");
+    expect(lookup({ PATHEXT: ".COM;.EXE;.BAT;.CMD" })).toBe("specweave-studio");
+    expect(lookup({ PATHEXT: ".CMD;.EXE" })).toBe("persi");
+  });
+
+  it("does not take a name from a fallback folder when another program has it on PATH", () => {
+    put("bin/persi", "#!/bin/sh\necho another program\n");
+    put("home/.local/bin/persi", LAUNCHER);
+    put("home/.local/bin/specwithcode", LAUNCHER);
+    expect(find("bin")).toBe("specwithcode");
+  });
+
   it("falls back to persi when nothing is installed", () => {
     expect(find("empty")).toBeUndefined();
     expect(localCliName({ env: { PATH: "" }, homeDir: root, execPath: `${root}/n/node` })).toBe(
