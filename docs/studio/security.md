@@ -116,7 +116,7 @@ anything Persi calls directly.
 
 Serve makes the primary's `443`, `8443` and `8444` reachable by every tailnet device your policy
 allows. The default policy allows all of them. Pairing still stands between them and Persi, but a
-pairing link sent to the wrong device, or a phishing page on a shared node, is enough.
+connection link sent to the wrong device, or a phishing page on a shared node, is enough.
 
 - Restrict those ports to your own user's devices with a grant, for example
   `{"src": ["autogroup:member"], "dst": ["tag:studio"], "ip": ["tcp:443", "tcp:8443", "tcp:8444"]}`
@@ -138,9 +138,9 @@ over gives access to every worker's Persi and shell.
   used for updates separate, ideally with a passphrase or hardware-backed agent.
 - Limit Remote Login on each worker to your user and turn off password authentication.
 
-### 5. Pairing links and sessions
+### 5. Connection links and sessions
 
-A pairing link is a credential until it is used or expires. Create it with a short `--ttl`, open it
+A connection link or its QR code is a credential until it is used or expires. Create it with a short `--ttl`, open it
 in the intended profile, and never paste it into chat, a ticket or a screenshot. Review
 `specweave-studio auth pairing list` and `auth session list` after setup and revoke by exact ID what
 you no longer use. Use `--scope orchestration:read` for a view-only device.

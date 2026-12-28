@@ -64,7 +64,7 @@ private struct GlobalSettingsRoot: View {
   private var machinesWithRules: [MachineSummary] { model.machines.filter { $0.teamRules != nil } }
 
   private var machines: some View {
-    GroupedCard(label: "Machines", separatorInset: 56) {
+    GroupedCard(label: model.machines.isEmpty ? "Machines" : ComputerWords.summary(of: model.machines), separatorInset: 56) {
       ForEach(model.machines) { machine in
         WeaveRow(machine.displayName, subtitle: machine.statusLabel, showsChevron: true, action: { nav.push(.machine(machine.id)) }) {
           MachineBadge(status: machine.displayStatus, size: 18)
@@ -74,7 +74,7 @@ private struct GlobalSettingsRoot: View {
           EmptyView()
         }
       }
-      WeaveRow(model.connect == nil ? "Pair a machine" : "Add a device or machine", symbol: "plus", showsChevron: true) { nav.push(model.connect == nil ? .pair : .addDevice) }
+      WeaveRow(ComputerWords.addTitle(hasComputers: !model.machines.isEmpty), symbol: "plus", showsChevron: true) { nav.push(model.connect == nil ? .pair : .addDevice) }
     }
   }
 
@@ -183,9 +183,9 @@ private struct GlobalSettingsRoot: View {
 
   private var aboutFooter: String {
     guard model.connect != nil else {
-      return "Your phone talks straight to the machines you pair. They pass your messages to the AI tools you set up on them."
+      return "Your phone talks straight to the computers you connect. They pass your messages to the AI tools you set up on them."
     }
-    return "Persi signs you in and finds your Macs. Your threads travel over an encrypted connection to your Mac, which passes your messages to the AI tools you set up on it."
+    return "Persi signs you in and finds your computers. Your threads travel over an encrypted connection to your computer, which passes your messages to the AI tools you set up on it."
   }
 
   private static var thisPhone: String {

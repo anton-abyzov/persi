@@ -25,7 +25,7 @@ SIM_DEVICE_TYPE=${SIM_DEVICE_TYPE:-com.apple.CoreSimulator.SimDeviceType.iPhone-
 DERIVED_DATA=${DERIVED_DATA:-build/DerivedData}
 OUT=${OUT:-build/sim-first}
 BUNDLE=com.specwithcode.ios.dev
-APP="$DERIVED_DATA/Build/Products/Debug-iphonesimulator/SpecWithCode.app"
+APP="$DERIVED_DATA/Build/Products/Debug-iphonesimulator/Persi.app"
 # The routine UI suite: every fixture-driven class. LiveServerTests needs a real
 # machine and skips itself without SWC_LIVE_LINK.
 SMOKE=${SMOKE:-SpecWithCodeUITests}
@@ -190,7 +190,7 @@ case "$cmd" in
     mkdir -p "$OUT"
     file="$OUT/$(stamp)-app.log"
     xcrun simctl spawn "$udid" log show --last "${minutes}m" --style compact \
-      --predicate 'process == "SpecWithCode"' >"$file" 2>&1 || true
+      --predicate 'process == "Persi"' >"$file" 2>&1 || true
     echo "$file"
     ;;
   stop)

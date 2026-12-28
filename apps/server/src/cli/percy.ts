@@ -40,7 +40,7 @@ import * as Socket from "effect/socket/Socket";
 
 import { PERSONAL_LINK_BACKUP_SEGMENTS } from "../project/personalRestorePoint.ts";
 import { type FleetTarget, readFleetConfig } from "../studioFleet.ts";
-import { crossMachineCliName, invokedCliName } from "./cliName.ts";
+import { crossMachineCliName, currentCliName } from "./cliName.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { type LiveServiceConfig, liveServiceAccess, liveWebSocketTicket } from "./liveService.ts";
 import { serviceWebSocketUrl } from "./servicePrepareUpdate.ts";
@@ -48,8 +48,6 @@ import { serviceWebSocketUrl } from "./servicePrepareUpdate.ts";
 /** Turning the switch on may make this machine's assistant, which creates a folder. */
 const CALL_TIMEOUT = Duration.seconds(60);
 const SOCKET_OPEN_TIMEOUT = Duration.seconds(10);
-
-const cliName = () => invokedCliName({ env: process.env.STUDIO_CLI_NAME, argv1: process.argv[1] });
 
 /** A refusal or failure, in the sentence the person reads. The command exits non-zero. */
 export class PercyCommandError extends Schema.TaggedError<PercyCommandError>()(
@@ -80,7 +78,7 @@ const ENVIRONMENT_ID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[
 export const resolveWithMachines = (
   values: ReadonlyArray<string>,
   fleet: ReadonlyArray<FleetMachine>,
-  name: string = cliName(),
+  name: string = currentCliName(),
 ): Effect.Effect<ReadonlyArray<EnvironmentId>, PercyCommandError> => {
   const resolved: EnvironmentId[] = [];
   for (const value of values.flatMap((entry) => entry.split(",")).map((entry) => entry.trim())) {
@@ -167,7 +165,7 @@ export function formatPercyStatus(
   },
 ): string {
   if (options.json) return JSON.stringify(status);
-  const name = options.cliName ?? cliName();
+  const name = options.cliName ?? currentCliName();
   const lines = [
     `Your Persi is ${status.enabled ? "on" : "off"} for ${status.machineLabel}.`,
     `This machine's id: ${status.environmentId}`,
@@ -288,7 +286,7 @@ const withService = <A>(
   });
 
 /** Where the copies are, in the words `persi on` and `persi undo` print. */
-export const copiesLine = (copies: string, after: "on" | "undo", name = cliName()) =>
+export const copiesLine = (copies: string, after: "on" | "undo", name = currentCliName()) =>
   after === "on"
     ? `Before this machine first links, it saves a copy of its Persi in ${copies}. \`${name} persi undo\` goes back to it.`
     : `The copy it went back to, and the state from just before this undo, are in ${copies}.`;

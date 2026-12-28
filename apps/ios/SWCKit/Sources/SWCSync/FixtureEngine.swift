@@ -351,6 +351,30 @@ public final class FixtureEngine: AppEngine {
     model?.connect?.user = nil
   }
 
+  /// First run: the account's computers appear on the first look after
+  /// signing in, one ready and one waiting for its approval code. With
+  /// `-SWCLaterComputer` a third one appears on the next look.
+  public func connectRefresh() async {
+    guard scenario == .connectWelcome, let model, model.connect?.isSignedIn == true,
+      !ProcessInfo.processInfo.arguments.contains("-SWCNoComputers") else { return }
+    guard model.machines.isEmpty else {
+      if ProcessInfo.processInfo.arguments.contains("-SWCLaterComputer"), model.machine(FixtureSample.travel) == nil,
+        let later = FixtureSample.machines.first(where: { $0.id == FixtureSample.travel }) {
+        model.machines.append(later)
+        unreachable.insert(later.id)
+        recompute()
+      }
+      return
+    }
+    model.machines = FixtureSample.machines.filter { $0.id != FixtureSample.travel }
+    for i in model.machines.indices where model.machines[i].id != FixtureSample.studio {
+      model.machines[i].status = .offline
+      model.machines[i].deviceApprovalCode = "6X9SF6"
+      unreachable.insert(model.machines[i].id)
+    }
+    recompute()
+  }
+
   public func connectPhones() async throws -> [ConnectPhone] {
     guard model?.connect?.isSignedIn == true else { return [] }
     await pause(latency)
@@ -375,7 +399,7 @@ public final class FixtureEngine: AppEngine {
     let trimmed = link.trimmingCharacters(in: .whitespacesAndNewlines)
     await pause(latency)
     guard !trimmed.isEmpty, !trimmed.lowercased().contains("bad") else {
-      throw FixtureFailure("This pairing link didn't work. It may have expired or been used already. Create a new one in Persi on your computer and try again.")
+      throw FixtureFailure("This QR code or link didn't work. It may have expired or been used already. Show a new one in Persi on your computer and try again.")
     }
     guard let model else { throw FixtureFailure("Persi isn't ready yet. Try again in a moment.") }
     let url = URL(string: trimmed)
@@ -383,7 +407,7 @@ public final class FixtureEngine: AppEngine {
     let address = host.map { h in "\(url?.scheme ?? "https")://\(h)\(url?.port.map { ":\($0)" } ?? "")" }
     if let expectedEnvironmentId, address == nil || model.machines.first(where: { $0.address == address })?.id != expectedEnvironmentId {
       let label = model.machine(expectedEnvironmentId)?.label ?? "this machine"
-      throw FixtureFailure("This pairing link is for a different machine. Create one in Persi on \(label) and try again.")
+      throw FixtureFailure("This QR code or link is for a different computer. Show one in Persi on \(label) and try again.")
     }
     if let address, let index = model.machines.firstIndex(where: { $0.address == address }) {
       model.machines[index].status = .connected
@@ -1363,7 +1387,7 @@ enum FixtureSample {
       - *Offline mode for saved recipes* on Build box
 
       **Heads up**
-      - The pairing for Build box expires in 3 days.
+      - The connection to Build box expires in 3 days.
       - Travel laptop has been offline since yesterday.
       """, streaming: false),
     .user(text: "Remind me to check the release after lunch."),

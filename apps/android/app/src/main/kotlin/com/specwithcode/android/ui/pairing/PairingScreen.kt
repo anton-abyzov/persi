@@ -60,20 +60,15 @@ import com.specwithcode.android.ui.theme.WeaveSpacing
 import com.specwithcode.sync.MachineSummary
 
 /**
- * What to do on the computer. With Persi in this build, pairing is the fallback for a computer
- * Persi can't reach. [machineLabel] names the machine when pairing it again.
+ * What to do on the computer. With Persi in this build, a QR code or link is for a computer the
+ * account can't be used on. [machineLabel] names the machine when connecting it again.
  */
 internal fun pairingInstructions(connect: Boolean, machineLabel: String?): String {
-    val steps = if (connect) {
-        "open Persi, go to Settings > Machines and choose Pair a phone, then Use a private QR code instead. " +
-            "Then scan the code, copy the link, or type the address and code it shows."
-    } else {
-        "open Persi, go to Settings > Machines and choose Pair a phone. If it offers Persi first, choose Use a private QR code instead. " +
-            "Then scan the code, copy the link, or type the address and code it shows."
-    }
-    val place = "On ${machineLabel ?: "your computer"}, $steps"
-    if (!connect) return place
-    return "This is the fallback for a computer you can't reach with Persi. Your phone must reach it on the same network or over Tailscale. $place"
+    val steps = "On ${machineLabel ?: "your computer"}, open Persi, go to Settings > Machines, press \"Add a device or machine\", " +
+        "choose \"A phone\", then \"Show QR code\". Scan it here, or copy the connection link and paste it. " +
+        "To type it instead, use the computer's address and the 12 characters at the end of the link."
+    val reach = "Your phone must reach the computer on the same network or over Tailscale."
+    return if (connect) "Use this to connect without an account. $reach $steps" else "$steps $reach"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -86,7 +81,7 @@ fun PairingScreen(
     onExitSample: () -> Unit,
     onBack: () -> Unit,
     onPaired: (MachineSummary) -> Unit,
-    /** Persi is set up in this build: pairing is the fallback. */
+    /** Persi is set up in this build: a QR code or link is the way in without an account. */
     connect: Boolean = false,
 ) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
@@ -94,7 +89,7 @@ fun PairingScreen(
     val context = LocalContext.current
     LaunchedEffect(ui.paired) {
         ui.paired?.let { machine ->
-            Toast.makeText(context, "Paired with ${machine.label}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Connected to ${machine.label}", Toast.LENGTH_SHORT).show()
             onPaired(machine)
         }
     }
@@ -110,7 +105,7 @@ fun PairingScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
                 },
-                title = { Text(if (pairingAgain == null) "Pair a machine" else "Pair again") },
+                title = { Text(if (pairingAgain == null) "Connect a computer" else "Connect again") },
             )
         },
     ) { padding ->
@@ -132,7 +127,7 @@ fun PairingScreen(
             )
             if (isSample) {
                 Banner(
-                    "Leave sample data to pair your own computer.",
+                    "Leave sample data to connect your own computer.",
                     Tone.Accent,
                     title = "This is sample data",
                     actionLabel = "Leave sample data",
@@ -161,7 +156,7 @@ fun PairingScreen(
                 PairingMode.Link -> OutlinedTextField(
                     value = ui.link,
                     onValueChange = viewModel::setLink,
-                    label = { Text("Pairing link") },
+                    label = { Text("Connection link") },
                     placeholder = { Text("https://…#token=…") },
                     singleLine = true,
                     enabled = !ui.connecting,
@@ -202,7 +197,7 @@ fun PairingScreen(
                     OutlinedTextField(
                         value = ui.code,
                         onValueChange = viewModel::setCode,
-                        label = { Text("Pairing code") },
+                        label = { Text("Connection code") },
                         placeholder = { Text("12 characters") },
                         singleLine = true,
                         enabled = !ui.connecting,
@@ -221,7 +216,7 @@ fun PairingScreen(
             if (ui.fromExternalLink) {
                 ui.linkHost?.let { host ->
                     Banner(
-                        "A link asked to pair with $host. Tap Connect only if that is your computer.",
+                        "A link asked to connect to $host. Tap Connect only if that is your computer.",
                         Tone.Warn,
                         Modifier.testTag("pairing.external"),
                         title = "Check the computer",
@@ -230,12 +225,12 @@ fun PairingScreen(
             }
             if (ui.isCleartext) {
                 Banner(
-                    "This address uses plain http, so the sign-in travels unencrypted on your network. Use it only on a network you trust, or pair over https or Tailscale.",
+                    "This address uses plain http, so the sign-in travels unencrypted on your network. Use it only on a network you trust, or connect over https or Tailscale.",
                     Tone.Warn,
                     Modifier.testTag("pairing.cleartext"),
                 )
             }
-            ui.error?.let { Banner(it, Tone.Fail, Modifier.testTag("pairing.error"), title = "Couldn't pair") }
+            ui.error?.let { Banner(it, Tone.Fail, Modifier.testTag("pairing.error"), title = "Couldn't connect") }
             Button(
                 onClick = viewModel::connect,
                 enabled = ui.canConnect && !isSample,

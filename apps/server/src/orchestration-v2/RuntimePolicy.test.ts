@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import { assert, it } from "@effect/vitest";
 import {
   DEFAULT_PROJECT_WORKSPACE_SETTINGS,
-  LIVE_DATABASE_INSTRUCTIONS,
+  liveDatabaseInstructions,
   type ModelSelection,
   type OrchestrationV2AppThread,
   ProjectId,
@@ -22,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
+import { currentCliName } from "../cli/cliName.ts";
 import type { ProviderInstance } from "../provider/ProviderDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -322,7 +323,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       assert.isTrue(resolved.manualWorktreesBlocked);
       assert.equal(
         resolved.agentInstructions,
-        `## Environment instructions\nEnvironment rule\n\n## Project instructions\nProject rule\n\n${LIVE_DATABASE_INSTRUCTIONS}`,
+        `## Environment instructions\nEnvironment rule\n\n## Project instructions\nProject rule\n\n${liveDatabaseInstructions(currentCliName())}`,
       );
       assert.equal(resolved.claudeWorkflowMode, "disabled");
       assert.equal(resolved.responseStyle, "concise");

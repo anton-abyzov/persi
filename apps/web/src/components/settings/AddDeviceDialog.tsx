@@ -16,7 +16,12 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { QRCodeSvg } from "../ui/qr-code";
-import { addDevicePlan, type AddDeviceChoice } from "./AddDeviceDialog.logic";
+import {
+  addDevicePlan,
+  PRIVATE_PAIRING_TARGET,
+  type AddDeviceChoice,
+} from "./AddDeviceDialog.logic";
+import { requestPhoneCode } from "./phoneCodeRequest";
 import { scrollToSettingsTarget } from "./settingsLayout";
 import {
   MachineNextStepHead,
@@ -33,7 +38,7 @@ export interface AddDeviceDialogProps {
   /** The page's setup when it has one; alone, the dialog reads its own while open. */
   readonly setup?: MachineSetup | undefined;
   readonly initialChoice?: AddDeviceChoice | undefined;
-  /** Shows a Settings > Machines target: the private pairing row or the join-line fold. */
+  /** Shows a Settings > Machines target: the QR code row or the join-line fold. */
   readonly onShowFallback: (target: string) => void;
 }
 
@@ -102,6 +107,8 @@ function AddDeviceBody({
   const blocked = setup.lock !== null;
   const showFallback = () => {
     onOpenChange(false);
+    // The row there opens the code by itself, so the press does not lead to a second button.
+    if (plan.fallback.target === PRIVATE_PAIRING_TARGET && !blocked) requestPhoneCode();
     onShowFallback(plan.fallback.target);
   };
 
@@ -109,9 +116,11 @@ function AddDeviceBody({
     <>
       <DialogHeader>
         <DialogTitle>{tx("Add a device or machine")}</DialogTitle>
-        <DialogDescription>
-          {tx("It signs in with your account and shows up in Settings > Machines by itself.")}
-        </DialogDescription>
+        {noConnect ? null : (
+          <DialogDescription>
+            {tx("It signs in with your account and shows up in Settings > Machines by itself.")}
+          </DialogDescription>
+        )}
       </DialogHeader>
       <DialogPanel>
         <div className="flex flex-col gap-4">
@@ -176,7 +185,9 @@ function AddDeviceBody({
                     }
                   />
                 </div>
-                <span className="text-2xs text-muted-foreground">{plan.shownUrl}</span>
+                <span className="max-w-32 text-center text-2xs text-muted-foreground">
+                  {plan.shownUrl ?? tx("Or search for Persi in the App Store or Google Play.")}
+                </span>
               </div>
               <ol className="flex min-w-0 flex-1 flex-col gap-2.5">
                 {plan.steps.map((step, index) => (
@@ -194,11 +205,21 @@ function AddDeviceBody({
             </div>
           )}
 
+          {choice === "phone" && !blocked ? (
+            <p data-add-device-several className="text-sm text-muted-foreground">
+              {noConnect
+                ? tx("One phone can connect to several computers. Show a QR code on each one.")
+                : tx(
+                    "One phone works with all your computers. Every computer signed in to this account shows up on it.",
+                  )}
+            </p>
+          ) : null}
+
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/60 pt-3">
             <p className="min-w-0 flex-1 text-xs text-muted-foreground">
               {noConnect
                 ? choice === "phone"
-                  ? tx("This build pairs phones over your own network.")
+                  ? tx("This build works without an account. Connect a phone with a QR code.")
                   : tx("This build adds computers with a join line or a code.")
                 : tx(plan.fallback.text.text)}
               {plan.fallback.quiet ? (

@@ -79,7 +79,13 @@ private struct MessageImage: View {
       .accessibilityHint(canEnlarge ? "Opens the photo" : "")
       .accessibilityIdentifier("message.attachment")
       .imageViewerCover(isPresented: $enlarged) {
-        AttachmentImageViewer(name: attachment.name, preview: attachment.preview, url: url)
+        AttachmentImageViewer(name: attachment.name, preview: attachment.preview, url: url) {
+          // The machine's copy is the full picture; the preview is a small one made for sending.
+          if let url = try await model.engine.attachmentURL(attachment, on: environmentId) {
+            return try PictureExporter.source(for: url)
+          }
+          return attachment.preview.map { .data($0, mime: attachment.mimeType) }
+        }
       }
       // Keyed on the connection too, so a picture that failed loads after a reconnect.
       .task(id: "\(attachment.id)-\(model.machine(environmentId)?.status.isOnline == true)") {
@@ -170,8 +176,11 @@ private struct AttachmentImageViewer: View {
   let name: String
   let preview: Data?
   let url: URL?
+  /// The picture's full bytes, for Save and Share. Nil when no machine can serve them.
+  let source: () async throws -> PictureSource?
 
   @Environment(\.dismiss) private var dismiss
+  @State private var exporter = PictureExporter()
   @State private var scale: CGFloat = 1
   @State private var offset: CGSize = .zero
   @GestureState private var pinch: CGFloat = 1
@@ -195,18 +204,25 @@ private struct AttachmentImageViewer: View {
             offset = .zero
           }
         }
-      Button { dismiss() } label: {
-        Image(systemName: "xmark")
-          .font(.system(size: 17, weight: .semibold))
-          .foregroundStyle(.white)
-          .frame(width: WeaveSize.minTap, height: WeaveSize.minTap)
-          .contentShape(Rectangle())
+      HStack(spacing: 0) {
+        PictureActionButtons(exporter: exporter, canSave: PictureExport.canSaveToPhotos(name: name), identifierPrefix: "message.attachment") { action in
+          exporter.run(action, name: name, source: source)
+        }
+        Button { dismiss() } label: {
+          Image(systemName: "xmark")
+            .font(.system(size: 17, weight: .semibold))
+            .frame(width: WeaveSize.minTap, height: WeaveSize.minTap)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityLabel("Close")
+        .accessibilityIdentifier("message.attachment.close")
       }
-      .buttonStyle(PressableStyle())
-      .accessibilityLabel("Close")
-      .accessibilityIdentifier("message.attachment.close")
+      .foregroundStyle(.white)
+      .tint(.white)
       .padding(WeaveSpacing.s2)
     }
+    .pictureExport(exporter)
   }
 
   @ViewBuilder private var picture: some View {

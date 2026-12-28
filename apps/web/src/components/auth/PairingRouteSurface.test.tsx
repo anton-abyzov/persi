@@ -81,7 +81,7 @@ describe("the page at a computer's address", () => {
     expect(codeSection().textContent).toContain("That code has expired.");
   });
 
-  it("uses the code a pairing link brought, once, and takes it out of the address", async () => {
+  it("uses the code a connection link brought, once, and takes it out of the address", async () => {
     mocks.linkCode = "ABCD-1234";
     await show(withCodes);
     expect(mocks.strip).toHaveBeenCalledTimes(1);
@@ -114,7 +114,7 @@ describe("the page at a computer's address", () => {
   });
 });
 
-describe("a pairing link opened on the hosted page", () => {
+describe("a connection link opened on the hosted page", () => {
   it("says computer and address, in plain words, through success", async () => {
     mocks.hostedRequest = { host: "https://box.example:3773", token: "ABCD", label: "Office Mac" };
     mocks.connect.mockResolvedValue({ _tag: "Success", value: undefined });
@@ -123,7 +123,7 @@ describe("a pairing link opened on the hosted page", () => {
       host: "https://box.example:3773",
       pairingCode: "ABCD",
     });
-    expect(text()).toContain("Computer paired");
+    expect(text()).toContain("Computer connected");
     expect(text()).toContain("Office Mac is saved in this browser.");
     expect(text()).toContain("Address: https://box.example:3773");
     expect(text()).not.toMatch(PLUMBING);
@@ -131,8 +131,8 @@ describe("a pairing link opened on the hosted page", () => {
 
   it("says what is missing from a broken link", async () => {
     await act(async () => root.render(<HostedPairingRouteSurface />));
-    expect(text()).toContain("Pairing failed");
-    expect(text()).toContain("This pairing link is missing the computer's address or its code.");
+    expect(text()).toContain("Could not connect");
+    expect(text()).toContain("This connection link is missing the computer's address or its code.");
     expect(text()).not.toMatch(PLUMBING);
     expect(mocks.connect).not.toHaveBeenCalled();
   });

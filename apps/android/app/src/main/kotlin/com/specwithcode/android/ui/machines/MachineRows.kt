@@ -95,7 +95,7 @@ fun MachineListRow(machine: MachineSummary, subtitle: String, tag: String, onCli
     }
 }
 
-/** The last row of a machine list: "Add a device or machine" with Persi, else "Pair a machine". */
+/** The last row of a machine list: "Add another computer", or "Connect a computer" when there is none. */
 @Composable
 fun AddMachineRow(title: String, icon: ImageVector, tag: String, onClick: () -> Unit) {
     Row(
@@ -115,5 +115,5 @@ fun AddMachineRow(title: String, icon: ImageVector, tag: String, onClick: () -> 
     }
 }
 
-/** "Add a device or machine" when Persi can add devices, else "Pair a machine", as on the iPhone. */
-fun addMachineTitle(connectConfigured: Boolean): String = if (connectConfigured) "Add a device or machine" else "Pair a machine"
+/** "Add another computer" once there is one, else "Connect a computer", as on the iPhone. */
+fun addMachineTitle(hasMachines: Boolean): String = if (hasMachines) "Add another computer" else "Connect a computer"

@@ -17,10 +17,22 @@ vi.mock("../../studio/fleet", () => ({
 vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
 vi.mock("../../studio/machineNickname", () => ({ machineNickname: (id: string) => id }));
 vi.mock("./settingsLayout", () => ({ SettingsSection: () => null }));
-import { MachineWorkGrantRow, workGrantAccountsSummary, workGrantProjectsSummary, workGrantStatus } from "./MachineWorkGrants";
+import {
+  MachineWorkGrantRow,
+  workGrantAccountsSummary,
+  workGrantProjectsSummary,
+  workGrantStatus,
+} from "./MachineWorkGrants";
 import { renderToStaticMarkup } from "react-dom/server";
 import { GrantSignInChoices, grantSignInRows } from "./GrantSignInPicker";
-import { signInChoices, workGrantAllowsNoProject, workGrantSummary, withReadableGrantLabels, workGrantHopPath, workGrantMachineLabel } from "./machineWorkGrants.logic";
+import {
+  signInChoices,
+  workGrantAllowsNoProject,
+  workGrantSummary,
+  withReadableGrantLabels,
+  workGrantHopPath,
+  workGrantMachineLabel,
+} from "./machineWorkGrants.logic";
 
 const m4 = EnvironmentId.make("env-m4");
 const friend = EnvironmentId.make("env-friend");
@@ -270,6 +282,27 @@ describe("who can run work on this Mac", () => {
     });
     expect(routinesSwitch({ ...grant, routines: true })?.props.checked).toBe(true);
     expect(routinesSwitch(grant, false)?.props.disabled).toBe(true);
+  });
+
+  it("offers Messages only for the owner's own machine on a server that has the choice", () => {
+    const onChange = vi.fn();
+    const messages = (value: StudioWorkGrant, canManage = true) =>
+      visitElements(
+        MachineWorkGrantRow({ grant: value, snapshot, canManage, pending: false, onChange }),
+        (element) => element.props["aria-label"] === "Let M4MAX message this machine's threads",
+      );
+    // An older server sends no value and would drop the update.
+    expect(messages(grant)).toBeNull();
+    expect(messages({ ...grant, owner: "other", messageThreads: false })).toBeNull();
+    const off = messages({ ...grant, messageThreads: false });
+    expect(off?.props.checked).toBe(false);
+    (off!.props.onCheckedChange as (checked: boolean) => void)(true);
+    expect(onChange).toHaveBeenLastCalledWith({
+      action: "update",
+      input: { coordinatorEnvironmentId: m4, messageThreads: true },
+    });
+    expect(messages({ ...grant, messageThreads: true })?.props.checked).toBe(true);
+    expect(messages({ ...grant, messageThreads: false }, false)?.props.disabled).toBe(true);
   });
 
   it("lists an archived, automated or No project choice only while the grant names it", () => {

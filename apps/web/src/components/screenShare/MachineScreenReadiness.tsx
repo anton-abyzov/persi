@@ -6,7 +6,7 @@
  * machine can.
  */
 import type { EnvironmentId } from "@specweave-studio/contracts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { readExpiry } from "./screenShareExpiry";
 import { readStoredBrowserDpopKey } from "../../cloud/dpop";
@@ -15,7 +15,7 @@ import { useTx, useT, useLocale } from "../../i18n";
 import { useServerConfigs } from "../../state/entities";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
-import { askMachineToSetUp, readMachineReadiness } from "./screenShareBrowser";
+import { askMachineToSetUp } from "./screenShareBrowser";
 import {
   askSetupWords,
   askStateLine,
@@ -25,9 +25,7 @@ import {
   type MachineReadinessAnswer,
   readinessWithoutAsking,
 } from "./screenShareReadiness.logic";
-
-/** How often the card reads again while the page is visible. */
-const READ_EVERY_MS = 30_000;
+import { useMachineReadiness } from "./useMachineReadiness";
 
 const DOT = {
   ready: "bg-success",
@@ -62,7 +60,8 @@ export function MachineScreenReadinessView({
     <div className="flex min-w-0 flex-col gap-1 text-xs" data-screen-share-readiness={model.tone}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${DOT[model.tone]}`} />
-        <span className="min-w-0 text-foreground/80">
+        {/* Takes the free width, so the button ends where Stop and Extend do above it. */}
+        <span className="min-w-40 flex-1 text-foreground/80">
           {model.summary.text === CANNOT_VIEW ? null : `${tx("Screen sharing:")} `}
           {tx(model.summary.text, model.summary.params)}
         </span>
@@ -122,60 +121,13 @@ export function MachineScreenReadiness({
   const environment = configs.get(environmentId)?.environment;
   const capability = environment?.capabilities;
   const shares = capability?.screenShare === true;
-  const [answer, setAnswer] = useState<MachineReadinessAnswer | undefined>(undefined);
-  const [readAt, setReadAt] = useState(0);
+  const { connected, answer, readAt, refresh } = useMachineReadiness(environmentId, {
+    enabled: shares,
+  });
   const [asking, setAsking] = useState(false);
-  /** Reads at once after an ask was answered, so the card shows where it stands. */
-  const readAfterAsk = useRef(() => {});
-
-  useEffect(() => {
-    if (!shares) return;
-    let gone = false;
-    let reading = false;
-    let refused = false;
-    /** An ask was answered while a read was under way: that read may be from before it. */
-    let again = false;
-    /** `poll`: the timer. A device that machine refused is read again only when the window comes back. */
-    const refresh = (poll = false) => {
-      // One read at a time, so a slow older answer never replaces a newer one.
-      if (reading || (poll && refused) || document.visibilityState !== "visible") return;
-      reading = true;
-      void readMachineReadiness(environmentId)
-        .catch((): MachineReadinessAnswer => "unreachable")
-        .then((next) => {
-          reading = false;
-          // Not on that machine's approved list: no polling, but approving it there shows on return.
-          refused = next === "refused";
-          if (gone) return;
-          setAnswer(next);
-          setReadAt(Date.now());
-          if (again) {
-            again = false;
-            refresh();
-          }
-        });
-    };
-    const back = () => refresh();
-    readAfterAsk.current = () => {
-      if (reading) again = true;
-      else refresh();
-    };
-    refresh();
-    const timer = setInterval(() => refresh(true), READ_EVERY_MS);
-    // Back from System Settings or another app: read at once.
-    window.addEventListener("focus", back);
-    document.addEventListener("visibilitychange", back);
-    return () => {
-      gone = true;
-      readAfterAsk.current = () => {};
-      clearInterval(timer);
-      window.removeEventListener("focus", back);
-      document.removeEventListener("visibilitychange", back);
-    };
-  }, [environmentId, shares]);
 
   if (!shares) {
-    if (capability === undefined) return null;
+    if (capability === undefined || !connected) return null;
     const known = environment === undefined ? "old" : readinessWithoutAsking(environment);
     return (
       <MachineScreenReadinessView
@@ -201,19 +153,23 @@ export function MachineScreenReadiness({
             : { description: tx(words.description.text, words.description.params) }),
         });
         setAsking(false);
-        readAfterAsk.current();
+        // The card shows where the ask stands.
+        refresh();
       });
   };
   return (
     <>
-      <MachineScreenReadinessView
-        answer={answer}
-        machine={name}
-        os={environment?.platform.os}
-        readAt={readAt}
-        asking={asking}
-        onAsk={ask}
-      />
+      {/* The card already says it when this window is not connected to the machine. */}
+      {connected ? (
+        <MachineScreenReadinessView
+          answer={answer}
+          machine={name}
+          os={environment?.platform.os}
+          readAt={readAt}
+          asking={asking}
+          onAsk={ask}
+        />
+      ) : null}
       {answer !== "refused" && (
         <LastExpiry key={environmentId} environmentId={environmentId} machine={name} />
       )}

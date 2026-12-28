@@ -23,7 +23,7 @@ object CoordinatorSwitcher {
 
     fun automaticLabel(project: ProjectSummary): String = "Automatic · ${project.machineLabel}"
 
-    fun unpairedLabel(environmentId: String): String = "Unpaired machine · ${environmentId.take(6)}"
+    fun unpairedLabel(environmentId: String): String = "Unconnected machine · ${environmentId.take(6)}"
 
     fun openLinkedLabel(title: String, machine: String): String = "Open $title on $machine"
 

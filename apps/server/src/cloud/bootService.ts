@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 
 import { CLI_RELEASE_BASE_URL_ENV } from "@specweave-studio/shared/cliRelease";
 
+import { currentCliName } from "../cli/cliName.ts";
 import {
   findNpmPackageRuntime,
   type NpmPackageRuntime,
@@ -805,11 +806,11 @@ export function formatBootServiceProblem(problem: BootServiceProblem): string {
     case "linger-disabled":
       return 'Lingering is disabled. Persi will stop when your last login session ends and will not start at boot. Run `sudo loginctl enable-linger "$(id -un)"` on this machine, then retry the service command as your normal user.';
     case "service-disabled":
-      return "The service is not enabled to start automatically. Run `specweave-studio service install` to repair it.";
+      return `The service is not enabled to start automatically. Run \`${currentCliName()} service install\` to repair it.`;
     case "service-stopped":
-      return "The service is not running. Check the service log (on Linux also `systemctl --user status studio.service`), then run `specweave-studio service install`.";
+      return `The service is not running. Check the service log (on Linux also \`systemctl --user status studio.service\`), then run \`${currentCliName()} service install\`.`;
     case "restart-pending":
-      return "A newer version is installed but the service is still running the previous one. Run `specweave-studio service restart` to switch.";
+      return `A newer version is installed but the service is still running the previous one. Run \`${currentCliName()} service restart\` to switch.`;
   }
 }
 
@@ -839,7 +840,7 @@ export class BootServiceDowngradeRefusedError extends Schema.TaggedError<BootSer
   },
 ) {
   override get message(): string {
-    return `Refusing to replace specweave-studio@${this.installedVersion} with older specweave-studio@${this.targetVersion}. Run the command again with --allow-downgrade to continue.`;
+    return `Refusing to replace Persi ${this.installedVersion} with older Persi ${this.targetVersion}. Run the command again with --allow-downgrade to continue.`;
   }
 }
 
@@ -1268,7 +1269,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
             Effect.mapError(
               (cause) =>
                 new PinnedRuntimeInstallError({
-                  step: "verifying the pinned specweave-studio runtime",
+                  step: "verifying the pinned Persi runtime",
                   cause,
                 }),
             ),
@@ -1278,7 +1279,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
                 ? Effect.void
                 : Effect.fail(
                     new PinnedRuntimeInstallError({
-                      step: "verifying the pinned specweave-studio runtime",
+                      step: "verifying the pinned Persi runtime",
                       exitCode: Number(result.code),
                       stdoutLength: result.stdout.length,
                       stderrLength: result.stderr.length,

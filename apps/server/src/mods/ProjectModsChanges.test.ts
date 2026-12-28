@@ -49,6 +49,8 @@ const machine = Effect.fn(function* (
     followed: [] as ReadonlyArray<ModsWatcher.FollowedFolder>,
     /** Runs after a caller read the projects and before it gets them. */
     afterRead: undefined as Effect.Effect<void> | undefined,
+    /** Runs after the watcher was moved and before `sync` returns. */
+    afterSync: undefined as Effect.Effect<void> | undefined,
   };
   const notified = yield* Queue.unbounded<number>();
   let notifications = 0;
@@ -64,8 +66,9 @@ const machine = Effect.fn(function* (
             ),
             watch: () => Effect.void,
             sync: (folders) =>
-              Effect.sync(() => {
+              Effect.suspend(() => {
                 state.followed = folders;
+                return state.afterSync ?? Effect.void;
               }),
           }),
         ),
@@ -440,6 +443,50 @@ it.layer(NodeServices.layer)("project mods as projects and their folders change"
       assert.equal(notifications(), 1, "windows are told of the one change once");
       yield* mods.list;
       assert.equal(notifications(), 1, "and a listing after it finds nothing new");
+    }),
+  );
+
+  it.effect("still tells windows of a change whose first caller was interrupted", () =>
+    Effect.gen(function* () {
+      const { mods, shared, state, project, notifications } = yield* machine(["atlas", "borealis"]);
+      yield* mods.list;
+      assert.equal(notifications(), 0);
+
+      // The project is archived. The first caller to see it (a listing whose
+      // client then goes away) is cut off after the watcher moved and before
+      // any window was told.
+      state.projects = [project("borealis")];
+      const synced = yield* Deferred.make<void>();
+      state.afterSync = Deferred.succeed(synced, undefined).pipe(Effect.andThen(Effect.never));
+      const first = yield* mods.list.pipe(Effect.forkChild);
+      yield* Deferred.await(synced);
+      yield* Fiber.interrupt(first);
+      state.afterSync = undefined;
+      assert.equal(notifications(), 0, "the interrupted caller told nobody");
+
+      // The next caller, whichever it is, still tells them, once.
+      yield* mods.projectsChanged;
+      assert.equal(notifications(), 1, "the change is not lost with its first caller");
+      assert.deepEqual(
+        state.followed.map((folder) => folder.path),
+        [shared("borealis")],
+      );
+      yield* mods.list;
+      yield* mods.projectsChanged;
+      assert.equal(notifications(), 1, "and nobody is told twice");
+
+      // The same when a listing is the next caller.
+      state.projects = [project("borealis"), project("atlas")];
+      const again = yield* Deferred.make<void>();
+      state.afterSync = Deferred.succeed(again, undefined).pipe(Effect.andThen(Effect.never));
+      const second = yield* mods.projectsChanged.pipe(Effect.forkChild);
+      yield* Deferred.await(again);
+      yield* Fiber.interrupt(second);
+      state.afterSync = undefined;
+      yield* mods.list;
+      assert.equal(notifications(), 2);
+      yield* mods.list;
+      assert.equal(notifications(), 2);
     }),
   );
 

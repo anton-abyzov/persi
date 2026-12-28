@@ -36,19 +36,19 @@ xcodegen generate --spec project-watch.yml
 
 echo "Archiving $V ($B)..."
 xcodebuild -project SpecWithCode.xcodeproj -scheme SpecWithCode -configuration Release \
-  -destination generic/platform=iOS -archivePath "$OUT/SpecWithCode.xcarchive" \
+  -destination generic/platform=iOS -archivePath "$OUT/Persi.xcarchive" \
   -derivedDataPath build/DerivedData-archive \
   MARKETING_VERSION="$V" CURRENT_PROJECT_VERSION="$B" \
   -allowProvisioningUpdates "${AUTH[@]}" archive > "$OUT/archive.log" 2>&1 \
   || { tail -40 "$OUT/archive.log" >&2; exit 1; }
 
 echo "Exporting..."
-asc xcode export --archive-path "$OUT/SpecWithCode.xcarchive" --ipa-path "$OUT/SpecWithCode.ipa" \
+asc xcode export --archive-path "$OUT/Persi.xcarchive" --ipa-path "$OUT/Persi.ipa" \
   --export-options Config/ExportOptions.plist --xcodebuild-flag=-allowProvisioningUpdates \
   $(printf -- '--xcodebuild-flag=%s ' "${AUTH[@]}") --output json > "$OUT/export.json"
 
 echo "Uploading..."
-asc builds upload --app "$APP_ID" --ipa "$OUT/SpecWithCode.ipa" | tee "$OUT/upload.log"
+asc builds upload --app "$APP_ID" --ipa "$OUT/Persi.ipa" | tee "$OUT/upload.log"
 asc builds wait --app "$APP_ID" --build-number "$B" --platform IOS | tee "$OUT/wait.log"
 BUILD_ID=$(asc builds info --app "$APP_ID" --build-number "$B" --platform IOS --output json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).data.id))')
 asc builds add-groups --build-id "$BUILD_ID" --group "$INTERNAL_GROUP" | tee "$OUT/groups.log"

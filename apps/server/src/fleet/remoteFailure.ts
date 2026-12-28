@@ -26,7 +26,7 @@ const KNOWN_FAILURE_CODES = new Set<string>(
 );
 
 export const allowWorkersStep = (here: string, label: string) =>
-  `On ${here}, open Settings > Machines, expand ${label}’s card and choose Set up… for work from ${here} to ${label}. In Connection details, choose Allow under “Most access for agents from ${here}”. This requires Manage access.`;
+  `On ${here}, open Settings > Machines, expand ${label}’s card and choose Set up… for work from ${here} to ${label}. In Set up and repair, choose Allow under “Most access for agents from ${here}”. This requires Manage access.`;
 
 /** A remote call's error in the words an agent can act on. */
 export function remoteFailure(

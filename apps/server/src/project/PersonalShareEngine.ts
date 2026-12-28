@@ -35,6 +35,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import { crossMachineCliName, currentCliName } from "../cli/cliName.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { type ConnectAccount, connectAccountReaderStored } from "../cloud/connectAccount.ts";
 import * as FleetWorkerGrants from "../fleet/FleetWorkerGrants.ts";
@@ -153,8 +154,7 @@ interface SelfView {
 const OWN_REFUSAL_DETAIL: Readonly<Record<PersonalShareRefusalReason, string>> = {
   switch_off:
     "Check that remote access is on, this machine is linked to your Persi account and the assistant is enabled.",
-  not_confirmed:
-    "This machine has not confirmed the other one. Run `specwithcode percy on --with <machine>` here.",
+  not_confirmed: `This machine has not confirmed the other one. Run \`${currentCliName()} percy on --with <machine>\` here.`,
   legacy_grant: "The only access between the two machines is an older kind. Pair them again.",
   no_grant:
     "Neither machine holds access it may use on the other. Press Allow on its row in Settings > Persi > Use my Persi.",
@@ -163,8 +163,7 @@ const OWN_REFUSAL_DETAIL: Readonly<Record<PersonalShareRefusalReason, string>> =
 };
 const PEER_REFUSAL_DETAIL: Readonly<Record<PersonalShareRefusalReason, string>> = {
   switch_off: "Persi is off on the other machine, or it cannot use it right now.",
-  not_confirmed:
-    "The other machine has not confirmed this one. Run `specwithcode percy on --with <machine>` there.",
+  not_confirmed: `The other machine has not confirmed this one. Run \`${crossMachineCliName(currentCliName())} percy on --with <machine>\` there.`,
   legacy_grant: "The other machine has only an older kind of access for this one. Pair them again.",
   no_grant: "The other machine refused this machine's access.",
   other_account: "The other machine is linked to another Persi account.",

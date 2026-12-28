@@ -5,7 +5,7 @@ import {
   AgentInstructions,
   ClaudeWorkflowMode,
   LEGACY_DEFAULT_AGENT_INSTRUCTIONS,
-  LIVE_DATABASE_INSTRUCTIONS,
+  liveDatabaseInstructions,
   resolveAgentInstructions,
   ResponseStyle,
   withServiceInstructions,
@@ -49,13 +49,13 @@ describe("shared agent instructions", () => {
   });
 
   it("always ends with the live database rule, even when the user wrote nothing", () => {
-    expect(withServiceInstructions("")).toBe(LIVE_DATABASE_INSTRUCTIONS);
-    expect(withServiceInstructions(" ## Environment instructions\nAlways verify ")).toBe(
-      `## Environment instructions\nAlways verify\n\n${LIVE_DATABASE_INSTRUCTIONS}`,
+    expect(withServiceInstructions("", "persi")).toBe(liveDatabaseInstructions("persi"));
+    expect(withServiceInstructions(" ## Environment instructions\nAlways verify ", "persi")).toBe(
+      `## Environment instructions\nAlways verify\n\n${liveDatabaseInstructions("persi")}`,
     );
-    expect(LIVE_DATABASE_INSTRUCTIONS).toContain("even read-only");
-    expect(LIVE_DATABASE_INSTRUCTIONS).toContain("specweave-studio db snapshot");
-    expect(LIVE_DATABASE_INSTRUCTIONS).toContain("specweave-studio db query");
+    expect(liveDatabaseInstructions("persi")).toContain("even read-only");
+    expect(liveDatabaseInstructions("persi")).toContain("`persi db snapshot");
+    expect(liveDatabaseInstructions("persi")).toContain("`persi db query");
   });
 
   it("decodes older settings with conservative workflow defaults", () => {

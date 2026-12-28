@@ -35,7 +35,7 @@ import {
   unavailable,
 } from "./threadAccess.ts";
 import { THREAD_CONTENT_TOOLS } from "./studioReadOnlyTools.ts";
-import { assertThreadChangeable, workGrantOf } from "./workGrantAccess.ts";
+import { assertThreadChangeable, type ThreadWriteAccess, workGrantOf } from "./workGrantAccess.ts";
 
 // Only the classes below assign these, from their static blocks, so nothing
 // outside this module can build a declaration or a handlers layer.
@@ -185,6 +185,8 @@ export const writes = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>
 export const writesThreads = <P, A, E, R>(
   threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
   handle: (params: P) => Effect.Effect<A, E, R>,
+  /** `message` for a send or an interrupt, which a grant may allow on its own. */
+  access: ThreadWriteAccess = "change",
 ) =>
   declare((params: P) =>
     Effect.gen(function* () {
@@ -201,7 +203,7 @@ export const writesThreads = <P, A, E, R>(
             ? caller.caller
             : yield* caller.threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
         if (target === undefined || target === null || target.deletedAt !== null) continue;
-        if (underGrant) yield* assertThreadChangeable(caller, target);
+        if (underGrant) yield* assertThreadChangeable(caller, target, access);
         if (!own) yield* assertTargetWithinLimits(caller.limits, target);
       }
       // The target's user can raise its modes after the check above; the

@@ -225,7 +225,7 @@ describe("specweave-studio app", () => {
         expect(error).toMatchObject({
           _tag: "DesktopAppSshUnsupportedError",
           message:
-            "`specweave-studio app` only controls a desktop app on the same machine. It cannot run over SSH.",
+            "`persi app` only controls a desktop app on the same machine. It cannot run over SSH.",
         });
         expect(yield* pathExists(baseDir)).toBe(false);
       }),

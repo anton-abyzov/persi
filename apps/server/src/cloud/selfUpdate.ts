@@ -2,6 +2,7 @@ import {
   teamRulesUpdateFeedReason,
   teamRulesUpdatePolicy,
 } from "@specweave-studio/shared/teamRules";
+import { currentCliName } from "../cli/cliName.ts";
 import { currentTeamRules } from "../teamRules/TeamRules.ts";
 import {
   ServerSelfUpdateError,
@@ -234,13 +235,13 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     }
     if (capability === null) {
       return yield* failWith(
-        "Remote updates require the Persi background service. Run `specweave-studio service install` on the server machine.",
+        `Remote updates require the Persi background service. Run \`${currentCliName()} service install\` on the server machine.`,
       );
     }
 
     const targetVersion = input.targetVersion.trim();
     if (!isExactServiceVersion(targetVersion)) {
-      return yield* failWith(`'${targetVersion}' is not an exact specweave-studio version.`);
+      return yield* failWith(`'${targetVersion}' is not an exact Persi version.`);
     }
     // Before anything is downloaded. Only a positive answer refuses: when GitHub cannot be
     // asked, the request goes ahead as it did before the setting existed.
@@ -349,7 +350,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         Effect.mapError((error) =>
           error._tag === "PinnedRuntimePreflightBlockedError"
             ? failWith(error.reason, error)
-            : failWith(`Could not prepare specweave-studio@${targetVersion}.`, error),
+            : failWith(`Could not prepare Persi ${targetVersion}.`, error),
         ),
       );
 

@@ -38,6 +38,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag } from "effect/cli";
 
+import { currentCliName } from "./cliName.ts";
 import { writeFileStringAtomically } from "../atomicWrite.ts";
 import * as ServerConfig from "../config.ts";
 import {
@@ -177,7 +178,7 @@ export class ThemeTargetMissingError extends Schema.TaggedError<ThemeTargetMissi
   {},
 ) {
   override get message(): string {
-    return "Provide a theme id or file, or run `specweave-studio theme clear` to remove the theme.";
+    return `Provide a theme id or file, or run \`${currentCliName()} theme clear\` to remove the theme.`;
   }
 }
 

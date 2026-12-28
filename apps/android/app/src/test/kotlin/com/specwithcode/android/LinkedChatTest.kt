@@ -193,7 +193,7 @@ class LinkedChatTest {
     @Test fun anEmptyTranscriptExplainsTheOutageInsteadOfSpinning() {
         assertNull(ChatConnection.notice(coordinator, chat(), m4, null, null), "The transcript says it")
         val gone = ChatConnection.offlineTranscript(coordinator, chat(), null, emptyList(), null, connect = false)
-        assertEquals(OfflineTranscript.Placeholder("Machine unavailable", "Choose a machine or pair again.", ConnectionAction.Machines, connectionOptions = false), gone)
+        assertEquals(OfflineTranscript.Placeholder("Machine unavailable", "Choose a machine or connect again.", ConnectionAction.Machines, connectionOptions = false), gone)
         val elsewhere = ChatConnection.offlineTranscript(coordinator, chat(), m4, emptyList(), other, connect = false)
         assertEquals(ConnectionAction.ContinueOn(other), (elsewhere as OfflineTranscript.Placeholder).action)
         val asleep = ChatConnection.offlineTranscript(coordinator, chat(), m4, emptyList(), null, connect = false) as OfflineTranscript.Placeholder

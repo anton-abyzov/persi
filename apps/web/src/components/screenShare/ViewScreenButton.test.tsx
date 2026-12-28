@@ -7,7 +7,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const configs = new Map<string, unknown>();
+const connection = { phase: "connected" };
 vi.mock("../../state/entities", () => ({ useServerConfigs: () => configs }));
+vi.mock("../../state/environments", () => ({
+  useEnvironments: () => ({
+    environments: [{ environmentId: "env-m1", connection: { phase: connection.phase } }],
+  }),
+}));
 vi.mock("./ScreenViewerRun", () => ({ ScreenViewerRun: () => null }));
 
 const { ViewScreenButton } = await import("./ViewScreenButton");
@@ -23,6 +29,7 @@ describe("View screen (1490 AC-17)", () => {
   });
   afterEach(() => {
     configs.clear();
+    connection.phase = "connected";
     vi.unstubAllGlobals();
   });
 
@@ -41,5 +48,16 @@ describe("View screen (1490 AC-17)", () => {
     const html = render();
     expect(html).toContain("data-view-screen");
     expect(html).toContain("View screen");
+    // Nothing was read yet: it works as before.
+    expect(html).toContain('data-view-screen-state="unknown"');
+    expect(html).not.toContain("disabled=");
+  });
+
+  it("is disabled for a machine known only from before it went offline (2081)", () => {
+    withCapabilities({ screenShare: true });
+    connection.phase = "reconnecting";
+    const html = render();
+    expect(html).toContain('data-view-screen-state="offline"');
+    expect(html).toContain("disabled=");
   });
 });

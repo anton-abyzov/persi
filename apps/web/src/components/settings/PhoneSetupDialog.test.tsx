@@ -22,6 +22,9 @@ vi.mock("../ui/button", () => ({
   Button: ({ children, onClick }: { children?: ReactNode; onClick?: () => void }) => (
     <button onClick={onClick}>{children}</button>
   ),
+  InlineButton: ({ children, onClick }: { children?: ReactNode; onClick?: () => void }) => (
+    <button onClick={onClick}>{children}</button>
+  ),
 }));
 
 const tailnetAddress = {
@@ -68,6 +71,27 @@ const button = (r: ReactTestRenderer, label: string) =>
 
 it("cannot make a code in a window without leave to", () => {
   const r = render({ canPair: false });
-  expect(text(r)).toContain("This window cannot create pairing codes.");
-  expect(buttons(r)).toEqual(["Copy computer address"]);
+  expect(text(r)).toContain("This window cannot make a QR code.");
+  expect(buttons(r)).toEqual([]);
+});
+
+it("names the phone's own buttons and offers the link beside a ready code", () => {
+  const r = render({
+    code: { status: "ready", url: "https://x/pair#token=A", expiresAt: "10:46" },
+  });
+  for (const label of ["Connect your computers", "Scan QR code", "Add another computer"])
+    expect(text(r)).toContain(`“${label}”`);
+  expect(text(r)).toContain("Works once, until 10:46");
+  expect(buttons(r)).toEqual(["Copy computer address", "Copy connection link"]);
+});
+
+it("offers a new code when the old one expired or the address changed", () => {
+  const onGenerate = vi.fn();
+  for (const status of ["expired", "route-changed"] as const) {
+    const r = render({ code: { status }, onGenerate });
+    expect(buttons(r)).not.toContain("Copy connection link");
+    act(() => button(r, "Show a new QR code").props.onClick());
+    act(() => r.unmount());
+  }
+  expect(onGenerate).toHaveBeenCalledTimes(2);
 });

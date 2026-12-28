@@ -305,15 +305,15 @@ Get Persi for [iPhone](https://apps.apple.com/app/id6824245458) or
 To reach a computer from the phone:
 
 1. On the computer, sign in to Persi. First-run setup in the desktop app offers this on
-   its first screen, and **Settings → Machines → Your phone** shows it later. Signing in links that
+   its first screen, and **Settings → Machines** offers it later. Signing in links that
    computer to your account.
-2. Get the app on the phone. **Your phone** on the Machines page shows a code to scan that
-   leads to the right store.
+2. Get the app on the phone. On the Machines page, press **Add a device or machine** and choose
+   **A phone** for a code to scan that leads to the right store.
 3. Sign in on the phone with the same account. The computer shows up there by itself, and the
    phone shows up on the Machines page. If the phone shows a code, approve it on the computer.
 
-If you cannot use Persi, pair over your own network instead: see
-[remote access](./remote-access.md). The phone's browser also works, through the same page.
+Without an account, scan a QR code instead: see
+[Connect without an account](./remote-access.md#connect-without-an-account). The phone's browser also works, through the same page.
 
 ## Providers
 

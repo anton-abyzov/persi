@@ -41,7 +41,7 @@ enum class MachineStatus(val label: String) {
     Connecting("Connecting"),
     Connected("Online"),
     Reconnecting("Reconnecting"),
-    NeedsRepair("Pair again"),
+    NeedsRepair("Connect again"),
     Unsupported("Update needed"),
     ;
 

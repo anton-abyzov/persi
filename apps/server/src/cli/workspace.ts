@@ -41,6 +41,7 @@ import { RpcClient } from "effect/rpc";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
+import { currentCliName } from "./cliName.ts";
 import {
   type CommandEnv,
   type CommandResult,
@@ -212,8 +213,7 @@ const withRunningApp = <A>(
     );
     if (Option.isNone(access)) {
       return yield* new LiveWorkspaceError({
-        reason:
-          "Persi is not running on this machine. Open the app or run `specwithcode start`, then try again. A manifest is applied by the machine it names.",
+        reason: `Persi is not running on this machine. Open the app or run \`${currentCliName()} start\`, then try again. A manifest is applied by the machine it names.`,
       });
     }
     // `liveServiceAccess` confirmed the service answering is this home's, by this id.

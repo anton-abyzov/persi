@@ -909,6 +909,14 @@
       "types": "./src/codexAuthHandoff.ts",
       "import": "./src/codexAuthHandoff.ts"
     },
+    "./cliNames": {
+      "types": "./src/cliNames.ts",
+      "import": "./src/cliNames.ts"
+    },
+    "./installedCli": {
+      "types": "./src/installedCli.ts",
+      "import": "./src/installedCli.ts"
+    },
     "./studioIdentity": {
       "types": "./src/studioIdentity.ts",
       "import": "./src/studioIdentity.ts"
