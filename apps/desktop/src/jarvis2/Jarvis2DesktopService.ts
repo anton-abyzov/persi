@@ -61,11 +61,13 @@ import { makeLocalPlace, type LocalServerPlace } from "../app/DesktopLooseFileGr
 import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
 import { isThisMachineServiceUrl } from "../backend/desktopServiceCredential.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import { localSpeechModelFolder } from "../liveAgent/localSpeechModel.ts";
 import { DesktopWindow } from "../window/DesktopWindow.ts";
 import { appGlobalShortcuts } from "../quickEntry/appGlobalShortcuts.ts";
+import { agentUnavailable } from "../window/LiveControl.ts";
 import { liveControlGate } from "../window/liveControlGate.ts";
 import {
   createMacHelperAdapter,
@@ -247,17 +249,44 @@ export function decodeServerTurnResultToPlan(res: DesktopJarvis2Result): Jarvis2
   };
 }
 
-function broadcastJarvis2Event(event: DesktopJarvis2Event): void {
-  try {
-    for (const win of Electron.BrowserWindow.getAllWindows()) {
+/**
+ * Sends a Jarvis 2 event only to Persi's own app windows. Installed pages, previews and screen
+ * viewers never see transcripts, approval summaries or session state.
+ */
+function broadcastJarvis2Event(
+  windows: readonly Electron.BrowserWindow[],
+  event: DesktopJarvis2Event,
+): void {
+  for (const win of windows) {
+    try {
       if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
         win.webContents.send(IpcChannels.JARVIS2_EVENT_CHANNEL, event);
       }
+    } catch {
+      // Window broadcasting is best-effort.
     }
-  } catch {
-    // Window broadcasting is best-effort.
   }
 }
+
+/** Whether a `GET /api/jarvis2/config` answer says the recipients consent is in force. */
+function jarvis2ConsentValidOf(raw: DesktopJarvis2Result): boolean {
+  return (
+    raw.ok &&
+    typeof raw.value === "object" &&
+    raw.value !== null &&
+    (raw.value as { readonly consentValid?: unknown }).consentValid !== false
+  );
+}
+
+/**
+ * Classic Persi Jarvis's start checks (`agentUnavailable`): this Mac is unlocked, nobody
+ * controls it remotely and no remote screen is viewed or shown. Null when Jarvis 2 may run.
+ */
+function jarvis2ControlRefusal(): string | null {
+  return agentUnavailable();
+}
+
+const forbiddenSender = { ok: false, error: "forbidden" } as const satisfies DesktopJarvis2Result;
 
 async function callLocalServerJson(input: {
   readonly place: LocalServerPlace;
@@ -594,8 +623,11 @@ const make = Effect.gen(function* () {
   const hostPlatform = yield* HostProcessPlatform;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const baseIpc = yield* DesktopIpc.DesktopIpc;
+  const electronWindow = yield* ElectronWindow.ElectronWindow;
   // The entry outside Settings runs the very same handlers (and so the same gates) as Settings.
   const entryHandlers = new Map<string, (raw: unknown) => Effect.Effect<unknown, never, never>>();
+  // Every Jarvis 2 channel answers only the main frame of Persi's own app windows. The shared
+  // IPC gate also admits installed pages' windows, which must never start, steer or approve.
   const ipc: typeof baseIpc = {
     ...baseIpc,
     handle: (input) => {
@@ -603,7 +635,15 @@ const make = Effect.gen(function* () {
         input.channel,
         input.handler as (raw: unknown) => Effect.Effect<unknown, never, never>,
       );
-      return baseIpc.handle(input);
+      return baseIpc.handle({
+        ...input,
+        handler: (raw, event) =>
+          Effect.flatMap(electronWindow.appWindows, (windows) =>
+            event !== undefined && DesktopIpc.isAppWindowSender(windows, event)
+              ? input.handler(raw, event)
+              : Effect.succeed(forbiddenSender),
+          ),
+      });
     },
   };
   const shortcutRegistry = yield* Jarvis2ShortcutRegistryRef;
@@ -683,12 +723,20 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const currentAppWindows = (): readonly Electron.BrowserWindow[] => {
+    try {
+      return Effect.runSync(electronWindow.appWindows);
+    } catch {
+      return [];
+    }
+  };
+
   const emitEvent = (
     kind: DesktopJarvis2Event["kind"],
     detail: string,
     extra?: Pick<DesktopJarvis2Event, "approval" | "state">,
   ) => {
-    broadcastJarvis2Event({
+    broadcastJarvis2Event(currentAppWindows(), {
       kind,
       detail,
       atMs: nowMs(),
@@ -749,7 +797,8 @@ const make = Effect.gen(function* () {
     resolveJarvis2NativeBinary({
       resourcesPath: environment.resourcesPath,
       repoRoot: environment.isPackaged ? undefined : environment.rootDir,
-      overridePath: hostEnv.JARVIS2_HELPER_PATH,
+      // A packaged app runs only its own signed helper; the override is for dev checkouts.
+      overridePath: environment.isPackaged ? undefined : hostEnv.JARVIS2_HELPER_PATH,
     });
 
   const playCloudAudioBase64 = async (
@@ -1245,12 +1294,10 @@ const make = Effect.gen(function* () {
     const talkToggle = makeJarvis2TalkToggle({
       readGate: async () => {
         const { config, raw } = await Effect.runPromiseWith(context)(readConfigSnapshot());
-        const consentValid =
-          raw.ok &&
-          typeof raw.value === "object" &&
-          raw.value !== null &&
-          (raw.value as { readonly consentValid?: unknown }).consentValid !== false;
-        return { enabled: raw.ok && (config.previewEnabled || envEnabled), consentValid };
+        return {
+          enabled: raw.ok && (config.previewEnabled || envEnabled),
+          consentValid: jarvis2ConsentValidOf(raw),
+        };
       },
       isActive: () => sessionRunning || startupInFlightToken !== null || activeSessionLease !== null,
       // The Settings start handler: same lease, gates and startup checks. `prompt: false` keeps
@@ -1285,6 +1332,31 @@ const make = Effect.gen(function* () {
       Effect.sync(() => {
         shortcutCancelled = true;
         clearTimeout(shortcutRetry);
+      }),
+    );
+    // Like classic Persi Jarvis: a lock, sleep or user switch ends the session at once, so no
+    // turn keeps acting on a Mac nobody is watching.
+    const stopOnLeave = () => {
+      if (sessionRunning || activeSessionLease !== null || startupInFlightToken !== null) {
+        void stopSessionAsync("Persi Jarvis stopped because this Mac locked, slept or switched user.");
+      }
+    };
+    try {
+      Electron.powerMonitor.on("lock-screen", stopOnLeave);
+      Electron.powerMonitor.on("suspend", stopOnLeave);
+      Electron.powerMonitor.on("user-did-resign-active", stopOnLeave);
+    } catch {
+      // No power monitor (tests): the start and turn checks still refuse a locked Mac.
+    }
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        try {
+          Electron.powerMonitor.removeListener("lock-screen", stopOnLeave);
+          Electron.powerMonitor.removeListener("suspend", stopOnLeave);
+          Electron.powerMonitor.removeListener("user-did-resign-active", stopOnLeave);
+        } catch {
+          // ignore
+        }
       }),
     );
     recordTurnTimings = (draft) => {
@@ -1394,12 +1466,19 @@ const make = Effect.gen(function* () {
       channel: IpcChannels.JARVIS2_START_CHANNEL,
       handler: (raw) =>
         Effect.gen(function* () {
-          const { config } = yield* readConfigSnapshot();
+          const { config, raw: configRaw } = yield* readConfigSnapshot();
           if (!config.previewEnabled && !envEnabled) {
             return { ok: false, error: "jarvis2_preview_disabled" } satisfies DesktopJarvis2Result;
           }
           if (sessionRunning) {
             return { ok: true, value: getStatusSync() } satisfies DesktopJarvis2Result;
+          }
+          if (!jarvis2ConsentValidOf(configRaw)) {
+            return { ok: false, error: "consent_required" } satisfies DesktopJarvis2Result;
+          }
+          const refusal = jarvis2ControlRefusal();
+          if (refusal !== null) {
+            return { ok: false, error: refusal } satisfies DesktopJarvis2Result;
           }
           const lease = gateLock.acquireLease("jarvis2");
           if (lease === null) {
@@ -1437,13 +1516,23 @@ const make = Effect.gen(function* () {
                 runServerTurnAsync,
                 runServerSpeakAsync,
               );
-              if (!built.ok || mySessionToken !== activeSessionToken || !previewEnabledCached) {
+              // A dev compile of the helper can span a lock or a new remote view.
+              const lateRefusal = built.ok ? jarvis2ControlRefusal() : null;
+              if (
+                !built.ok ||
+                lateRefusal !== null ||
+                mySessionToken !== activeSessionToken ||
+                !previewEnabledCached
+              ) {
                 if (activeSessionLease === lease) activeSessionLease = null;
                 lease.release();
                 if (built.ok) {
                   await stopSessionAsync("Cancelled during startup.");
                 }
-                return { ok: false, error: built.ok ? startupAbortError() : built.error };
+                return {
+                  ok: false,
+                  error: built.ok ? (lateRefusal ?? startupAbortError()) : built.error,
+                };
               }
               sessionRunning = true;
               const abortIfStartupInterrupted = async (): Promise<
@@ -1569,12 +1658,19 @@ const make = Effect.gen(function* () {
           if (!transcript) {
             return { ok: false, error: "empty_transcript" } satisfies DesktopJarvis2Result;
           }
-          const { config } = yield* readConfigSnapshot();
+          const { config, raw: configRaw } = yield* readConfigSnapshot();
           if (!config.previewEnabled && !envEnabled) {
             return { ok: false, error: "jarvis2_preview_disabled" } satisfies DesktopJarvis2Result;
           }
           if (startupInFlightToken !== null) {
             return { ok: false, error: "jarvis2_starting_up" } satisfies DesktopJarvis2Result;
+          }
+          if (!jarvis2ConsentValidOf(configRaw)) {
+            return { ok: false, error: "consent_required" } satisfies DesktopJarvis2Result;
+          }
+          const refusal = jarvis2ControlRefusal();
+          if (refusal !== null) {
+            return { ok: false, error: refusal } satisfies DesktopJarvis2Result;
           }
 
           const temporarySession = !sessionRunning;
@@ -1601,13 +1697,22 @@ const make = Effect.gen(function* () {
                   runServerTurnAsync,
                   runServerSpeakAsync,
                 );
-                if (!built.ok || mySessionToken !== activeSessionToken || !previewEnabledCached) {
+                const lateRefusal = built.ok ? jarvis2ControlRefusal() : null;
+                if (
+                  !built.ok ||
+                  lateRefusal !== null ||
+                  mySessionToken !== activeSessionToken ||
+                  !previewEnabledCached
+                ) {
                   if (activeSessionLease === tempLease) activeSessionLease = null;
                   tempLease?.release();
                   if (built.ok) {
                     await stopSessionAsync("Cancelled during startup.");
                   }
-                  return { ok: false, error: built.ok ? "cancelled_during_startup" : built.error };
+                  return {
+                    ok: false,
+                    error: built.ok ? (lateRefusal ?? "cancelled_during_startup") : built.error,
+                  };
                 }
                 sessionRunning = true;
                 await helperAdapter?.startTakeoverMonitor?.();
@@ -1651,14 +1756,21 @@ const make = Effect.gen(function* () {
             raw !== null &&
             "approved" in raw &&
             (raw as { approved?: unknown }).approved === true;
+          // A renderer may only cancel. Approval is a physical click on the helper's native
+          // panel, so a page can never turn a risky action into a "physical_click".
+          if (approved) {
+            return pendingApprovals.has(approvalId)
+              ? { ok: false, error: "approve_on_native_panel" }
+              : { ok: false, error: "approval_not_found" };
+          }
           const found = resolvePendingApproval(approvalId, {
-            approved,
-            method: approved ? "physical_click" : "cancelled",
+            approved: false,
+            method: "cancelled",
           });
           if (!found) {
             return { ok: false, error: "approval_not_found" };
           }
-          return { ok: true, value: { approvalId, approved } };
+          return { ok: true, value: { approvalId, approved: false } };
         }),
     });
   }

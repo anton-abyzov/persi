@@ -202,8 +202,9 @@ function unavailable(): string | null {
 /**
  * The same checks for Ask Persi, as a reason the settings page and the menu can name. A view still
  * closing for another start counts as shown, except to the start that has just waited for it (2034).
+ * Jarvis 2 runs the same checks before it starts or runs a turn.
  */
-function agentUnavailable(closing = screenViewing.closing): LiveAgentStartRefusal | null {
+export function agentUnavailable(closing = screenViewing.closing): LiveAgentStartRefusal | null {
   let state: string;
   try {
     state = Electron.powerMonitor.getSystemIdleState(1);
