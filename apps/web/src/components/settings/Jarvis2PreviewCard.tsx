@@ -50,6 +50,10 @@ interface Jarvis2ConfigResponse {
   readonly consentValid?: boolean;
   readonly recipients?: readonly string[];
   readonly talkShortcut?: Jarvis2TalkShortcutPreference;
+  readonly spend?: Jarvis2SpendView | null;
+  readonly timings?: Readonly<
+    Record<string, { readonly count: number; readonly p50Ms: number; readonly p90Ms: number }>
+  > | null;
 }
 
 interface Jarvis2TalkShortcutRuntime {
@@ -57,10 +61,6 @@ interface Jarvis2TalkShortcutRuntime {
   readonly source: Jarvis2TalkShortcutSource | null;
   readonly state: "off" | "active" | "held_by_persi_jarvis" | "in_use";
   readonly message: string | null;
-  readonly spend?: Jarvis2SpendView | null;
-  readonly timings?: Readonly<
-    Record<string, { readonly count: number; readonly p50Ms: number; readonly p90Ms: number }>
-  > | null;
 }
 
 interface Jarvis2SpendView {

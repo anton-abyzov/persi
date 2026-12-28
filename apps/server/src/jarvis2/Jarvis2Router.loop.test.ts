@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Temp state dir for the spend meter.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

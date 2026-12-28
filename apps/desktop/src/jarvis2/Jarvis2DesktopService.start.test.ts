@@ -205,6 +205,8 @@ const bootService = (mode: FakeHelperMode) =>
     );
 
     yield* Layer.build(
+      // The fakes above cover every service the layer reads; the cast drops the unused rest.
+      // @effect-diagnostics-next-line unsafeEffectTypeAssertion:off
       DesktopJarvis2.layer.pipe(Layer.provide(deps)) as Layer.Layer<unknown, never, never>,
     );
 

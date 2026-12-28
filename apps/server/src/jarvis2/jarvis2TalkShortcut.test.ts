@@ -54,7 +54,8 @@ describe("Jarvis 2 talk shortcut preference", () => {
         const legacyText = JSON.stringify({ enabled: true, shortcut: "Control+Shift+J", model: "x" });
         NodeFS.mkdirSync(stateDir, { recursive: true });
         NodeFS.writeFileSync(legacyFile, legacyText);
-        const past = new Date(Date.now() - 60_000);
+        // A fixed past time in seconds, so any write would move the modification time.
+        const past = 1_700_000_000;
         NodeFS.utimesSync(legacyFile, past, past);
         const before = NodeFS.statSync(legacyFile);
 

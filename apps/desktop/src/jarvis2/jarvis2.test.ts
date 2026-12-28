@@ -1279,7 +1279,7 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
   it("sends the engine and model folder to the helper only for local speech", async () => {
     const sent: unknown[] = [];
     const proc = {
-      send: async (req: { readonly id: string }) => {
+      send: async (req: { readonly id: string; readonly op: string }) => {
         sent.push(req);
         return { event: "response" as const, id: req.id, ok: true, detail: "ok" };
       },
