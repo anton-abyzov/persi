@@ -86,7 +86,9 @@ public nonisolated enum FixtureArtifacts {
       - Whiteboard: [\(boardName)](\(hostFolder)/\(boardName))
       - Notes: `\(hostFolder)/\(notesName)`
       """, streaming: false),
-      .user(text: "And a picture for the release notes?"),
+      .user(text: "Make a picture like this one for the release notes.", attachments: [
+        TranscriptAttachment(id: "fixture-cover", name: "cover.png", mimeType: "image/png", isImage: true, preview: binaryFiles[photoName]),
+      ]),
       .assistant(markdown: """
       Here is the picture:
 
