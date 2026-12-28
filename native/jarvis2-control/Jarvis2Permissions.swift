@@ -120,7 +120,7 @@ enum Jarvis2Permissions {
             return
         }
 
-        if micReady && includeSpeech && initial.speechRecognition != "not_determined" {
+        if includeSpeech && initial.speechRecognition != "granted" && initial.speechRecognition != "not_determined" {
             completion(
                 Jarvis2VoicePermissionResult(
                     ok: false,

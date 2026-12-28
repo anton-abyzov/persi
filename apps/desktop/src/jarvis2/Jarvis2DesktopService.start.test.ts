@@ -1,0 +1,337 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Fake JSONL helper script in temp dir for start-handler integration tests.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { it } from "@effect/vitest";
+import type {
+  DesktopJarvis2Event,
+  DesktopJarvis2Result,
+  SystemSettingsPane,
+} from "@specweave-studio/contracts";
+import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
+import { JARVIS2_DEFAULT_CONFIG } from "@specweave-studio/shared/jarvis2/protocol";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import { afterEach, describe, expect, vi } from "vite-plus/test";
+
+const emittedEvents = vi.hoisted(() => [] as Array<DesktopJarvis2Event>);
+const localPlaceOverride = vi.hoisted(() => ({
+  value: null as { readonly httpBaseUrl: URL; readonly proof: string } | null,
+}));
+
+vi.mock("electron", () => ({
+  BrowserWindow: {
+    getAllWindows: () => [
+      {
+        isDestroyed: () => false,
+        webContents: {
+          isDestroyed: () => false,
+          send: (_channel: string, payload: DesktopJarvis2Event) => {
+            emittedEvents.push(payload);
+          },
+        },
+      },
+    ],
+  },
+  shell: {},
+  clipboard: {},
+}));
+
+vi.mock("../app/DesktopLooseFileGrant.ts", async () => {
+  const E = await import("effect/Effect");
+  return {
+    makeLocalPlace: E.succeed(E.sync(() => localPlaceOverride.value)),
+  };
+});
+
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
+import * as DesktopIpc from "../ipc/DesktopIpc.ts";
+import * as IpcChannels from "../ipc/channels.ts";
+import * as DesktopJarvis2 from "./Jarvis2DesktopService.ts";
+import { Jarvis2NativeProcess } from "./Jarvis2NativeProcess.ts";
+
+type FakeHelperMode = "grant" | "hang_auth" | "timeout_auth";
+
+interface Harness {
+  readonly call: (channel: string, raw?: unknown) => Effect.Effect<DesktopJarvis2Result>;
+  readonly sentOps: Array<string>;
+  readonly openedPanes: Array<SystemSettingsPane>;
+  readonly onVoicePromptSent: Deferred.Deferred<void>;
+}
+
+afterEach(() => {
+  localPlaceOverride.value = null;
+  vi.restoreAllMocks();
+});
+
+function createFakeHelperBinary(dir: string, mode: FakeHelperMode): string {
+  const binPath = NodePath.join(dir, "fake-jarvis2-helper");
+  const script = `#!/usr/bin/env node
+const readline = require("node:readline");
+const mode = ${JSON.stringify(mode)};
+let mic = "not_determined";
+let speech = "not_determined";
+const emit = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  const req = JSON.parse(trimmed);
+  if (req.op === "permissions") {
+    emit({
+      event: "response",
+      id: req.id,
+      ok: true,
+      detail: "permissions",
+      permissions: { accessibility: "denied", screenRecording: "denied", microphone: mic, speechRecognition: speech },
+    });
+    return;
+  }
+  if (req.op === "request_voice_permissions") {
+    if (mode === "hang_auth") {
+      return;
+    }
+    mic = "granted";
+    speech = "granted";
+    emit({
+      event: "response",
+      id: req.id,
+      ok: true,
+      detail: "voice_permissions_granted",
+      permissions: { accessibility: "denied", screenRecording: "denied", microphone: mic, speechRecognition: speech },
+    });
+    return;
+  }
+  if (req.op === "shutdown") {
+    emit({ event: "response", id: req.id, ok: true, detail: "bye" });
+    process.exit(0);
+  }
+  emit({ event: "response", id: req.id, ok: true, detail: "ok:" + req.op });
+});
+`;
+  NodeFS.writeFileSync(binPath, script, { mode: 0o755 });
+  return binPath;
+}
+
+const bootService = (mode: FakeHelperMode) =>
+  Effect.gen(function* () {
+    emittedEvents.length = 0;
+    const tempDir = yield* Effect.acquireRelease(
+      Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "jarvis2-start-test-"))),
+      (dir) =>
+        Effect.sync(() => {
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }),
+    );
+    const helperPath = createFakeHelperBinary(tempDir, mode);
+    const sentOps: Array<string> = [];
+    const onVoicePromptSent = yield* Deferred.make<void>();
+    const origSend = Jarvis2NativeProcess.prototype.send;
+    vi.spyOn(Jarvis2NativeProcess.prototype, "send").mockImplementation(function (
+      this: Jarvis2NativeProcess,
+      req,
+      opts,
+    ) {
+      sentOps.push(req.op);
+      if (mode === "timeout_auth" && req.op === "request_voice_permissions") {
+        Deferred.doneUnsafe(onVoicePromptSent, Exit.void);
+        return Promise.reject(new Error("jarvis2_helper_timeout:request_voice_permissions"));
+      }
+      const result = origSend.call(this, req, opts);
+      if (req.op === "request_voice_permissions") {
+        Deferred.doneUnsafe(onVoicePromptSent, Exit.void);
+      }
+      return result;
+    });
+
+    const handlers = new Map<string, (raw?: unknown) => Effect.Effect<DesktopJarvis2Result>>();
+    const openedPanes: Array<SystemSettingsPane> = [];
+
+    const deps = Layer.mergeAll(
+      Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+        platform: "darwin",
+        isPackaged: true,
+        resourcesPath: "/nonexistent",
+        rootDir: "/nonexistent",
+        stateDir: tempDir,
+        path: NodePath,
+      } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
+      Layer.succeed(DesktopIpc.DesktopIpc, {
+        handle: (spec: {
+          readonly channel: string;
+          readonly handler: (raw?: unknown) => Effect.Effect<DesktopJarvis2Result>;
+        }) =>
+          Effect.sync(() => {
+            handlers.set(spec.channel, spec.handler);
+          }),
+      } as unknown as DesktopIpc.DesktopIpc["Service"]),
+      Layer.succeed(ElectronShell.ElectronShell, {
+        openExternal: () => Effect.succeed(true),
+        openSystemSettings: (pane: SystemSettingsPane) =>
+          Effect.sync(() => {
+            openedPanes.push(pane);
+            return true;
+          }),
+        copyText: () => Effect.void,
+      }),
+      Layer.succeed(DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth, {
+        getBearerToken: Effect.succeed("test-token"),
+      } as unknown as DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth["Service"]),
+      Layer.succeed(HostProcessEnvironment, {
+        JARVIS_2_ENABLED: "1",
+        PATH: process.env.PATH,
+        JARVIS2_HELPER_PATH: helperPath,
+      }),
+      Layer.succeed(HostProcessPlatform, "darwin"),
+    );
+
+    yield* Layer.build(
+      DesktopJarvis2.layer.pipe(Layer.provide(deps)) as Layer.Layer<unknown, never, never>,
+    );
+
+    const call = (channel: string, raw?: unknown): Effect.Effect<DesktopJarvis2Result> => {
+      const handler = handlers.get(channel);
+      if (!handler) {
+        return Effect.die(new Error(`Missing IPC handler for ${channel}`));
+      }
+      return handler(raw);
+    };
+
+    yield* Effect.addFinalizer(() =>
+      call(IpcChannels.JARVIS2_STOP_CHANNEL).pipe(Effect.ignore),
+    );
+
+    return {
+      call,
+      sentOps,
+      openedPanes,
+      onVoicePromptSent,
+    } satisfies Harness;
+  });
+
+describe("Jarvis2DesktopService start-handler voice authorization lifecycle", () => {
+  it.effect("starts takeover monitor strictly AFTER voice permission prompts resolve on Start with Mic", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* bootService("grant");
+        const res = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: true });
+        expect(res.ok).toBe(true);
+
+        const reqIdx = harness.sentOps.indexOf("request_voice_permissions");
+        const monitorIdx = harness.sentOps.indexOf("start_takeover_monitor");
+        const listenIdx = harness.sentOps.indexOf("start_listening");
+        const hudIdx = harness.sentOps.indexOf("show_hud");
+
+        expect(reqIdx).toBeGreaterThanOrEqual(0);
+        expect(listenIdx).toBeGreaterThan(reqIdx);
+        expect(monitorIdx).toBeGreaterThan(reqIdx);
+        expect(hudIdx).toBeGreaterThan(monitorIdx);
+      }),
+    ),
+  );
+
+  it.effect("keeps the session running in text-turn mode when request_voice_permissions times out", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* bootService("timeout_auth");
+        const res = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: true });
+        expect(res.ok).toBe(true);
+        if (res.ok) {
+          const status = res.value as { readonly running: boolean; readonly listening: boolean };
+          expect(status.running).toBe(true);
+          expect(status.listening).toBe(false);
+        }
+        expect(emittedEvents.some((e) => e.detail.includes("Timed out waiting"))).toBe(true);
+        expect(harness.sentOps).toContain("start_takeover_monitor");
+        expect(harness.sentOps).toContain("show_hud");
+      }),
+    ),
+  );
+
+  it.effect("handles duplicate start and Stop mid-prompt cleanly, then restarts in text-only mode with zero prompts", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* bootService("hang_auth");
+        const pendingStartFiber = yield* Effect.forkChild(
+          harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: true }),
+        );
+
+        yield* Deferred.await(harness.onVoicePromptSent);
+        expect(harness.sentOps).toContain("request_voice_permissions");
+        expect(harness.sentOps).not.toContain("start_takeover_monitor");
+
+        // Duplicate start while prompt is open returns running status without issuing a second prompt.
+        const dupRes = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: true });
+        expect(dupRes.ok).toBe(true);
+        expect(harness.sentOps.filter((op) => op === "request_voice_permissions")).toHaveLength(1);
+
+        // Stop cancels startup cleanly and releases the lease.
+        yield* harness.call(IpcChannels.JARVIS2_STOP_CHANNEL);
+        const firstRes = yield* Fiber.join(pendingStartFiber);
+        expect(firstRes).toEqual({ ok: false, error: "cancelled_during_startup" });
+
+        // Immediate restart with listen: false succeeds and sends zero additional voice auth requests.
+        const restartRes = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: false });
+        expect(restartRes.ok).toBe(true);
+        expect(harness.sentOps.filter((op) => op === "request_voice_permissions")).toHaveLength(1);
+      }),
+    ),
+  );
+
+  it.effect("skips macOS voice prompting when the configured speechInput engine is not wired on Mac", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        localPlaceOverride.value = {
+          httpBaseUrl: new URL("http://127.0.0.1:1"),
+          proof: "test-proof",
+        };
+        vi.spyOn(globalThis, "fetch").mockResolvedValue(
+          new Response(
+            JSON.stringify({
+              config: {
+                ...JARVIS2_DEFAULT_CONFIG,
+                previewEnabled: true,
+                speechInput: "whisper-local",
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+
+        const harness = yield* bootService("grant");
+        const res = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: true });
+        expect(res.ok).toBe(true);
+        expect(harness.sentOps).not.toContain("request_voice_permissions");
+        expect(emittedEvents.some((e) => e.detail.includes("whisper-local"))).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("opens only allowlisted System Settings panes via JARVIS2_OPEN_PERMISSION_SETTINGS_CHANNEL", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* bootService("grant");
+        const micRes = yield* harness.call(IpcChannels.JARVIS2_OPEN_PERMISSION_SETTINGS_CHANNEL, {
+          pane: "microphone",
+        });
+        const speechRes = yield* harness.call(IpcChannels.JARVIS2_OPEN_PERMISSION_SETTINGS_CHANNEL, {
+          pane: "speech-recognition",
+        });
+        const badRes = yield* harness.call(IpcChannels.JARVIS2_OPEN_PERMISSION_SETTINGS_CHANNEL, {
+          pane: "full-disk-access",
+        });
+
+        expect(micRes.ok).toBe(true);
+        expect(speechRes.ok).toBe(true);
+        expect(badRes).toEqual({ ok: false, error: "invalid_permission_pane" });
+        expect(harness.openedPanes).toEqual(["microphone", "speech-recognition"]);
+      }),
+    ),
+  );
+});

@@ -291,6 +291,24 @@ private func runSelfTest() -> Int32 {
     assertEq(speechRestrictedRes.detail, "speech_restricted", "restricted speech detail")
     assertEq(speechRestrictedCalls, [], "restricted speech makes 0 prompt calls")
 
+    let (micUndetSpeechDeniedRes, micUndetSpeechDeniedCalls) = runFakeVoiceFlow(
+        initialMic: "not_determined",
+        initialSpeech: "denied",
+        hostDeclares: true
+    )
+    assertEq(micUndetSpeechDeniedRes.ok, false, "denied speech blocks mic prompt")
+    assertEq(micUndetSpeechDeniedRes.detail, "speech_denied", "denied speech detail before mic prompt")
+    assertEq(micUndetSpeechDeniedCalls, [], "denied speech makes 0 prompt calls when mic undetermined")
+
+    let (micUndetSpeechRestrictedRes, micUndetSpeechRestrictedCalls) = runFakeVoiceFlow(
+        initialMic: "not_determined",
+        initialSpeech: "restricted",
+        hostDeclares: true
+    )
+    assertEq(micUndetSpeechRestrictedRes.ok, false, "restricted speech blocks mic prompt")
+    assertEq(micUndetSpeechRestrictedRes.detail, "speech_restricted", "restricted speech detail before mic prompt")
+    assertEq(micUndetSpeechRestrictedCalls, [], "restricted speech makes 0 prompt calls when mic undetermined")
+
     let (micOnlyRes, micOnlyCalls) = runFakeVoiceFlow(
         initialMic: "not_determined",
         initialSpeech: "not_determined",

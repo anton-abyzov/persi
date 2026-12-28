@@ -245,15 +245,14 @@ export function Jarvis2PreviewCard({
     setErrorMsg(null);
     try {
       const res = await bridge.start({ listen });
-      if (!res.ok) {
+      if (!res.ok && res.error !== "cancelled_during_startup") {
         setErrorMsg(
           res.error === "old_jarvis_running"
             ? "Stop Persi Jarvis above before starting Jarvis 2. Only one voice controller can run at once."
             : `Could not start Jarvis 2: ${res.error}`,
         );
-      } else {
-        await loadAll();
       }
+      await loadAll();
     } finally {
       setBusy(false);
     }

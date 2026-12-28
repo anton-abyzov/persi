@@ -34,6 +34,12 @@ function makeMockBridge(
     readonly recipients?: readonly string[];
     readonly running?: boolean;
     readonly runTurn?: () => Promise<{ readonly ok: true; readonly value: unknown }>;
+    readonly start?: (options?: {
+      readonly listen?: boolean;
+    }) => Promise<
+      | { readonly ok: true; readonly value: unknown }
+      | { readonly ok: false; readonly error: string }
+    >;
     readonly permissionsValue?: {
       readonly accessibility: string;
       readonly screenRecording: string;
@@ -55,7 +61,9 @@ function makeMockBridge(
       speechRecognition: "not_determined",
     },
   }));
-  const start = vi.fn(async () => ({ ok: true as const, value: {} }));
+  const start = vi.fn(
+    options?.start ?? (async () => ({ ok: true as const, value: {} })),
+  );
   const stop = vi.fn(async () => ({ ok: true as const, value: {} }));
   const runTurn = vi.fn(options?.runTurn ?? (async () => ({ ok: true as const, value: {} })));
   const bridge: DesktopJarvis2Bridge = {
@@ -315,5 +323,27 @@ describe("Jarvis2PreviewCard", () => {
     expect(container.textContent).toContain("restricted by macOS policy");
     expect(container.textContent).not.toContain("Open Microphone Settings");
     expect(container.textContent).not.toContain("Open Speech Settings");
+  });
+
+  it("does not show a red error alert when user cancels Start with Mic mid-prompt and still refreshes permissions", async () => {
+    const { bridge, permissions } = makeMockBridge(true, {
+      start: async () => ({ ok: false, error: "cancelled_during_startup" }),
+    });
+    await act(async () => {
+      root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
+    });
+
+    const permCallsBefore = permissions.mock.calls.length;
+    const startMicBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Start with Mic"),
+    );
+    expect(startMicBtn).toBeDefined();
+
+    await act(async () => {
+      startMicBtn!.click();
+    });
+    expect(container.textContent).not.toContain("Could not start Jarvis 2");
+    expect(container.textContent).not.toContain("cancelled_during_startup");
+    expect(permissions.mock.calls.length).toBeGreaterThan(permCallsBefore);
   });
 });

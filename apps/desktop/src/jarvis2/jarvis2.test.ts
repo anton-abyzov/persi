@@ -958,6 +958,56 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
     expect(missingUsage.detail).toBe("host_missing_voice_usage_description");
     expect(missingUsage.statusMessage).toContain("usage descriptions");
 
+    // 7b. Mic undetermined + Speech already denied/restricted -> 0 prompt calls, keeps text-turn mode.
+    let speechBlockedCalls = 0;
+    const micUndetSpeechDenied = await resolveVoiceStartPermissions({
+      readPermissions: async () => ({
+        accessibility: "denied",
+        screenRecording: "denied",
+        microphone: "not_determined",
+        speechRecognition: "denied",
+      }),
+      requestVoicePermissions: async () => {
+        speechBlockedCalls++;
+        return { ok: false, detail: "speech_denied", permissions: null };
+      },
+    });
+    expect(micUndetSpeechDenied.canListen).toBe(false);
+    expect(micUndetSpeechDenied.detail).toBe("speech_denied");
+    expect(speechBlockedCalls).toBe(0);
+
+    const micUndetSpeechRestricted = await resolveVoiceStartPermissions({
+      readPermissions: async () => ({
+        accessibility: "denied",
+        screenRecording: "denied",
+        microphone: "not_determined",
+        speechRecognition: "restricted",
+      }),
+      requestVoicePermissions: async () => {
+        speechBlockedCalls++;
+        return { ok: false, detail: "speech_restricted", permissions: null };
+      },
+    });
+    expect(micUndetSpeechRestricted.canListen).toBe(false);
+    expect(micUndetSpeechRestricted.detail).toBe("speech_restricted");
+    expect(speechBlockedCalls).toBe(0);
+
+    // 7c. Prompt timeout (120s unanswered) falls back cleanly to text-turn mode instead of failing start.
+    const timedOut = await resolveVoiceStartPermissions({
+      readPermissions: async () => ({
+        accessibility: "denied",
+        screenRecording: "denied",
+        microphone: "not_determined",
+        speechRecognition: "not_determined",
+      }),
+      requestVoicePermissions: async () => {
+        throw new Error("jarvis2_helper_timeout:request_voice_permissions");
+      },
+    });
+    expect(timedOut.canListen).toBe(false);
+    expect(timedOut.detail).toBe("voice_permission_timeout");
+    expect(timedOut.statusMessage).toContain("text-turn mode");
+
     // 8. System Settings pane allowlist accepts only Jarvis 2 permission panes.
     expect(parseJarvis2PermissionSettingsPane({ pane: "microphone" })).toBe("microphone");
     expect(parseJarvis2PermissionSettingsPane({ pane: "speech-recognition" })).toBe(

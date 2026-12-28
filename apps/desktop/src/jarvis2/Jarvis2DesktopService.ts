@@ -350,13 +350,34 @@ export async function resolveVoiceStartPermissions(input: {
     };
   }
 
+  const speechBlocked =
+    includeSpeech &&
+    perms.speechRecognition !== "granted" &&
+    perms.speechRecognition !== "not_determined";
   const shouldPrompt =
-    perms.microphone === "not_determined" ||
-    (includeSpeech && perms.microphone === "granted" && perms.speechRecognition === "not_determined");
+    !speechBlocked &&
+    (perms.microphone === "not_determined" ||
+      (includeSpeech &&
+        perms.microphone === "granted" &&
+        perms.speechRecognition === "not_determined"));
 
   if (shouldPrompt && input.requestVoicePermissions !== undefined) {
     input.onPrompting?.();
-    const res = await input.requestVoicePermissions({ includeSpeech });
+    let res: Jarvis2VoicePermissionRequestResult;
+    try {
+      res = await input.requestVoicePermissions({ includeSpeech });
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith("jarvis2_helper_timeout:")) {
+        return {
+          canListen: false,
+          permissions: perms,
+          detail: "voice_permission_timeout",
+          statusMessage:
+            "Timed out waiting for the macOS Microphone/Speech permission prompt; started in text-turn mode. If you allow access later, restart with Mic.",
+        };
+      }
+      throw err;
+    }
     perms = res.permissions ?? (await input.readPermissions());
     if (res.ok && isGranted(perms)) {
       return {
@@ -1105,43 +1126,61 @@ const make = Effect.gen(function* () {
                 return { ok: false, error: built.ok ? "cancelled_during_startup" : built.error };
               }
               sessionRunning = true;
-              await helperAdapter?.startTakeoverMonitor?.();
               let hudLabel = "Jarvis 2 Preview - Ready";
               if (listenRequested) {
-                // Only user-initiated `Start with Mic` may trigger macOS voice authorization,
-                // and only when status is `not_determined` on a host declaring usage strings.
-                const voicePerm = await resolveVoiceStartPermissions({
-                  readPermissions: async () => (await helperAdapter?.permissions?.()) ?? null,
-                  ...(helperAdapter?.requestVoicePermissions
-                    ? { requestVoicePermissions: helperAdapter.requestVoicePermissions }
-                    : {}),
-                  includeSpeech: true,
-                  onPrompting: () => {
-                    emitEvent(
-                      "status",
-                      "Requesting macOS Microphone and Speech Recognition permission...",
-                    );
-                  },
-                });
-                if (mySessionToken !== activeSessionToken || !sessionRunning || !previewEnabledCached) {
-                  if (mySessionToken === activeSessionToken) {
-                    await stopSessionAsync("Cancelled during startup.", {
-                      expectedSessionToken: mySessionToken,
-                    });
+                if (config.speechInput !== "apple-speech") {
+                  emitEvent(
+                    "status",
+                    `Speech input engine "${config.speechInput}" is not wired on this Mac yet. Switch Speech Input to Apple Speech in Jarvis 2 Settings; started in text-turn mode.`,
+                  );
+                  hudLabel = "Jarvis 2 Preview - Ready (mic unavailable)";
+                } else {
+                  // Only user-initiated `Start with Mic` may trigger macOS voice authorization,
+                  // and only when status is `not_determined` on a host declaring usage strings.
+                  // Takeover monitoring starts AFTER permissions resolve so moving the mouse
+                  // to click "Allow" on the macOS prompt cannot trigger takeover and kill the helper.
+                  const voicePerm = await resolveVoiceStartPermissions({
+                    readPermissions: async () => (await helperAdapter?.permissions?.()) ?? null,
+                    ...(helperAdapter?.requestVoicePermissions
+                      ? { requestVoicePermissions: helperAdapter.requestVoicePermissions }
+                      : {}),
+                    includeSpeech: true,
+                    onPrompting: () => {
+                      emitEvent(
+                        "status",
+                        "Requesting macOS Microphone and Speech Recognition permission...",
+                      );
+                    },
+                  });
+                  if (mySessionToken !== activeSessionToken || !sessionRunning || !previewEnabledCached) {
+                    if (mySessionToken === activeSessionToken) {
+                      await stopSessionAsync("Cancelled during startup.", {
+                        expectedSessionToken: mySessionToken,
+                      });
+                    }
+                    return { ok: false, error: "cancelled_during_startup" };
                   }
-                  return { ok: false, error: "cancelled_during_startup" };
-                }
-                if (voicePerm.canListen) {
-                  try {
-                    await voiceCoordinator?.startSession();
-                    hudLabel = "Jarvis 2 Preview - Listening";
-                  } catch {
-                    hudLabel = "Jarvis 2 Preview - Ready (mic unavailable)";
+                  if (voicePerm.canListen) {
+                    try {
+                      await voiceCoordinator?.startSession();
+                      hudLabel = "Jarvis 2 Preview - Listening";
+                    } catch {
+                      hudLabel = "Jarvis 2 Preview - Ready (mic unavailable)";
+                    }
+                  } else if (voicePerm.statusMessage) {
+                    emitEvent("status", voicePerm.statusMessage);
                   }
-                } else if (voicePerm.statusMessage) {
-                  emitEvent("status", voicePerm.statusMessage);
                 }
               }
+              if (mySessionToken !== activeSessionToken || !sessionRunning || !previewEnabledCached) {
+                if (mySessionToken === activeSessionToken) {
+                  await stopSessionAsync("Cancelled during startup.", {
+                    expectedSessionToken: mySessionToken,
+                  });
+                }
+                return { ok: false, error: "cancelled_during_startup" };
+              }
+              await helperAdapter?.startTakeoverMonitor?.();
               await helperAdapter?.showHud?.(hudLabel);
               emitEvent("status", "Jarvis 2 preview active.");
               return { ok: true, value: getStatusSync() };
