@@ -36,6 +36,7 @@ export const JARVIS2_SWIFT_SOURCES = [
   "Jarvis2CaptureAndAX.swift",
   "Jarvis2InputAndApps.swift",
   "Jarvis2Takeover.swift",
+  "Jarvis2PureChecks.swift",
   "Jarvis2Gestures.swift",
   // Local Parakeet speech: the engine file shared with persi-live-control (empty unless built
   // with -D LIVE_LOCAL_SPEECH), its seams, and the Jarvis 2 session around it.

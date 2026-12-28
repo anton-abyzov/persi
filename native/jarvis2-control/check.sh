@@ -16,6 +16,17 @@ if [ "${1:-}" = "speech" ]; then
   exit $?
 fi
 
+# `check.sh pure`: headless checks of the pure safety logic in Jarvis2PureChecks.swift (stroke
+# release point, physical-click approval, address policy, Finder aliases). No event is posted, no
+# window opens and no permission is asked; files live in a temp folder.
+if [ "${1:-}" = "pure" ]; then
+  cp "$DIR/tests/PureChecksTests.swift" "$OUT_DIR/main.swift"
+  xcrun --sdk macosx swiftc -swift-version 5 -o "$OUT_DIR/jarvis2-pure-tests" \
+    "$DIR/Jarvis2PureChecks.swift" "$OUT_DIR/main.swift"
+  "$OUT_DIR/jarvis2-pure-tests"
+  exit $?
+fi
+
 BIN="$OUT_DIR/persi-jarvis2-control"
 SOURCES=(
   "$DIR/Jarvis2Protocol.swift"
@@ -25,6 +36,7 @@ SOURCES=(
   "$DIR/Jarvis2CaptureAndAX.swift"
   "$DIR/Jarvis2InputAndApps.swift"
   "$DIR/Jarvis2Takeover.swift"
+  "$DIR/Jarvis2PureChecks.swift"
   "$DIR/Jarvis2Gestures.swift"
   "$DIR/Jarvis2LocalSpeechSeams.swift"
   "$DIR/../live-control/LiveLocalSpeech.swift"
