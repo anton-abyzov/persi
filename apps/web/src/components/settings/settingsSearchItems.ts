@@ -1355,7 +1355,7 @@ export const SETTINGS_SEARCH_ITEMS = [
       "large file",
     ],
     searchTerms: [
-      "machines fleet see connect both ways pairing workers allowed shared projects coordinator runs workers folder accounts also on",
+      "machines fleet see connect app optional app connection agent access one way both ways pairing workers allowed shared projects coordinator runs workers folder accounts also on",
       "file transfer send move share files between machines sharing remote login ssh scp rsync sftp airdrop",
       "copy files move files to another machine external drive volume transfer folder big file large files resume",
     ],

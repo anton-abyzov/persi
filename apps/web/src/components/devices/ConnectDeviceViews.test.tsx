@@ -155,7 +155,7 @@ describe("the approval pop-up with several devices (1406)", () => {
     expect(prompt()).not.toBeNull();
     const allowed = [...document.querySelectorAll("[data-device-approval-allowed]")];
     expect(allowed.map((line) => line.textContent)).toEqual([
-      "Allowed iPhone · ID 9229. It can now use m4.",
+      "Persi on iPhone · ID 9229 can now open m4. Agent access is unchanged.",
     ]);
     expect(rows().map((row) => row.id)).toEqual(["request-a"]);
     expect(rows()[0]!.text).toContain("ID TSKR");

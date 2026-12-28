@@ -6,9 +6,15 @@
 import { AuthAccessWriteScope, type EnvironmentId } from "@specweave-studio/contracts";
 import type { StudioFleetSnapshot } from "@specweave-studio/contracts/studioFleet";
 import * as Schema from "effect/Schema";
-import { ArrowRightLeftIcon } from "lucide-react";
+import { ArrowRightIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
+import {
+  actionError,
+  beginMachineAction,
+  useMachineAction,
+  workKey,
+} from "./settings/machineAction";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useLocale, useTx } from "../i18n";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
@@ -24,6 +30,7 @@ import { DEFAULT_FLEET_WORKER_ACCESS, fleetWorkersAllowFailure } from "../studio
 import { useMachineNicknames } from "../studio/machineNickname";
 import { type MachineAccessNews, machineAccessNews } from "./machineAccessNotice.logic";
 import { useIncomingWorkerAllow } from "./settings/IncomingWorkerSetup";
+import { workAccessResult } from "./settings/machineAccessCopy";
 import { serverReaches } from "./settings/machinesSettings.logic";
 import { Alert, AlertDescription, AlertTitle } from "./ui/alert";
 import { Button } from "./ui/button";
@@ -105,6 +112,7 @@ function AskedNotice({
   readonly onAnswered: () => void;
 }) {
   const tx = useTx();
+  const locale = useLocale();
   const { environments, hereLabel, nameOf } = useNames(here);
   const machine = snapshot.machines.find((entry) => entry.environmentId === ask.environmentId);
   const environment = environments.find((entry) => entry.environmentId === ask.environmentId);
@@ -121,24 +129,29 @@ function AskedNotice({
     serverReaches: serverReaches(machine),
     accountJoin:
       environment?.serverConfig?.environment.capabilities.fleetAccountJoinWorkers === true,
-    onGranted: () => {
+    onGranted: (grant) => {
       // Settings > Machines may be open behind this notice.
       refreshMachineWorkGrants(here);
       toastManager.add({
         type: "success",
-        title: tx("{from} can now start work on {to}", { from: there, to: hereLabel }),
+        ...workAccessResult(there, hereLabel, grant, locale, tx),
       });
       onAnswered();
     },
   });
   const decline = async () => {
+    const operation = beginMachineAction(workKey(ask.environmentId, here), "decline");
+    if (!operation) return;
+    operation.watch(setDeclineError);
     setDeclining(true);
     setDeclineError(null);
     try {
       await declineMachineAsk(here, ask.environmentId, ask.id);
       onAnswered();
     } catch (failure) {
-      setDeclineError(failure instanceof Error ? failure.message : String(failure));
+      setDeclineError(actionError(failure));
+    } finally {
+      operation.finish();
       setDeclining(false);
     }
   };
@@ -146,20 +159,20 @@ function AskedNotice({
   return (
     <Notice
       kind="asked"
-      title={tx("{there} asks to start work here", { there })}
+      title={tx("{from} asks to start work on {to}", { from: there, to: hereLabel })}
       problem={error ?? declineError}
       actions={
         <>
           {unavailable === null ? (
             <Button size="xs" disabled={busy} onClick={() => void allow()} data-access-allow="">
-              {pending ? tx("Setting up…") : tx("Allow…")}
+              {pending && !declining ? tx("Setting up…") : tx("Allow…")}
             </Button>
           ) : (
             <Button size="xs" disabled={busy} onClick={onOpenMachines}>
               {tx("Open Machines")}
             </Button>
           )}
-          <NotNow disabled={busy} onClick={() => void decline()} />
+          <NotNow working={declining} disabled={busy} onClick={() => void decline()} />
         </>
       }
     >
@@ -188,21 +201,30 @@ function EndingNotice({
   const locale = useLocale();
   const { hereLabel, nameOf } = useNames(here);
   const there = nameOf(news.machine.environmentId, news.machine.label);
-  const [asking, setAsking] = useState(false);
+  const key = workKey(here, news.machine.environmentId);
+  const asking = !!useMachineAction(key);
   const [error, setError] = useState<string | null>(null);
   const extend = async () => {
-    setAsking(true);
+    const operation = beginMachineAction(key, "allow");
+    if (!operation) return;
+    operation.watch(setError);
     setError(null);
     try {
       const { workers } = await allowStudioFleetWorkers(here, {
         id: news.machine.id,
         access: news.machine.workers?.access ?? DEFAULT_FLEET_WORKER_ACCESS,
       });
-      setError(fleetWorkersAllowFailure(workers, there, tx));
+      const failure = fleetWorkersAllowFailure(workers, there, tx);
+      setError(failure);
+      if (!failure)
+        toastManager.add({
+          type: "success",
+          ...workAccessResult(hereLabel, there, workers, locale, tx),
+        });
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError(actionError(failure));
     } finally {
-      setAsking(false);
+      operation.finish();
     }
   };
   const date = new Date(news.expiresAt).toLocaleDateString(locale, {
@@ -210,21 +232,24 @@ function EndingNotice({
     day: "numeric",
   });
   const ask = async () => {
-    setAsking(true);
+    const operation = beginMachineAction(key, "ask");
+    if (!operation) return;
+    operation.watch(setError);
     setError(null);
     try {
       await askMachineToAllow(here, news.machine.environmentId);
       toastManager.add({
         type: "success",
-        title: tx("Asked {there}", { there }),
+        title: tx("{from} asks to start work on {to}", { from: hereLabel, to: there }),
         description: tx("Choose Allow… on {there}. Its card in Settings > Machines follows it.", {
           there,
         }),
       });
       onAsked();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
-      setAsking(false);
+      setError(actionError(failure));
+    } finally {
+      operation.finish();
     }
   };
   return (
@@ -250,7 +275,7 @@ function EndingNotice({
               onClick={() => void extend()}
               data-access-extend=""
             >
-              {tx("Extend")}
+              {asking ? tx("Saving…") : tx("Extend")}
             </Button>
           ) : news.canAsk ? (
             <Button size="xs" disabled={asking} onClick={() => void ask()} data-access-ask="">
@@ -280,11 +305,19 @@ function EndingNotice({
   );
 }
 
-function NotNow({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
+function NotNow({
+  disabled,
+  onClick,
+  working,
+}: {
+  disabled: boolean;
+  onClick: () => void;
+  working?: boolean;
+}) {
   const tx = useTx();
   return (
     <Button size="xs" variant="outline" disabled={disabled} onClick={onClick} data-access-later="">
-      {tx("Not now")}
+      {working ? tx("Saving…") : tx("Not now")}
     </Button>
   );
 }
@@ -312,7 +345,7 @@ function Notice({
       className="pointer-events-auto w-full"
       data-machine-access-notice={kind}
     >
-      <ArrowRightLeftIcon />
+      <ArrowRightIcon />
       <AlertTitle className="break-words">{title}</AlertTitle>
       <AlertDescription>
         <span>{children}</span>

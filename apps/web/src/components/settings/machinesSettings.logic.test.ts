@@ -719,8 +719,9 @@ describe("buildMachineRows project lists", () => {
     expect(rows(none, "connecting")).toEqual([false, true, true]);
     // Without a grants answer yet, "no grant" means nothing.
     expect(rows(null)).toEqual([false, false, false]);
-    for (const status of ["active", "revoked", "expired"] as const)
+    for (const status of ["active", "revoked"] as const)
       expect(rows(grantFrom(m3, status))).toEqual([false, false, true]);
+    expect(rows(grantFrom(m3, "expired"))).toEqual([false, true, true]);
     const grantWithRenews = (
       coordinatorEnvironmentId: EnvironmentId,
       status: "active" | "revoked" | "expired",
@@ -735,7 +736,8 @@ describe("buildMachineRows project lists", () => {
     // Still active or still renewable keeps Allow back hidden.
     expect(rows(grantWithRenews(m3, "active", false))).toEqual([false, false, true]);
     expect(rows(grantWithRenews(m3, "revoked", true))).toEqual([false, false, true]);
-    expect(rows(grantWithRenews(m3, "expired", true))).toEqual([false, false, true]);
+    // Older servers can report a key without a live session. A duration cannot renew it.
+    expect(rows(grantWithRenews(m3, "expired", true))).toEqual([false, true, true]);
     expect(rows(grantFrom(m1, "active"))).toEqual([false, true, false]);
     expect(
       canAllowBack({

@@ -1,5 +1,7 @@
 import { renderRich } from "../../i18n/rich";
 import { useLocale, useTx } from "../../i18n";
+import { workersAllowed } from "./machineDirections.logic";
+import { actionError, beginMachineAction, useMachineAction, workKey } from "./machineAction";
 import { useState } from "react";
 import {
   AuthAccessWriteScope,
@@ -18,11 +20,19 @@ import {
 } from "../../studio/fleet";
 import {
   DEFAULT_FLEET_WORKER_ACCESS,
+  fleetWorkersAllowFailure,
   FLEET_WORKER_ACCESS_CHOICES,
 } from "../../studio/fleetWorkers";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { InlineDeviceApprovalCode } from "../devices/inlineApprovalCode";
 import { Button } from "../ui/button";
+import {
+  managementAccess,
+  reverseUnchanged,
+  secretAccess,
+  workAccessResult,
+  type WorkAccessResult,
+} from "./machineAccessCopy";
 
 // Lines this page just gave a fresh key. The coordinator keeps the old failure
 // note until a grant succeeds, so without this a quick second retry would
@@ -40,6 +50,7 @@ export async function setUpIncomingWorkers(
     coordinator: EnvironmentId;
     hereLabel: string;
     access: StudioFleetWorkerAccess;
+    slow?: () => boolean;
   },
   operations = {
     add: addVisibleMachineToStudioFleet,
@@ -48,9 +59,9 @@ export async function setUpIncomingWorkers(
   },
 ) {
   if (input.here === input.coordinator) throw new Error("Choose another machine.");
-  const listed = await operations.read(input.coordinator).catch(() => {
+  const listed = await operations.read(input.coordinator).catch((failure: unknown) => {
     throw new Error(
-      `Could not check whether ${input.hereLabel} is already listed, so nothing was changed. Refresh and retry.`,
+      `Could not check whether ${input.hereLabel} is already listed, so nothing was changed. Refresh and retry. ${failure instanceof Error ? failure.message : String(failure)}`,
     );
   });
   const existing = listed.find((machine) => machine.environmentId === input.here);
@@ -100,7 +111,12 @@ export async function setUpIncomingWorkers(
   let result = await attemptAllow(target.id);
   // If we reused an existing line whose key was revoked on this machine before
   // the sending machine noticed, replace that key once and retry the grant.
-  if (reusable && result.workers.problem === "pairing_unavailable") {
+  if (
+    reusable &&
+    !input.slow?.() &&
+    !workersAllowed(result.workers) &&
+    result.workers.problem === "pairing_unavailable"
+  ) {
     freshKeys.delete(lineKey);
     target = await addLine();
     result = await attemptAllow(target.id);
@@ -155,49 +171,17 @@ export function connectOffHereFailure(
 
 export function IncomingWorkerSaved({
   coordinatorLabel,
-  access,
-  expiresAt,
-  renewable = false,
-}: {
-  coordinatorLabel: string;
-  access: StudioFleetWorkerAccess;
-  expiresAt: string | null;
-  /** That machine renews the grant itself, so no end date is shown. */
-  renewable?: boolean;
-}) {
+  hereLabel,
+  ...grant
+}: WorkAccessResult & { coordinatorLabel: string; hereLabel: string }) {
   const tx = useTx();
-  const locale = useLocale();
-  const accessLabel =
-    FLEET_WORKER_ACCESS_CHOICES.find((choice) => choice.value === access)?.label ?? access;
-  const date = expiresAt
-    ? new Date(expiresAt).toLocaleDateString(locale, {
-        month: "long",
-        day: "numeric",
-        year: "numeric",
-      })
-    : null;
+  const result = workAccessResult(coordinatorLabel, hereLabel, grant, useLocale(), tx);
   return (
     <div role="status" className="space-y-1 text-xs">
       <p className="font-medium">
-        {renewable
-          ? tx("{coordinatorLabel} can run work here · {access} · renews by itself", {
-              coordinatorLabel,
-              access: accessLabel,
-            })
-          : date
-            ? tx("{coordinatorLabel} can run work here · {access} · until {date}", {
-                coordinatorLabel,
-                access: accessLabel,
-                date,
-              })
-            : tx("{coordinatorLabel} can run work here · {access}", {
-                coordinatorLabel,
-                access: accessLabel,
-              })}
+        {result.title} · {result.description}
       </p>
-      <p className="text-muted-foreground">
-        {tx("On {coordinatorLabel}: done", { coordinatorLabel })}
-      </p>
+      <p className="text-muted-foreground">{reverseUnchanged(coordinatorLabel, hereLabel, tx)}</p>
     </div>
   );
 }
@@ -239,11 +223,7 @@ export interface IncomingWorkerAllowInput {
   confirm?: boolean | undefined;
   /** Told while Allow runs, so the caller can hold its own controls still. */
   onPendingChange?: ((pending: boolean) => void) | undefined;
-  onGranted: (grant: {
-    access: StudioFleetWorkerAccess;
-    expiresAt: string | null;
-    renewable: boolean;
-  }) => void;
+  onGranted: (grant: WorkAccessResult) => void;
   /** Told the same message the step shows under its button, for a caller that also says it elsewhere. */
   onFailed?: ((message: string) => void) | undefined;
 }
@@ -279,9 +259,10 @@ export function useIncomingWorkerAllow({
     setOwnAccess(next);
     onAccessChange?.(next);
   };
-  const [pending, setOwnPending] = useState(false);
+  const key = workKey(coordinator, here);
+  const current = useMachineAction(key);
+  const pending = current !== undefined;
   const setPending = (next: boolean) => {
-    setOwnPending(next);
     onPendingChange?.(next);
   };
   const [error, setError] = useState<string | null>(null);
@@ -331,6 +312,8 @@ export function useIncomingWorkerAllow({
   }
   async function allow() {
     if (pending || unavailable) return;
+    const operation = beginMachineAction(key, "allow");
+    if (!operation) return;
     setPending(true);
     setError(null);
     try {
@@ -338,20 +321,45 @@ export function useIncomingWorkerAllow({
         const cap =
           FLEET_WORKER_ACCESS_CHOICES.find((choice) => choice.value === access)?.label ?? access;
         const confirmed = await requestConfirmDialog(
-          `${tx("Allow {coordinatorLabel} to run work on {hereLabel}?", { coordinatorLabel, hereLabel })}\n${tx(
-            "{coordinatorLabel} receives a key to {hereLabel} for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Its work is capped at {cap}. It may use every project and sign-in here; limits set before are cleared. Each secret transfer asks first, on {coordinatorLabel}.",
-            { coordinatorLabel, hereLabel, cap },
-          )}`,
+          [
+            tx("Allow {coordinatorLabel} to run work on {hereLabel}?", {
+              coordinatorLabel,
+              hereLabel,
+            }),
+            tx("Agents on {from} can start threads on {to} with up to {level}.", {
+              from: coordinatorLabel,
+              to: hereLabel,
+              level: tx(cap),
+            }),
+            reverseUnchanged(coordinatorLabel, hereLabel, tx),
+            managementAccess(coordinatorLabel, hereLabel, tx),
+            tx("This allows every project and sign-in on {to} and clears previous limits.", {
+              to: hereLabel,
+            }),
+            secretAccess(tx),
+          ].join("\n"),
         );
         if (confirmed !== true) return;
       }
+      operation.watch((message) => {
+        setError(message);
+        onFailed?.(message);
+      });
       const result = throughAccount
         ? await allowThroughAccount()
         : fromHere && coordinatorFleetId !== undefined
           ? await allowIncomingFromHere(coordinatorFleetId).catch((failure: unknown) => {
               // The key saved there may be gone or refused (HTTP 401): the
               // account's Connect sign-in carries the line without it.
-              if (!accountRoute) throw failure;
+              // A lost response is ambiguous. Only a missing or explicitly
+              // rejected key permits the existing fallback, never a timeout.
+              if (
+                !accountRoute ||
+                operation.slow ||
+                !(failure instanceof Error) ||
+                !/HTTP 401\b|^No management token is saved here for /.test(failure.message)
+              )
+                throw failure;
               return allowThroughAccount().catch((second: unknown) => {
                 const said = [failure, second].map((each) =>
                   each instanceof Error ? each.message : String(each),
@@ -359,20 +367,29 @@ export function useIncomingWorkerAllow({
                 throw new Error([...new Set(said)].join(" "), { cause: second });
               });
             })
-          : await setUpIncomingWorkers({ here, coordinator, hereLabel, access });
+          : await setUpIncomingWorkers({
+              here,
+              coordinator,
+              hereLabel,
+              access,
+              slow: () => operation.slow,
+            });
+      // A refused mint can return the previous, still active grant alongside a problem.
+      // Check after routing so reporting a refusal never retries through another route.
+      const failure = fleetWorkersAllowFailure(result.workers, hereLabel, tx);
+      if (failure) throw new Error(failure);
+      setError(null);
       onGranted({
-        access,
+        access: result.workers.access,
         expiresAt: result.workers.expiresAt,
         renewable: result.workers.renewable,
       });
     } catch (failure) {
-      const message =
-        failure instanceof Error
-          ? failure.message
-          : "Could not allow this machine. Refresh and retry.";
+      const message = actionError(failure);
       setError(message);
       onFailed?.(message);
     } finally {
+      operation.finish();
       setPending(false);
     }
   }

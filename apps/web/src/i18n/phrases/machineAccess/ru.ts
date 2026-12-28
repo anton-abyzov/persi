@@ -2,10 +2,8 @@ import type { PhraseCatalog } from "../../phrases";
 
 /** Asking another machine to allow this one, and access that ends (2089). */
 export const machineAccessRu: PhraseCatalog = {
-  "{there} asks to start work here": "{there} просит разрешить запускать здесь работу",
   "Its agents could then start threads on {here}. Nothing changes until you allow it.":
     "Тогда её агенты смогут запускать треды на {here}. Пока вы не разрешите, ничего не изменится.",
-  "Asked {there}": "Запрос отправлен на {there}",
   "Choose Allow… on {there}. Its card in Settings > Machines follows it.":
     "Нажмите «Разрешить…» на {there}. Состояние видно на карточке в «Настройки > Машины».",
   "{here} can't start work on {there} any more":
@@ -47,6 +45,63 @@ export const machineAccessRu: PhraseCatalog = {
     "У той машины нет ключа к этой, поэтому она не может прочитать запрос. На той машине откройте «Настройки > Машины» и разрешите там эту машину.",
   "It also gets a key to this machine for a year: terminals, files, settings and sign-ins, plus access, updates and skills. It may use every project and sign-in here; limits set before are cleared.":
     "Оно также получает ключ к этой машине на год: терминалы, файлы, настройки и входы, а также доступ, обновления и навыки. Ей доступны все проекты и входы здесь; заданные раньше ограничения снимаются.",
-  "{coordinatorLabel} receives a key to {hereLabel} for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Its work is capped at {cap}. It may use every project and sign-in here; limits set before are cleared. Each secret transfer asks first, on {coordinatorLabel}.":
-    "{coordinatorLabel} получает ключ к {hereLabel} на год: терминалы, файлы, настройки и входы, а также доступ, обновления и навыки. Его работа ограничена: {cap}. Ей доступны все проекты и входы здесь; заданные раньше ограничения снимаются. Каждая передача секретов сначала спрашивает разрешения на {coordinatorLabel}.",
+  "Work access from {to} to {from} stays the same.":
+    "Право запускать работу с {to} на {from} не изменится.",
+  "{from} uses a management key for {to}. New keys last a year. The key covers terminals, files, settings, sign-ins, access, updates and skills.":
+    "{from} использует ключ управления {to}. Новые ключи действуют год. Он даёт доступ к терминалам, файлам, настройкам, учётным записям, правам доступа, обновлениям и навыкам.",
+  "Secret file transfers ask first. A saved OpenAI key for live voice can sync automatically.":
+    "Для передачи секретных файлов нужно подтверждение. Сохранённый ключ OpenAI для голосового общения может синхронизироваться автоматически.",
+  "No reply yet. The change may still take effect. Refresh Machines to check before trying again.":
+    "Ответа пока нет. Изменение ещё может вступить в силу. Перед повторной попыткой обновите список машин и проверьте результат.",
+  "Refresh Machines and check the result before retrying.":
+    "Обновите список машин и проверьте результат перед повторной попыткой.",
+  "{from} asks to start work on {to}": "{from} запрашивает запуск работы на {to}",
+  "Persi on {device} can now open {machine}. Agent access is unchanged.":
+    "Теперь Persi на {device} может открывать {machine}. Права агентов не изменились.",
+  "These codes let this app open the machines above. Agent access is unchanged.":
+    "Эти коды позволяют приложению открывать машины выше. Права агентов не изменятся.",
+  "This code lets this app open {machine}. It does not let agents start work there.":
+    "Этот код позволяет приложению открывать {machine}. Он не даёт агентам права запускать там работу.",
+  "Choose which machine may send work here. A device code only approves app access.":
+    "Выберите, какая машина может отправлять сюда работу. Код устройства разрешает доступ только приложению.",
+  "Agents on {from} can start threads on {to} with up to {level}.":
+    "Агенты с {from} могут запускать ветки на {to} с правами не выше «{level}».",
+  "This allows every project and sign-in on {to} and clears previous limits.":
+    "Это разрешит доступ ко всем проектам и учётным записям на {to} и снимет прежние ограничения.",
+  "Optional app connection": "Необязательное подключение приложения",
+  "This link lets Persi on {from} open {to}. Depending on your permissions, that includes chats, terminals, files, settings and sign-ins. Agent access is unchanged.":
+    "Эта ссылка позволит Persi на {from} открывать {to}. В зависимости от ваших прав будут доступны чаты, терминалы, файлы, настройки и учётные записи. Права агентов не изменятся.",
+  "Saved access for {machine}": "Права для {machine} сохранены",
+  "Access is still off. Choose Allow… on {machine}’s card to review a new grant.":
+    "Доступ по-прежнему закрыт. Нажмите «Разрешить…» в карточке {machine}, чтобы проверить условия нового доступа.",
+  "Could not verify agent access from {from} to {to}.":
+    "Не удалось проверить права агентов с {from} на {to}.",
+  Optional: "По желанию",
+  "Stopping…": "Остановка…",
+  "Agent access is unchanged.": "Права агентов не изменились.",
+  "Connect app": "Подключить приложение",
+  "One way": "В одну сторону",
+  "Both ways": "В обе стороны",
+  "Review this direction in Set up and repair below.":
+    "Проверьте это направление ниже в разделе «Настройка и починка».",
+  "Connect this app to {machine} to open its projects. Agent access is unchanged.":
+    "Подключите приложение к {machine}, чтобы открыть проекты. Права агентов не изменятся.",
+  "This app can open {machine}’s projects.": "Это приложение может открывать проекты на {machine}.",
+  "Allow agents on {from} to start work on {to}":
+    "Разрешить агентам с {from} запускать работу на {to}",
+  "Let {from} manage {to}?": "Разрешить {from} управлять {to}?",
+  "{from} can manage {to}. Agent access is unchanged.":
+    "{from} может управлять {to}. Права агентов не изменились.",
+  "Add lets {hereLabel} manage {machineLabel}. Allow separately lets its agents start work there.":
+    "«Добавить» позволяет {hereLabel} управлять {machineLabel}. «Разрешить» отдельно даёт агентам право запускать там работу.",
+  "On {machineLabel}, open Settings > Machines and choose Allow… on {hereLabel}'s card.":
+    "На {machineLabel} откройте Настройки > Машины и нажмите «Разрешить…» в карточке {hereLabel}.",
+  "{there} has not read this yet. Older versions of Persi cannot show requests.":
+    "{there} ещё не прочитала запрос. Старые версии Persi не показывают запросы.",
+  "Automatic renewal failed. Persi will retry.":
+    "Автоматическое продление не удалось. Persi повторит попытку.",
+  "Expired. Choose Allow… on {machine}’s card to review a new grant.":
+    "Срок доступа истёк. Нажмите «Разрешить…» в карточке {machine}, чтобы проверить условия нового доступа.",
+  "Add a management key. You can allow agent work separately.":
+    "Добавьте ключ управления. Работу агентов можно разрешить отдельно.",
 };

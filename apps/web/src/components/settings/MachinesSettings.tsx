@@ -1,3 +1,5 @@
+import { actionError, appKey, beginMachineAction, requestAccountConnection } from "./machineAction";
+import { toastManager } from "../ui/toast";
 import { useTx } from "../../i18n";
 import { CommandLineCard } from "./CommandLineCard";
 import { ConnectionsSettings } from "./ConnectionsSettings";
@@ -16,10 +18,7 @@ import { useProjects, useServerConfigs } from "../../state/entities";
 import { useEnvironments, useRelayEnvironmentDiscovery } from "../../state/environments";
 import { useMachineWorkGrants } from "../../studio/fleet";
 import { fleetMachineHasTailnetAddress } from "../../studio/fleetAutoConnect";
-import {
-  useAccountAutoConnectStates,
-  requestAccountMachineConnect,
-} from "../../studio/grantedAccountMachines";
+import { useAccountAutoConnectStates } from "../../studio/grantedAccountMachines";
 import { useMachineNicknames } from "../../studio/machineNickname";
 import { useHostLimitBlocks } from "../studio/shell/HostLimits";
 import {
@@ -154,24 +153,44 @@ export function MachinesSettingsPanel() {
 
   async function connect(machine: StudioFleetMachine) {
     if (pending) return;
-    // A Connect-only machine of this account is saved over Connect, not paired.
-    if (
-      !fleetMachineHasTailnetAddress(machine) &&
-      // A saved machine's Connect updates its address through the pairing below.
-      !savedIds.has(machine.environmentId) &&
-      (accountMachines.has(machine.environmentId) || accountStates.has(machine.environmentId))
-    ) {
-      setError(null);
-      // Signed out of Connect, nothing saves it: the pairing below is tried.
-      if (requestAccountMachineConnect([machine.environmentId])) return;
-    }
+    const operation = beginMachineAction(appKey(machine.environmentId), "open");
+    if (!operation) return;
+    const name = machineName(machine.environmentId, machine.label);
+    const report = (message: string) => {
+      setError(message);
+      toastManager.add({ type: "error", title: name, description: message });
+    };
     setPending(machine.environmentId);
     setError(null);
+    operation.watch(report);
     try {
+      // A Connect-only machine of this account is saved over Connect, not paired.
+      if (
+        !fleetMachineHasTailnetAddress(machine) &&
+        // A saved machine's Connect updates its address through the pairing below.
+        !savedIds.has(machine.environmentId) &&
+        (accountMachines.has(machine.environmentId) || accountStates.has(machine.environmentId))
+      ) {
+        setError(null);
+        // Signed out of Connect, nothing saves it: the pairing below is tried.
+        const opening = requestAccountConnection(machine.environmentId);
+        if (opening) {
+          await opening;
+          setError(null);
+          return;
+        }
+      }
       await fleet.connect(machine);
+      setError(null);
+      toastManager.add({
+        type: "success",
+        title: tx("This app can open {machine}’s projects.", { machine: name }),
+        description: tx("Agent access is unchanged."),
+      });
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not connect to this machine.");
+      report(actionError(failure));
     } finally {
+      operation.finish();
       setPending(null);
     }
   }
@@ -190,6 +209,10 @@ export function MachinesSettingsPanel() {
       primaryEnvironmentId={fleet.primaryEnvironmentId}
       asks={grantChanges.canManage ? fleet.snapshot?.workerAsks : undefined}
       grantChanges={grantChanges}
+      incomingKnown={grants.snapshot != null && !grants.failed}
+      outgoingKnown={
+        !fleet.failed && fleet.snapshot != null && (!row.fleetMachine || !!row.workers)
+      }
       durations={grants.snapshot?.durations === true}
       workersControl={workersControl}
       fleet={card}
@@ -227,7 +250,11 @@ export function MachinesSettingsPanel() {
         row.connectBothWays &&
         fleet.primaryEnvironmentId &&
         !onSamePersiAccount(listedMachines, fleet.primaryEnvironmentId, row.environmentId) ? (
-          <ConnectBothWays row={row} primaryEnvironmentId={fleet.primaryEnvironmentId} />
+          <ConnectBothWays
+            hereLabel={hereLabel}
+            row={row}
+            primaryEnvironmentId={fleet.primaryEnvironmentId}
+          />
         ) : null
       }
       allowBack={

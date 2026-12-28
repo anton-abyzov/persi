@@ -316,8 +316,10 @@ export function MachineWorkGrantRow({
   snapshot,
   canManage,
   pending,
+  saving = false,
   onChange,
 }: {
+  saving?: boolean;
   grant: StudioWorkGrant;
   snapshot: StudioWorkGrantsSnapshot;
   canManage: boolean;
@@ -366,6 +368,7 @@ export function MachineWorkGrantRow({
             data-slot="grant-summary"
           >
             {workGrantSummary(grant, snapshot, tx)}
+            {saving ? <span role="status"> · {tx("Saving…")}</span> : null}
           </p>
         </div>
         {!needsRejoin && snapshot.durations === true && canManage ? (
@@ -636,6 +639,7 @@ export function MachineWorkGrantsList({
               snapshot={snapshot}
               canManage={canManage}
               pending={pending !== null}
+              saving={pending === grant.coordinatorEnvironmentId}
               onChange={onChange}
             />
           ))}

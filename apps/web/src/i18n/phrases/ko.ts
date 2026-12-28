@@ -1805,11 +1805,6 @@ export const ko: PhraseCatalog = {
   "Not allowed": "허용 안 됨",
   Revoked: "취소됨",
   Expired: "만료됨",
-  "On {coordinatorLabel}: done": "{coordinatorLabel} 쪽: 완료",
-  "{coordinatorLabel} can run work here · {access} · until {date}":
-    "{coordinatorLabel}에서 이곳의 작업을 실행할 수 있음 · {access} · {date}까지",
-  "{coordinatorLabel} can run work here · {access}":
-    "{coordinatorLabel}에서 이곳의 작업을 실행할 수 있음 · {access}",
   "Open the installed desktop app to set this up.": "설정하려면 설치된 데스크톱 앱을 여세요.",
   "Connect to {coordinatorLabel} first.": "먼저 {coordinatorLabel}에 연결하세요.",
   "Manage access is needed on {hereLabel}.": "{hereLabel}에서 액세스 관리 권한이 필요합니다.",
@@ -2811,7 +2806,6 @@ export const ko: PhraseCatalog = {
     "비공개 컴퓨터를 확인할 수 없습니다. 새로 고쳐 다시 시도하세요.",
   "Saved for the machine picker": "컴퓨터 선택기에 저장됨",
   "Approve again": "다시 승인",
-  "Connect machine": "컴퓨터 연결",
   "Stop workers": "워커 중지",
   "Coordinators on this machine can no longer start threads on {label}. Workers already running there keep running.":
     "이 컴퓨터의 코디네이터는 더 이상 {label}에서 스레드를 시작할 수 없습니다. 이미 그곳에서 실행 중인 워커는 계속 실행됩니다.",
@@ -2821,8 +2815,6 @@ export const ko: PhraseCatalog = {
   "No other machines yet. Add another computer or a server you rent below.":
     "아직 다른 컴퓨터가 없습니다. 아래에서 다른 컴퓨터나 임대한 서버를 추가하세요.",
   "Connect automatically": "자동으로 연결",
-  "Let agents on this machine start work on another computer.":
-    "이 컴퓨터의 에이전트가 다른 컴퓨터에서 작업을 시작하도록 허용합니다.",
   "Connect command": "연결 명령",
   "this machine's ID": "이 컴퓨터의 ID",
   "Without its window, run this command on that machine instead:":
@@ -4207,8 +4199,6 @@ export const ko: PhraseCatalog = {
     "{label}에서 이 {machine}의 작업을 시작할 수 있습니다",
   "{count} of your machines can start work on this {machine}":
     "내 컴퓨터 {count}대가 이 {machine}에서 작업을 시작할 수 있습니다",
-  "Pick it below and press Allow. Nothing to copy or paste.":
-    "아래에서 선택하고 허용을 누르세요. 복사하거나 붙여넣을 것이 없습니다.",
   "If this is your first machine, there is nothing to choose: continue.":
     "첫 번째 컴퓨터라면 선택할 것이 없습니다. 계속하세요.",
   "Your phone: get Persi from the App Store or Google Play and sign in as {account}. This {machine} shows up there by itself, with every other computer on this account.":
@@ -4696,8 +4686,6 @@ export const ko: PhraseCatalog = {
   "1 running thread stops at {time}": "실행 중인 스레드 1개가 {time}에 중지됩니다",
   "Active until {time}": "{time}까지 활성",
   "Add {machineLabel}": "{machineLabel} 추가",
-  "Added {machineLabel}. Choose Allow on this line after Refresh.":
-    "{machineLabel}을(를) 추가했습니다. 새로 고침 후 이 줄에서 허용을 선택하세요.",
   "After each turn, copies this machine's threads, existing ones too, to your other machines with the same project, so any of them can pick up. Uses a few more tokens.":
     "각 턴이 끝나면 이 컴퓨터의 스레드를 기존 스레드까지 포함해 같은 프로젝트가 있는 다른 컴퓨터로 복사하므로 어느 컴퓨터에서든 이어서 할 수 있습니다. 토큰을 조금 더 사용합니다.",
   "After you left with Away. Ask shows one button to bring it back.":
@@ -4706,8 +4694,6 @@ export const ko: PhraseCatalog = {
     "이 컴퓨터는 덮개를 닫아도 아무것도 옮겨지지 않는다는 것을 아직 확인하지 않았습니다. 이 컴퓨터의 응답이 끊기면 다른 컴퓨터가 스레드를 이어받을 수 있습니다. 그럴 수 있을 때 이 사본은 일시 중지됩니다.",
   "{machine} may still run an older version that continues a thread when this machine goes quiet. Until it confirms, such a thread pauses here. Update {machine} to end this.":
     "{machine}에서 이 컴퓨터의 응답이 끊기면 스레드를 이어받는 이전 버전이 아직 실행 중일 수 있습니다. {machine}이(가) 확인할 때까지 그런 스레드는 여기서 일시 중지됩니다. 이 상태를 끝내려면 {machine}을(를) 업데이트하세요.",
-  "Agents on {hereLabel} can start work on {thereLabel}":
-    "{hereLabel}의 에이전트가 {thereLabel}에서 작업을 시작할 수 있음",
   "All sign-ins": "모든 로그인",
   "All sign-ins on this machine": "이 컴퓨터의 모든 로그인",
   Allow: "허용",
@@ -4735,8 +4721,6 @@ export const ko: PhraseCatalog = {
     "이 컴퓨터의 프로젝트를 읽지 못했습니다. 권한 부여의 선택 사항은 그대로 유지됩니다.",
   "Every other machine this app knows is already listed under Who can run work here in Settings > Machines. Change, revoke or restore it there.":
     "이 앱이 아는 다른 모든 컴퓨터는 이미 설정 > 머신의 '여기서 작업을 실행할 수 있는 사람'에 있습니다. 그곳에서 변경, 취소 또는 복원하세요.",
-  "Expired: that machine must allow workers here again":
-    "만료됨: 해당 컴퓨터에서 이곳의 워커를 다시 허용해야 합니다",
   Filter: "필터",
   "Filter: {label}": "필터: {label}",
   "Its work may use any sign-in on this machine.":
@@ -5150,13 +5134,11 @@ export const ko: PhraseCatalog = {
   "Stopped {date}.": "{date}에 중지됨.",
   "Stopped.": "중지됨.",
   "{there} stopped it.": "{there}이(가) 중지했습니다.",
-  "{there} has not allowed it yet.": "{there}이(가) 아직 허용하지 않았습니다.",
   "Allow…": "허용…",
   "Set up…": "설정…",
   "Change…": "변경…",
   "Allow {there} to start work here for": "{there}이(가) 여기서 작업을 시작하도록 허용할 기간",
   "More for {machine}": "{machine} 더 보기",
-  "Let {thereLabel} start work here": "{thereLabel}이(가) 여기서 작업을 시작하도록 허용",
   "Allow {there} to start work here": "{there}이(가) 여기서 작업을 시작하도록 허용",
   "Stop {there} starting work here": "{there}의 여기서 작업 시작 중지",
   "Allow {there} again to start work here": "{there}이(가) 여기서 작업을 시작하도록 다시 허용",
@@ -5321,8 +5303,6 @@ export const ko: PhraseCatalog = {
   "Each one shows its own code. Type the code from the device you want to allow.":
     "기기마다 고유한 코드가 표시됩니다. 허용할 기기의 코드를 입력하세요.",
   "Type the code shown on the device you want to allow": "허용할 기기에 표시된 코드를 입력하세요",
-  "Allowed {device}. It can now use {machine}.":
-    "{device}을(를) 허용했습니다. 이제 {machine}을(를) 사용할 수 있습니다.",
   "ID {id}": "ID {id}",
   "Deny {device}": "{device} 거부",
   "Signed in to Persi as {account}": "{account}(으)로 Persi에 로그인함",
@@ -5334,8 +5314,6 @@ export const ko: PhraseCatalog = {
     "이 기기의 ID는 {id}입니다. 컴퓨터에서도 같은 ID가 옆에 표시됩니다.",
   "Open Persi on each machine below and type its code:":
     "아래 각 컴퓨터에서 Persi를 열고 해당 코드를 입력하세요:",
-  "This device connects on its own once a machine allows it.":
-    "컴퓨터 중 하나가 허용하면 이 기기가 자동으로 연결됩니다.",
   "A phone": "휴대폰",
   "A tablet": "태블릿",
   "Allow {coordinatorLabel} to run work on {hereLabel}?":
@@ -5369,8 +5347,6 @@ export const ko: PhraseCatalog = {
     "그 코드로 대기 중인 기기가 없습니다. {machine} 사용을 요청한 기기에 표시된 코드를 확인하세요.",
   "No other devices yet. A phone or computer signed in to Persi asks here first, with a code.":
     "아직 다른 기기가 없습니다. Persi에 로그인한 휴대폰이나 컴퓨터는 먼저 여기서 코드로 요청합니다.",
-  "Not sent on their own. Each secret transfer asks first, and that card appears on the machine that asks, not on this one.":
-    "자동으로 전송되지 않습니다. 비밀 전송은 매번 먼저 확인하며, 그 카드는 이 컴퓨터가 아니라 요청한 컴퓨터에 표시됩니다.",
   "Open Persi on {machine} and type this code:": "{machine}에서 Persi를 열고 이 코드를 입력하세요:",
   "Remove {device}?": "{device}을(를) 제거할까요?",
   "Sign in to Persi again on this device to ask {machine} for approval.":
@@ -5382,8 +5358,6 @@ export const ko: PhraseCatalog = {
   "The list is right": "목록이 맞습니다",
   "These devices were in use when {machine} updated, so they were kept. Remove any you do not know.":
     "{machine}이(가) 업데이트될 때 사용 중이던 기기라서 유지되었습니다. 모르는 기기는 제거하세요.",
-  "This device connects on its own once {machine} allows it.":
-    "{machine}이(가) 허용하면 이 기기가 자동으로 연결됩니다.",
   "This machine cannot check new devices yet. Open Persi on it and update.":
     "이 컴퓨터는 아직 새 기기를 확인할 수 없습니다. 이 컴퓨터에서 Persi를 열고 업데이트하세요.",
   "This machine does not ask before new devices connect yet. Update it to choose which devices can use it.":
@@ -5995,10 +5969,6 @@ export const ko: PhraseCatalog = {
   "Only on {machine}": "{machine}에만 있음",
   "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
     "{there}은(는) {here}에서 작업을 시작할 수 있습니다: {there}의 에이전트가 {here}의 프로젝트에서 스레드를 시작할 수 있습니다. 중지하면 새 작업은 즉시 거부되고, 이미 실행 중인 스레드는 2분 후 중지됩니다. {here}은(는) {there}에서 작업을 시작할 수 있습니다: {here}의 에이전트가 해당 줄에서 선택한 권한 범위 안에서 그곳에서 스레드를 시작할 수 있습니다. 권한은 두 컴퓨터 어디에서나 선택할 수 있습니다.",
-  "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
-    "{machineLabel}만 허용할 수 있습니다. {machineLabel}에서 설정 > 머신을 열고 {hereLabel}의 카드를 찾으세요. 연결이 보이면 먼저 연결한 다음 허용…을 선택하세요.",
-  "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":
-    "아직 설정되지 않았습니다. 1단계: {hereLabel}의 서버가 연결할 수 있도록 {machineLabel}을(를) 추가하세요. 2단계: 허용.",
   "Its app": "해당 앱",
   "When that machine's app opens this one, it asks once for a code: the code shows there, and you type it here.":
     "그 컴퓨터의 앱이 이 컴퓨터를 열 때 한 번 코드를 요청합니다. 코드는 그쪽에 표시되고, 여기서 입력합니다.",
@@ -6287,8 +6257,6 @@ export const ko: PhraseCatalog = {
   "Stop {here}'s workers on {there}": "{there}에서 {here}의 워커 중지",
   "Address needs attention": "주소를 확인해야 합니다",
   "Let its app open this machine": "상대 앱에서 이 컴퓨터를 열 수 있게 하기",
-  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "{machineLabel}에서 이 컴퓨터의 프로젝트를 열려면 여기서 일회용 링크를 만들어 그곳에서 여세요.",
   "Could not change access on {machine}.": "{machine}의 권한을 변경하지 못했습니다.",
   "{machine} did not allow workers from this machine.":
     "{machine}이(가) 이 머신의 워커를 허용하지 않았습니다.",

@@ -124,7 +124,7 @@ describe("who can run work on this Mac", () => {
     expect(revoked).toContain("New work is refused");
     expect(revoked).toContain("2 running threads stop at");
     expect(workGrantStatus({ ...grant, status: "expired", expiresAt: null })).toContain(
-      "must allow workers here again",
+      "Choose Allow… on M4MAX’s card to review a new grant.",
     );
     expect(workGrantStatus({ ...grant, runningThreads: 1 })).toMatch(
       /^Active until .* · 1 running thread$/,
@@ -224,7 +224,15 @@ describe("who can run work on this Mac", () => {
     }
     expect(
       workGrantStatus({ ...grant, status: "expired", expiresAt: null, renews: false }),
-    ).toContain("Let another of your machines run work here");
+    ).toContain("Choose Allow… on M4MAX’s card to review a new grant.");
+    const older = row({ ...grant, status: "expired", expiresAt: null, renews: true });
+    expect(
+      visitElements(
+        older,
+        (element) => element.props.label === "How long M4MAX may start work here",
+      ),
+    ).toBeNull();
+    expect(visitElements(older, (element) => children(element) === "Stop")).toBeNull();
   });
 
   it("edits whose machine it is, its projects and its sign-ins", () => {

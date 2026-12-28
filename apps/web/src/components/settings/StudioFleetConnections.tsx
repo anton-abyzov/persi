@@ -1,5 +1,7 @@
 import { renderRich } from "../../i18n/rich";
-import { txNow, useTx } from "../../i18n";
+import { workAccessResult } from "./machineAccessCopy";
+import { toastManager } from "../ui/toast";
+import { txNow, useTx, useLocale } from "../../i18n";
 import { hasRelayRoute } from "@specweave-studio/client-runtime/connection";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
@@ -95,7 +97,13 @@ import { teamRulesMachineLinkLock, teamRulesMachineLock } from "../../teamRules/
 import { searchableSetting } from "./settingsSearch";
 import { Button } from "../ui/button";
 import { fleetMachineHasTailnetAddress } from "../../studio/fleetAutoConnect";
-import { requestAccountMachineConnect } from "../../studio/grantedAccountMachines";
+import {
+  actionError,
+  appKey,
+  beginMachineAction,
+  requestAccountConnection,
+  workKey,
+} from "./machineAction";
 
 /** A listener's bind address does not describe Tailscale Serve or an SSH tunnel. */
 export function StudioListenerRow({
@@ -186,6 +194,7 @@ export function StudioFleetConnections({
   additionalMachines,
 }: Props) {
   const { snapshot: rawSnapshot, loading, failed, refresh } = useStudioFleet(environmentId);
+  const locale = useLocale();
   const nickname = useMachineNicknames();
   // What a change from a card's outgoing line was answered with, by machine id, until the list
   // is read again.
@@ -238,8 +247,9 @@ export function StudioFleetConnections({
   const [invitation, setInvitation] = useState("");
   const [inviteOpen, setInviteOpen] = useState(false);
   const { environments } = useEnvironments();
-  const teamRules = environments.find((environment) => environment.environmentId === environmentId)
-    ?.serverConfig?.teamRules;
+  const local = environments.find((environment) => environment.environmentId === environmentId);
+  const hereLabel = nickname(environmentId, local?.label ?? txNow("this machine"));
+  const teamRules = local?.serverConfig?.teamRules;
   // A machine saved here only at an address it has left reads as not saved,
   // so Connect machine adds its new address. So does one whose server turned
   // down the saved credential: Approve again pairs it anew.
@@ -285,6 +295,9 @@ export function StudioFleetConnections({
   });
   async function addMachine() {
     if (pending || !canManageWorkers || !invitation.trim()) return;
+    const operation = beginMachineAction(JSON.stringify(["add", environmentId]), "add");
+    if (!operation) return;
+    operation.watch(setError);
     setPending("add-machine");
     setError(null);
     setNotice(null);
@@ -292,30 +305,45 @@ export function StudioFleetConnections({
     setRemovedLabel(null);
     try {
       const result = await addStudioFleetMachine(environmentId, invitation.trim());
+      setError(null);
       const addedName = nickname(result.environmentId, result.label);
       // The line holds a management token: never keep it once sent.
       setInvitation("");
       setAdded(
         result.change === "added"
-          ? `Added ${addedName}. ${autoConnect ? "This browser connects to it on its own." : "Choose Connect machine to use it here."} Choose Allow on its card, on the line about agents here starting work on it.`
+          ? txNow("{from} can manage {to}. Agent access is unchanged.", {
+              from: hereLabel,
+              to: addedName,
+            })
           : result.previousUrl
             ? `${addedName} now answers at its new address. Workers allowed there carry over.`
             : `Renewed ${addedName}.`,
       );
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not add this machine.");
+      setError(actionError(failure));
     } finally {
+      operation.finish();
       setPending(null);
     }
   }
   async function changeWorkers(machine: StudioFleetMachine, action: "allow" | "stop") {
     if (pending || !canManageWorkers) return;
+    const operation = beginMachineAction(workKey(environmentId, machine.environmentId), action);
+    if (!operation) return;
     const draft = fleetWorkerDraft(machine, workerDrafts);
     const composed = renderMachine !== undefined;
     // Pressed on a card's outgoing line, which shows the level in force and its own errors.
     const onLine = composed && action === "allow" && workersAllowed(machine.workers);
     const fail = (text: string | null) =>
       onLine ? setLineError(text === null ? null : { id: machine.id, text }) : setError(text);
+    const report = (text: string) => {
+      fail(text);
+      if (!onLine) toastManager.add({ type: "error", title: machine.label, description: text });
+    };
+    operation.watch((message) => {
+      report(message);
+      refresh();
+    });
     setPending(`workers:${machine.id}`);
     setError(null);
     setLineError(null);
@@ -326,6 +354,12 @@ export function StudioFleetConnections({
         const stopped = await stopStudioFleetWorkers(environmentId, machine.id);
         // Its last answer said allowed, which no longer holds.
         setAnswered(({ [machine.id]: _stopped, ...others }) => others);
+        setError(null);
+        if (!stopped.remoteSessionKept)
+          toastManager.add({
+            type: "success",
+            title: txNow("{from} can't start work on {to}", { from: hereLabel, to: machine.label }),
+          });
         if (stopped.remoteSessionKept)
           setNotice(
             `Workers are stopped here. ${machine.label} could not be told, so its access stays listed there until it expires; revoke it on ${machine.label} under Settings > Machines > Who can run work here.`,
@@ -336,7 +370,15 @@ export function StudioFleetConnections({
           access: draft.access,
           ...(draft.pairingCode.trim() ? { pairingCode: draft.pairingCode.trim() } : {}),
         });
-        fail(fleetWorkersAllowFailure(allowed.workers, machine.label, txNow));
+        const failure = fleetWorkersAllowFailure(allowed.workers, machine.label, txNow);
+        if (failure) report(failure);
+        else fail(null);
+        if (!failure) {
+          toastManager.add({
+            type: "success",
+            ...workAccessResult(hereLabel, machine.label, allowed.workers, locale, txNow),
+          });
+        }
         // The list may have been read again since the press: the answer replaces what it says now.
         if (onLine) {
           const before = readStudioFleetSnapshot(environmentId);
@@ -354,40 +396,50 @@ export function StudioFleetConnections({
           [machine.id]: { ...draft, pairingCode: "", ...(composed ? { over: null } : {}) },
         }));
     } catch (failure) {
-      fail(failure instanceof Error ? failure.message : "Could not change workers there.");
+      report(actionError(failure));
     } finally {
+      operation.finish();
       if (onLine) setWorkerDrafts((current) => draftsAfterAnswer(current, machine.id));
       setPending(null);
     }
   }
   async function remove(machine: StudioFleetMachine) {
     if (pending || !canManageWorkers) return;
-    // Secret files a folder copy sent there; an older server without the ledger lists none.
-    const sent = await sentSecrets({
-      environmentId,
-      input: { destinationEnvironmentId: machine.environmentId },
-    });
-    const secretsWarning = sentSecretsWarning(
-      sent._tag === "Success" ? sent.value.entries : [],
-      machine.label,
+    const operation = beginMachineAction(
+      JSON.stringify(["remove", environmentId, machine.environmentId]),
+      "remove",
     );
-    // An old record of a machine that joined again: this app's saved connection
-    // to it goes too, or the card stays as an old record. The dialog says so.
-    const rejoined = rejoinedMachine(machine.environmentId);
-    const rejoinedAs = rejoined ? nickname(rejoined.id, rejoined.label) : null;
-    // Fail closed: no mounted confirm host means no removal.
-    const confirmed = await requestConfirmDialog(
-      `Remove ${machine.label} from this machine's list?\nThis machine gives up its worker access and management token on ${machine.label}. Threads already running there keep running.${rejoinedAs === null ? `\n${fleetRemoveConnectNote(machine.label)}` : ""}${rejoinedAs !== null && saved.has(machine.environmentId) ? `\nIt looks like it joined again as ${rejoinedAs}, so this app also forgets its saved connection to this old record.` : ""}${secretsWarning ? `\n${secretsWarning}` : ""}`,
-      { variant: "destructive" },
-    );
-    if (confirmed !== true) return;
+    if (!operation) return;
     setPending(`remove:${machine.id}`);
     setError(null);
-    setNotice(null);
-    setAdded(null);
-    setRemovedLabel(null);
+    operation.watch(setError);
     try {
+      // Secret files a folder copy sent there; an older server without the ledger lists none.
+      const sent = await sentSecrets({
+        environmentId,
+        input: { destinationEnvironmentId: machine.environmentId },
+      });
+      const secretsWarning = sentSecretsWarning(
+        sent._tag === "Success" ? sent.value.entries : [],
+        machine.label,
+      );
+      // An old record of a machine that joined again: this app's saved connection
+      // to it goes too, or the card stays as an old record. The dialog says so.
+      const rejoined = rejoinedMachine(machine.environmentId);
+      const rejoinedAs = rejoined ? nickname(rejoined.id, rejoined.label) : null;
+      // Fail closed: no mounted confirm host means no removal.
+      const confirmed = await requestConfirmDialog(
+        `Remove ${machine.label} from this machine's list?\nThis machine gives up its worker access and management token on ${machine.label}. Threads already running there keep running.${rejoinedAs === null ? `\n${fleetRemoveConnectNote(machine.label)}` : ""}${rejoinedAs !== null && saved.has(machine.environmentId) ? `\nIt looks like it joined again as ${rejoinedAs}, so this app also forgets its saved connection to this old record.` : ""}${secretsWarning ? `\n${secretsWarning}` : ""}`,
+        { variant: "destructive" },
+      );
+      if (confirmed !== true) return;
+      operation.watch(setError);
+      setError(null);
+      setNotice(null);
+      setAdded(null);
+      setRemovedLabel(null);
       const removed = await removeStudioFleetMachine(environmentId, machine.id);
+      setError(null);
       const reachedOldInstall =
         removed.workerAccess === "revoked" || removed.managementToken === "revoked";
       const confirmedRejoinedAs = reachedOldInstall ? null : rejoinedAs;
@@ -414,28 +466,44 @@ export function StudioFleetConnections({
         setNotice(message);
       else setAdded(message);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not remove this machine.");
+      setError(actionError(failure));
     } finally {
+      operation.finish();
       setPending(null);
     }
   }
   async function pair(machine: StudioFleetMachine) {
     if (pending) return;
+    const operation = beginMachineAction(appKey(machine.environmentId), "open");
+    if (!operation) return;
+    const report = (text: string) => {
+      setError(text);
+      toastManager.add({ type: "error", title: machine.label, description: text });
+    };
+    setPending(machine.id);
     setError(null);
-    // A Connect-only machine is saved over Connect, which needs no pairing
-    // permission; Tailscale pairing cannot reach it.
-    // A saved one is paired as before; an unsaved one this account's list does
-    // not show yet cannot be reached here, so the press says why.
-    if (!fleetMachineHasTailnetAddress(machine)) {
-      if (requestAccountMachineConnect([machine.environmentId])) return;
-      if (!savedEnvironmentIds.includes(machine.environmentId)) {
-        setError(CONNECT_ONLY_NOT_LISTED);
+    operation.watch(report);
+    try {
+      // A Connect-only machine is saved over Connect, which needs no pairing
+      // permission; Tailscale pairing cannot reach it.
+      // A saved one is paired as before; an unsaved one this account's list does
+      // not show yet cannot be reached here, so the press says why.
+      if (!fleetMachineHasTailnetAddress(machine)) {
+        const opening = requestAccountConnection(machine.environmentId);
+        if (opening) {
+          await opening;
+          setError(null);
+          return;
+        }
+        if (!savedEnvironmentIds.includes(machine.environmentId)) {
+          report(CONNECT_ONLY_NOT_LISTED);
+          return;
+        }
+      }
+      if (!canPair) {
+        report(txNow("Changing this needs Manage access on this machine."));
         return;
       }
-    }
-    if (!canPair) return;
-    setPending(machine.id);
-    try {
       const credential = await pairStudioFleet(environmentId, machine.id);
       const result = await connect({
         host: credential.host,
@@ -447,9 +515,16 @@ export function StudioFleetConnections({
           "The browser could not connect to this machine. Check Tailscale and retry. The server must allow this browser's origin.",
         );
       setFleetEnvironmentSkipped(machine.environmentId, false);
+      setError(null);
+      toastManager.add({
+        type: "success",
+        title: txNow("This app can open {machine}’s projects.", { machine: machine.label }),
+        description: txNow("Agent access is unchanged."),
+      });
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not connect to this machine.");
+      report(actionError(failure));
     } finally {
+      operation.finish();
       setPending(null);
     }
   }
@@ -788,6 +863,7 @@ export function StudioFleetRoster({
                     lock: machineLock,
                     bare: renderMachine !== undefined,
                     disabled: busy,
+                    saving: pending === `workers:${machine.id}`,
                     canManage: canManageWorkers,
                     draft: fleetWorkerDraft(machine, workerDrafts, defaultWorkerDraft),
                     onDraftChange: onWorkerDraftChange,
@@ -839,7 +915,7 @@ export function StudioFleetRoster({
                               ? tx("Connecting…")
                               : rejected
                                 ? tx("Approve again")
-                                : tx("Connect machine")}
+                                : tx("Connect app")}
                           </Button>
                         ),
                       };
@@ -1025,7 +1101,7 @@ export function StudioFleetRoster({
               <div className="min-w-0">
                 <span className="block text-sm">{tx("Add a machine")}</span>
                 <span className="mt-0.5 block text-xs text-muted-foreground">
-                  {tx("Let agents on this machine start work on another computer.")}
+                  {tx("Add a management key. You can allow agent work separately.")}
                 </span>
               </div>
               <p className="text-xs text-muted-foreground">
@@ -1106,14 +1182,17 @@ export function StudioFleetRoster({
                     </div>
                   </TeamRulesInert>
                 </AddMachineStep>
-                <AddMachineStep title={tx("Allow workers")}>
-                  <p>
-                    {tx(
-                      "Choose Allow on its card above, on the line about agents here starting work on it.",
-                    )}
-                  </p>
-                </AddMachineStep>
               </ol>
+              <div className="text-xs text-muted-foreground">
+                <span className="font-medium">
+                  {tx("Optional")} · {tx("Allow workers")}
+                </span>
+                <p>
+                  {tx(
+                    "Choose Allow on its card above, on the line about agents here starting work on it.",
+                  )}
+                </p>
+              </div>
               <p className="text-xs text-muted-foreground">
                 {renderRich(tx("Adding a Linux server you rent? Start with the {a}."), {
                   a: (

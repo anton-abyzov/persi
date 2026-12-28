@@ -90,11 +90,13 @@ describe("a request from another machine", () => {
   });
   it("names the machine, runs the usual Allow, and goes once it is allowed", async () => {
     await render();
-    expect(text()).toContain("Work laptop asks to start work here");
+    expect(text()).toContain("Work laptop asks to start work on Studio Mac");
     await press("data-access-allow");
     expect(state.allow).toHaveBeenCalledOnce();
     expect(state.decline).not.toHaveBeenCalled();
-    await act(async () => state.input!.onGranted({}));
+    await act(async () =>
+      state.input!.onGranted({ access: "auto", expiresAt: null, renewable: true }),
+    );
     // An open Settings > Machines reads the new access too.
     expect(state.refreshGrants).toHaveBeenCalledExactlyOnceWith("env-here");
     expect(renderer.toJSON()).toBeNull();

@@ -528,7 +528,7 @@ describe("Settings > Machines", () => {
     runtime.grants = { grants: [], projects: [], accounts: [] };
     const html = renderToStaticMarkup(<OpenCardsPanel />);
     expect(html).toContain("MacBook Pro can&#x27;t start work on M4MAX");
-    expect(html).toContain("Not set up");
+    expect(html).not.toContain("Not set up");
     expect(html).toContain('data-direction-action="allow-setup"');
     expect(html).not.toContain("use this machine too");
     // Never for this machine itself.
@@ -593,7 +593,7 @@ describe("Settings > Machines", () => {
     });
     const connect = rendered!.root
       .findAllByType("button")
-      .find((button) => button.props.children === "Connect");
+      .find((button) => button.props.children === "Connect app");
     expect(connect).toBeDefined();
     await act(async () => connect!.props.onClick());
     expect(runtime.connect).toHaveBeenCalledWith(snapshot.machines[1]);
@@ -923,10 +923,10 @@ describe("another machine's card and its Set up and repair fold", () => {
     const { card, fold, panel, done } = await mount({ tools: null, route });
     await act(async () => fold!.click());
     expect(panel()!.querySelector("[data-machine-tools-hidden]")!.textContent).toContain(
-      "Choose Connect on this card",
+      "Choose Connect app on this card",
     );
     expect(
-      [...card.querySelectorAll("button")].filter((button) => button.textContent === "Connect"),
+      [...card.querySelectorAll("button")].filter((button) => button.textContent === "Connect app"),
     ).toHaveLength(1);
     await done();
   });
@@ -994,7 +994,9 @@ describe("Add for agents", () => {
   it("offers the button when this app can reach both machines", () => {
     const html = view(true);
     expect(html).toContain(">Add Windows<");
-    expect(html).toContain("Step 1: add Windows");
+    expect(html).toContain(
+      "Add lets this machine manage Windows. Allow separately lets its agents start work there.",
+    );
   });
 
   it("names the machine that can allow it, with no button, when the connection cannot add it", () => {
@@ -1010,7 +1012,7 @@ describe("Add for agents", () => {
     );
     expect(html).not.toContain(">Add Windows<");
     expect(html).toContain(
-      "Only Windows can allow this. On Windows, open Settings &gt; Machines and find M4&#x27;s card: if it offers Connect, connect first, then choose Allow… there.",
+      "On Windows, open Settings &gt; Machines and choose Allow… on M4&#x27;s card.",
     );
     expect(html).not.toMatch(/main machine/iu);
   });
@@ -1178,10 +1180,19 @@ describe("Machine card: Set up… and Allow… always land on a step", () => {
       });
       await press(card);
       await press(card);
+      const trigger = card.querySelector<HTMLButtonElement>(
+        '[data-direction-action="allow-setup"]',
+      )!;
+      expect(trigger.disabled).toBe(true);
+      expect(trigger.textContent).toBe("Setting up…");
+      expect(
+        card.querySelector<HTMLButtonElement>('[data-setup-step="incoming"] [data-setup-action]')!
+          .disabled,
+      ).toBe(true);
       // The second press finds the step busy: one confirmation, and nothing sent yet.
       expect(requestConfirmDialog).toHaveBeenCalledTimes(1);
       expect(vi.mocked(requestConfirmDialog).mock.calls[0]![0]).toContain(
-        `capped at ${other.textContent}`,
+        `with up to ${other.textContent}`,
       );
       expect(runtime.readMachines).not.toHaveBeenCalled();
       expect(runtime.allowWorkers).not.toHaveBeenCalled();

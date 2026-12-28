@@ -2,10 +2,8 @@ import type { PhraseCatalog } from "../../phrases";
 
 /** Asking another machine to allow this one, and access that ends (2089). */
 export const machineAccessEs: PhraseCatalog = {
-  "{there} asks to start work here": "{there} pide iniciar trabajo aquí",
   "Its agents could then start threads on {here}. Nothing changes until you allow it.":
     "Sus agentes podrían entonces iniciar hilos en {here}. Nada cambia hasta que lo permitas.",
-  "Asked {there}": "Solicitud enviada a {there}",
   "Choose Allow… on {there}. Its card in Settings > Machines follows it.":
     "Elige «Permitir…» en {there}. Su tarjeta en Ajustes > Equipos muestra el estado.",
   "{here} can't start work on {there} any more": "{here} ya no puede iniciar trabajo en {there}",
@@ -46,6 +44,63 @@ export const machineAccessEs: PhraseCatalog = {
     "Ese equipo no tiene una clave de este, así que no puede leer una solicitud. En ese equipo, abre Ajustes > Equipos y permite allí este equipo.",
   "It also gets a key to this machine for a year: terminals, files, settings and sign-ins, plus access, updates and skills. It may use every project and sign-in here; limits set before are cleared.":
     "También recibe una clave de este equipo durante un año: terminales, archivos, ajustes e inicios de sesión, además de acceso, actualizaciones y habilidades. Puede usar todos los proyectos e inicios de sesión de aquí; los límites anteriores se eliminan.",
-  "{coordinatorLabel} receives a key to {hereLabel} for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Its work is capped at {cap}. It may use every project and sign-in here; limits set before are cleared. Each secret transfer asks first, on {coordinatorLabel}.":
-    "{coordinatorLabel} recibe una clave de {hereLabel} durante un año: terminales, archivos, ajustes e inicios de sesión, además de acceso, actualizaciones y habilidades. Su trabajo tiene un límite de {cap}. Puede usar todos los proyectos e inicios de sesión de aquí; los límites anteriores se eliminan. Cada transferencia de secretos pide permiso primero, en {coordinatorLabel}.",
+  "Work access from {to} to {from} stays the same.":
+    "El permiso para enviar trabajo de {to} a {from} no cambia.",
+  "{from} uses a management key for {to}. New keys last a year. The key covers terminals, files, settings, sign-ins, access, updates and skills.":
+    "{from} usa una clave para administrar {to}. Las claves nuevas duran un año. Abarca terminales, archivos, ajustes, inicios de sesión, acceso, actualizaciones y habilidades.",
+  "Secret file transfers ask first. A saved OpenAI key for live voice can sync automatically.":
+    "Se pide permiso antes de transferir archivos secretos. Una clave de OpenAI guardada para voz en directo puede sincronizarse automáticamente.",
+  "No reply yet. The change may still take effect. Refresh Machines to check before trying again.":
+    "Aún no hay respuesta. El cambio puede aplicarse más tarde. Actualiza Máquinas y comprueba el resultado antes de reintentar.",
+  "Refresh Machines and check the result before retrying.":
+    "Actualiza Máquinas y comprueba el resultado antes de reintentar.",
+  "{from} asks to start work on {to}": "{from} pide iniciar trabajo en {to}",
+  "Persi on {device} can now open {machine}. Agent access is unchanged.":
+    "Persi en {device} ya puede abrir {machine}. El acceso de los agentes no cambia.",
+  "These codes let this app open the machines above. Agent access is unchanged.":
+    "Estos códigos permiten a esta app abrir las máquinas anteriores. El acceso de los agentes no cambia.",
+  "This code lets this app open {machine}. It does not let agents start work there.":
+    "Este código permite a esta app abrir {machine}. No autoriza a los agentes a iniciar trabajo allí.",
+  "Choose which machine may send work here. A device code only approves app access.":
+    "Elige qué máquina puede enviar trabajo aquí. El código de dispositivo solo autoriza el acceso de la app.",
+  "Agents on {from} can start threads on {to} with up to {level}.":
+    "Los agentes de {from} pueden iniciar hilos en {to} con un nivel máximo de {level}.",
+  "This allows every project and sign-in on {to} and clears previous limits.":
+    "Esto permite usar todos los proyectos e inicios de sesión de {to} y borra los límites anteriores.",
+  "Optional app connection": "Conexión opcional de la app",
+  "This link lets Persi on {from} open {to}. Depending on your permissions, that includes chats, terminals, files, settings and sign-ins. Agent access is unchanged.":
+    "Este enlace permite a Persi en {from} abrir {to}. Según tus permisos, incluye chats, terminales, archivos, ajustes e inicios de sesión. El acceso de los agentes no cambia.",
+  "Saved access for {machine}": "Acceso guardado para {machine}",
+  "Access is still off. Choose Allow… on {machine}’s card to review a new grant.":
+    "El acceso sigue desactivado. Elige «Permitir…» en la tarjeta de {machine} para revisar un nuevo permiso.",
+  "Could not verify agent access from {from} to {to}.":
+    "No se pudo verificar el acceso de los agentes de {from} a {to}.",
+  Optional: "Opcional",
+  "Stopping…": "Deteniendo…",
+  "Agent access is unchanged.": "El acceso de los agentes no cambia.",
+  "Connect app": "Conectar app",
+  "One way": "Un sentido",
+  "Both ways": "Ambos sentidos",
+  "Review this direction in Set up and repair below.":
+    "Revisa este sentido en «Configurar y reparar» más abajo.",
+  "Connect this app to {machine} to open its projects. Agent access is unchanged.":
+    "Conecta esta app a {machine} para abrir sus proyectos. El acceso de los agentes no cambia.",
+  "This app can open {machine}’s projects.": "Esta app puede abrir los proyectos de {machine}.",
+  "Allow agents on {from} to start work on {to}":
+    "Permitir que los agentes de {from} inicien trabajo en {to}",
+  "Let {from} manage {to}?": "¿Permitir que {from} administre {to}?",
+  "{from} can manage {to}. Agent access is unchanged.":
+    "{from} puede administrar {to}. El acceso de los agentes no cambia.",
+  "Add lets {hereLabel} manage {machineLabel}. Allow separately lets its agents start work there.":
+    "Añadir permite que {hereLabel} administre {machineLabel}. Permitir autoriza por separado a sus agentes a iniciar trabajo allí.",
+  "On {machineLabel}, open Settings > Machines and choose Allow… on {hereLabel}'s card.":
+    "En {machineLabel}, abre Ajustes > Máquinas y elige «Permitir…» en la tarjeta de {hereLabel}.",
+  "{there} has not read this yet. Older versions of Persi cannot show requests.":
+    "{there} aún no ha leído la solicitud. Las versiones antiguas de Persi no muestran solicitudes.",
+  "Automatic renewal failed. Persi will retry.":
+    "Falló la renovación automática. Persi lo intentará de nuevo.",
+  "Expired. Choose Allow… on {machine}’s card to review a new grant.":
+    "Caducado. Elige «Permitir…» en la tarjeta de {machine} para revisar un nuevo permiso.",
+  "Add a management key. You can allow agent work separately.":
+    "Añade una clave de administración. Puedes permitir el trabajo de los agentes por separado.",
 };

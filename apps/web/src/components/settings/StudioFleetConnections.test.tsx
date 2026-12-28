@@ -190,7 +190,7 @@ function render(overrides: Partial<Parameters<typeof StudioFleetRoster>[0]> = {}
   });
 }
 const connectButton = (tree: unknown) =>
-  visitElements(tree, (element) => element.props.children === "Connect machine");
+  visitElements(tree, (element) => element.props.children === "Connect app");
 const autoConnectSwitch = (tree: unknown) =>
   visitElements(
     tree,

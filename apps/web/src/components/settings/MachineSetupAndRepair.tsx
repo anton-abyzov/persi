@@ -1,6 +1,6 @@
+import { actionError, beginMachineAction, useMachineAction, workKey } from "./machineAction";
 import { useLocale, useTx } from "../../i18n";
 import { AuthAccessWriteScope, type EnvironmentId } from "@specweave-studio/contracts";
-import type { StudioFleetWorkerAccess } from "@specweave-studio/contracts/studioFleet";
 import { type ReactNode, useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -9,7 +9,12 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
 import { addVisibleMachineToStudioFleet } from "../../studio/fleet";
-import { accessLabel } from "../../studio/fleetWorkers";
+import {
+  managementAccess,
+  secretAccess,
+  workAccessResult,
+  type WorkAccessResult,
+} from "./machineAccessCopy";
 import { useMachineNickname, useMachineNicknames } from "../../studio/machineNickname";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -58,7 +63,10 @@ export function MachineSetupAndRepair({
         workersControl ? (
           <div className="min-w-0 space-y-1 outline-none" data-setup-step="outgoing" tabIndex={-1}>
             <p className="text-foreground/80">
-              {tx("Most access for agents from {hereLabel}", { hereLabel })}
+              {tx("Allow agents on {from} to start work on {to}", {
+                from: hereLabel,
+                to: nickname,
+              })}
             </p>
             {workersControl}
           </div>
@@ -172,27 +180,10 @@ export function AllowBack({
   const coordinatorLabel = name(row.environmentId, row.label);
   const locale = useLocale();
   // The step's own text sits inside Set up and repair; the toast answers the press wherever it was made.
-  const granted = (grant: {
-    access: StudioFleetWorkerAccess;
-    expiresAt: string | null;
-    renewable: boolean;
-  }) => {
-    const lasts = grant.renewable
-      ? tx("renews by itself")
-      : grant.expiresAt
-        ? tx("until {date}", {
-            date: new Date(grant.expiresAt).toLocaleDateString(locale, {
-              month: "long",
-              day: "numeric",
-              year: "numeric",
-            }),
-          })
-        : null;
-    const access = tx(accessLabel(grant.access));
+  const granted = (grant: WorkAccessResult) => {
     toastManager.add({
       type: "success",
-      title: tx("{from} can now start work on {to}", { from: coordinatorLabel, to: hereLabel }),
-      description: lasts ? `${access} · ${lasts}` : access,
+      ...workAccessResult(coordinatorLabel, hereLabel, grant, locale, tx),
     });
     onGranted();
   };
@@ -206,7 +197,10 @@ export function AllowBack({
   return (
     <div className="min-w-0 space-y-1" data-slot="allow-back">
       <p className="text-foreground/80">
-        {tx("Let {thereLabel} start work here", { thereLabel: coordinatorLabel })}
+        {tx("Allow agents on {from} to start work on {to}", {
+          from: coordinatorLabel,
+          to: hereLabel,
+        })}
       </p>
       <IncomingWorkerAction
         here={primaryEnvironmentId}
@@ -240,6 +234,7 @@ export function AddForAgents({
   row: MachineRowModel;
   primaryEnvironmentId: EnvironmentId;
 }) {
+  const tx = useTx();
   const allowed = useAddForAgentsAllowed(row.environmentId, primaryEnvironmentId);
   const nickname = useMachineNickname(row.environmentId, row.label);
   const { environments } = useEnvironments();
@@ -248,26 +243,47 @@ export function AddForAgents({
     environments.find((entry) => entry.environmentId === primaryEnvironmentId)?.label ??
       "this machine",
   );
-  const [adding, setAdding] = useState(false);
+  const key = workKey(primaryEnvironmentId, row.environmentId);
+  const adding = !!useMachineAction(key);
   const [added, setAdded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function add() {
     if (adding || added) return;
-    // Fail closed: no mounted confirm host means no grant.
-    const confirmed = await requestConfirmDialog(
-      `Let this machine manage ${nickname}?\nThis machine's server gets a key to ${nickname} for a year, which can manage its access, updates and skills. Agents still cannot start work there until you allow workers.`,
-    );
-    if (confirmed !== true) return;
-    setAdding(true);
-    setError(null);
+    const operation = beginMachineAction(key, "add");
+    if (!operation) return;
     try {
+      // Fail closed: no mounted confirm host means no grant.
+      const confirmed = await requestConfirmDialog(
+        [
+          tx("Let {from} manage {to}?", { from: hereLabel, to: nickname }),
+          managementAccess(hereLabel, nickname, tx),
+          tx("Agent access is unchanged."),
+          secretAccess(tx),
+        ].join("\n"),
+      );
+      if (confirmed !== true) return;
+      setError(null);
+      operation.watch((message) => {
+        setError(message);
+        toastManager.add({ type: "error", title: nickname, description: message });
+      });
       await addVisibleMachineToStudioFleet(primaryEnvironmentId, row.environmentId, row.label);
+      setError(null);
       setAdded(true);
+      toastManager.add({
+        type: "success",
+        title: tx("{from} can manage {to}. Agent access is unchanged.", {
+          from: hereLabel,
+          to: nickname,
+        }),
+      });
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not add this machine.");
+      const message = actionError(failure);
+      setError(message);
+      toastManager.add({ type: "error", title: nickname, description: message });
     } finally {
-      setAdding(false);
+      operation.finish();
     }
   }
 
@@ -321,31 +337,28 @@ export function AddForAgentsView({
   const tx = useTx();
   return (
     <DetailLine
-      label={tx("Agents on {hereLabel} can start work on {thereLabel}", {
-        hereLabel,
-        thereLabel: machineLabel,
+      label={tx("Allow agents on {from} to start work on {to}", {
+        from: hereLabel,
+        to: machineLabel,
       })}
       help="Seeing a machine in this app does not tell this machine's server about it. Adding it gives the server its own key to that machine for a year, which can manage its access, updates and skills, with this window closed. Agents still cannot start work until you allow workers."
     >
       <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-xs text-muted-foreground">
-          {added ? (
-            <>
-              {tx("Added {machineLabel}. Choose Allow on this line after Refresh.", {
-                machineLabel,
-              })}
-            </>
-          ) : allowed ? (
-            tx(
-              "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.",
-              { machineLabel, hereLabel },
-            )
-          ) : (
-            tx(
-              "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.",
-              { machineLabel, hereLabel },
-            )
-          )}
+          {added
+            ? tx("{from} can manage {to}. Agent access is unchanged.", {
+                from: hereLabel,
+                to: machineLabel,
+              })
+            : allowed
+              ? tx(
+                  "Add lets {hereLabel} manage {machineLabel}. Allow separately lets its agents start work there.",
+                  { machineLabel, hereLabel },
+                )
+              : tx(
+                  "On {machineLabel}, open Settings > Machines and choose Allow… on {hereLabel}'s card.",
+                  { machineLabel, hereLabel },
+                )}
         </p>
         {allowed && !added ? (
           <Button

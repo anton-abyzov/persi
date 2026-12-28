@@ -379,9 +379,34 @@ describe("allowing the chosen machine", () => {
       access: "full-access",
     });
     expect(refreshGrants).toHaveBeenCalled();
-    expect(view.text()).toContain("M1 can run work here · Full access · renews by itself");
+    expect(view.text()).toContain("M1 can now start work on M4 · Full access · renews by itself");
     // The choice is over: no machine list and no Allow button are left.
     expect(view.root().findAllByProps({ type: "radio" })).toHaveLength(0);
+    await view.unmount();
+  });
+
+  it("shows the level returned by the destination and never treats a refused change as success", async () => {
+    world({ saved: [savedMachine(m1, "M1")] });
+    vi.mocked(requestConfirmDialog).mockResolvedValue(true);
+    vi.mocked(joinAccountMachineForWorkers)
+      .mockResolvedValueOnce({
+        ...allowed,
+        workers: { ...allowed.workers, problem: "unreachable" },
+      })
+      .mockResolvedValueOnce({ ...allowed, workers: { ...allowed.workers, access: "auto" } });
+    const onDone = vi.fn();
+    const view = await mount(body(signedIn, { onDone }));
+    await act(async () => view.radio("m1").props.onChange());
+    await act(async () => view.button("Allow M1")!.props.onClick());
+    expect(onDone).not.toHaveBeenCalled();
+    expect(view.root().findByProps({ role: "alert" })).toBeDefined();
+    await act(async () => view.button("Allow M1")!.props.onClick());
+    expect(onDone).toHaveBeenCalledExactlyOnceWith({
+      environmentId: m1,
+      label: "M1",
+      access: "auto",
+    });
+    expect(view.text()).toContain("M1 can now start work on M4 · Auto");
     await view.unmount();
   });
 
@@ -410,7 +435,7 @@ describe("allowing the chosen machine", () => {
     expect(onDone).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ environmentId: m1, label: "M1" }),
     );
-    expect(view.text()).toContain("M1 can run work here · Full access · renews by itself");
+    expect(view.text()).toContain("M1 can now start work on M4 · Full access · renews by itself");
     await view.unmount();
   });
 
@@ -421,7 +446,9 @@ describe("allowing the chosen machine", () => {
     const view = await mount(body());
     await act(async () => view.radio("m1").props.onChange());
     await act(async () => view.button("Allow M1")?.props.onClick());
-    expect(view.root().findByProps({ role: "alert" }).props.children).toBe("M1 refused.");
+    expect(view.root().findByProps({ role: "alert" }).props.children).toBe(
+      "M1 refused. Refresh Machines and check the result before retrying.",
+    );
     expect(view.radio("m3").props["aria-disabled"]).toBe(false);
     await act(async () => view.radio("m3").props.onChange());
     expect(view.button("Allow M3")).toBeDefined();
@@ -436,7 +463,7 @@ describe("allowing the chosen machine", () => {
     await act(async () => view.radio("m1").props.onChange());
     // The card states what the confirmation said, so the press is the decision.
     expect(view.text()).toContain(
-      "It also gets a key to this machine for a year: terminals, files, settings and sign-ins",
+      "M1 uses a management key for M4. New keys last a year. The key covers terminals, files, settings, sign-ins",
     );
     // 1422 AC-03: the other machine's app is not part of this Allow; its code comes later.
     expect(view.text()).toContain(
@@ -652,17 +679,17 @@ describe("the join card on its own", () => {
     const view = await mount(<AccountJoinCard environmentId={here} />);
     await act(async () => view.radio("m1").props.onChange());
     await act(async () => view.button("Allow M1")?.props.onClick());
-    expect(view.text()).toContain("M1 can run work here · Full access · renews by itself");
+    expect(view.text()).toContain("M1 can now start work on M4 · Full access · renews by itself");
     // The list is read again after Allow.
     grants.loading = true;
     await act(async () => view.rerender(<AccountJoinCard environmentId={here} />));
-    expect(view.text()).toContain("M1 can run work here · Full access · renews by itself");
+    expect(view.text()).toContain("M1 can now start work on M4 · Full access · renews by itself");
     // That read fails; the last list is still held, and the grant exists.
     grants.loading = false;
     grants.failed = true;
     await act(async () => view.rerender(<AccountJoinCard environmentId={here} />));
-    expect(view.text()).toContain("M1 can run work here · Full access · renews by itself");
-    expect(view.text()).toContain("On M1: done");
+    expect(view.text()).toContain("M1 can now start work on M4 · Full access · renews by itself");
+    expect(view.text()).toContain("Work access from M4 to M1 stays the same.");
     await view.unmount();
   });
 });

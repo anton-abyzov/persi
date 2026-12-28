@@ -140,6 +140,18 @@ const SCENES = {
         "r-ask-waiting": { ...ENDED, query: "ask-waiting" },
         "s-ask-received": { ...ENDED, query: "ask-received" },
         "t-ask-declined": { ...ENDED, query: "ask-declined" },
+        "v-send-only": {
+          query: "send-only",
+          open: "card",
+          readiness: "missing",
+          directions: { outgoing: "yes", incoming: "no" },
+        },
+        "w-expired": {
+          query: "legacy-expired",
+          open: "card",
+          readiness: "missing",
+          directions: { outgoing: "yes", incoming: "no" },
+        },
         "u-cannot-ask": { ...ENDED, query: "cannot-ask" },
       }),
 };
@@ -389,7 +401,7 @@ async function foldParts({ card, name, scene }) {
   check(`${name}: AC-10 no second status`, !/\bConnected\b|Garden MacBook Pro/.test(text), text);
   equal(
     `${name}: AC-09 connection link`,
-    [text.includes("Let its app open this machine"), text.includes("Make connection link")],
+    [text.includes("Optional app connection"), text.includes("Make connection link")],
     scene.query === "other-account" ? [true, true] : [false, false],
   );
   check(`${name}: AC-09 never says No`, !/\bNo\b/.test(text), text);
@@ -513,6 +525,29 @@ const AFTER = {
         return pen.measureText(input.placeholder).width <= room;
       }),
     );
+  },
+  "v-send-only": async ({ card, name }) => {
+    check(name, (await card.innerText()).includes("One way"));
+    equal(
+      name,
+      await card.locator("[data-direction]").first().getAttribute("data-direction"),
+      "outgoing",
+    );
+    check(
+      name,
+      (await card.locator('[data-direction="incoming"]').innerText()).includes("Optional"),
+    );
+  },
+  "w-expired": async ({ card, name }) => {
+    const text = await card.innerText();
+    check(
+      name,
+      text.includes("One way") &&
+        text.includes("Its access ran out.") &&
+        !text.includes("Optional"),
+      text,
+    );
+    equal(name, await card.locator('[data-direction-action="allow-setup"]').count(), 1);
   },
   "q-ran-out": async ({ card, name }) => {
     equal(`${name}: 2089 one ask`, await action(card, "ask").count(), 1);
@@ -732,6 +767,31 @@ const PRESSES = {
       "",
     );
   },
+  "w-expired": async ({ page, card, name, file }) => {
+    const trigger = card.locator('[data-direction-action="allow-setup"]');
+    await trigger.click();
+    const dialog = page.getByRole("alertdialog");
+    await dialog.waitFor();
+    check(
+      name,
+      (await dialog.innerText()).includes(
+        "Work access from Studio Mac to Garden Mac stays the same.",
+      ),
+    );
+    check(name, await trigger.isDisabled());
+    check(
+      name,
+      await card.locator('[data-setup-step="incoming"] [data-setup-action]').isDisabled(),
+    );
+    await shoot(page, file + "-confirm");
+    await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
+    await card.locator('[data-direction="incoming"][data-direction-allowed="yes"]').waitFor();
+    equal(name, await written(page), [
+      { call: "allowIncoming", input: { id: "garden-mac", access: "full-access" } },
+    ]);
+    check(name, (await card.innerText()).includes("Both ways"));
+    await shoot(page, file + "-result");
+  },
   "q-ran-out": async ({ page, card, name }) => {
     await action(card, "ask").click();
     await drawn(page);
@@ -740,6 +800,11 @@ const PRESSES = {
     ]);
   },
   "k-not-allowed": async ({ page, card, name, file }) => {
+    check(
+      name,
+      (await card.innerText()).includes("One way") &&
+        (await outgoing(card).innerText()).includes("Optional"),
+    );
     await action(card, "set-up").click();
     await panel(card).waitFor();
     await drawn(page);
@@ -1206,7 +1271,12 @@ async function accessNotice(page, name, words, press, sent) {
 }
 if (stage === "after")
   for (const [scene, words, press, sent] of [
-    ["asked-here", "Garden Mac asks to start work here", "[data-access-later]", ["declineAsk"]],
+    [
+      "asked-here",
+      "Garden Mac asks to start work on Studio Mac",
+      "[data-access-later]",
+      ["declineAsk"],
+    ],
     ["ran-out", "any more", "[data-access-ask]", ["askMachine"]],
     ["ending", "only until", "[data-access-later]", []],
   ])

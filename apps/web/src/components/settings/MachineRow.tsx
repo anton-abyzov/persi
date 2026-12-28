@@ -1,3 +1,12 @@
+import {
+  actionError,
+  appKey,
+  beginMachineAction,
+  unconfirmed,
+  useMachineAction,
+  workKey,
+} from "./machineAction";
+import { toastManager } from "../ui/toast";
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
 import type { EnvironmentId } from "@specweave-studio/contracts";
@@ -47,7 +56,13 @@ import {
 import { MachineColorButton } from "./MachineColor";
 import { askMachineToAllow } from "../../studio/fleet";
 import { fleetWorkersView } from "../../studio/fleetWorkers";
-import { askNote, incomingLine, outgoingAskOf, outgoingLine } from "./machineDirections.logic";
+import {
+  askNote,
+  incomingLine,
+  outgoingAskOf,
+  outgoingLine,
+  unknownDirection,
+} from "./machineDirections.logic";
 import { MachineSetupAndRepair, useAddForAgentsAllowed } from "./MachineSetupAndRepair";
 import {
   cardConnectSource,
@@ -322,6 +337,8 @@ export function MachineRow({
   primaryEnvironmentId,
   asks,
   grantChanges = null,
+  incomingKnown = true,
+  outgoingKnown = true,
   durations = false,
   bare = false,
 }: {
@@ -329,6 +346,9 @@ export function MachineRow({
   bare?: boolean;
   /** Stop and Allow… on the incoming row; null where the card only shows the grant. */
   grantChanges?: WorkGrantChanges | null;
+  /** A missing snapshot is not evidence of an unused direction. */
+  incomingKnown?: boolean;
+  outgoingKnown?: boolean;
   /** This machine takes a time limit on Allow. */
   durations?: boolean;
   remoteControl?: ReactNode;
@@ -380,7 +400,9 @@ export function MachineRow({
     press: number;
     run: boolean;
   } | null>(null);
+  const [selectedStep, setSelectedStep] = useState<"incoming" | "outgoing" | null>(null);
   const openAt = (slot: "incoming" | "outgoing", run = false) => {
+    setSelectedStep(slot);
     setOpen(true);
     setDetailsOpen(true);
     setGoTo((last) => ({ slot, press: (last?.press ?? 0) + 1, run }));
@@ -411,59 +433,85 @@ export function MachineRow({
     target.focus({ preventScroll: true });
     // A step that cannot run keeps the focus and says why; nothing is pressed for it.
     if (goTo.run && action) action.click();
+    if (!step) setSelectedStep(null);
     // Handled: reopening the fold later must not jump here again.
     setGoTo(null);
   }, [goTo, detailsOpen]);
   const projectsId = `${panelIds}-projects`;
   const thisMachine = row.seen.state === "this-machine";
-  const incoming = incomingLine(
-    {
-      there: nickname,
-      here: hereLabel,
-      workHere: row.workHere,
-      durations,
-      canSetUp: Boolean(allowBack),
-    },
-    tx,
-  );
+  const incoming = incomingKnown
+    ? incomingLine(
+        {
+          there: nickname,
+          here: hereLabel,
+          workHere: row.workHere,
+          durations,
+          canSetUp: Boolean(allowBack),
+        },
+        tx,
+      )
+    : unknownDirection(nickname, hereLabel, tx);
   // Only for a grant in force: until then the line offers Set up… and the panel its step.
   const access =
-    row.workers && row.workers.status !== "not-allowed" ? (fleet?.outgoing ?? null) : null;
+    outgoingKnown && row.workers && row.workers.status !== "not-allowed"
+      ? (fleet?.outgoing ?? null)
+      : null;
   const ask = outgoingAskOf(asks, row.environmentId);
-  const [asking, setAsking] = useState(false);
+  const incomingAction = useMachineAction(workKey(row.environmentId, primaryEnvironmentId ?? ""));
+  const outgoingKey = workKey(primaryEnvironmentId ?? "", row.environmentId);
+  const outgoingAction = useMachineAction(outgoingKey);
+  const opening = useMachineAction(appKey(row.environmentId));
+  const asking = outgoingAction?.action === "ask";
   const [askError, setAskError] = useState<string | null>(null);
   const sendAsk = async () => {
     if (asking || !primaryEnvironmentId) return;
-    setAsking(true);
+    const action = beginMachineAction(outgoingKey, "ask");
+    if (!action) return;
+    action.watch(setAskError);
     setAskError(null);
     try {
       await askMachineToAllow(primaryEnvironmentId, row.environmentId);
+      setAskError(null);
+      toastManager.add({
+        type: "success",
+        title: tx("{from} asks to start work on {to}", { from: hereLabel, to: nickname }),
+        description: tx("Agent access is unchanged."),
+      });
     } catch (failure) {
-      setAskError(failure instanceof Error ? failure.message : String(failure));
+      setAskError(actionError(failure));
     } finally {
-      setAsking(false);
+      action.finish();
     }
   };
   const outgoingWorkers = access?.workers ?? row.workers?.workers;
-  const outgoing = outgoingLine(
-    {
-      ask,
-      onlyThere:
-        outgoingWorkers !== undefined &&
-        (outgoingWorkers.status === "allowed" || outgoingWorkers.status === "expiring"
-          ? fleetWorkersView(outgoingWorkers, row.fleetMachine?.pairingConfigured).changeCodeNeeded
-          : fleetWorkersView(outgoingWorkers, row.fleetMachine?.pairingConfigured).codeNeeded),
-      there: nickname,
-      here: hereLabel,
-      workers: row.workers && access ? { ...row.workers, workers: access.workers } : row.workers,
-      levelOnLine: access !== null,
-      canSetUp: addHere || Boolean(row.workers && workersControl),
-    },
-    tx,
-  );
+  const outgoing = outgoingKnown
+    ? outgoingLine(
+        {
+          ask,
+          onlyThere:
+            outgoingWorkers !== undefined &&
+            (outgoingWorkers.status === "allowed" || outgoingWorkers.status === "expiring"
+              ? fleetWorkersView(outgoingWorkers, row.fleetMachine?.pairingConfigured)
+                  .changeCodeNeeded
+              : fleetWorkersView(outgoingWorkers, row.fleetMachine?.pairingConfigured).codeNeeded),
+          there: nickname,
+          here: hereLabel,
+          workers:
+            row.workers && access ? { ...row.workers, workers: access.workers } : row.workers,
+          levelOnLine: access !== null && access.view.confirm !== "change",
+          canSetUp: addHere || Boolean(row.workers && workersControl),
+        },
+        tx,
+      )
+    : unknownDirection(hereLabel, nickname, tx);
   const askButton =
     outgoing.action === "ask" ? (
-      <AskButton here={hereLabel} there={nickname} busy={asking} onAsk={() => void sendAsk()} />
+      <AskButton
+        here={hereLabel}
+        there={nickname}
+        busy={!!outgoingAction}
+        onAsk={() => void sendAsk()}
+      />
     ) : null;
   const message =
     grantChanges && grantChanges.about === row.environmentId
@@ -483,7 +531,7 @@ export function MachineRow({
   const foldable = !bare && !thisMachine;
   const [open, setOpen] = useState(useContext(MachineCardsStartOpen));
   // An error about this machine keeps the card open, with no fold button to press in vain.
-  const forcedOpen = Boolean(message?.alert) || Boolean(access?.error);
+  const forcedOpen = Boolean(message?.alert || access?.error || askError);
   const expanded = !foldable || open || detailsOpen || forcedOpen;
   const bodyId = `${panelIds}-body`;
   // The screen button of a machine that cannot be viewed now opens the card at the line that
@@ -506,10 +554,10 @@ export function MachineRow({
       ? fleet?.connect?.enabled
         ? fleet.connect.action === "approve-again"
           ? tx("Approve again")
-          : tx("Connect machine")
+          : tx("Connect app")
         : null
       : row.connect?.enabled
-        ? tx(row.connect.label)
+        ? tx("Connect app")
         : null;
   // A lock message shows once: on the outgoing line when that says it, else above the lines.
   const connectLock = row.connect ? row.connectLock : null;
@@ -529,19 +577,21 @@ export function MachineRow({
       fleet?.route ||
       row.accounts !== null,
     );
-  // Allowed directions, or what stopped one; with neither, the first "can't" line, so a
-  // machine still to set up says so while folded. A machine that no longer answers says
-  // that in its own line instead.
+  const complete = incomingKnown && outgoingKnown;
+  const oneWay = complete && incoming.allowed !== outgoing.allowed;
+  const workLabel = oneWay
+    ? tx("One way")
+    : incoming.allowed && outgoing.allowed
+      ? tx("Both ways")
+      : null;
+  const currentFirst = outgoing.allowed && !incoming.allowed;
+  // Every loss or request in the summary stays next to its own direction.
   const directions = gone
     ? []
-    : [incoming, outgoing].flatMap((line) =>
-        line.allowed
-          ? line.warn && line.note
-            ? [line.sentence, line.note]
-            : [line.sentence]
-          : line.note
-            ? [line.note]
-            : [],
+    : (currentFirst ? [outgoing, incoming] : [incoming, outgoing]).flatMap((line) =>
+        line.allowed || line.note || !complete
+          ? [line.sentence, ...((!line.allowed || line.warn) && line.note ? [line.note] : [])]
+          : [],
       );
   const summary = foldable
     ? [
@@ -550,9 +600,94 @@ export function MachineRow({
               count: String(row.projects.own.length),
             })
           : null,
-        ...(directions.length > 0 || gone ? directions : [incoming.sentence]),
+        ...(gone
+          ? []
+          : [
+              workLabel ? `${tx("Agent access")} · ${workLabel}` : tx("Agent access"),
+              ...(directions.length ? directions : [tx("Off")]),
+            ]),
       ].filter((part): part is string => part !== null)
     : [];
+  const incomingRow = (
+    <DirectionRow
+      key="incoming"
+      direction="incoming"
+      line={incoming}
+      optional={oneWay && !row.workHere}
+      message={
+        message ??
+        (selectedStep === "incoming" &&
+        detailsOpen &&
+        !incomingAction &&
+        incoming.action === "allow-setup"
+          ? { text: tx("Review this direction in Set up and repair below."), alert: false }
+          : null)
+      }
+      button={
+        <IncomingButton
+          line={incoming}
+          working={!!incomingAction}
+          there={nickname}
+          coordinatorEnvironmentId={row.environmentId}
+          durations={durations}
+          changes={grantChanges}
+          onSetUp={() => openAt("incoming", true)}
+          details={detailsPanel}
+        />
+      }
+    />
+  );
+  const outgoingRow = (
+    <DirectionRow
+      key="outgoing"
+      direction="outgoing"
+      line={outgoing}
+      optional={
+        oneWay &&
+        !outgoing.allowed &&
+        !ask?.sent &&
+        (!outgoingWorkers || outgoingWorkers.status === "not_allowed")
+      }
+      wide={access !== null}
+      message={
+        askError
+          ? { text: tx(askError), alert: true }
+          : selectedStep === "outgoing" && detailsOpen && outgoing.action === "set-up"
+            ? { text: tx("Review this direction in Set up and repair below."), alert: false }
+            : null
+      }
+      button={
+        access ? (
+          <>
+            <OutgoingAccessControls
+              access={{ ...access, busy: access.busy || !!outgoingAction }}
+              working={outgoingAction?.action === "allow"}
+              here={hereLabel}
+              there={nickname}
+              asks={
+                outgoing.action === "ask" ||
+                askNote(ask, { there: nickname, here: hereLabel }, tx) !== null
+              }
+            />
+            {askButton}
+          </>
+        ) : outgoing.action === "ask" ? (
+          askButton
+        ) : (
+          <OutgoingButton
+            line={outgoing}
+            working={!!outgoingAction}
+            here={hereLabel}
+            there={nickname}
+            details={detailsPanel}
+            onOpen={() => openAt("outgoing")}
+          />
+        )
+      }
+    >
+      {access ? <OutgoingAccessNotes access={access} there={nickname} /> : null}
+    </DirectionRow>
+  );
   return (
     <li
       {...(bare ? {} : machineColorProps(identity))}
@@ -587,6 +722,16 @@ export function MachineRow({
               {fleet?.lastSeen ? ` · ${fleet.lastSeen}` : null}
             </span>
           </p>
+          {connectLabel || row.seen.state === "connected" ? (
+            <p className="break-words text-xs text-muted-foreground" data-app-access="">
+              {connectLabel
+                ? tx(
+                    "Connect this app to {machine} to open its projects. Agent access is unchanged.",
+                    { machine: nickname },
+                  )
+                : tx("This app can open {machine}’s projects.", { machine: nickname })}
+            </p>
+          ) : null}
           <MachineHardwareLoadLine
             hardware={row.fleetMachine?.hardware}
             load={row.fleetMachine?.load}
@@ -616,15 +761,22 @@ export function MachineRow({
                     className="shrink-0"
                     size="xs"
                     variant="outline"
-                    disabled={pending !== null || !row.connect.enabled}
+                    disabled={!!opening || pending !== null || !row.connect.enabled}
                     onClick={() => row.fleetMachine && onConnect(row.fleetMachine)}
                   >
-                    {pending === row.environmentId ? tx("Connecting…") : tx(row.connect.label)}
+                    {opening || pending === row.environmentId
+                      ? tx("Connecting…")
+                      : (connectLabel ?? tx(row.connect.label))}
                   </Button>
                 </TeamRulesInert>
               </>
             ) : null}
           </div>
+        ) : null}
+        {outgoingAction?.action === "stop" ? (
+          <span className="text-xs text-muted-foreground" role="status">
+            {tx("Stopping…")}
+          </span>
         ) : null}
         {fleet?.removing ? (
           <span className="text-xs text-muted-foreground" role="status">
@@ -689,6 +841,11 @@ export function MachineRow({
         ) : null}
       </div>
 
+      {incomingAction?.slow || outgoingAction?.slow || opening?.slow ? (
+        <p role="alert" className="pl-7 text-xs text-warning-foreground">
+          {unconfirmed()}
+        </p>
+      ) : null}
       {gone ? <div className="pl-7">{gone}</div> : null}
       {expanded ? (
         <div id={bodyId} className="contents">
@@ -703,56 +860,15 @@ export function MachineRow({
           ) : null}
           {thisMachine ? null : (
             <div className="flex min-w-0 flex-col gap-1.5 pl-7" data-slot="machine-directions">
-              <DirectionRow
-                direction="incoming"
-                line={incoming}
-                message={message}
-                button={
-                  <IncomingButton
-                    line={incoming}
-                    there={nickname}
-                    coordinatorEnvironmentId={row.environmentId}
-                    durations={durations}
-                    changes={grantChanges}
-                    onSetUp={() => openAt("incoming", true)}
-                    details={detailsPanel}
-                  />
-                }
-              />
-              <DirectionRow
-                direction="outgoing"
-                line={outgoing}
-                wide={access !== null}
-                message={askError ? { text: tx(askError), alert: true } : null}
-                button={
-                  access ? (
-                    <>
-                      <OutgoingAccessControls
-                        access={access}
-                        here={hereLabel}
-                        there={nickname}
-                        asks={
-                          outgoing.action === "ask" ||
-                          askNote(ask, { there: nickname, here: hereLabel }, tx) !== null
-                        }
-                      />
-                      {askButton}
-                    </>
-                  ) : outgoing.action === "ask" ? (
-                    askButton
-                  ) : (
-                    <OutgoingButton
-                      line={outgoing}
-                      here={hereLabel}
-                      there={nickname}
-                      details={detailsPanel}
-                      onOpen={() => openAt("outgoing")}
-                    />
-                  )
-                }
-              >
-                {access ? <OutgoingAccessNotes access={access} there={nickname} /> : null}
-              </DirectionRow>
+              <div className="flex items-center gap-2 text-xs font-medium">
+                {tx("Agent access")}
+                {workLabel ? (
+                  <Badge variant="outline" size="sm">
+                    {workLabel}
+                  </Badge>
+                ) : null}
+              </div>
+              {currentFirst ? [outgoingRow, incomingRow] : [incomingRow, outgoingRow]}
               {screenReadiness ? (
                 // Empty, and so hidden, for a machine that has nothing to say about its screen.
                 <div

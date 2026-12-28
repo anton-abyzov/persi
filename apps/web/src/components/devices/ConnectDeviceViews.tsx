@@ -38,6 +38,7 @@ import {
   shortDate,
   sortAllowedDevices,
 } from "../../studio/connectDevices.logic";
+import { actionError, beginMachineAction, useMachineAction } from "../settings/machineAction";
 import { useLocale, useTx } from "../../i18n";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -63,11 +64,13 @@ function CodeForm({
   id,
   label,
   onApprove,
+  approvalKey,
   disabled = false,
   autoFocus = false,
   compact = false,
 }: {
   id: string;
+  approvalKey: string;
   label: string;
   onApprove: ApproveWithCode;
   /** True while a Deny beside it runs, so Allow and Deny never overlap. */
@@ -77,7 +80,7 @@ function CodeForm({
 }) {
   const tx = useTx();
   const [code, setCode] = useState("");
-  const [busy, setBusy] = useState(false);
+  const busy = !!useMachineAction(approvalKey);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -87,14 +90,18 @@ function CodeForm({
   const allow = async (event: FormEvent) => {
     event.preventDefault();
     if (!isCompleteApprovalCode(code) || busy || disabled) return;
-    setBusy(true);
+    const operation = beginMachineAction(approvalKey, "approve");
+    if (!operation) return;
+    operation.watch(setError);
     setError(null);
     try {
       const problem = await onApprove(code);
-      if (problem) setError(problem);
-      else setCode("");
+      setError(problem ?? null);
+      if (!problem) setCode("");
+    } catch (failure) {
+      setError(actionError(failure));
     } finally {
-      setBusy(false);
+      operation.finish();
     }
   };
 
@@ -185,27 +192,42 @@ function DenyButton({
   onDeny: (requestId: string) => Promise<void>;
 }) {
   const tx = useTx();
-  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const key = JSON.stringify(["deny", request.id]);
+  const busy = !!useMachineAction(key);
   const deny = async () => {
-    setBusy(true);
+    const operation = beginMachineAction(key, "deny");
+    if (!operation) return;
+    setError(null);
+    operation.watch(setError);
     try {
       await onDeny(request.id);
+      setError(null);
+    } catch (failure) {
+      setError(actionError(failure));
     } finally {
-      setBusy(false);
+      operation.finish();
     }
   };
   return (
-    <Button
-      type="button"
-      size="xs"
-      variant="outline"
-      disabled={disabled || busy}
-      aria-label={tx("Deny {device}", { device: connectDeviceTitle(request, tx) })}
-      data-device-deny={request.id}
-      onClick={() => void deny()}
-    >
-      {busy ? tx("Turning away…") : tx("Deny")}
-    </Button>
+    <>
+      <Button
+        type="button"
+        size="xs"
+        variant="outline"
+        disabled={disabled || busy}
+        aria-label={tx("Deny {device}", { device: connectDeviceTitle(request, tx) })}
+        data-device-deny={request.id}
+        onClick={() => void deny()}
+      >
+        {busy ? tx("Turning away…") : tx("Deny")}
+      </Button>
+      {error ? (
+        <span role="alert" className="text-xs text-destructive-foreground">
+          {error}
+        </span>
+      ) : null}
+    </>
   );
 }
 
@@ -296,7 +318,7 @@ export function DeviceApprovalPrompt({
             >
               <CircleCheckIcon className="mt-0.5 size-4 shrink-0" />
               <span>
-                {tx("Allowed {device}. It can now use {machine}.", {
+                {tx("Persi on {device} can now open {machine}. Agent access is unchanged.", {
                   device: connectDeviceTitle(device, tx),
                   machine,
                 })}
@@ -387,6 +409,7 @@ export function DeviceApprovalPrompt({
           <CodeForm
             key={JSON.stringify(requests.map((request) => request.id).sort())}
             id="prompt"
+            approvalKey={JSON.stringify(["approval", ...requests.map((item) => item.id).sort()])}
             label={
               only
                 ? tx("On {device}, find the code for {machine}", {
@@ -541,7 +564,7 @@ export function DeviceWaitingList({
         )}
       </p>
       <p className="mt-2 text-xs text-muted-foreground">
-        {tx("This device connects on its own once a machine allows it.")}
+        {tx("These codes let this app open the machines above. Agent access is unchanged.")}
       </p>
     </section>
   );
@@ -729,9 +752,21 @@ export function ConnectDevicesList({
           </div>
         ))}
         {snapshot.canApprove ? (
+          <p className="text-xs text-muted-foreground">
+            {tx(
+              "Allow lets that device's Persi app open {machine} and use its chats and the work they start, terminals, files, settings and sign-ins, and approve or remove other devices. Letting another machine's agents run work here is a separate choice.",
+              { machine },
+            )}
+          </p>
+        ) : null}
+        {snapshot.canApprove ? (
           <CodeForm
             compact
             key={JSON.stringify(snapshot.pending.map((request) => request.id).sort())}
+            approvalKey={JSON.stringify([
+              "approval",
+              ...snapshot.pending.map((item) => item.id).sort(),
+            ])}
             id={pendingOnlyFor ? "list-" + pendingOnlyFor : "list"}
             label={
               pendingOnlyFor

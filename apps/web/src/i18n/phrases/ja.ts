@@ -1821,11 +1821,6 @@ export const ja: PhraseCatalog = {
   "Not allowed": "許可されていません",
   Revoked: "取り消し済み",
   Expired: "期限切れ",
-  "On {coordinatorLabel}: done": "{coordinatorLabel} 側: 完了",
-  "{coordinatorLabel} can run work here · {access} · until {date}":
-    "{coordinatorLabel} はここで作業を実行できます · {access} · {date} まで",
-  "{coordinatorLabel} can run work here · {access}":
-    "{coordinatorLabel} はここで作業を実行できます · {access}",
   "Open the installed desktop app to set this up.":
     "設定するには、インストール済みのデスクトップアプリを開いてください。",
   "Connect to {coordinatorLabel} first.": "先に {coordinatorLabel} に接続してください。",
@@ -2838,7 +2833,6 @@ export const ja: PhraseCatalog = {
     "プライベートマシンを確認できませんでした。更新して再試行してください。",
   "Saved for the machine picker": "マシン選択用に保存済み",
   "Approve again": "もう一度承認",
-  "Connect machine": "マシンを接続",
   "Stop workers": "ワーカーを停止",
   "Coordinators on this machine can no longer start threads on {label}. Workers already running there keep running.":
     "このマシンのコーディネーターは {label} でスレッドを開始できなくなります。すでにそこで動いているワーカーは動き続けます。",
@@ -2848,8 +2842,6 @@ export const ja: PhraseCatalog = {
   "No other machines yet. Add another computer or a server you rent below.":
     "ほかのマシンはまだありません。下で別のコンピューターかレンタルサーバーを追加してください。",
   "Connect automatically": "自動で接続",
-  "Let agents on this machine start work on another computer.":
-    "このマシンのエージェントが別のコンピューターで作業を開始できるようにします。",
   "Connect command": "接続コマンド",
   "this machine's ID": "このマシンの ID",
   "Without its window, run this command on that machine instead:":
@@ -4247,8 +4239,6 @@ export const ja: PhraseCatalog = {
   "{label} can start work on this {machine}": "{label} はこの{machine}で作業を開始できます",
   "{count} of your machines can start work on this {machine}":
     "あなたのマシン {count} 台がこの{machine}で作業を開始できます",
-  "Pick it below and press Allow. Nothing to copy or paste.":
-    "下から選んで「許可」を押してください。コピーも貼り付けも不要です。",
   "If this is your first machine, there is nothing to choose: continue.":
     "これが最初のマシンなら、選ぶものはありません。続けてください。",
   "Your phone: get Persi from the App Store or Google Play and sign in as {account}. This {machine} shows up there by itself, with every other computer on this account.":
@@ -4748,8 +4738,6 @@ export const ja: PhraseCatalog = {
   "1 running thread stops at {time}": "実行中のスレッド 1 件は {time} に停止します",
   "Active until {time}": "{time} まで有効",
   "Add {machineLabel}": "{machineLabel} を追加",
-  "Added {machineLabel}. Choose Allow on this line after Refresh.":
-    "{machineLabel} を追加しました。更新したあと、この行で「許可」を選んでください。",
   "After each turn, copies this machine's threads, existing ones too, to your other machines with the same project, so any of them can pick up. Uses a few more tokens.":
     "各ターンのあと、このマシンのスレッドを既存のものも含めて、同じプロジェクトを持つほかのマシンにコピーし、どのマシンでも続きを引き継げるようにします。トークンを少し多く使います。",
   "After you left with Away. Ask shows one button to bring it back.":
@@ -4758,8 +4746,6 @@ export const ja: PhraseCatalog = {
     "ふたを閉じても何も移動しないことを、このマシンはまだ確認していません。このマシンの応答が途絶えると、別のマシンがスレッドを続行する可能性があります。その可能性があるとき、このコピーは一時停止します。",
   "{machine} may still run an older version that continues a thread when this machine goes quiet. Until it confirms, such a thread pauses here. Update {machine} to end this.":
     "{machine} では、このマシンの応答が途絶えるとスレッドを続行する古いバージョンがまだ動いている可能性があります。{machine} が確認するまで、そのようなスレッドはここで一時停止します。これを解消するには {machine} を更新してください。",
-  "Agents on {hereLabel} can start work on {thereLabel}":
-    "{hereLabel} のエージェントは {thereLabel} で作業を開始できます",
   "All sign-ins": "すべてのサインイン",
   "All sign-ins on this machine": "このマシンのすべてのサインイン",
   Allow: "許可",
@@ -4787,8 +4773,6 @@ export const ja: PhraseCatalog = {
     "このマシンのプロジェクトを読み取れませんでした。許可の選択内容はそのまま残ります。",
   "Every other machine this app knows is already listed under Who can run work here in Settings > Machines. Change, revoke or restore it there.":
     "このアプリが把握しているほかのマシンは、すでに 設定 > マシン の「ここで作業を実行できるユーザー」に表示されています。変更、取り消し、復元はそこで行ってください。",
-  "Expired: that machine must allow workers here again":
-    "期限切れ: そのマシンでもう一度ワーカーを許可する必要があります",
   Filter: "フィルター",
   "Filter: {label}": "フィルター: {label}",
   "Its work may use any sign-in on this machine.":
@@ -5207,13 +5191,11 @@ export const ja: PhraseCatalog = {
   "Stopped {date}.": "{date} に停止しました。",
   "Stopped.": "停止しました。",
   "{there} stopped it.": "{there} が停止しました。",
-  "{there} has not allowed it yet.": "{there} はまだ許可していません。",
   "Allow…": "許可…",
   "Set up…": "設定…",
   "Change…": "変更…",
   "Allow {there} to start work here for": "{there} にここで作業の開始を許可する期間",
   "More for {machine}": "{machine} のその他",
-  "Let {thereLabel} start work here": "{thereLabel} にここで作業を開始させる",
   "Allow {there} to start work here": "{there} にここで作業の開始を許可",
   "Stop {there} starting work here": "{there} によるここでの作業開始を停止",
   "Allow {there} again to start work here": "{there} にここで作業の開始を再び許可",
@@ -5380,8 +5362,6 @@ export const ja: PhraseCatalog = {
   "Each one shows its own code. Type the code from the device you want to allow.":
     "デバイスごとに固有のコードが表示されます。許可するデバイスのコードを入力してください。",
   "Type the code shown on the device you want to allow": "許可するデバイスに表示されたコードを入力",
-  "Allowed {device}. It can now use {machine}.":
-    "{device} を許可しました。{machine} を使えるようになりました。",
   "ID {id}": "ID {id}",
   "Deny {device}": "{device} を拒否",
   "Signed in to Persi as {account}": "Persi に {account} としてサインイン",
@@ -5393,8 +5373,6 @@ export const ja: PhraseCatalog = {
     "このデバイスの ID は {id} です。マシン側でも同じ ID が横に表示されます。",
   "Open Persi on each machine below and type its code:":
     "下の各マシンで Persi を開き、それぞれのコードを入力してください:",
-  "This device connects on its own once a machine allows it.":
-    "いずれかのマシンが許可すると、このデバイスは自動で接続します。",
   "A phone": "スマートフォン",
   "A tablet": "タブレット",
   "Allow {coordinatorLabel} to run work on {hereLabel}?":
@@ -5431,8 +5409,6 @@ export const ja: PhraseCatalog = {
     "そのコードで待機中のデバイスはありません。{machine} の使用を求めたデバイスに表示されたコードを確認してください。",
   "No other devices yet. A phone or computer signed in to Persi asks here first, with a code.":
     "ほかのデバイスはまだありません。Persi にサインインしたスマートフォンやコンピューターは、まずここでコードを使って申請します。",
-  "Not sent on their own. Each secret transfer asks first, and that card appears on the machine that asks, not on this one.":
-    "自動では送信されません。シークレットの転送は毎回まず確認され、その確認カードはこのマシンではなく、要求したマシンに表示されます。",
   "Open Persi on {machine} and type this code:":
     "{machine} で Persi を開き、このコードを入力してください:",
   "Remove {device}?": "{device} を削除しますか？",
@@ -5445,8 +5421,6 @@ export const ja: PhraseCatalog = {
   "The list is right": "一覧は正しい",
   "These devices were in use when {machine} updated, so they were kept. Remove any you do not know.":
     "これらのデバイスは {machine} のアップデート時に使用中だったため、保持されました。心当たりのないものは削除してください。",
-  "This device connects on its own once {machine} allows it.":
-    "{machine} が許可すると、このデバイスは自動で接続します。",
   "This machine cannot check new devices yet. Open Persi on it and update.":
     "このマシンはまだ新しいデバイスを確認できません。このマシンで Persi を開いてアップデートしてください。",
   "This machine does not ask before new devices connect yet. Update it to choose which devices can use it.":
@@ -6065,10 +6039,6 @@ export const ja: PhraseCatalog = {
   "Only on {machine}": "{machine} のみ",
   "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
     "{there} は {here} で作業を開始できます: {there} のエージェントは {here} のプロジェクトでスレッドを開始できます。停止すると新しい作業はすぐに拒否され、実行中のスレッドは 2 分後に停止します。{here} は {there} で作業を開始できます: {here} のエージェントは その行で選んだアクセスの範囲で、そこでスレッドを開始できます。アクセスはどちらのマシンでも選べます。",
-  "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
-    "許可できるのは {machineLabel} だけです。{machineLabel} で 設定 > マシン を開き、{hereLabel} のカードを探してください。「接続」が表示されていれば先に接続し、それから「許可…」を選んでください。",
-  "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":
-    "まだ設定されていません。手順 1: {hereLabel} のサーバーが届くように {machineLabel} を追加します。手順 2: 許可。",
   "Its app": "そのアプリ",
   "When that machine's app opens this one, it asks once for a code: the code shows there, and you type it here.":
     "そのマシンのアプリがこのマシンを開くとき、一度だけコードを求めます。コードはあちらに表示され、ここで入力します。",
@@ -6363,8 +6333,6 @@ export const ja: PhraseCatalog = {
   "Stop {here}'s workers on {there}": "{there} での {here} のワーカーを停止",
   "Address needs attention": "アドレスの確認が必要です",
   "Let its app open this machine": "相手のアプリでこのマシンを開けるようにする",
-  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "{machineLabel} からこのマシンのプロジェクトを開くには、ここで 1 回限りのリンクを作成し、そちらで開いてください。",
   "Could not change access on {machine}.": "{machine} のアクセスを変更できませんでした。",
   "{machine} did not allow workers from this machine.":
     "{machine} はこのマシンからのワーカーを許可しませんでした。",

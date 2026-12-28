@@ -1,16 +1,23 @@
 # Add a machine
 
-Let agents on one computer start work on your other ones: a second Mac, a Linux box or a rented
-server. Machines signed in to the same Persi account need one button, and nothing to copy or paste.
-The computer that does the work always decides who may start work on it.
+In **Settings > Machines**, the app connection and agent access have separate controls.
+In this example Work Laptop sends work to Studio Mac.
+
+| What you want                                       | What to choose                                                                                                | What changes                                                                                 |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Open Studio Mac in the app on Work Laptop           | On Work Laptop, choose **Connect app** on Studio Mac’s card. If asked, approve the device code on Studio Mac. | The app can open Studio Mac with the permissions granted there. Agent access stays the same. |
+| Let agents on Work Laptop run threads on Studio Mac | On Studio Mac, choose **Allow…** on Work Laptop’s card and review the confirmation.                           | Work Laptop can send work to Studio Mac. Check the returned level and renewal or end date.   |
+| Request access from Work Laptop                     | On Work Laptop, choose **Ask Studio Mac**.                                                                    | Studio Mac gets a request when it checks in. The request grants nothing.                     |
+
+**One way** under **Agent access** is a complete setup. It describes where agents can start work.
+An app session can have other rights, including the ability to manage access. A device approval,
+a management key and an agent grant are separate. Review the permissions before approving.
 
 To only open a computer from your phone, a browser or another desktop app, you do not need this
 page. Turn on [Persi remote access](./remote-access.md#remote-access-through-persi) on that computer
 instead. For a phone, see
 [Connect an iPhone to your computers](./phone.md#connect-an-iphone-to-your-computers) or
 [Persi on your phone](./phone.md).
-
-The examples use two names: Studio Mac takes the work, Work Laptop sends it.
 
 ## Allow one of your machines
 
@@ -40,9 +47,9 @@ choose **Allow**, **Add** or **Add machine**, or run `persi fleet add`.
 Agents on Work Laptop can now pick Studio Mac. Keep Persi open on Studio Mac: while it sleeps or the
 app is closed, it shows as not answering.
 
-This allows one direction only. To let Studio Mac send work back, do the same on Work Laptop. Each
-machine's card in **Settings > Machines** shows both directions, for example "Work Laptop can start
-work on Studio Mac".
+Any work access from Studio Mac to Work Laptop stays as it was. To add it, open Work Laptop’s
+settings and separately allow Studio Mac. An optional app connection link under **Set up and repair**
+lets the other app open this machine with the permissions described there.
 
 You can also start from the sending machine when it already has a full access connection to the
 other one. If either machine has ever held an OpenAI key for live voice, first read
@@ -71,15 +78,18 @@ is no code to look for on Studio Mac.
 
 1. On Work Laptop, open **Settings > Machines**. On Studio Mac's card, on the line "Work Laptop can't
    start work on Studio Mac", choose **Ask Studio Mac**.
-2. On Studio Mac, a notice says "Work Laptop asks to start work here". Choose **Allow…** and confirm.
+2. On Studio Mac, a notice says "Work Laptop asks to start work on Studio Mac". Choose **Allow…** and confirm.
    The request can take a minute to arrive.
 
 The request itself gives no access: only **Allow…** on Studio Mac does. It ends after a day. **Not
 now** hides requests from that machine for an hour, and Work Laptop then says so.
 
-If there is no **Ask** button, Studio Mac cannot read a request from Work Laptop. The line then says
-what to do instead: on Studio Mac, open **Settings > Machines** and choose **Allow…** on Work
-Laptop's card.
+If there is no **Ask** button or the request remains unread, open **Settings > Machines** on
+Studio Mac and choose **Allow…** on Work Laptop’s card. Older versions cannot display requests.
+If the session has expired, review the new grant. A time limit alone cannot restart an expired session.
+
+While a change is pending, its controls show progress. If Persi cannot confirm the result, refresh
+the machines and check the named direction before trying again.
 
 **Use a code from the terminal** is only for a machine without an app window. Make the code in that
 machine's terminal with `persi auth pairing create --coordinator '<sending-machine-environment-id>'`.
@@ -89,7 +99,7 @@ It works once, for a few minutes, and only for the machine it was made for.
 
 - **Work.** The other machine's agents may start threads here, up to the access you chose, until you
   stop it.
-- **A management key, for a year.** It covers terminals, files, settings and sign-ins on this
+- **A management key.** Persi can reuse an existing key. A new key lasts a year. It covers terminals, files, settings and sign-ins on this
   machine, plus access, updates and skills. So allow only a computer that is yours.
 - **Every project and sign-in here.** Limits you set before for that machine are cleared.
 - **Secret files ask first.** Each transfer of a secret file asks you, on the machine that asks for
@@ -154,8 +164,9 @@ there. **Close terminal** ends it.
 A folded card shows the machine's name and status, how many projects it has and who can start work
 where. The arrow opens it:
 
-- **Two work lines**, one for each direction, with **Stop** or **Allow…** on one and the access on
-  the other.
+- **Agent access** lists the active direction first. A direction you have never enabled is optional.
+  Expired or stopped access has a separate explanation. Check both machine names before choosing
+  **Allow…**, **Stop**, **Change access** or **Extend**.
 - **A screen line** while the machine is connected. It says whether you can view its screen and, if
   not, what is missing. See [Use your computer's screen](./shared-desktop.md#use-it).
 - **Set up and repair**, closed at first: **Check readiness**, **Install tools** and **Terminal**,
@@ -169,7 +180,7 @@ The **…** menu at the top has **Rename…**, **Stop Work Laptop's workers on S
 
 - **Connect automatically**, under your other machines in **Settings > Machines**, connects this app
   to the machines that answer, so their projects show here. It changes no permissions and counts for
-  this device only. When it is off, choose **Connect machine** on a machine's card.
+  this device only. When it is off, choose **Connect app** on a machine's card.
 - **Rename…**, in the **…** menu of a machine's card, sets its name, chip letters, color and icon.
 
 ## Use one Persi on every machine

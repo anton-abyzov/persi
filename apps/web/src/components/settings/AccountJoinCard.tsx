@@ -1,9 +1,16 @@
+import { actionError, appKey, beginMachineAction } from "./machineAction";
 import { useAuth, useUser } from "@clerk/react";
 import {
   RelayConnectionRegistration,
   RelayConnectionTarget,
 } from "@specweave-studio/client-runtime/connection";
 import { isAtomCommandInterrupted } from "@specweave-studio/client-runtime/state/runtime";
+import {
+  managementAccess,
+  reverseUnchanged,
+  secretAccess,
+  type WorkAccessResult,
+} from "./machineAccessCopy";
 import type { EnvironmentId } from "@specweave-studio/contracts";
 import type {
   StudioFleetWorkerAccess,
@@ -27,6 +34,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useMachineWorkGrants } from "../../studio/fleet";
 import {
   DEFAULT_FLEET_WORKER_ACCESS,
+  accessLabel,
   FLEET_WORKER_ACCESS_CHOICES,
 } from "../../studio/fleetWorkers";
 import { useMachineNicknames } from "../../studio/machineNickname";
@@ -59,7 +67,7 @@ const NO_CONNECT: JoinCardConnect = { kind: "none" };
 export interface AccountJoinCardAllowed {
   environmentId: EnvironmentId;
   label: string;
-  access: StudioFleetWorkerAccess;
+  access: StudioFleetWorkerAccess | null;
 }
 
 export interface AccountJoinCardProps {
@@ -188,13 +196,13 @@ export function AccountJoinCardBody({
   }, [refreshDiscovery]);
   // Kept here, not in the action: a granted machine leaves the list once the
   // snapshot refreshes, which unmounts the action.
-  const [saved, setSaved] = useState<{
-    coordinator: EnvironmentId;
-    coordinatorLabel: string;
-    access: StudioFleetWorkerAccess;
-    expiresAt: string | null;
-    renewable: boolean;
-  } | null>(null);
+  const [saved, setSaved] = useState<
+    | ({
+        coordinator: EnvironmentId;
+        coordinatorLabel: string;
+      } & WorkAccessResult)
+    | null
+  >(null);
   const savedGrant = saved
     ? snapshot.grants.find((grant) => grant.coordinatorEnvironmentId === saved.coordinator)
     : undefined;
@@ -249,32 +257,49 @@ export function AccountJoinCardBody({
   const here = environments.find((environment) => environment.environmentId === environmentId);
   async function choose(machine: JoinCardMachine) {
     if (opening || allowing || !canChooseJoinCardMachine(machine)) return;
+    const record = accountOnly.find((item) => item.environmentId === machine.environmentId);
+    const operation = record ? beginMachineAction(appKey(record.environmentId), "open") : null;
+    if (record && !operation) {
+      setOpenError(tx("Opening {label} through Persi…", { label: record.label }));
+      return;
+    }
     setOpenError(null);
     setSelected(machine.environmentId);
     // A join the owner starts: a code card closed earlier for this machine shows again.
     reopenJoinCodes([machine.environmentId]);
-    const record = accountOnly.find((item) => item.environmentId === machine.environmentId);
-    if (!record) return;
+    if (!record || !operation) return;
     // Choosing an account machine opens it through Persi; Allow follows.
     setOpening(record.environmentId);
-    const result = await openEnvironment(
-      new RelayConnectionRegistration({
-        target: new RelayConnectionTarget({
-          environmentId: record.environmentId,
-          label: record.label,
-        }),
-      }),
-    );
-    setOpening(null);
-    if (result._tag === "Success") return;
-    // Back to no choice: picking the same machine again must be a change.
-    setSelected(null);
-    if (!isAtomCommandInterrupted(result))
-      setOpenError(
-        tx("Could not open {label} through Persi. Check that it is online, then choose it again.", {
-          label: record.label,
+    operation.watch(setOpenError);
+    try {
+      const result = await openEnvironment(
+        new RelayConnectionRegistration({
+          target: new RelayConnectionTarget({
+            environmentId: record.environmentId,
+            label: record.label,
+          }),
         }),
       );
+      setOpenError(null);
+      if (result._tag === "Success") return;
+      // Back to no choice: picking the same machine again must be a change.
+      setSelected(null);
+      if (!isAtomCommandInterrupted(result))
+        setOpenError(
+          tx(
+            "Could not open {label} through Persi. Check that it is online, then choose it again.",
+            {
+              label: record.label,
+            },
+          ),
+        );
+    } catch (error) {
+      setSelected(null);
+      setOpenError(actionError(error));
+    } finally {
+      operation.finish();
+      setOpening(null);
+    }
   }
   const leave = () => (firstRun ? onSkip?.() : setFolded(true));
   const openingLabel = machines.find((item) => item.environmentId === opening)?.label;
@@ -290,6 +315,7 @@ export function AccountJoinCardBody({
           </span>
           <div className="min-w-0 flex-1 space-y-2">
             <IncomingWorkerSaved
+              hereLabel={name(environmentId, here?.label ?? "this machine")}
               coordinatorLabel={saved.coordinatorLabel}
               access={saved.access}
               expiresAt={saved.expiresAt ?? savedGrant?.expiresAt ?? null}
@@ -431,6 +457,7 @@ export function AccountJoinCardBody({
         />
       ) : machines.length ? (
         <JoinCardAction
+          hereLabel={name(environmentId, here?.label ?? "this machine")}
           coordinatorLabel={null}
           access={access}
           onAccessChange={setAccess}
@@ -630,6 +657,7 @@ function JoinCardChosenAction({
     useIncomingWorkerAllow(input);
   return (
     <JoinCardAction
+      hereLabel={input.hereLabel}
       coordinatorLabel={coordinatorLabel}
       access={access}
       onAccessChange={setAccess}
@@ -664,6 +692,7 @@ function JoinCardChosenAction({
 
 /** The cap, how long it lasts, what is left out, and the one button. */
 function JoinCardAction({
+  hereLabel,
   coordinatorLabel,
   access,
   onAccessChange,
@@ -676,6 +705,7 @@ function JoinCardAction({
   leaveLabel,
   onLeave,
 }: {
+  hereLabel: string;
   /** Null while no machine is chosen: the rows show, the button waits. */
   coordinatorLabel: string | null;
   access: StudioFleetWorkerAccess;
@@ -695,6 +725,20 @@ function JoinCardAction({
   const blocked = pending || unavailable !== null || onAllow === null;
   return (
     <div className="mt-3 space-y-3">
+      {coordinatorLabel ? (
+        <div className="space-y-1 text-compact" aria-live="polite">
+          <p className="font-medium">
+            {tx("Agents on {from} can start threads on {to} with up to {level}.", {
+              from: coordinatorLabel,
+              to: hereLabel,
+              level: tx(accessLabel(access)),
+            })}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {reverseUnchanged(coordinatorLabel, hereLabel, tx)}
+          </p>
+        </div>
+      ) : null}
       <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-[10rem_minmax(0,1fr)] sm:items-center">
         <dt className="text-muted-foreground">{tx("Most its work may do")}</dt>
         <dd className="flex flex-wrap items-center gap-2">
@@ -718,16 +762,21 @@ function JoinCardAction({
         {/* What the confirmation used to be the only place to say. */}
         <dt className="text-muted-foreground">{tx("Management key")}</dt>
         <dd>
-          {tx(
-            "It also gets a key to this machine for a year: terminals, files, settings and sign-ins, plus access, updates and skills. It may use every project and sign-in here; limits set before are cleared.",
+          {coordinatorLabel ? (
+            <>
+              {managementAccess(coordinatorLabel, hereLabel, tx)}{" "}
+              {tx("This allows every project and sign-in on {to} and clears previous limits.", {
+                to: hereLabel,
+              })}
+            </>
+          ) : (
+            tx(
+              "It also gets a key to this machine for a year: terminals, files, settings and sign-ins, plus access, updates and skills. It may use every project and sign-in here; limits set before are cleared.",
+            )
           )}
         </dd>
         <dt className="text-muted-foreground">{tx("Secrets")}</dt>
-        <dd>
-          {tx(
-            "Not sent on their own. Each secret transfer asks first, and that card appears on the machine that asks, not on this one.",
-          )}
-        </dd>
+        <dd>{secretAccess(tx)}</dd>
         {/* 1422 AC-03: the other machine's app is a separate device approval here. */}
         <dt className="text-muted-foreground">{tx("Its app")}</dt>
         <dd>
