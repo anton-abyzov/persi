@@ -8,7 +8,6 @@ final class PopupPresentationTests: SWCUITestCase {
     defer { XCUIDevice.shared.orientation = .portrait }
     launch(route: "thread", coordinatorBeside: true)
     app.terminate()
-    app.launchArguments += ["-SWCAttachmentChoices"]
     app.launch()
     waitFor(button("Attach"))
     for orientation in [UIDeviceOrientation.landscapeLeft, .landscapeRight] {
@@ -23,7 +22,7 @@ final class PopupPresentationTests: SWCUITestCase {
         tap(trigger)
         let library = button("Photo Library")
         waitForHittable(library)
-        let camera = button("Take Photo")
+        let camera = button("Take Photo or Video")
         waitFor(camera)
         let bounds = library.frame.union(camera.frame)
         XCTAssertTrue(app.windows.firstMatch.frame.contains(bounds), "Choices must fit in the viewport")

@@ -246,7 +246,7 @@ final class AppRouter {
   @ObservationIgnored private var recentDraftTargets: [ChatTarget] = []
   @ObservationIgnored private var savedDraftCount = -1
   /// Pictures waiting in each chat's composer. They survive leaving the chat, as text does.
-  var attachmentDrafts: [ChatTarget: [OutgoingImage]] = [:]
+  var attachmentDrafts: [ChatTarget: [OutgoingMedia]] = [:]
   /// Model options chosen in each chat's composer, sent with its next message.
   var optionDrafts: [ChatTarget: [ModelOption]] = [:]
   /// A model picked in each chat's composer, sent with its next message.

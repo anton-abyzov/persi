@@ -474,7 +474,7 @@ public final class FixtureEngine: AppEngine {
     openSessions[session.id] = nil
   }
 
-  public func send(_ text: String, images: [OutgoingImage], modelSelection: ModelSelection?, to target: ChatTarget) async throws {
+  public func send(_ text: String, images: [OutgoingMedia], modelSelection: ModelSelection?, to target: ChatTarget) async throws {
     if case let .thread(ref) = target, let modelSelection {
       updateThread(ref) { thread in
         thread.modelSelection = modelSelection
@@ -513,7 +513,7 @@ public final class FixtureEngine: AppEngine {
     if losesSendAnswers { throw FixtureFailure("The machine did not answer in time.") }
   }
 
-  public func send(_ text: String, images: [OutgoingImage], to target: ChatTarget) async throws {
+  public func send(_ text: String, images: [OutgoingMedia], to target: ChatTarget) async throws {
     guard let model else { throw FixtureFailure("Persi isn't ready yet. Try again in a moment.") }
     if case let .thread(ref) = target, continuedThreads[ref] != nil { throw FixtureFailure(LiveEngine.handedOffReason) }
     let machine = model.machine(target.environmentId)
