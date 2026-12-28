@@ -359,6 +359,29 @@ if fm.fileExists(atPath: "/System/Applications/Calculator.app") {
     check(!Jarvis2CodeIdentity.satisfies(path: "/System/Applications/Calculator.app", requirement: Jarvis2CodeIdentity.requirementText(bundleId: "com.specweave.studio", teamId: "ABC1234567")), "signature: another app's signature does not pass as Persi")
 }
 
+// MARK: speech_done after a stop
+
+final class FakeUtterance {}
+do {
+    var tracker = Jarvis2UtteranceTracker()
+    let first = FakeUtterance()
+    tracker.started(first)
+    check(tracker.stopped(), "speech: stopping a current utterance owes an interrupted speech_done")
+    check(!tracker.ended(first), "speech: the synthesizer's later didCancel adds no second event")
+    check(!tracker.stopped(), "speech: a second stop owes nothing")
+
+    let second = FakeUtterance()
+    tracker.started(second)
+    check(tracker.ended(second), "speech: a finished utterance owes its speech_done")
+    check(!tracker.stopped(), "speech: a stop after it finished owes nothing")
+
+    let old = FakeUtterance(), new = FakeUtterance()
+    tracker.started(old)
+    tracker.started(new)
+    check(!tracker.ended(old), "speech: a replaced utterance's cancel is ignored")
+    check(tracker.ended(new), "speech: the replacing utterance still reports")
+}
+
 if failures > 0 {
     print("jarvis2 pure checks: \(failures) FAILED")
     exit(1)

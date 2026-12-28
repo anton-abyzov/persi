@@ -404,3 +404,29 @@ enum Jarvis2CodeIdentity {
         return SecStaticCodeCheckValidity(staticCode, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), req) == errSecSuccess
     }
 }
+
+/// Which spoken utterance is current, and when its speech_done event is owed. Exactly one
+/// speech_done goes out per utterance that was spoken: from the synthesizer's didFinish or
+/// didCancel, or, when the host stops speech, from the stop itself. A stop clears the current
+/// utterance, so the synthesizer's later didCancel no longer matches and no second event follows;
+/// without the stop's own event the host waited for one that never came.
+struct Jarvis2UtteranceTracker {
+    private(set) var current: ObjectIdentifier?
+
+    mutating func started(_ utterance: AnyObject) {
+        current = ObjectIdentifier(utterance)
+    }
+
+    /// The synthesizer ended `utterance`; true when it is current and its event is owed now.
+    mutating func ended(_ utterance: AnyObject) -> Bool {
+        guard current == ObjectIdentifier(utterance) else { return false }
+        current = nil
+        return true
+    }
+
+    /// The host stopped speech; true when an utterance was current, so an interrupted event is owed.
+    mutating func stopped() -> Bool {
+        defer { current = nil }
+        return current != nil
+    }
+}

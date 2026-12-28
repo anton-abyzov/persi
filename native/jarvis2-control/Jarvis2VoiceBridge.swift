@@ -58,7 +58,7 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
     private var restartTimer: DispatchWorkItem?
     private var restartPolicy = Jarvis2VoiceRestartPolicy()
     private var sessionStartedAt: Date?
-    private var currentUtterance: AVSpeechUtterance?
+    private var utterances = Jarvis2UtteranceTracker()
     private var lastPartialText = ""
     private var isSpeaking = false
     private var keepListening = false
@@ -104,7 +104,7 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
                 utterance.voice = AVSpeechSynthesisVoice(language: Locale.current.identifier) ?? AVSpeechSynthesisVoice(language: "en-US")
             }
             utterance.rate = AVSpeechUtteranceDefaultSpeechRate
-            currentUtterance = utterance
+            utterances.started(utterance)
             isSpeaking = true
             synthesizer.speak(utterance)
             return (true, "speaking:\(utterance.voice?.name ?? "default")")
@@ -114,18 +114,22 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
     func stopSpeaking() {
         queue.sync {
             resumeListeningAfterSpeech = false
-            currentUtterance = nil
+            // The stop owes the speech_done itself: the synthesizer's didCancel for this utterance
+            // no longer matches once it is cleared, and may not come at all if speech had not begun.
+            let owed = utterances.stopped()
             if synthesizer.isSpeaking {
                 synthesizer.stopSpeaking(at: .immediate)
             }
             isSpeaking = false
+            if owed {
+                Jarvis2Json.emit(Jarvis2SpeechDoneEvent(interrupted: true))
+            }
         }
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         queue.async { [weak self] in
-            guard let self, utterance === self.currentUtterance else { return }
-            self.currentUtterance = nil
+            guard let self, self.utterances.ended(utterance) else { return }
             self.isSpeaking = false
             Jarvis2Json.emit(Jarvis2SpeechDoneEvent(interrupted: false))
             if self.resumeListeningAfterSpeech {
@@ -145,8 +149,7 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         queue.async { [weak self] in
-            guard let self, utterance === self.currentUtterance else { return }
-            self.currentUtterance = nil
+            guard let self, self.utterances.ended(utterance) else { return }
             self.isSpeaking = false
             self.resumeListeningAfterSpeech = false
             Jarvis2Json.emit(Jarvis2SpeechDoneEvent(interrupted: true))
