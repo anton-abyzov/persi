@@ -1,7 +1,8 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
-import { useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
+import { trackOpenAppSheet } from "./appSheetState";
 import { DialogCloseButton } from "./dialog-close-button";
 
 /**
@@ -40,6 +41,8 @@ export function AppSheet({
   const pressStartedOnBackdrop = useRef(false);
   const pendingEscape = useRef<Event | null>(null);
   const popup = useRef<HTMLDivElement>(null);
+  // Before paint, so a toast already up never shows over the new sheet's header.
+  useLayoutEffect(trackOpenAppSheet, []);
 
   return (
     <DialogPrimitive.Root
@@ -101,9 +104,12 @@ export function AppSheet({
               <DialogCloseButton placement="inline" aria-label={closeLabel} />
             </div>
             <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
+            {/* Toasts sit over the end of the nav (TOAST_ROOM_PROPERTY), so it ends above them. The
+                part of their room below the sheet is not the nav's to give: the viewport's padding,
+                or half of what a window taller than the sheet's 880px leaves. */}
             {nav ? (
               <div
-                className="flex max-h-[40%] min-h-0 shrink-0 flex-col border-b bg-sidebar text-sidebar-foreground md:max-h-none md:w-64 md:border-e md:border-b-0"
+                className="flex max-h-[40%] min-h-0 shrink-0 flex-col border-b bg-sidebar text-sidebar-foreground [--sheet-gap:max(--spacing(6),50dvh-440px)] md:max-h-none md:w-64 md:border-e md:border-b-0 md:pb-[max(0px,var(--sheet-toast-room,0px)-var(--sheet-gap))] lg:[--sheet-gap:max(--spacing(10),50dvh-440px)]"
                 data-slot={`${slot}-nav`}
               >
                 {nav}

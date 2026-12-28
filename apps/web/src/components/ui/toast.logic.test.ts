@@ -5,6 +5,8 @@ import {
   hasVisibleToastAction,
   shouldHideCollapsedToastContent,
   shouldRenderThreadScopedToast,
+  toastPositionBesideSheet,
+  toastRoomOverNav,
 } from "./toast.logic";
 
 describe("hasVisibleToastAction", () => {
@@ -16,6 +18,44 @@ describe("hasVisibleToastAction", () => {
     assert.equal(hasVisibleToastAction({ children: null }), false);
     assert.equal(hasVisibleToastAction({ children: "" }), false);
     assert.equal(hasVisibleToastAction(undefined), false);
+  });
+});
+
+describe("toastPositionBesideSheet", () => {
+  it("leaves every position alone without a sheet's nav column", () => {
+    for (const position of ["top-right", "top-center", "bottom-right"] as const)
+      assert.equal(toastPositionBesideSheet(position, false), position);
+  });
+
+  it("moves to the corner clear of a sheet's header and card buttons", () => {
+    assert.equal(toastPositionBesideSheet("top-right", true), "bottom-left");
+    assert.equal(toastPositionBesideSheet("bottom-right", true), "bottom-left");
+  });
+});
+
+describe("toastRoomOverNav", () => {
+  it("asks for no room once every toast is gone or leaving", () => {
+    assert.equal(toastRoomOverNav([]), null);
+    assert.equal(toastRoomOverNav([{ height: 48, transitionStatus: "ending" }]), null);
+  });
+
+  it("holds the front toast and the edge of each one behind it", () => {
+    assert.equal(toastRoomOverNav([{ height: 108 }]), "calc(108px + var(--spacing) * 8)");
+    assert.equal(
+      toastRoomOverNav([
+        { height: 48, transitionStatus: "ending" },
+        { height: 72 },
+        { height: 24 },
+      ]),
+      "calc(72px + var(--spacing) * 11)",
+    );
+  });
+
+  it("stops growing at the three toasts a pile shows", () => {
+    const pile = (count: number) =>
+      toastRoomOverNav(Array.from({ length: count }, () => ({ height: 72 })));
+    assert.equal(pile(3), "calc(72px + var(--spacing) * 14)");
+    assert.equal(pile(5), pile(3));
   });
 });
 

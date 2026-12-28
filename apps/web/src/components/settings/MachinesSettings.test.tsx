@@ -257,6 +257,7 @@ function OpenCardsPanel() {
 }
 import { requestConfirmDialog } from "../../confirmDialog";
 import { toastManager } from "../ui/toast";
+import { teamRulesMachineLock } from "../../teamRules/teamRulesView";
 
 const machine = (
   environmentId: EnvironmentId,
@@ -364,6 +365,21 @@ afterEach(async () => {
 });
 
 describe("Settings > Machines", () => {
+  it("counts one project in the singular on a folded card", () => {
+    setUp();
+    const summary = () => {
+      const html = renderToStaticMarkup(<MachinesSettingsPanel />);
+      return /data-machine-summary="">([^<]*)</u.exec(html)![1];
+    };
+    expect(summary()).toMatch(/^1 project ·/u);
+    const first = runtime.projects[0] as object;
+    runtime.projects = [
+      first,
+      { ...first, id: "p-two", title: "Two", workspaceRoot: "/Users/a/two", workspaceSettings: {} },
+    ];
+    expect(summary()).toMatch(/^2 projects ·/u);
+  });
+
   it("offers to add a project only on a connected machine that holds none", () => {
     setUp();
     // MacBook Pro (m3) is connected and has a project; M1Max is not connected, M4MAX is here.
@@ -656,8 +672,9 @@ describe("the access level on the outgoing line", () => {
     onConfirm: vi.fn(),
     ...extra,
   });
-  const mount = async (line: OutgoingAccessLine | null) => {
+  const mount = async (line: OutgoingAccessLine | null, arrange?: () => void) => {
     setUp();
+    arrange?.();
     runtime.nicknames = { [m4]: "Studio Mac", [m3]: "Work laptop" };
     runtime.fleet = {
       ...(runtime.fleet as object),
@@ -728,6 +745,27 @@ describe("the access level on the outgoing line", () => {
     expect(level(outgoing)!.hasAttribute("data-disabled")).toBe(true);
     expect(outgoing.querySelector("[data-direction-action]")).toBeNull();
     expect(outgoing.textContent).toContain("Changing this needs Manage access on this machine.");
+    await done();
+  });
+
+  it("says a team rule that stops both Connect and the level once, on the line", async () => {
+    const teamRules = {
+      status: "active",
+      owner: "Acme",
+      fingerprint: "aaaaaaaaaaaa",
+      reach: { machines: "same-rules" },
+    } as const;
+    const lock = teamRulesMachineLock(teamRules, { label: "MacBook Pro", fingerprint: undefined })!;
+    const { card, outgoing, done } = await mount(
+      access({ lock, lockMessage: lock.message }),
+      // Not saved in this browser, so the row has a Connect the same rule turns off.
+      () => {
+        runtime.environments = [{ ...environment(m4, "M4MAX"), serverConfig: { teamRules } }];
+      },
+    );
+    expect(card.querySelector("[data-team-rules-locked]")!.textContent).toMatch(/Connect/u);
+    expect(card.textContent!.split(lock.message)).toHaveLength(2);
+    expect(outgoing.textContent).toContain(lock.message);
     await done();
   });
 
@@ -845,6 +883,22 @@ describe("another machine's card and its Set up and repair fold", () => {
       expect(panel()!.textContent!.includes("Make connection link")).toBe(offered);
       await done();
     }
+  });
+
+  it("keeps Open in Providers on a machine that reports no sign-in", async () => {
+    setUp();
+    runtime.blocks = [{ environmentId: m3, providers: [] }];
+    // Its settings were read, so no sign-in means none rather than not yet known.
+    runtime.environments = [
+      environment(m4, "M4MAX"),
+      { ...environment(m3, "MacBook Pro"), serverConfig: {} },
+    ];
+    runtime.fleet = { ...(runtime.fleet as object), snapshot: null };
+    const { fold, panel, done } = await mount();
+    await act(async () => fold!.click());
+    expect(panel()!.textContent).toContain("No account reported.");
+    expect(panel()!.querySelector('a[href="/settings/providers"]')).not.toBeNull();
+    await done();
   });
 
   it("has no fold on a card with nothing to set up, repair or count", async () => {

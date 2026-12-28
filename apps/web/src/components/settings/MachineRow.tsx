@@ -476,17 +476,14 @@ export function MachineRow({
       : row.connect?.enabled
         ? tx(row.connect.label)
         : null;
-  // A lock message shows once: by Connect, on the outgoing line, or on its own.
-  const connectLocked = Boolean(row.connect && row.connectLock);
-  const lockMessage = connectLocked
-    ? row.connectLock?.message
-    : access?.lockMessage
-      ? null
-      : fleet?.lockMessage;
+  // A lock message shows once: on the outgoing line when that says it, else above the lines.
+  const connectLock = row.connect ? row.connectLock : null;
+  const lockMessage = access?.lockMessage ? null : (connectLock?.message ?? fleet?.lockMessage);
   // The header says it itself for a machine this window has not opened.
   const addressAttention =
     fleet?.addressAttention === true && row.seen.text !== ADDRESS_NEEDS_ATTENTION;
   // A card with nothing to set up, repair or count has no fold to open onto an empty line.
+  // A machine that reports no sign-in still has one: Open in Providers is inside.
   const hasSetup =
     !thisMachine &&
     Boolean(
@@ -495,7 +492,7 @@ export function MachineRow({
       connectBothWays ||
       fleet?.tools ||
       fleet?.route ||
-      row.accounts?.length,
+      row.accounts !== null,
     );
   // Allowed directions, or what stopped one; with neither, the first "can't" line, so a
   // machine still to set up says so while folded. A machine that no longer answers says
@@ -508,7 +505,9 @@ export function MachineRow({
   const summary = foldable
     ? [
         row.projects.own.length > 0
-          ? tx("{count} projects", { count: String(row.projects.own.length) })
+          ? tx(row.projects.own.length === 1 ? "{count} project" : "{count} projects", {
+              count: String(row.projects.own.length),
+            })
           : null,
         ...(directions.length > 0 || gone ? directions : [incoming.sentence]),
       ].filter((part): part is string => part !== null)

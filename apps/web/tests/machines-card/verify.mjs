@@ -773,9 +773,300 @@ async function shoot(page, file) {
   pictures++;
 }
 
-/** Opens one scene on a fresh page, runs its checks, takes its pictures and reports errors. */
-async function run(id, scene, theme, viewport) {
-  const name = `${id} ${theme} ${viewport.width}`;
+// ---- Toasts while a sheet is open (AC-15) ----
+
+/** Where one toast sits with no sheet open, by the window's width: the same as before 2081. */
+const TOAST_AT_REST = { 1280: [888, 76, 1248, 184], 1728: [1336, 76, 1696, 184] };
+/** Longer than a toast without `timeout: 0` stays (DEFAULT_TOAST_TIMEOUT_MS). */
+const PAST_DEFAULT_TIMEOUT = 11_000;
+
+/** What the toasts draw, their dismiss buttons included, as [left, top, right, bottom]. */
+const toastBoxes = (page) =>
+  page.locator('[data-slot="toast-viewport"] > [data-position]').evaluateAll((toasts) =>
+    toasts.map((toast) => {
+      const boxes = [toast, toast.querySelector('[data-slot="toast-close"]')].map((element) =>
+        element.getBoundingClientRect(),
+      );
+      return [
+        Math.min(...boxes.map(({ left }) => left)),
+        Math.min(...boxes.map(({ top }) => top)),
+        Math.max(...boxes.map(({ right }) => right)),
+        Math.max(...boxes.map(({ bottom }) => bottom)),
+      ];
+    }),
+  );
+const toastRoot = (page) =>
+  page
+    .locator('[data-slot="toast-viewport"] > [data-position]')
+    .first()
+    .evaluate((toast) => {
+      const { left, top, right, bottom } = toast.getBoundingClientRect();
+      return [left, top, right, bottom].map(Math.round);
+    });
+const raise = (page, thread) => page.evaluate((name) => window.fixture.raiseToast(name), thread);
+const showSheets = (page, sheets) =>
+  page.evaluate((count) => window.fixture.showSheets(count), sheets);
+const openedThreads = (page) => page.evaluate(() => window.fixture.opened);
+/** Waits until the toasts have stopped moving. */
+const settled = (page) =>
+  page.waitForFunction(
+    () => {
+      const now = JSON.stringify(
+        [...document.querySelectorAll('[data-slot="toast-viewport"] > *')].map((element) =>
+          element.getBoundingClientRect(),
+        ),
+      );
+      const last = window.lastToastBoxes;
+      window.lastToastBoxes = now;
+      return now === last;
+    },
+    undefined,
+    { polling: 150 },
+  );
+
+/**
+ * The toasts touch neither the sheet's header row nor a card's header buttons. A card can be
+ * scrolled to any height, so its buttons count as the whole strip of the page they move in.
+ */
+async function clearOfSheet(page, name) {
+  await settled(page);
+  const areas = await page.evaluate(() => {
+    const box = ({ left, top, right, bottom }) => [left, top, right, bottom];
+    const close = [...document.querySelectorAll('[aria-label="Close settings"]')].find(
+      (button) => button.getClientRects().length > 0,
+    );
+    const buttons = [...document.querySelectorAll("[data-settings-page-scroll] li.machine-card")]
+      .flatMap((card) => [
+        // The color tile is a button once every machine is up to date, which these are not.
+        ...card.firstElementChild.querySelectorAll("button, [data-machine-color-button]"),
+      ])
+      .map((button) => button.getBoundingClientRect())
+      .filter(({ width }) => width > 0);
+    const page = document.querySelector("[data-settings-page-scroll]").getBoundingClientRect();
+    return {
+      buttons: buttons.length,
+      header: box(close.parentElement.getBoundingClientRect()),
+      strip: [
+        Math.min(...buttons.map(({ left }) => left)),
+        page.top,
+        Math.max(...buttons.map(({ right }) => right)),
+        page.bottom,
+      ],
+    };
+  });
+  check(`${name}: found the card's header buttons`, areas.buttons >= 5, String(areas.buttons));
+  const toasts = await toastBoxes(page);
+  const touches = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+  for (const part of ["header", "strip"])
+    check(
+      `${name}: AC-15 toasts clear of the ${part}`,
+      toasts.length > 0 && !toasts.some((toast) => touches(toast, areas[part])),
+      JSON.stringify({ toasts, [part]: areas[part] }),
+    );
+  const { width, height } = page.viewportSize();
+  check(
+    `${name}: toasts inside the window`,
+    toasts.every(
+      ([left, top, right, bottom]) => left >= 0 && top >= 0 && right <= width && bottom <= height,
+    ),
+    JSON.stringify(toasts),
+  );
+}
+
+async function toastClearOfSheet({ page, name, viewport, theme }) {
+  const file = (part) => `toast-${part}-${theme}-${viewport.width}`;
+  const action = page.locator('[data-slot="toast-action"]').first();
+  const atRest = async (when) => {
+    await settled(page);
+    equal(`${name}: AC-15 unmoved ${when}`, await toastRoot(page), TOAST_AT_REST[viewport.width]);
+  };
+  await page.waitForFunction(() => window.fixture?.showSheets !== undefined);
+  await raise(page, "Fix the login test");
+  await action.waitFor();
+  await atRest("with no sheet open");
+  await shoot(page, file("no-sheet"));
+
+  // The sheet opens under a toast that is up.
+  await showSheets(page, 1);
+  const card = cardOf(page, "Garden Mac");
+  await card.waitFor();
+  await clearOfSheet(page, `${name}, one toast`);
+  await shoot(page, file("sheet"));
+
+  // Nothing is under the toast that a person would press here.
+  await card.locator("[data-machine-fold]").click();
+  await card.locator("[data-screen-share-readiness]").waitFor();
+  await page.getByRole("button", { name: "Close settings" }).click();
+  equal(
+    `${name}: AC-15 close button takes a click`,
+    await page.evaluate(() => window.fixture.closed),
+    1,
+  );
+
+  // Stays past the time an ordinary toast is given. Neither hovered nor focused: both stop the clock.
+  await page.evaluate(() => {
+    document.activeElement?.blur();
+    window.fixture.raisePassingToast();
+  });
+  await page.mouse.move(viewport.width / 2, 1);
+  equal(`${name}: both toasts are up`, (await toastBoxes(page)).length, 2);
+  await page.waitForTimeout(PAST_DEFAULT_TIMEOUT);
+  equal(
+    `${name}: AC-15 only the action toast is still there`,
+    await page.locator('[data-slot="toast-title"]').allInnerTexts(),
+    ["Input needed"],
+  );
+
+  // A second sheet over the first, and the way back.
+  await showSheets(page, 2);
+  await page.getByRole("dialog", { name: "Usage" }).waitFor();
+  await clearOfSheet(page, `${name}, two sheets`);
+  await showSheets(page, 1);
+  await page.getByRole("dialog", { name: "Usage" }).waitFor({ state: "detached" });
+  await clearOfSheet(page, `${name}, back to one sheet`);
+
+  await action.click();
+  equal(`${name}: AC-15 click`, await openedThreads(page), ["Fix the login test"]);
+  await action.waitFor({ state: "detached" });
+
+  // Three at once, piled and then spread out by the pointer.
+  await page.mouse.move(viewport.width / 2, 1);
+  for (const thread of ["Plan the launch", "Tidy the docs", "Name the release"])
+    await raise(page, thread);
+  await clearOfSheet(page, `${name}, three toasts`);
+  equal(
+    `${name}: three toasts, piled`,
+    [
+      (await toastBoxes(page)).length,
+      await page.locator('[data-slot="toast-viewport"] > [data-expanded]').count(),
+    ],
+    [3, 0],
+  );
+  await shoot(page, file("three"));
+  await action.hover();
+  await page.locator('[data-slot="toast-viewport"] > [data-expanded]').first().waitFor();
+  await clearOfSheet(page, `${name}, three toasts spread out`);
+  await shoot(page, file("three-spread"));
+  await page.mouse.move(viewport.width / 2, 1);
+
+  // F6 goes to the toasts, Tab to the newest one, its dismiss button and its action.
+  await card.locator("[data-machine-fold]").focus();
+  await page.keyboard.press("F6");
+  for (let press = 0; press < 3; press++) await page.keyboard.press("Tab");
+  check(`${name}: AC-15 F6 and Tab reach the action`, await focused(action));
+  await page.keyboard.press("Enter");
+  equal(`${name}: AC-15 Enter`, await openedThreads(page), [
+    "Fix the login test",
+    "Name the release",
+  ]);
+  // Each toast leaves with a short fade; the next press waits for it.
+  const actions = (count) =>
+    page.waitForFunction(
+      (left) => document.querySelectorAll('[data-slot="toast-action"]').length === left,
+      count,
+    );
+  await actions(2);
+  await page.locator('[data-slot="toast-close"]').first().click();
+  await actions(1);
+
+  // The sheet closes under a toast that is up.
+  await showSheets(page, 0);
+  await page.locator("[data-app-sheet]").waitFor({ state: "detached" });
+  await page.mouse.move(0, 0);
+  await atRest("after the sheet closed");
+}
+
+/**
+ * Every entry of the sheet's nav can be brought clear of the toasts (piled, not spread out), at
+ * the nav's longest: the App area open, whose pages come last.
+ */
+async function toastClearOfNav({ page, name, viewport, theme }) {
+  await cardOf(page, "Garden Mac").waitFor();
+  const entries = page.locator('[data-slot="settings-nav"] nav button');
+  const navEnd = () =>
+    page
+      .locator('[data-slot="settings-nav"] [data-slot="scroll-area-viewport"]')
+      .evaluate((element) => Math.round(element.getBoundingClientRect().bottom));
+  const endAtRest = await navEnd();
+  const covered = async () => {
+    await settled(page);
+    const toasts = await toastBoxes(page);
+    const under = [];
+    for (const entry of await entries.all()) {
+      await entry.evaluate((element) => element.scrollIntoView({ block: "nearest" }));
+      const [left, top, right, bottom] = await entry.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        return [box.left, box.top, box.right, box.bottom];
+      });
+      if (toasts.some((box) => box[0] < right && left < box[2] && box[1] < bottom && top < box[3]))
+        under.push(await entry.innerText());
+    }
+    // The last entry takes a press down to its edge: a toast also answers a little above itself.
+    const pressable = await entries.last().evaluate((element) => {
+      const { left, right, bottom } = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint((left + right) / 2, bottom - 1));
+    });
+    if (!pressable) under.push("the last entry's edge");
+    return under;
+  };
+  check(
+    `${name}: found the App pages`,
+    (await entries.count()) > 12,
+    String(await entries.count()),
+  );
+  await raise(page, "Fix the login test");
+  await page.locator('[data-slot="toast-action"]').first().waitFor();
+  equal(`${name}: nav entries stuck under one toast`, await covered(), []);
+  await clearOfSheet(page, name);
+  await shoot(page, `toast-nav-${theme}-${viewport.width}`);
+  for (const thread of ["Plan the launch", "Tidy the docs"]) await raise(page, thread);
+  equal(`${name}: nav entries stuck under three toasts`, await covered(), []);
+
+  // The nav takes its room back once the toasts are gone.
+  for (let left = 3; left > 0; left--) {
+    await page.locator('[data-slot="toast-close"]').first().click();
+    await page.waitForFunction(
+      (count) => document.querySelectorAll('[data-slot="toast-action"]').length === count,
+      left - 1,
+    );
+  }
+  equal(`${name}: nav is full height again`, await navEnd(), endAtRest);
+}
+
+/** Below `md` the nav is on top of the page, with no column beside it: toasts stay where they were. */
+async function toastInNarrowWindow({ page, name, viewport }) {
+  await cardOf(page, "Garden Mac").waitFor();
+  await raise(page, "Fix the login test");
+  await page.locator('[data-slot="toast-action"]').first().waitFor();
+  await settled(page);
+  const [box] = await toastBoxes(page);
+  const { closeEnd, scroll } = await page.evaluate(() => {
+    const close = [...document.querySelectorAll('[aria-label="Close settings"]')].find(
+      (button) => button.getClientRects().length > 0,
+    );
+    return {
+      closeEnd: close.getBoundingClientRect().bottom,
+      scroll: document.querySelector("[data-settings-page-scroll]").getBoundingClientRect().top,
+    };
+  });
+  check(
+    `${name}: toast between the close button and the page at ${viewport.height}`,
+    box[1] >= closeEnd && box[3] <= scroll,
+    JSON.stringify({ box, closeEnd, scroll }),
+  );
+}
+
+/** Opens one scene, runs its checks, takes its pictures. */
+const run = (id, scene, theme, viewport) =>
+  onPage(
+    `${id} ${theme} ${viewport.width}`,
+    `scene=${scene.query}&theme=${theme}`,
+    viewport,
+    (given) => atCard({ ...given, id, scene }),
+  );
+
+/** Runs `body` on a fresh page of the fixture and reports its errors. */
+async function onPage(name, query, viewport, body) {
   const context = await browser.newContext({
     viewport,
     deviceScaleFactor: 2,
@@ -801,37 +1092,8 @@ async function run(id, scene, theme, viewport) {
   );
   try {
     await page.clock.setFixedTime(NOW);
-    await page.goto(`${origin}/?scene=${scene.query}&theme=${theme}`);
-    const card = cardOf(page, scene.machine ?? "Garden Mac");
-    await card.waitFor();
-    if (scene.open !== undefined) {
-      await openCard(card);
-      if (scene.online !== false) await card.locator("[data-screen-share-readiness]").waitFor();
-      if (scene.open === "details") await openDetails(page, card);
-    }
-    // Menus put the focus back on their button; a picture shows the card at rest.
-    await page.evaluate(() => document.activeElement?.blur());
-    await page.mouse.move(0, 0);
-    await drawn(page);
-    const given = { page, card, name, scene };
-    await always(given);
-    if (stage === "after") await everyCard(given);
-    await (stage === "before" ? BEFORE : AFTER)[id]?.(given);
-
-    const file = `${id}-${theme}-${viewport.width}`;
-    const scroll = page.locator("[data-settings-page-scroll]");
-    await scroll.evaluate((element) => element.scrollTo(0, 0));
-    await shoot(page, file);
-    // A card longer than the sheet has a second picture of its end.
-    if (await scroll.evaluate((element) => element.scrollHeight > element.clientHeight)) {
-      await scroll.evaluate((element) => element.scrollTo(0, element.scrollHeight));
-      await shoot(page, `${file}-end`);
-    }
-
-    if (stage === "after") {
-      await scroll.evaluate((element) => element.scrollTo(0, 0));
-      await PRESSES[id]?.({ ...given, file });
-    }
+    await page.goto(`${origin}/?${query}`);
+    await body({ page, name, viewport, theme: new URLSearchParams(query).get("theme") });
   } catch (error) {
     problems.push(`${name}: ${error}`);
   }
@@ -839,9 +1101,71 @@ async function run(id, scene, theme, viewport) {
   await context.close();
 }
 
+async function atCard({ page, name, viewport, theme, id, scene }) {
+  const card = cardOf(page, scene.machine ?? "Garden Mac");
+  await card.waitFor();
+  if (scene.open !== undefined) {
+    await openCard(card);
+    if (scene.online !== false) await card.locator("[data-screen-share-readiness]").waitFor();
+    if (scene.open === "details") await openDetails(page, card);
+  }
+  // Menus put the focus back on their button; a picture shows the card at rest.
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.mouse.move(0, 0);
+  await drawn(page);
+  const given = { page, card, name, scene };
+  await always(given);
+  if (stage === "after") await everyCard(given);
+  await (stage === "before" ? BEFORE : AFTER)[id]?.(given);
+
+  const file = `${id}-${theme}-${viewport.width}`;
+  const scroll = page.locator("[data-settings-page-scroll]");
+  await scroll.evaluate((element) => element.scrollTo(0, 0));
+  await shoot(page, file);
+  // A card longer than the sheet has a second picture of its end.
+  if (await scroll.evaluate((element) => element.scrollHeight > element.clientHeight)) {
+    await scroll.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+    await shoot(page, `${file}-end`);
+  }
+
+  if (stage === "after") {
+    await scroll.evaluate((element) => element.scrollTo(0, 0));
+    await PRESSES[id]?.({ ...given, file });
+  }
+}
+
 for (const [id, scene] of Object.entries(SCENES))
   for (const viewport of scene.sizes ?? [LAPTOP])
     for (const theme of scene.themes ?? ["dark"]) await run(id, scene, theme, viewport);
+if (stage === "after")
+  for (const viewport of [LAPTOP, DESKTOP])
+    for (const theme of ["light", "dark"])
+      await onPage(
+        `toast ${theme} ${viewport.width}`,
+        `scene=dated&theme=${theme}&sheets=0`,
+        viewport,
+        toastClearOfSheet,
+      );
+if (stage === "after") {
+  const nav = "scene=dated&theme=dark&nav=/settings/general";
+  for (const viewport of [
+    LAPTOP,
+    DESKTOP,
+    { width: 1024, height: 768 },
+    { width: 768, height: 700 },
+  ])
+    await onPage(`toast over the nav ${viewport.width}`, nav, viewport, toastClearOfNav);
+  for (const viewport of [
+    { width: 700, height: 800 },
+    { width: 390, height: 844 },
+  ])
+    await onPage(
+      `toast ${viewport.width}`,
+      "scene=dated&theme=dark",
+      viewport,
+      toastInNarrowWindow,
+    );
+}
 
 await browser.close();
 server.close();
