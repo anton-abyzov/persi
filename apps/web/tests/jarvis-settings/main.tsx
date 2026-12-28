@@ -14,14 +14,19 @@ import {
 import { createRoot } from "react-dom/client";
 import { LiveAgentSettings } from "../../src/components/settings/LiveAgentSettings";
 import type { HandsBridge } from "../../src/components/settings/liveAgentBridge";
+import { JarvisSettingsSections } from "../../src/components/settings/JarvisSettingsSections";
+import { isLocale, setLocalePreference, whenLocaleReady } from "../../src/i18n/locale";
+import { macFixture } from "./mac";
 import "./fixture.css";
 
 declare global {
   interface Window {
+    __jarvis2Calls: string[];
     __jarvisSaves: LiveAgentConfigPatch[];
   }
 }
 window.__jarvisSaves = [];
+window.__jarvis2Calls = [];
 
 const params = new URLSearchParams(location.search);
 document.documentElement.classList.toggle("dark", params.get("theme") === "dark");
@@ -156,8 +161,27 @@ const bridge: HandsBridge = {
 };
 Object.assign(window, { desktopBridge: { liveAgent: bridge } });
 
+const language = params.get("lang");
+if (isLocale(language)) {
+  setLocalePreference(language);
+  await whenLocaleReady();
+}
+const renderClassic = (alongsideJarvis2: boolean) => (
+  <LiveAgentSettings onThisMac platform="macos" alongsideJarvis2={alongsideJarvis2} />
+);
 createRoot(document.getElementById("root")!).render(
   <main className="mx-auto max-w-3xl p-6" data-state={state}>
-    <LiveAgentSettings onThisMac platform="macos" />
+    {params.has("both") ? (
+      <div className="flex min-w-0 flex-col gap-8">
+        <JarvisSettingsSections
+          onThisMac
+          bridgeOverride={macFixture(state, window.__jarvis2Calls)}
+          clientPlatformOverride="darwin"
+          renderClassic={renderClassic}
+        />
+      </div>
+    ) : (
+      renderClassic(false)
+    )}
   </main>,
 );

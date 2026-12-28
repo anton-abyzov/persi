@@ -1,3 +1,4 @@
+import { jarvisSettingsDe } from "./jarvisSettings/de";
 import { shareBundlesDe } from "./shareBundles/de";
 import type { PhraseCatalog } from "../phrases";
 import { sharedModelSetupDe } from "./sharedModelSetup/de";
@@ -40,6 +41,7 @@ import { usageAccountsDe } from "./usageAccounts/de";
 
 /** German Settings titles and labels, informal "du", as in the message catalog. */
 export const de: PhraseCatalog = {
+  ...jarvisSettingsDe,
   ...shareBundlesDe,
   ...sharedModelSetupDe,
   ...projectModelsDe,

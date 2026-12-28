@@ -1,3 +1,4 @@
+import { jarvisSettingsJa } from "./jarvisSettings/ja";
 import { shareBundlesJa } from "./shareBundles/ja";
 import type { PhraseCatalog } from "../phrases";
 import { sharedModelSetupJa } from "./sharedModelSetup/ja";
@@ -40,6 +41,7 @@ import { usageAccountsJa } from "./usageAccounts/ja";
 
 /** Japanese Settings titles and labels. "スレッド" for thread, as in the message catalog. */
 export const ja: PhraseCatalog = {
+  ...jarvisSettingsJa,
   ...shareBundlesJa,
   ...sharedModelSetupJa,
   ...projectModelsJa,

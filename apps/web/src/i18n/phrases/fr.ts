@@ -1,3 +1,4 @@
+import { jarvisSettingsFr } from "./jarvisSettings/fr";
 import { shareBundlesFr } from "./shareBundles/fr";
 import type { PhraseCatalog } from "../phrases";
 import { sharedModelSetupFr } from "./sharedModelSetup/fr";
@@ -40,6 +41,7 @@ import { usageAccountsFr } from "./usageAccounts/fr";
 
 /** French Settings titles and labels. "fil" for thread, as in the message catalog. */
 export const fr: PhraseCatalog = {
+  ...jarvisSettingsFr,
   ...shareBundlesFr,
   ...sharedModelSetupFr,
   ...projectModelsFr,

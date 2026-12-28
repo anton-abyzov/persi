@@ -1,3 +1,4 @@
+import { jarvisSettingsEs } from "./jarvisSettings/es";
 import { shareBundlesEs } from "./shareBundles/es";
 import type { PhraseCatalog } from "../phrases";
 import { sharedModelSetupEs } from "./sharedModelSetup/es";
@@ -40,6 +41,7 @@ import { usageAccountsEs } from "./usageAccounts/es";
 
 /** Spanish Settings titles and labels. "hilo" for thread, as in the message catalog. */
 export const es: PhraseCatalog = {
+  ...jarvisSettingsEs,
   ...shareBundlesEs,
   ...sharedModelSetupEs,
   ...projectModelsEs,
