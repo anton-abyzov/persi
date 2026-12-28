@@ -102,6 +102,35 @@ export class Jarvis2EngineLock implements Jarvis2ControlLock {
   }
 }
 
+/**
+ * A partial "stop" halts the running turn at once but ends the session only when the final
+ * transcript is a stop too, or when no final arrives within this grace, so "stop, I meant X" can
+ * still run X in the same session.
+ */
+export const JARVIS2_PARTIAL_STOP_GRACE_MS = 2_000;
+
+/** Schedules `run` after `ms`; returns a function that cancels it. */
+export type Jarvis2SetTimer = (run: () => void, ms: number) => () => void;
+
+const defaultSetTimer: Jarvis2SetTimer = (run, ms) => {
+  // @effect-diagnostics-next-line globalTimers:off -- The turn engine is plain Promise code with no Effect runtime; tests inject `setTimer`.
+  const timer = setTimeout(run, ms);
+  (timer as { unref?: () => void }).unref?.();
+  return () => clearTimeout(timer);
+};
+
+function sameElement(
+  a: Jarvis2NativeElementInfo | null,
+  b: Jarvis2NativeElementInfo | null,
+): boolean {
+  const norm = (v: string | null | undefined) => (v ?? "").trim();
+  return (
+    norm(a?.ownerBundleId) === norm(b?.ownerBundleId) &&
+    norm(a?.role) === norm(b?.role) &&
+    norm(a?.title) === norm(b?.title)
+  );
+}
+
 export interface Jarvis2PhysicalApprovalResult {
   readonly approved: boolean;
   readonly method: "physical_click" | "voice" | "timeout" | "cancelled";
@@ -360,6 +389,10 @@ export class Jarvis2TurnEngine {
   } | null = null;
   private sessionHalted = false;
   private haltedReason: Jarvis2TakeoverReason | null = null;
+  private readonly stopGraceMs: number;
+  private readonly setTimer: Jarvis2SetTimer;
+  /** A partial "stop" halted the turn; the session ends unless the final is "stop, I meant X". */
+  private pendingStop: { readonly cancelTimer: () => void } | null = null;
 
   constructor(options: {
     readonly adapter: Jarvis2PlatformAdapter;
@@ -379,6 +412,9 @@ export class Jarvis2TurnEngine {
     readonly onStepProgress?: (progress: Jarvis2StepProgress) => void;
     /** Content-free stage durations of each turn that was not ignored (never throws back). */
     readonly onTurnTimings?: (record: Jarvis2TurnTimingDraft) => void;
+    /** How long a partial "stop" waits for its final transcript before it ends the session. */
+    readonly stopGraceMs?: number;
+    readonly setTimer?: Jarvis2SetTimer;
     readonly awaitPhysicalApproval: (
       action: Jarvis2ProposedAction,
       reason: string,
@@ -416,6 +452,8 @@ export class Jarvis2TurnEngine {
       options.loopBudget?.maxIdenticalPlans ?? JARVIS2_LOOP_MAX_IDENTICAL_PLANS,
     );
     this.onStepProgress = options.onStepProgress;
+    this.stopGraceMs = Math.max(0, options.stopGraceMs ?? JARVIS2_PARTIAL_STOP_GRACE_MS);
+    this.setTimer = options.setTimer ?? defaultSetTimer;
   }
 
   /** The clock for stage timings only: read only when someone records them. */
@@ -435,6 +473,8 @@ export class Jarvis2TurnEngine {
   }
 
   async triggerTakeover(reason: Jarvis2TakeoverReason): Promise<void> {
+    this.pendingStop?.cancelTimer();
+    this.pendingStop = null;
     this.sessionHalted = true;
     this.haltedReason = reason;
     const ctrl = this.activeTurnController;
@@ -568,6 +608,37 @@ export class Jarvis2TurnEngine {
       };
     }
 
+    // A final transcript after a partial "stop": only "stop, I meant X" keeps the session.
+    // Anything else, including a plain stop, ends it now.
+    if (!isPartial && this.pendingStop !== null && !this.sessionHalted) {
+      this.pendingStop.cancelTimer();
+      this.pendingStop = null;
+      if (instant.kind !== "stop_and_correct") {
+        await this.triggerTakeover("stop_button");
+        return {
+          status: "halted_takeover",
+          executedActionIds: [],
+          usedLayoutCache: false,
+          replyText: "Stopped.",
+          takeoverReason: "stop_button",
+          timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
+        };
+      }
+    }
+
+    if (instant.kind === "stop" && isPartial && !this.sessionHalted) {
+      // A partial stop only arrives while a turn runs: halt that turn now, end the session later.
+      await this.haltTurnForPartialStop();
+      return {
+        status: "halted_takeover",
+        executedActionIds: [],
+        usedLayoutCache: false,
+        replyText: "Stopping.",
+        takeoverReason: "stop_button",
+        timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
+      };
+    }
+
     if (instant.kind === "stop") {
       await this.triggerTakeover("stop_button");
       return {
@@ -606,7 +677,8 @@ export class Jarvis2TurnEngine {
           timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
         };
       }
-      return await this.handleUtterance(instant.correction, { isPartial: false });
+      // Same turn record: the correction keeps this utterance's speech time and is timed once.
+      return await this.runUtterance(instant.correction, { isPartial: false }, actionTimings);
     }
 
     if (this.activeTurnController !== null) {
@@ -955,6 +1027,9 @@ export class Jarvis2TurnEngine {
           baseHash: baseScreenHashOf(look.screenHash),
         };
         let expectedSwitchedApp: string | null = null;
+        // open_url and open_path bring the target's default app forward: whichever app is in
+        // front next becomes the baseline, and every later action is classified against it.
+        let acceptFrontmostChange = false;
         const stepRecord: Jarvis2StepHistoryEntry["actions"][number][] = [];
 
         const cancelForScreenChange = async (msg: string): Promise<Jarvis2TurnOutcome> => {
@@ -1008,6 +1083,15 @@ export class Jarvis2TurnEngine {
                 baseHash: baseScreenHashOf(current.screenHash),
               };
               expectedSwitchedApp = null;
+            } else if (acceptFrontmostChange) {
+              baseline = {
+                bundleId: current.bundleId,
+                appName: current.appName,
+                windowTitle: current.windowTitle,
+                fullHash: current.screenHash,
+                baseHash: baseScreenHashOf(current.screenHash),
+              };
+              acceptFrontmostChange = false;
             } else if (hasUnexpectedScreenChange(baseline, current)) {
               return await cancelForScreenChange(
                 "Cancelled remaining actions because the screen changed.",
@@ -1027,6 +1111,15 @@ export class Jarvis2TurnEngine {
             elementInfo = await this.adapter.elementAtPoint(action.x, action.y);
             const afterElement = await stopIfNeeded();
             if (afterElement !== null) return afterElement;
+          }
+
+          // A scroll lands on whatever window is under the pointer, which need not be the
+          // frontmost app: classify it with the app that owns the element under the pointer.
+          if (action.kind === "scroll" && this.adapter.elementUnderPointer !== undefined) {
+            elementUnderPointerChecked = true;
+            elementInfo = await this.adapter.elementUnderPointer();
+            const afterPointer = await stopIfNeeded();
+            if (afterPointer !== null) return afterPointer;
           }
 
           // A gesture is checked like a click at its start, and again where it ends.
@@ -1131,6 +1224,42 @@ export class Jarvis2TurnEngine {
                 );
               }
             }
+            // The window can stay the same while what is under the point changes: the approved
+            // click or stroke must still land on the element it was classified with.
+            if (
+              (action.kind === "click" || action.kind === "drag" || action.kind === "draw") &&
+              this.adapter.elementAtPoint !== undefined
+            ) {
+              const start =
+                action.kind === "click"
+                  ? action.x !== undefined && action.y !== undefined
+                    ? { x: action.x, y: action.y }
+                    : null
+                  : (gestureEndpoints?.start ?? null);
+              const end = action.kind === "click" ? null : (gestureEndpoints?.end ?? null);
+              if (start !== null) {
+                const startNow = await this.adapter.elementAtPoint(start.x, start.y);
+                if (isAborted()) {
+                  return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+                }
+                if (!sameElement(elementInfo, startNow)) {
+                  return await cancelForScreenChange(
+                    `Cancelled approved ${action.kind} because the element under it changed.`,
+                  );
+                }
+              }
+              if (end !== null) {
+                const endNow = await this.adapter.elementAtPoint(end.x, end.y);
+                if (isAborted()) {
+                  return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+                }
+                if (!sameElement(gestureEndInfo, endNow)) {
+                  return await cancelForScreenChange(
+                    `Cancelled approved ${action.kind} because the element where it ends changed.`,
+                  );
+                }
+              }
+            }
           }
 
           const beforeDispatch = await stopIfNeeded();
@@ -1200,6 +1329,8 @@ export class Jarvis2TurnEngine {
           if (afterDispatch !== null) return afterDispatch;
           if ((action.kind === "open_app" || action.kind === "focus_app") && action.targetApp) {
             expectedSwitchedApp = action.targetApp;
+          } else if (action.kind === "open_url" || action.kind === "open_path") {
+            acceptFrontmostChange = true;
           } else if (this.adapter.screenFingerprint !== undefined) {
             // Refresh baseline after our own step when still in the same app so an intentional
             // window-title change caused by this step does not cancel the remaining plan steps.
@@ -1276,6 +1407,31 @@ export class Jarvis2TurnEngine {
       // Best-effort: stops speech and hides any approval panel.
     }
     await settled;
+  }
+
+  /**
+   * A partial "stop" while a turn runs: abort the turn (planner call, pending approval, next
+   * step) and cancel the helper's in-flight gesture, speech and approval panel, but keep the
+   * microphone open so the final transcript can still say "stop, I meant X". The session ends
+   * on a final that is not a correction, or when the grace runs out with no final.
+   */
+  private async haltTurnForPartialStop(): Promise<void> {
+    if (this.pendingStop === null) {
+      const entry: { cancelTimer: () => void } = { cancelTimer: () => {} };
+      this.pendingStop = entry;
+      entry.cancelTimer = this.setTimer(() => {
+        if (this.pendingStop !== entry) return;
+        this.pendingStop = null;
+        void this.triggerTakeover("stop_button");
+      }, this.stopGraceMs);
+    }
+    this.lastInstantStep = null;
+    this.activeTurnController?.abort("partial_stop");
+    try {
+      await this.adapter.cancelTurn?.();
+    } catch {
+      // Best-effort: stops gestures and speech and hides any approval panel.
+    }
   }
 
   /** The real frontmost app for classifying an instant step, or null when it cannot be read. */
@@ -1355,10 +1511,29 @@ export class Jarvis2TurnEngine {
         return isAborted() ? halted() : outcome("cancelled_screen_changed", reply);
       }
     }
+    // A scroll posts at the pointer, so the app that owns the element under it counts too.
+    let pointerElement: Jarvis2NativeElementInfo | null = null;
+    const pointerChecked = action.kind === "scroll" && this.adapter.elementUnderPointer !== undefined;
+    if (pointerChecked) {
+      pointerElement = await this.adapter.elementUnderPointer!().catch(() => null);
+      if (isAborted()) return halted();
+    }
     const context: Jarvis2ActionSafetyContext | undefined =
       frontmost === null
         ? undefined
-        : { frontmostApp: frontmost.appName, frontmostBundleId: frontmost.bundleId };
+        : {
+            frontmostApp: frontmost.appName,
+            frontmostBundleId: frontmost.bundleId,
+            ...(pointerChecked ? { elementUnderPointerChecked: true } : {}),
+            ...(pointerElement?.role ? { elementUnderPointerRole: pointerElement.role } : {}),
+            ...(pointerElement?.title ? { elementUnderPointerTitle: pointerElement.title } : {}),
+            ...(pointerElement?.ownerAppName
+              ? { elementUnderPointerOwnerApp: pointerElement.ownerAppName }
+              : {}),
+            ...(pointerElement?.ownerBundleId
+              ? { elementUnderPointerOwnerBundleId: pointerElement.ownerBundleId }
+              : {}),
+          };
 
     const verdict = classifyJarvis2Action(action, context);
     if (verdict.decision === "blocked") {

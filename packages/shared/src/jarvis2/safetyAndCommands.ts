@@ -1814,6 +1814,8 @@ export const Jarvis2NativeRequestSchema = Schema.Union([
     x: Schema.Number,
     y: Schema.Number,
   }),
+  /** The element under the live pointer, where a scroll event lands. */
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("element_under_pointer") }),
   Schema.Struct({
     id: Schema.String,
     op: Schema.Literal("click"),

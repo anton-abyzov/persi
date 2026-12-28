@@ -72,6 +72,8 @@ export interface Jarvis2PlatformAdapter {
   ) => Promise<Jarvis2ScreenLook>;
   readonly screenFingerprint?: () => Promise<Jarvis2ScreenFingerprint | null>;
   readonly elementAtPoint?: (x: number, y: number) => Promise<Jarvis2NativeElementInfo | null>;
+  /** The element under the live pointer, where a scroll lands; null when none can be read. */
+  readonly elementUnderPointer?: () => Promise<Jarvis2NativeElementInfo | null>;
   readonly permissions?: () => Promise<Jarvis2PermissionSnapshot | null>;
   readonly requestVoicePermissions?: (options?: {
     readonly includeSpeech?: boolean;
@@ -124,6 +126,7 @@ export function createMacHelperAdapter(
     ) => Promise<Jarvis2ScreenLook>;
     readonly screenFingerprint?: () => Promise<Jarvis2ScreenFingerprint | null>;
     readonly elementAtPoint?: (x: number, y: number) => Promise<Jarvis2NativeElementInfo | null>;
+    readonly elementUnderPointer?: () => Promise<Jarvis2NativeElementInfo | null>;
     readonly executeAction?: (action: Jarvis2ProposedAction) => Promise<Jarvis2ExecutionReceipt>;
     readonly nowMs?: () => number;
   },
@@ -244,6 +247,21 @@ export function createMacHelperAdapter(
         x,
         y,
       });
+      if (
+        event.event === "response" &&
+        event.ok &&
+        event.element !== undefined &&
+        event.element !== null
+      ) {
+        return event.element;
+      }
+      return null;
+    },
+    elementUnderPointer: async () => {
+      if (options?.elementUnderPointer !== undefined) {
+        return options.elementUnderPointer();
+      }
+      const event = await transport.send({ id: nextId(), op: "element_under_pointer" });
       if (
         event.event === "response" &&
         event.ok &&

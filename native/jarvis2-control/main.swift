@@ -498,6 +498,12 @@ private func runStdioLoop() -> Int32 {
             case "element_at_point":
                 let res = Jarvis2CaptureAndAX.elementAtPoint(x: req.x ?? 0, y: req.y ?? 0)
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail, element: res.element))
+            case "element_under_pointer":
+                // Top-left global coordinates, the same space element_at_point and scroll use.
+                let pointer = CGEvent(source: nil)?.location
+                let res = pointer.map { Jarvis2CaptureAndAX.elementAtPoint(x: Double($0.x), y: Double($0.y)) }
+                    ?? (ok: false, detail: "pointer_unavailable", element: nil)
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail, element: res.element))
             case "click":
                 let res = Jarvis2InputAndApps.click(x: req.x ?? 0, y: req.y ?? 0, takeover: hud.detector)
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))

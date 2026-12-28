@@ -936,6 +936,10 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
     expect(stopOutcome.status).toBe("halted_takeover");
     expect(speakSignals[0]?.aborted).toBe(true);
     await turnPromise;
+    // The turn is halted but the session waits for the final transcript; a final "stop" ends it.
+    expect(engine.isStopped).toBe(false);
+    expect(coordinator.state.mic).not.toBe("stopped");
+    expect((await engine.handleUtterance("stop")).status).toBe("halted_takeover");
     expect(coordinator.state.mic).toBe("stopped");
   });
 

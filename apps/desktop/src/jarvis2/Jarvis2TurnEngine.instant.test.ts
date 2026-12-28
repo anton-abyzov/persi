@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { Jarvis2ProposedAction } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
+import type {
+  Jarvis2NativeElementInfo,
+  Jarvis2ProposedAction,
+} from "@specweave-studio/shared/jarvis2/safetyAndCommands";
 import { createMacHelperAdapter, type Jarvis2ScreenFingerprint } from "./Jarvis2HelperPipe.ts";
 import {
   Jarvis2EngineLock,
   Jarvis2TurnEngine,
   type Jarvis2PhysicalApprovalResult,
   type Jarvis2TurnPlan,
+  type Jarvis2TurnTimingDraft,
 } from "./Jarvis2TurnEngine.ts";
 import { Jarvis2VoiceCoordinator } from "./Jarvis2VoiceCoordinator.ts";
 
@@ -40,6 +44,8 @@ interface HarnessOptions {
   readonly executeAction?: (
     action: Jarvis2ProposedAction,
   ) => Promise<{ ok: boolean; detail: string }>;
+  readonly elementAtPoint?: (x: number, y: number) => Promise<Jarvis2NativeElementInfo | null>;
+  readonly elementUnderPointer?: () => Promise<Jarvis2NativeElementInfo | null>;
 }
 
 function harness(options: HarnessOptions = {}) {
@@ -48,6 +54,9 @@ function harness(options: HarnessOptions = {}) {
   const executed: Jarvis2ProposedAction[] = [];
   const approvals: Jarvis2ProposedAction[] = [];
   const planSignals: AbortSignal[] = [];
+  const timings: Jarvis2TurnTimingDraft[] = [];
+  // Fake timers: run by hand with `fireTimers`, never by the wall clock.
+  const timers: { run: () => void; ms: number; cancelled: boolean }[] = [];
   let front: Jarvis2ScreenFingerprint = SAFARI;
   const adapter = createMacHelperAdapter(
     {
@@ -75,6 +84,10 @@ function harness(options: HarnessOptions = {}) {
         };
       },
       screenFingerprint: options.frontmost ?? (async () => front),
+      ...(options.elementAtPoint !== undefined ? { elementAtPoint: options.elementAtPoint } : {}),
+      ...(options.elementUnderPointer !== undefined
+        ? { elementUnderPointer: options.elementUnderPointer }
+        : {}),
       executeAction: async (action) => {
         ops.push(`execute:${action.kind}`);
         executed.push(action);
@@ -100,6 +113,16 @@ function harness(options: HarnessOptions = {}) {
     lock: new Jarvis2EngineLock(),
     speakReplies: false,
     nowMs: () => clock,
+    onTurnTimings: (record) => {
+      timings.push(record);
+    },
+    setTimer: (run, ms) => {
+      const timer = { run, ms, cancelled: false };
+      timers.push(timer);
+      return () => {
+        timer.cancelled = true;
+      };
+    },
     requestPlan: async ({ signal }) => {
       planSignals.push(signal);
       return options.plan ? options.plan(signal) : { replyText: "Planned.", actions: [] };
@@ -117,6 +140,11 @@ function harness(options: HarnessOptions = {}) {
     executed,
     approvals,
     planSignals,
+    timings,
+    timers,
+    fireTimers: () => {
+      for (const timer of timers.splice(0)) if (!timer.cancelled) timer.run();
+    },
     advance: (ms: number) => {
       clock += ms;
     },
@@ -348,5 +376,228 @@ describe("Jarvis 2 instant steps in the turn engine", () => {
       "halted_takeover",
     );
     expect(h.executed).toHaveLength(1);
+  });
+});
+
+const CHROME: Jarvis2ScreenFingerprint = {
+  bundleId: "com.google.Chrome",
+  appName: "Google Chrome",
+  windowTitle: "Example",
+  screenHash: "c1",
+};
+const ONE_PASSWORD: Jarvis2ScreenFingerprint = {
+  bundleId: "com.1password.1password",
+  appName: "1Password",
+  windowTitle: "Vault",
+  screenHash: "k1",
+};
+
+/** A planner that parks until the test resolves it, and says when it was called. */
+function parkedPlanner() {
+  const plan = deferred<Jarvis2TurnPlan>();
+  const planning = deferred<void>();
+  return {
+    plan,
+    planning,
+    requestPlan: () => {
+      planning.resolve();
+      return plan.promise;
+    },
+  };
+}
+
+describe("Jarvis 2 partial stop, corrections and post-approval checks", () => {
+  it("a partial stop halts the turn but keeps the session for 'stop, I meant X'", async () => {
+    const parked = parkedPlanner();
+    const h = harness({ plan: parked.requestPlan });
+    const first = h.engine.handleUtterance("summarize this page for me");
+    await parked.planning.promise;
+
+    const partial = await h.engine.handleUtterance("stop", { isPartial: true });
+    expect(partial.status).toBe("halted_takeover");
+    expect(h.planSignals[0]?.aborted).toBe(true);
+    expect(h.ops).toContain("cancel_turn");
+    expect(h.ops).not.toContain("halt");
+    expect(h.engine.isStopped).toBe(false);
+    expect(h.timers.map((t) => t.ms)).toEqual([2_000]);
+
+    parked.plan.resolve({
+      replyText: "late",
+      actions: [{ id: "late", kind: "type_text", text: "should not run" }],
+    });
+    expect((await first).status).toBe("halted_takeover");
+
+    const corrected = await h.engine.handleUtterance("stop, I meant scroll down");
+    expect(corrected.status).toBe("completed_instant");
+    expect(h.executed.map((a) => a.kind)).toEqual(["scroll"]);
+    // The grace timer was cancelled by the correction: it never ends the session later.
+    h.fireTimers();
+    expect(h.engine.isStopped).toBe(false);
+  });
+
+  it("a partial stop cancels a pending approval; 'wait, I meant X' then runs X", async () => {
+    const approvalAsked = deferred<void>();
+    const h = harness({
+      plan: async () => ({
+        replyText: "",
+        actions: [{ id: "close", kind: "hotkey", hotkey: "cmd+q" }],
+      }),
+      approval: (_action, signal) => {
+        approvalAsked.resolve();
+        return new Promise((resolve) => {
+          signal.addEventListener("abort", () => resolve({ approved: false, method: "cancelled" }), {
+            once: true,
+          });
+        });
+      },
+    });
+    const first = h.engine.handleUtterance("quit this app for me");
+    await approvalAsked.promise;
+    await h.engine.handleUtterance("wait", { isPartial: true });
+    expect((await first).status).toBe("halted_takeover");
+    expect(h.engine.isStopped).toBe(false);
+    expect((await h.engine.handleUtterance("wait, I meant scroll down")).status).toBe(
+      "completed_instant",
+    );
+    expect(h.executed.map((a) => a.kind)).toEqual(["scroll"]);
+  });
+
+  it("the session ends on a final stop, on any other final, or when the grace runs out", async () => {
+    for (const final of ["stop", "stop the music", null] as const) {
+      const parked = parkedPlanner();
+      const h = harness({ plan: parked.requestPlan });
+      const first = h.engine.handleUtterance("summarize this page for me");
+      await parked.planning.promise;
+      await h.engine.handleUtterance("stop", { isPartial: true });
+      expect(h.engine.isStopped).toBe(false);
+      parked.plan.resolve({ replyText: "", actions: [] });
+      await first;
+      if (final === null) {
+        h.fireTimers();
+      } else {
+        expect((await h.engine.handleUtterance(final)).status).toBe("halted_takeover");
+      }
+      expect(h.engine.isStopped).toBe(true);
+      expect(h.ops).toContain("halt");
+      expect(h.executed).toEqual([]);
+    }
+  });
+
+  it("Stop and takeover still end the session at once, even during the grace", async () => {
+    const parked = parkedPlanner();
+    const h = harness({ plan: parked.requestPlan });
+    const first = h.engine.handleUtterance("summarize this page for me");
+    await parked.planning.promise;
+    await h.engine.handleUtterance("stop", { isPartial: true });
+    await h.engine.triggerTakeover("esc_double_tap");
+    expect(h.engine.isStopped).toBe(true);
+    parked.plan.resolve({ replyText: "", actions: [] });
+    await first;
+    expect((await h.engine.handleUtterance("stop, I meant scroll down")).status).toBe(
+      "halted_takeover",
+    );
+    expect(h.executed).toEqual([]);
+  });
+
+  it("records one timing per corrected utterance, with its speech time", async () => {
+    const h = harness();
+    await h.engine.handleUtterance("stop, I meant scroll down", { speechMs: 420 });
+    expect(h.timings).toHaveLength(1);
+    expect(h.timings[0]?.speechMs).toBe(420);
+    expect(h.timings[0]?.status).toBe("completed_instant");
+  });
+
+  it("after open_url the next app in front is the baseline, and later steps are classified with it", async () => {
+    for (const opened of [CHROME, ONE_PASSWORD]) {
+      const h = harness({
+        plan: async () => ({
+          replyText: "Done.",
+          actions: [
+            { id: "u", kind: "open_url", url: "https://example.com/" },
+            { id: "t", kind: "type_text", text: "hello" },
+          ],
+        }),
+        executeAction: async (action) => {
+          if (action.kind === "open_url") h.setFront(opened);
+          return { ok: true, detail: "ok" };
+        },
+      });
+      const outcome = await h.engine.handleUtterance("open example dot com and type hello");
+      if (opened === CHROME) {
+        expect(outcome.status).toBe("completed_planned");
+        expect(outcome.executedActionIds).toEqual(["u", "t"]);
+        expect(h.approvals).toEqual([]);
+      } else {
+        // A URL that brings a protected app forward still gates the next step.
+        expect(outcome.status).toBe("denied_approval");
+        expect(outcome.executedActionIds).toEqual(["u"]);
+        expect(h.approvals.map((a) => a.id)).toEqual(["t"]);
+      }
+    }
+  });
+
+  it("an approved click or drag is cancelled when the element under it changed", async () => {
+    const button = { role: "AXButton", title: "Archive", ownerAppName: "Safari", ownerBundleId: "com.apple.Safari" };
+    const swapped = { ...button, title: "Delete All" };
+    for (const kind of ["click", "drag"] as const) {
+      for (const changes of [false, true]) {
+        let approved = false;
+        const h = harness({
+          plan: async () => ({
+            replyText: "",
+            actions: [
+              kind === "click"
+                ? { id: "a", kind, x: 10, y: 10, label: "Archive", irreversibleHint: true }
+                : { id: "a", kind, x: 10, y: 10, toX: 200, toY: 200, irreversibleHint: true },
+            ],
+          }),
+          // Only the end point changes for the drag; the click changes under its only point.
+          elementAtPoint: async (x) =>
+            approved && changes && (kind === "click" || x === 200) ? swapped : button,
+          approval: async () => {
+            approved = true;
+            return { approved: true, method: "physical_click" };
+          },
+        });
+        const outcome = await h.engine.handleUtterance("archive this message for me");
+        expect(h.approvals).toHaveLength(1);
+        if (changes) {
+          expect(outcome.status).toBe("cancelled_screen_changed");
+          expect(h.executed).toEqual([]);
+        } else {
+          expect(outcome.status).toBe("completed_planned");
+          expect(h.executed.map((a) => a.id)).toEqual(["a"]);
+        }
+      }
+    }
+  });
+
+  it("classifies a scroll with the app under the pointer, not only the frontmost app", async () => {
+    const persiUnder = { role: "AXGroup", ownerAppName: "Persi", ownerBundleId: "com.specweave.studio" };
+    const vaultUnder = { role: "AXList", ownerAppName: "1Password", ownerBundleId: "com.1password.1password" };
+
+    const instantPersi = harness({ elementUnderPointer: async () => persiUnder });
+    expect((await instantPersi.engine.handleUtterance("scroll down")).status).toBe("denied_approval");
+    expect(instantPersi.executed).toEqual([]);
+
+    const instantVault = harness({ elementUnderPointer: async () => vaultUnder });
+    expect((await instantVault.engine.handleUtterance("scroll down")).status).toBe("denied_approval");
+    expect(instantVault.approvals.map((a) => a.kind)).toEqual(["scroll"]);
+    expect(instantVault.executed).toEqual([]);
+
+    const planned = harness({
+      elementUnderPointer: async () => persiUnder,
+      plan: async () => ({ replyText: "", actions: [{ id: "s", kind: "scroll", deltaY: -120 }] }),
+    });
+    expect((await planned.engine.handleUtterance("scroll down and read the next part")).status).toBe(
+      "denied_approval",
+    );
+    expect(planned.executed).toEqual([]);
+
+    const safariUnder = harness({
+      elementUnderPointer: async () => ({ role: "AXWebArea", ownerAppName: "Safari", ownerBundleId: "com.apple.Safari" }),
+    });
+    expect((await safariUnder.engine.handleUtterance("scroll down")).status).toBe("completed_instant");
+    expect(safariUnder.ops).toContain("execute:scroll");
   });
 });
