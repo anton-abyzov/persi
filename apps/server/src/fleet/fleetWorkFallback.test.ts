@@ -9,6 +9,7 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentId,
 } from "@specweave-studio/contracts";
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { parseTeamRulesText } from "@specweave-studio/shared/teamRules";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -107,7 +108,7 @@ describe("a machine's Tailscale fallback for work", () => {
         version: 1,
         machines: [{ environmentId: "env-m1", connectUrl: CONNECT_ORIGIN, tailscaleUrl: ORIGIN }],
       });
-      if (process.platform !== "win32")
+      if (HostProcessPlatform.defaultValue() !== "win32")
         expect((await NodeFSP.stat(f.fallbackFile)).mode & 0o777).toBe(0o600);
       expect((await f.add()).change).toBe("unchanged");
       for (const call of machine.calls) {
@@ -155,7 +156,7 @@ describe("a machine's Tailscale fallback for work", () => {
       expect(await f.fallback({ ...f.entry, url: moved })).toBeUndefined();
       expect(await f.fallback({ ...f.entry, url: ORIGIN })).toBeUndefined();
       expect(await f.fallback()).toBe(ORIGIN);
-      if (process.platform !== "win32") {
+      if (HostProcessPlatform.defaultValue() !== "win32") {
         await NodeFSP.chmod(f.fallbackFile, 0o666);
         expect(await f.fallback()).toBeUndefined();
         await NodeFSP.chmod(f.fallbackFile, 0o600);
@@ -168,7 +169,7 @@ describe("a machine's Tailscale fallback for work", () => {
     });
   });
 
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(HostProcessPlatform.defaultValue() === "win32")(
     "does not come back when a machine is removed while the file is untrusted",
     async () => {
       await scoped(fixture(fakeMachine({ origins: both }).fetcher), async (f) => {
