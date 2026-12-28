@@ -111,6 +111,7 @@ enum Jarvis2CaptureAndAX {
 
     static func elementAtPoint(x: Double, y: Double) -> (ok: Bool, detail: String, element: Jarvis2ElementInfo?) {
         guard AXIsProcessTrusted() else { return (false, "permission_required:accessibility", nil) }
+        guard Jarvis2InputLimits.validPoint(x: x, y: y) else { return (false, "invalid_coordinates", nil) }
         let systemWide = AXUIElementCreateSystemWide()
         var elementRef: AXUIElement?
         let err = AXUIElementCopyElementAtPosition(systemWide, Float(x), Float(y), &elementRef)

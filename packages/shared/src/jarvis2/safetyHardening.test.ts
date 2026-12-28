@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { classifyJarvis2Action, classifyJarvis2OpenUrl } from "./safetyAndCommands.ts";
+import { Schema } from "effect";
+
+import {
+  classifyJarvis2Action,
+  classifyJarvis2OpenUrl,
+  Jarvis2NativeRequestSchema,
+} from "./safetyAndCommands.ts";
 
 const SAFARI = { frontmostApp: "Safari", frontmostBundleId: "com.apple.Safari" };
 const XCODE = { frontmostApp: "Xcode", frontmostBundleId: "com.apple.dt.Xcode" };
@@ -178,5 +184,32 @@ describe("Jarvis 2 scroll target verification", () => {
       }).decision,
     ).toBe("harmless_immediate");
     expect(classifyJarvis2Action(scroll, SAFARI).decision).toBe("harmless_immediate");
+  });
+});
+
+describe("Jarvis 2 numeric bounds the helper can convert without trapping", () => {
+  const decode = Schema.decodeUnknownOption(Jarvis2NativeRequestSchema);
+
+  it("refuses huge, infinite or missing scroll amounts and out-of-range click points", () => {
+    for (const deltaY of [1e300, -1e12, 10_001, Number.POSITIVE_INFINITY, Number.NaN]) {
+      expect(classifyJarvis2Action({ id: "s", kind: "scroll", deltaY }, SAFARI).decision).toBe(
+        "blocked",
+      );
+    }
+    expect(
+      classifyJarvis2Action({ id: "s", kind: "scroll", deltaY: 6000 }, SAFARI).decision,
+    ).toBe("harmless_immediate");
+    expect(
+      classifyJarvis2Action({ id: "c", kind: "click", x: 1e300, y: 10, label: "OK" }, SAFARI)
+        .decision,
+    ).toBe("blocked");
+  });
+
+  it("the helper request schema rejects the same values", () => {
+    expect(decode({ id: "1", op: "scroll", deltaX: 0, deltaY: 1e300 })._tag).toBe("None");
+    expect(decode({ id: "1", op: "scroll", deltaX: 0, deltaY: -120 })._tag).toBe("Some");
+    expect(decode({ id: "1", op: "click", x: 1e300, y: 1 })._tag).toBe("None");
+    expect(decode({ id: "1", op: "element_at_point", x: 1, y: -1e300 })._tag).toBe("None");
+    expect(decode({ id: "1", op: "click", x: 640, y: 415 })._tag).toBe("Some");
   });
 });

@@ -18,18 +18,6 @@ enum Jarvis2InputAndApps {
         return true
     }
 
-    private static func isInsideAllowedAppDirectory(_ path: String) -> Bool {
-        let std = URL(fileURLWithPath: path).standardizedFileURL.path
-        let homeApps = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Applications").standardizedFileURL.path + "/"
-        let prefixes = [
-            "/Applications/",
-            "/System/Applications/",
-            "/System/Library/CoreServices/",
-            homeApps,
-        ]
-        return prefixes.contains { std.hasPrefix($0) }
-    }
-
     static func openOrFocusApp(named rawName: String) -> (ok: Bool, detail: String) {
         guard isSafeAppName(rawName) else {
             return (false, "invalid_app_name")
@@ -55,10 +43,11 @@ enum Jarvis2InputAndApps {
             "/System/Applications/Utilities/\(targetName).app",
             NSHomeDirectory() + "/Applications/\(targetName).app",
             targetName.caseInsensitiveCompare("Finder") == .orderedSame ? "/System/Library/CoreServices/Finder.app" : "",
-        ].filter { !$0.isEmpty && isInsideAllowedAppDirectory($0) }
+        ].filter { !$0.isEmpty }
 
-        if let path = candidates.first(where: { FileManager.default.fileExists(atPath: $0) }) {
-            let url = URL(fileURLWithPath: path).standardizedFileURL
+        // The real path, links resolved, must stay inside an allowed folder.
+        if let path = candidates.lazy.compactMap({ Jarvis2AppLocation.allowedRealPath($0) }).first {
+            let url = URL(fileURLWithPath: path)
             let cfg = NSWorkspace.OpenConfiguration()
             cfg.activates = true
             let sem = DispatchSemaphore(value: 0)
@@ -74,8 +63,9 @@ enum Jarvis2InputAndApps {
         }
 
         if let hint = resolved.bundleIdHint,
-           let url = ws.urlForApplication(withBundleIdentifier: hint),
-           isInsideAllowedAppDirectory(url.path) {
+           let found = ws.urlForApplication(withBundleIdentifier: hint),
+           let realPath = Jarvis2AppLocation.allowedRealPath(found.path) {
+            let url = URL(fileURLWithPath: realPath)
             let cfg = NSWorkspace.OpenConfiguration()
             cfg.activates = true
             let sem = DispatchSemaphore(value: 0)
@@ -93,6 +83,7 @@ enum Jarvis2InputAndApps {
 
     static func click(x: Double, y: Double, takeover: Jarvis2TakeoverDetector) -> (ok: Bool, detail: String) {
         guard AXIsProcessTrusted() else { return (false, "permission_required:accessibility") }
+        guard Jarvis2InputLimits.validPoint(x: x, y: y) else { return (false, "invalid_coordinates") }
         let pt = CGPoint(x: x, y: y)
         _ = takeover.recordPointerPosition(x: x, y: y, generatedByAgent: true)
         guard let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left),
@@ -114,19 +105,24 @@ enum Jarvis2InputAndApps {
 
     static func scroll(deltaX: Double, deltaY: Double) -> (ok: Bool, detail: String) {
         guard AXIsProcessTrusted() else { return (false, "permission_required:accessibility") }
+        guard let wheelY = Jarvis2InputLimits.scrollWheel(deltaY),
+              let wheelX = Jarvis2InputLimits.scrollWheel(deltaX)
+        else {
+            return (false, "invalid_scroll_delta")
+        }
         guard let ev = CGEvent(
             scrollWheelEvent2Source: nil,
             units: .pixel,
             wheelCount: 2,
-            wheel1: Int32(deltaY),
-            wheel2: Int32(deltaX),
+            wheel1: wheelY,
+            wheel2: wheelX,
             wheel3: 0
         ) else {
             return (false, "cgevent_scroll_failed")
         }
         ev.setIntegerValueField(.eventSourceUserData, value: agentEventUserDataTag)
         ev.post(tap: .cghidEventTap)
-        return (true, "scrolled:\(Int(deltaX)),\(Int(deltaY))")
+        return (true, "scrolled:\(wheelX),\(wheelY)")
     }
 
     static func typeText(_ text: String) -> (ok: Bool, detail: String) {
@@ -161,7 +157,7 @@ enum Jarvis2InputAndApps {
             default: keyName = part
             }
         }
-        guard let keyCode = virtualKeyCode(for: keyName) else {
+        guard let keyCode = Jarvis2KeyMap.virtualKeyCode(for: keyName) else {
             return (false, "unknown_key:\(keyName)")
         }
         guard let down = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true),
@@ -177,18 +173,5 @@ enum Jarvis2InputAndApps {
         usleep(15_000)
         up.post(tap: .cghidEventTap)
         return (true, "hotkey:\(chord)")
-    }
-
-    private static func virtualKeyCode(for name: String) -> CGKeyCode? {
-        let table: [String: CGKeyCode] = [
-            "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
-            "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19,
-            "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28,
-            "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "return": 36,
-            "enter": 36, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46, "tab": 48, "space": 49,
-            "delete": 51, "backspace": 51, "escape": 53, "esc": 53, "left": 123, "right": 124,
-            "down": 125, "up": 126,
-        ]
-        return table[name]
     }
 }

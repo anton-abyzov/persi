@@ -1,6 +1,7 @@
 import CoreGraphics
 import Darwin
 import Foundation
+import Security
 
 /// Pure or Foundation-only safety checks shared by the helper and the headless tests in
 /// `tests/PureChecksTests.swift` (`check.sh pure`). Nothing here posts events, opens a window or
@@ -285,5 +286,121 @@ enum Jarvis2PathLinks {
             if isAlias && !isSymlink { return "finder_alias_blocked" }
         }
         return nil
+    }
+}
+
+/// Virtual key codes for every key name the TypeScript side can send in a hotkey chord
+/// (`packages/shared/src/jarvis2/safetyAndCommands.ts`: letters, digits, f1-f12, arrows, page and
+/// edge keys, return, tab, space, delete, escape and the punctuation keys).
+enum Jarvis2KeyMap {
+    static let table: [String: CGKeyCode] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
+        "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19,
+        "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28,
+        "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "return": 36,
+        "enter": 36, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44,
+        "n": 45, "m": 46, ".": 47, "tab": 48, "space": 49, "`": 50,
+        "delete": 51, "backspace": 51, "escape": 53, "esc": 53,
+        "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100,
+        "f9": 101, "f10": 109, "f11": 103, "f12": 111,
+        "home": 115, "pageup": 116, "forwarddelete": 117, "end": 119, "pagedown": 121,
+        "left": 123, "right": 124, "down": 125, "up": 126,
+    ]
+
+    static func virtualKeyCode(for name: String) -> CGKeyCode? {
+        table[name]
+    }
+}
+
+/// Bounds on numbers from a request, checked before any conversion that would trap
+/// (`Int32(1e300)` and `Int(Double.infinity)` crash the helper). Same limits as the TypeScript
+/// request schema: `JARVIS2_MAX_GESTURE_COORD` and `JARVIS2_MAX_SCROLL_DELTA`.
+enum Jarvis2InputLimits {
+    static let maxCoord = 16_384.0
+    static let maxScrollDelta = 10_000.0
+
+    static func validPoint(x: Double, y: Double) -> Bool {
+        x.isFinite && y.isFinite && abs(x) <= maxCoord && abs(y) <= maxCoord
+    }
+
+    /// The wheel value for one scroll axis, or nil when the delta is not finite or out of range.
+    static func scrollWheel(_ delta: Double) -> Int32? {
+        guard delta.isFinite, abs(delta) <= maxScrollDelta else { return nil }
+        return Int32(delta.rounded(.towardZero))
+    }
+}
+
+/// Where an app may be opened from. The real path (every symbolic link resolved) must sit inside
+/// the real path of an allowed folder, so a link in ~/Applications to a bundle elsewhere is refused.
+enum Jarvis2AppLocation {
+    static func allowedRoots(home: String) -> [String] {
+        [
+            "/Applications",
+            "/System/Applications",
+            "/System/Library/CoreServices",
+            // Safari and other cryptex apps: /Applications/Safari.app links here.
+            "/System/Cryptexes/App/System/Applications",
+            "/System/Volumes/Preboot/Cryptexes/App/System/Applications",
+            (home as NSString).appendingPathComponent("Applications"),
+        ]
+    }
+
+    static func realPath(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    /// The bundle's real path when it exists inside an allowed folder, else nil.
+    static func allowedRealPath(_ path: String, home: String = NSHomeDirectory()) -> String? {
+        guard let real = realPath(path) else { return nil }
+        let roots = allowedRoots(home: home).compactMap { realPath($0) }
+        return roots.contains { real.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/") } ? real : nil
+    }
+}
+
+/// Static code-signature check of an app bundle on disk (no UI, no prompt, nothing launched).
+/// The bundle must carry an Apple-issued certificate chain, the expected bundle identifier and,
+/// when this helper is itself signed with a team, the same team identifier.
+enum Jarvis2CodeIdentity {
+    /// Apple team identifiers are ten upper-case letters or digits; anything else is ignored.
+    static func isTeamIdentifier(_ value: String) -> Bool {
+        value.count == 10 && value.allSatisfy { ("A"..."Z").contains($0) || ("0"..."9").contains($0) }
+    }
+
+    static func requirementText(bundleId: String, teamId: String?) -> String {
+        var text = "identifier \"\(bundleId)\" and anchor apple generic"
+        if let teamId, isTeamIdentifier(teamId) {
+            text += " and certificate leaf[subject.OU] = \"\(teamId)\""
+        }
+        return text
+    }
+
+    /// The team identifier this process is signed with, or nil for an unsigned or ad hoc build.
+    static func ownTeamIdentifier() -> String? {
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return nil }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else { return nil }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let dict = info as? [String: Any],
+              let team = dict[kSecCodeInfoTeamIdentifier as String] as? String,
+              isTeamIdentifier(team)
+        else { return nil }
+        return team
+    }
+
+    /// True only when the bundle at `path` is validly signed and meets `requirement`.
+    static func satisfies(path: String, requirement: String) -> Bool {
+        var staticCode: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &staticCode) == errSecSuccess,
+              let staticCode
+        else { return false }
+        var req: SecRequirement?
+        guard SecRequirementCreateWithString(requirement as CFString, [], &req) == errSecSuccess, let req else {
+            return false
+        }
+        return SecStaticCodeCheckValidity(staticCode, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), req) == errSecSuccess
     }
 }
