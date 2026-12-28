@@ -261,7 +261,7 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
       void runWindowEffect(electronShell.openExternal(url).pipe(Effect.ignore)),
     // 1884: checked again once the window exists, so an agent start meanwhile wins.
     // 2034: and while views are being closed for Jarvis, so a window being made cannot outlast it.
-    blocked: () => liveControlGate.agentRunning || screenViewing.closing,
+    blocked: () => liveControlGate.voiceAgentRunning || screenViewing.closing,
   });
   // 2034: Persi Jarvis starts here while this app shows another machine. Viewer windows close; a
   // view inside an app window is asked to end, and its page ends it as its End button would.
@@ -303,7 +303,7 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
           if (contents === undefined) return "invalid" as const;
           // 1884: Ask Persi captures this screen; another machine's picture stays off it.
           if (
-            (liveControlGate.agentRunning || screenViewing.closing) &&
+            (liveControlGate.voiceAgentRunning || screenViewing.closing) &&
             !screenViewing.holds(contents.id, input.token)
           )
             return "busy" as const;
@@ -381,7 +381,7 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
           ? Effect.succeed("invalid" as const)
           : // 1884: no new viewer window while Ask Persi captures this screen, or (2034) while
             // views close so it can start.
-            liveControlGate.agentRunning || screenViewing.closing
+            liveControlGate.voiceAgentRunning || screenViewing.closing
             ? Effect.succeed("busy" as const)
             : Effect.promise(() => viewerWindows.open(input.environmentId, input.name)),
     }),
@@ -692,7 +692,7 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
     changed: () => republish(),
     control: controlDeps,
     admitViewer: () => liveControlGate.admitViewer(),
-    viewerBusy: () => liveControlGate.agentRunning,
+    viewerBusy: () => liveControlGate.voiceAgentRunning,
   });
   const recordLink = (link: ScreenShareHostLink) => {
     if (link !== "refused" && link !== "replaced") return;

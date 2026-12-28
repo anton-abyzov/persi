@@ -323,6 +323,17 @@ describe("Live Control in the main process", () => {
     child.emit("close", 0);
   });
 
+  it("names the new Persi Jarvis when it holds control, not an open Live Control", async () => {
+    expect(liveControlGate.begin("jarvis2")).toBe(true);
+    try {
+      await openLiveControl(mac, notify);
+      expect(notify).toHaveBeenCalledWith("Stop Persi Jarvis (new) before opening Live Control.");
+      expect(spawn).not.toHaveBeenCalled();
+    } finally {
+      liveControlGate.end();
+    }
+  });
+
   it("ships a separate Mac executable and launches it without arguments, logs or provider credentials", async () => {
     const [voice, live] = macVoicePrograms("studio-voice");
     expect(voice.sources).toEqual(["native/voice/main.swift"]);

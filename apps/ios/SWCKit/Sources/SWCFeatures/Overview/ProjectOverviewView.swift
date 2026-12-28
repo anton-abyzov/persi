@@ -83,6 +83,7 @@ struct ProjectOverviewView: View {
       }
     }
     .listStyle(.plain)
+    .readableListMargins()
     .onChange(of: query) { _, query in finder.queryChanged(query, engine: model.engine) }
     .onDisappear { finder.close() }
     .scrollContentBackground(.hidden)

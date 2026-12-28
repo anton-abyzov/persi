@@ -18,23 +18,23 @@ struct ConnectPhonesCard: View {
     GroupedCard(label: "Your phones", footer: loadError ?? Self.footer) {
       if let phones {
         if phones.isEmpty {
-          WeaveRow("No phones on this account yet", symbol: "iphone")
+          WeaveRow("No phones on this account yet", symbol: DeviceKind.current.symbol)
         }
         ForEach(phones) { phone in
           WeaveRow(phone.title, subtitle: phone.settingsSubtitle(), stacksTrailing: true, action: removing == nil ? { pendingRemoval = phone } : nil) {
-            WeaveRowSymbol("iphone")
+            WeaveRowSymbol(phone.kind.symbol)
           } trailing: {
             if removing == phone.id {
               ProgressView().controlSize(.small)
             } else {
-              WeaveRowTrailingText(phone.isThisPhone ? "This iPhone" : nil)
+              WeaveRowTrailingText(phone.isThisPhone ? "This \(DeviceKind.current.noun)" : nil)
             }
           }
-          .accessibilityHint("Removes this phone from your account")
+          .accessibilityHint("Removes this \(phone.kind.generic) from your account")
         }
       } else if loadError == nil {
         WeaveRow("Loading phones") {
-          WeaveRowSymbol("iphone")
+          WeaveRowSymbol(DeviceKind.current.symbol)
         } trailing: {
           ProgressView().controlSize(.small)
         }
@@ -59,14 +59,14 @@ struct ConnectPhonesCard: View {
 
   /// `isThisPhone` is set when the relay marks the row as the caller's
   /// session or its device id is this phone's own, so removing it here is
-  /// always announced as signing this iPhone out.
-  static func confirmTitle(_ phone: ConnectPhone) -> String {
-    phone.isThisPhone ? "Remove this iPhone?" : "Remove \(phone.title)?"
+  /// always announced as signing this device out.
+  static func confirmTitle(_ phone: ConnectPhone, on kind: DeviceKind = .current) -> String {
+    phone.isThisPhone ? "Remove this \(kind.noun)?" : "Remove \(phone.title)?"
   }
 
-  static func confirmMessage(_ phone: ConnectPhone) -> String {
+  static func confirmMessage(_ phone: ConnectPhone, on kind: DeviceKind = .current) -> String {
     phone.isThisPhone
-      ? "This signs this iPhone out of Persi. It forgets the computers it reached through your account. Computers you connected with a QR code stay."
+      ? "This signs this \(kind.noun) out of Persi. It forgets the computers it reached through your account. Computers you connected with a QR code stay."
       : "\(phone.title) stops getting notifications and signs out. It can't reach your computers until it signs in again."
   }
 
@@ -98,13 +98,19 @@ struct ConnectPhonesCard: View {
 }
 
 extension ConnectPhone {
-  /// The model; builds before November 2026 could only report "iPhone" for newer phones.
-  private var knownModel: String? { model == "iPhone" ? nil : model }
+  /// What an app reports when it knows only the kind of device: builds before
+  /// November 2026 for newer phones, and iPhone-only builds for every iPad.
+  private static let kindsOnly: Set<String> = [DeviceKind.phone.noun, DeviceKind.tablet.noun]
+
+  /// This row's own kind, from what it reported: it may be another device.
+  var kind: DeviceKind { DeviceKind(identifier: model ?? label) }
+
+  private var knownModel: String? { model.flatMap { Self.kindsOnly.contains($0) ? nil : $0 } }
 
   /// The chosen name, else the model: a phone's own name usually reads just "iPhone".
   var title: String {
-    guard label == "iPhone" || label == model else { return label }
-    return knownModel ?? "iPhone"
+    guard Self.kindsOnly.contains(label) || label == model else { return label }
+    return knownModel ?? kind.noun
   }
 
   /// "iPhone 16 Pro · iOS 27 · App 0.1.4 · Seen 2 hr ago". This phone is in use, so no time.
@@ -112,10 +118,10 @@ extension ConnectPhone {
     var parts: [String] = []
     if let knownModel {
       if knownModel != title { parts.append(knownModel) }
-    } else if label == "iPhone" {
+    } else if Self.kindsOnly.contains(label) {
       parts.append("Model shows after the app updates")
     }
-    if let iosMajorVersion { parts.append("iOS \(iosMajorVersion)") }
+    if let iosMajorVersion { parts.append("\(kind.systemName) \(iosMajorVersion)") }
     if let appVersion { parts.append(isDevBuild ? "App \(appVersion) (dev build)" : "App \(appVersion)") }
     if !isThisPhone, let lastSeen {
       let seen = MachineSummary.relative(lastSeen, now: now)

@@ -76,6 +76,7 @@ final class MobileReadabilityUITests: SWCUITestCase {
   func testThreadsButtonExposesProjectConversations() throws {
     launch(fixture: "readability")
     waitForHome()
+    try requireModalDrawer("it already holds the project's threads, so the chat has no Threads button")
     openProject("SpecWeave")
     tap(app.buttons["chat.threads"])
     waitFor(text(startingWith: "Threads"))

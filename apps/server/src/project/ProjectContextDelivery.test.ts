@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import {
   DEFAULT_PROJECT_WORKSPACE_SETTINGS,
   EventId,
@@ -75,6 +75,11 @@ const compact = (
 it.layer(layer)("Project context durable delivery", (it) => {
   it.effect("sends the full context again after the thread was in another project", () =>
     Effect.gen(function* () {
+      // One millisecond for every delivery: their order must not depend on the clock.
+      yield* Effect.acquireRelease(
+        Effect.sync(() => vi.useFakeTimers({ toFake: ["Date"] })),
+        () => Effect.sync(() => vi.useRealTimers()),
+      );
       const home = yield* seed("round-trip-home");
       const away = {
         ...(yield* seed("round-trip-away")),

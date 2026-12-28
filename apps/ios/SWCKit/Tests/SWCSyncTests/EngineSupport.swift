@@ -112,6 +112,9 @@ final class FakeMachine: Sendable {
   private let failures = Mutex<[String: String]>([:])
   private let answers = Mutex<[String: String]>([:])
   func answer(_ tag: String, with json: String) { answers.withLock { $0[tag] = json } }
+  private let silent = Mutex<Set<String>>([])
+  /// The next call of `tag` reaches the machine, and its answer never comes back.
+  func loseAnswer(to tag: String) { silent.withLock { _ = $0.insert(tag) } }
   /// What `server.getConfig` answers.
   let configJSON: String
 
@@ -150,6 +153,7 @@ final class FakeMachine: Sendable {
       requests.append(frame)
       let id = frame["id"]?.intValue ?? 0
       let tag = frame["tag"]?.stringValue ?? ""
+      if silent.withLock({ $0.remove(tag) }) != nil { return [] }
       if let error = failures.withLock({ $0.removeValue(forKey: tag) }) {
         return [#"{"_tag":"Exit","requestId":\#(id),"exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":\#(error)}]}}"#]
       }

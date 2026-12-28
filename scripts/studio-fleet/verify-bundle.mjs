@@ -141,14 +141,16 @@ const version = execFileSync(process.execPath, [join(root, "bin.mjs"), "--versio
   encoding: "utf8",
   timeout: 30_000,
 }).trim();
-assert.equal(version, `specweave-studio v${artifactVersion}`);
+// Nothing here names a command (the entry is bin.mjs and the environment is bare), so the CLI
+// prints its default name: DEFAULT_CLI_NAME in packages/shared/src/cliNames.ts.
+assert.equal(version, `persi v${artifactVersion}`);
 const help = execFileSync(process.execPath, [join(root, "bin.mjs"), "--help"], {
   cwd: root,
   env,
   encoding: "utf8",
   timeout: 30_000,
 });
-assert.ok(help.includes("specweave-studio") && help.includes("start"));
+assert.ok(help.includes("persi") && help.includes("start"));
 // The helper as it sits in the extracted tree: tar must have kept its place and its mode. A
 // bundle always has one (see bundle.mjs): every archive, and every directory whose manifest names
 // a platform.

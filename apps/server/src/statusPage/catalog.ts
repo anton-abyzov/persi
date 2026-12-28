@@ -13,10 +13,11 @@ import {
 import type { StudioFleetSnapshot } from "@specweave-studio/contracts/studioFleet";
 import { isTailnetHost } from "@specweave-studio/shared/hostClassification";
 import { isSafeguardRefusalMessage } from "@specweave-studio/shared/orchestrationV2ThreadError";
+import * as DateTime from "effect/DateTime";
 
 import type { FeedReading } from "./feeds.ts";
 
-export type FeedId = "claude" | "openai" | "github" | "google" | "xai" | "tailscale";
+export type FeedId = "claude" | "openai" | "github" | "google" | "xai" | "tailscale" | "persi";
 
 export const FEEDS: Record<
   FeedId,
@@ -51,6 +52,11 @@ export const FEEDS: Record<
     url: "https://status.tailscale.com/api/v2/summary.json",
     pageUrl: "https://status.tailscale.com",
     label: "status.tailscale.com",
+  },
+  persi: {
+    url: "https://status.persi.dev/status.json",
+    pageUrl: "https://status.persi.dev/",
+    label: "status.persi.dev",
   },
 };
 
@@ -246,6 +252,8 @@ export interface BuiltService {
   readonly tracksIncidents: boolean;
   /** Offline so long it no longer counts; its open incident is closed. */
   readonly dormant?: boolean;
+  /** When the source's data expires, for clients that keep an old snapshot. */
+  readonly staleAt?: string;
 }
 
 export const OBSERVED_WINDOW_MS = 60 * 60 * 1000;
@@ -278,7 +286,7 @@ export function neededFeeds(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly showTailscale: boolean;
 }): ReadonlyArray<FeedId> {
-  const feeds = new Set<FeedId>(["github"]);
+  const feeds = new Set<FeedId>(["github", "persi"]);
   for (const kind of configuredProviderKinds(input.providers)) feeds.add(PROVIDERS[kind].feed);
   if (input.showTailscale) feeds.add("tailscale");
   return [...feeds];
@@ -719,7 +727,38 @@ export function buildStatusServices(input: StatusInputs): ReadonlyArray<BuiltSer
     tracksIncidents: false,
   });
 
+  services.push(persiServices(input.feeds.persi, input.now));
+
   return services;
+}
+
+/** The page finds Persi's public services by this id and gives them their own section. */
+const PERSI_SERVICES_ID = "persi-services";
+
+/**
+ * Persi's hosted services from its public status page, one component each. It
+ * has no components when the page could not be read or its data is too old, so
+ * nothing from an old reading is shown. In the "dependencies" group because
+ * older clients refuse a group they do not know.
+ */
+function persiServices(feed: FeedReading | undefined, now: number): BuiltService {
+  const stale = feed?.staleAtMs !== undefined && now > feed.staleAtMs;
+  return {
+    id: PERSI_SERVICES_ID,
+    group: "dependencies",
+    name: "Persi services",
+    level: feed === undefined || stale ? "unknown" : feed.level,
+    detail:
+      feed === undefined ? "Not checked yet." : stale ? "Persi status is out of date" : feed.detail,
+    source: FEEDS.persi.label,
+    sourceUrl: FEEDS.persi.pageUrl,
+    dependents: ["Phone and browser access", "Sign-in", "App updates"],
+    components: feed === undefined || stale ? [] : feed.components,
+    tracksIncidents: false,
+    ...(feed?.staleAtMs === undefined
+      ? {}
+      : { staleAt: DateTime.formatIso(DateTime.makeUnsafe(feed.staleAtMs)) }),
+  };
 }
 
 /** Public incidents for the services shown, re-keyed to the service ids. */

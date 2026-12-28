@@ -21,9 +21,11 @@ public struct SpokenSend: Hashable, Sendable {
     make(words, surface: "watch", note: SpokenText.listeningNote(for:))
   }
 
-  /// Said on the iPhone, in the car or to Siri through the phone.
-  public static func phone(_ words: String) -> SpokenSend {
-    make(words, surface: "phone", note: PhoneVoiceNote.note(for:))
+  /// Said on the iPhone or iPad, in the car or to Siri through either. The
+  /// surface stays "phone": it is the machine's word for this app. Only the
+  /// written note names the device.
+  public static func phone(_ words: String, on kind: DeviceKind = .current) -> SpokenSend {
+    make(words, surface: "phone") { PhoneVoiceNote.note(for: $0, device: kind.noun) }
   }
 
   private static func make(_ words: String, surface: String, note: (String) -> String) -> SpokenSend {

@@ -21,7 +21,8 @@ public struct DrawerContainer<Drawer: View, Content: View>: View {
   @Binding var isOpen: Bool
   @Binding var isCollapsed: Bool
   /// The column holds a conversation rather than a list, so it opens at half
-  /// the scene, on the Duo's hinge, and may grow further.
+  /// the scene, on the Duo's hinge, up to a readable width on an iPad, and may
+  /// grow further.
   let isChatColumn: Bool
   /// The chat column takes the whole width and the content waits off screen,
   /// laid out at its usual size so it comes back unchanged.
@@ -206,7 +207,7 @@ public struct DrawerContainer<Drawer: View, Content: View>: View {
   }
 
   private func restingWidth(scene: CGFloat) -> CGFloat {
-    savedWidth ?? (isChatColumn ? scene * 0.5 : min(max(scene * 0.42, 288), 420))
+    savedWidth ?? DrawerColumn.restingWidth(scene: scene, isChat: isChatColumn)
   }
 
   private func columnWidth(scene: CGFloat) -> CGFloat {
@@ -301,6 +302,15 @@ public struct DrawerContainer<Drawer: View, Content: View>: View {
 
   private func close() {
     withAnimation(animation) { isOpen = false }
+  }
+}
+
+/// The wide column's width until the person drags its divider.
+nonisolated enum DrawerColumn {
+  /// A chat takes half the scene up to 1,120 points and stays at 560 beyond,
+  /// so on a large iPad the screen beside it gets the rest.
+  static func restingWidth(scene: CGFloat, isChat: Bool) -> CGFloat {
+    isChat ? min(scene * 0.5, 560) : min(max(scene * 0.42, 288), 420)
   }
 }
 

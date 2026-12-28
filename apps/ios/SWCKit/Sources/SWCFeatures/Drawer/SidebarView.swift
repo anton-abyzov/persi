@@ -564,7 +564,7 @@ private struct SidebarItemRow: ViewModifier {
 
   func body(content: Content) -> some View {
     let selected = router.sidebarSelection(in: model) == item
-    Button { router.select(item) } label: { content }
+    Button { router.select(item) } label: { content.pointerHighlight() }
       .buttonStyle(.plain)
       .accessibilityAddTraits(selected ? .isSelected : [])
       .sidebarRowStyle(selected: selected)

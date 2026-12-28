@@ -89,6 +89,20 @@ import Testing
     #expect(url.absoluteString == "ws://192.168.1.20:8319/ws?wsTicket=a%2Bb%2Fc%3D%3D&orchestrationProtocol=2&clientSurface=mobile&clientOs=iOS&clientDeviceType=phone&connectionMethod=direct")
   }
 
+  @Test func anIPadConnectsAsATablet() async throws {
+    let connector = FakeConnector()
+    var configuration = configuration()
+    configuration.clientParameters = MachineConnection.clientParameters(for: .tablet)
+    let connection = MachineConnection(
+      record: record(["https://m4.tail1234.ts.net"]), credentials: credentials(),
+      http: MachineHTTP(transport: http(Server()), now: { Self.now }), connector: connector, configuration: configuration
+    )
+    await connection.setActive(true)
+    #expect(await wait(for: .connected, on: connection))
+    #expect(connector.urls.map(\.absoluteString) == ["wss://m4.tail1234.ts.net/ws?wsTicket=tk.sig&orchestrationProtocol=2&clientSurface=mobile&clientOs=iOS&clientDeviceType=tablet&connectionMethod=direct"])
+    await connection.setActive(false)
+  }
+
   @Test func rejectedTicketNeedsRepair() async throws {
     let fake = http(Server(ticket: { (401, Captured.invalidCredential) }))
     let connector = FakeConnector()

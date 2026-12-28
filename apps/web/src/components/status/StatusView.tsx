@@ -15,14 +15,16 @@ import {
   TriangleAlertIcon,
   WrenchIcon,
 } from "lucide-react";
-import { useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { RefreshIcon } from "../ui/refresh-icon";
 import {
+  PERSI_STATUS_PAGE_URL,
   STATUS_LEVEL_STYLES,
+  expirePersiServices,
   formatAge,
   formatClock,
   formatShortDate,
@@ -31,6 +33,7 @@ import {
   formatUptime,
   groupPastIncidents,
   groupStatusServices,
+  persiServicesView,
   statusHeadline,
   statusLabel,
   type StatusGroupView,
@@ -369,6 +372,53 @@ function GroupSection({
   );
 }
 
+/**
+ * Persi's hosted services from its public page. No daily bars: the history is
+ * on that page, and past green days must not sit beside an unreadable status.
+ */
+function PersiServicesSection({
+  view,
+}: {
+  view: NonNullable<ReturnType<typeof persiServicesView>>;
+}) {
+  return (
+    <section data-testid="status-persi-services">
+      <div className="mb-1.5 flex items-baseline justify-between gap-3 px-1">
+        <h2 className="font-semibold text-sm">Persi services</h2>
+        <span className="text-xs">
+          <ExternalLink href={PERSI_STATUS_PAGE_URL}>Open status.persi.dev</ExternalLink>
+        </span>
+      </div>
+      {view.message === null ? (
+        <ul className="divide-y rounded-xl border bg-card text-card-foreground">
+          {view.rows.map((row) => (
+            <li
+              key={row.id}
+              data-service-id={row.id}
+              className="flex items-start justify-between gap-3 px-4 py-2.5 sm:px-5"
+            >
+              <div className="min-w-0">
+                <p className="font-medium text-sm">{row.name}</p>
+                {row.detail ? (
+                  <p className="mt-0.5 line-clamp-2 break-words text-muted-foreground text-xs">
+                    {row.detail}
+                  </p>
+                ) : null}
+              </div>
+              <LevelLabel level={row.level} label={row.label} />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="flex items-center gap-2 rounded-xl border bg-card px-4 py-3 text-muted-foreground text-sm sm:px-5">
+          <LevelIcon level="unknown" className="size-4 shrink-0" />
+          {view.message}
+        </p>
+      )}
+    </section>
+  );
+}
+
 function OpenIncidents({
   incidents,
   names,
@@ -510,9 +560,13 @@ export function StatusView({
   error: string | null;
   onRefresh: (() => void) | null;
 }) {
-  const services = snapshot?.services ?? [];
+  const services = useMemo(
+    () => expirePersiServices(snapshot?.services ?? [], now),
+    [snapshot, now],
+  );
   const headline = useMemo(() => statusHeadline(services), [services]);
   const groups = useMemo(() => groupStatusServices(services), [services]);
+  const persiServices = useMemo(() => persiServicesView(services), [services]);
   const names = useMemo(
     () => new Map(services.map((service) => [service.id, service.name])),
     [services],
@@ -575,7 +629,12 @@ export function StatusView({
       {open.length > 0 ? <OpenIncidents incidents={open} names={names} /> : null}
 
       {groups.map((group) => (
-        <GroupSection key={group.id} group={group} incidents={incidents} />
+        <Fragment key={group.id}>
+          <GroupSection group={group} incidents={incidents} />
+          {group.id === "app" && persiServices ? (
+            <PersiServicesSection view={persiServices} />
+          ) : null}
+        </Fragment>
       ))}
 
       <PastIncidents incidents={incidents} names={names} />

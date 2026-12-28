@@ -20,7 +20,6 @@ import {
   POSIX_PROCESS_LIST_ENV,
   parseWindowsProcessList,
   posixStartedEpochMs,
-  windowsKillScript,
   type ProcessEntry,
 } from "./ownedProcessTree.ts";
 import { signalProcessGroup } from "./processGroup.ts";
@@ -739,6 +738,12 @@ export function resolveLiveTargetsForEntry(input: {
   return { processes: matched, eligibleGroups };
 }
 
+export function isOwnerlessNonShared(blocked: BlockedProviderProcess): boolean {
+  return (
+    !blocked.shared && blocked.threadId === undefined && blocked.providerInstanceId === undefined
+  );
+}
+
 export function blockedMatchesThread(
   blocked: BlockedProviderProcess,
   threadId: string,
@@ -749,7 +754,7 @@ export function blockedMatchesThread(
     if (blocked.providerInstanceId !== undefined) {
       return providerInstanceId === undefined || blocked.providerInstanceId === providerInstanceId;
     }
-    return true;
+    return false;
   }
   if (blocked.providerInstanceId !== undefined) {
     if (providerInstanceId !== undefined && blocked.providerInstanceId === providerInstanceId) {
@@ -998,22 +1003,167 @@ export function collectEnvOrphanCandidates(input: {
   return results;
 }
 
+export function isOwnerLive(
+  entry: ProviderProcessEntry,
+  serverPid: number,
+  byPid: ReadonlyMap<number, ObservedProcess>,
+  currentOwner: ObservedProcess | undefined,
+): "self" | "peer" | "dead" {
+  if (
+    entry.owner.pid === serverPid &&
+    currentOwner !== undefined &&
+    entry.owner.startTime === currentOwner.startTime
+  ) {
+    return "self";
+  }
+  const liveOwner = byPid.get(entry.owner.pid);
+  if (
+    liveOwner !== undefined &&
+    !liveOwner.zombie &&
+    entry.owner.startTime.length > 0 &&
+    liveOwner.startTime === entry.owner.startTime
+  ) {
+    return "peer";
+  }
+  return "dead";
+}
+
+export interface ReapRecoveryResult {
+  readonly inspectedEntries: number;
+  readonly clearedEntries: number;
+  readonly skippedLiveOwnerEntries: number;
+  readonly stoppedPids: ReadonlyArray<number>;
+  readonly stoppedThreadIds: ReadonlyArray<string>;
+  readonly blocked: ReadonlyArray<BlockedProviderProcess>;
+  readonly isBlocked: (threadId: string, providerInstanceId?: string) => boolean;
+  readonly blockedReasonFor: (threadId: string, providerInstanceId?: string) => string | undefined;
+}
+
+export function buildRecoveryResult(result: {
+  readonly inspectedEntries: number;
+  readonly clearedEntries: number;
+  readonly skippedLiveOwnerEntries: number;
+  readonly stoppedPids: ReadonlyArray<number>;
+  readonly stoppedThreadIds: ReadonlyArray<string>;
+  readonly blocked: ReadonlyArray<BlockedProviderProcess>;
+}): ReapRecoveryResult {
+  return {
+    ...result,
+    isBlocked: (threadId, providerInstanceId) =>
+      result.blocked.some((item) => blockedMatchesThread(item, threadId, providerInstanceId)),
+    blockedReasonFor: (threadId, providerInstanceId) =>
+      result.blocked.find((item) => blockedMatchesThread(item, threadId, providerInstanceId))
+        ?.reason,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Default OS host (macOS / Linux / Windows)
 // ---------------------------------------------------------------------------
 
-const WINDOWS_PROCESS_LIST_SCRIPT =
-  "$ErrorActionPreference='Stop';" +
-  "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId," +
-  "@{n='Start';e={if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc().ToString() } else { $null }}}," +
-  "CommandLine | ConvertTo-Json -Compress";
+/**
+ * Pure-.NET Windows PowerShell 5.1 process query and kill scripts with module auto-loading
+ * disabled (`$PSModuleAutoLoadingPreference='None'`) and zero `Import-Module` calls.
+ * Avoiding cmdlets from `CimCmdlets`, `Microsoft.PowerShell.Utility`, and
+ * `Microsoft.PowerShell.Management` eliminates both the 18-33s module-analysis cache scan
+ * when `PSModuleAnalysisCachePath` is absent / `LOCALAPPDATA` is fresh and execution-policy
+ * failures when importing system module manifests.
+ */
+const windowsWmiProcessJsonScript = (wql: string): string =>
+  [
+    "$ErrorActionPreference='Stop'",
+    "$PSModuleAutoLoadingPreference='None'",
+    "try{[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)}catch{}",
+    `$s=[System.Management.ManagementObjectSearcher]::new('${wql}')`,
+    "$sb=[System.Text.StringBuilder]::new('[')",
+    "$first=$true",
+    "$inv=[System.Globalization.CultureInfo]::InvariantCulture",
+    "try{",
+    "foreach($p in $s.Get()){",
+    "$pidVal=$p['ProcessId'];$ppidVal=$p['ParentProcessId']",
+    "if($null -eq $pidVal -or $null -eq $ppidVal){continue}",
+    "if(-not $first){[void]$sb.Append(',')}",
+    "$first=$false",
+    "$st='null'",
+    "$cd=$p['CreationDate']",
+    "if($null -ne $cd){$d=([string]$cd).Trim();if($d.Length -ge 25){try{" +
+      "$u=[System.DateTime]::ParseExact($d.Substring(0,21),'yyyyMMddHHmmss.ffffff',$inv," +
+      "([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal));" +
+      `$st='"'+$u.AddMinutes(-[int]::Parse($d.Substring(21),$inv)).ToFileTimeUtc().ToString($inv)+'"'` +
+      "}catch{}}}",
+    "$c=$p['CommandLine'];$cmd='\"\"'",
+    "if($null -ne $c){",
+    String.raw`$esc=([string]$c).Replace('\','\\').Replace('"','\"').Replace([string][char]8,'\b').Replace([string][char]12,'\f').Replace([string][char]10,'\n').Replace([string][char]13,'\r').Replace([string][char]9,'\t')`,
+    String.raw`if($esc -match '[\x00-\x1f]'){$esc=[System.Text.RegularExpressions.Regex]::Replace($esc,'[\x00-\x1f]',{param($m);'\u'+([int][char]$m.Value[0]).ToString('x4')})}`,
+    `$cmd='"'+$esc+'"'`,
+    "}",
+    `[void]$sb.Append('{"ProcessId":').Append(([uint32]$pidVal).ToString($inv)).Append(',"ParentProcessId":').Append(([uint32]$ppidVal).ToString($inv)).Append(',"Start":').Append($st).Append(',"CommandLine":').Append($cmd).Append('}')`,
+    "}",
+    "}finally{$s.Dispose()}",
+    "[void]$sb.Append(']')",
+    "[Console]::Out.WriteLine($sb.ToString())",
+  ].join("\n");
+
+const WINDOWS_PROCESS_LIST_SCRIPT = windowsWmiProcessJsonScript(
+  "SELECT ProcessId,ParentProcessId,CreationDate,CommandLine FROM Win32_Process",
+);
 
 const windowsSingleProcessScript = (pid: number): string =>
-  "$ErrorActionPreference='Stop';" +
-  `Get-CimInstance Win32_Process -Filter "ProcessId=${Math.trunc(pid)}" | ` +
-  "Select-Object ProcessId,ParentProcessId," +
-  "@{n='Start';e={if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc().ToString() } else { $null }}}," +
-  "CommandLine | ConvertTo-Json -Compress";
+  windowsWmiProcessJsonScript(
+    `SELECT ProcessId,ParentProcessId,CreationDate,CommandLine FROM Win32_Process WHERE ProcessId=${Math.trunc(pid)}`,
+  );
+
+function windowsDirectKillScript(
+  targets: ReadonlyArray<{ readonly pid: number; readonly startTime: string }>,
+): string {
+  const items = targets
+    .filter((target) => /^\d+$/u.test(target.startTime))
+    .map((target) => `'${Math.trunc(target.pid)}:${target.startTime}'`)
+    .join(",");
+  return [
+    "$ErrorActionPreference='SilentlyContinue'",
+    "$PSModuleAutoLoadingPreference='None'",
+    `foreach($i in @(${items})){`,
+    "$f=$i.Split(':');$p=$null",
+    "try{",
+    "$p=[System.Diagnostics.Process]::GetProcessById([int]$f[0])",
+    "$t=$p.StartTime.ToFileTimeUtc()",
+    "if(($t - ($t % 10)) -eq [long]$f[1]){$p.Kill()}",
+    "}catch{}finally{if($null -ne $p){$p.Dispose()}}",
+    "}",
+  ].join("\n");
+}
+
+/** UTF-16LE base64 for PowerShell `-EncodedCommand`, avoiding Windows command-line quoting quirks. */
+function encodePowerShellScript(script: string): string {
+  let binary = "";
+  for (let index = 0; index < script.length; index += 1) {
+    const code = script.charCodeAt(index);
+    binary += String.fromCharCode(code & 0xff, code >> 8);
+  }
+  return btoa(binary);
+}
+
+/**
+ * Arguments for headless Windows PowerShell 5.1 queries.
+ * `-InputFormat None` prevents PowerShell 5.1 from blocking on redirected `NUL` stdin
+ * (`stdin: "ignore"`) in non-console hosts, and `-EncodedCommand` avoids quote-escaping issues.
+ */
+export function windowsPowerShellArgs(script: string): ReadonlyArray<string> {
+  return [
+    "-NoLogo",
+    "-NoProfile",
+    "-NonInteractive",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-InputFormat",
+    "None",
+    "-OutputFormat",
+    "Text",
+    "-EncodedCommand",
+    encodePowerShellScript(script),
+  ];
+}
 
 const processEntryToObserved = (entry: ProcessEntry): ObservedProcess => ({
   pid: entry.pid,
@@ -1025,241 +1175,283 @@ const processEntryToObserved = (entry: ProcessEntry): ObservedProcess => ({
   command: entry.command,
 });
 
-export const makeDefaultHost = Effect.gen(function* () {
-  const platform = yield* HostProcessPlatform;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const fs = yield* FileSystem.FileSystem;
-  const serverPid = process.pid;
-  const uid =
-    platform !== "win32" && typeof process.getuid === "function" ? process.getuid() : null;
+export interface DefaultHostOptions {
+  readonly processReadTimeout?: Duration.Input;
+  readonly serverPid?: number;
+}
 
-  const observeLinuxPidResult = (
-    pid: number,
-  ): Effect.Effect<
-    | { readonly kind: "ok"; readonly process: ObservedProcess }
-    | { readonly kind: "missing" }
-    | { readonly kind: "unreadable" }
-  > =>
-    Effect.gen(function* () {
-      const stat = yield* fs.readFileString(`/proc/${pid}/stat`).pipe(
-        Effect.map((content) => ({ kind: "ok" as const, content })),
-        Effect.catch((error) =>
-          Effect.succeed(
-            error.reason._tag === "NotFound" || error.reason._tag === "PermissionDenied"
-              ? ({ kind: "missing" as const } as const)
-              : ({ kind: "unreadable" as const } as const),
-          ),
-        ),
-      );
-      if (stat.kind !== "ok") return stat;
-      const status = yield* fs
-        .readFileString(`/proc/${pid}/status`)
-        .pipe(Effect.orElseSucceed(() => undefined));
-      const cmdline = yield* fs
-        .readFileString(`/proc/${pid}/cmdline`)
-        .pipe(Effect.orElseSucceed(() => undefined));
-      const parsed = parseLinuxProcStat(pid, stat.content, status, cmdline);
-      return parsed !== undefined
-        ? { kind: "ok" as const, process: parsed }
-        : { kind: "missing" as const };
-    });
+export const makeDefaultHostWithOptions = (options?: DefaultHostOptions) =>
+  Effect.gen(function* () {
+    const platform = yield* HostProcessPlatform;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const fs = yield* FileSystem.FileSystem;
+    const serverPid = options?.serverPid ?? process.pid;
+    const processReadTimeout = options?.processReadTimeout ?? PROCESS_READ_TIMEOUT;
+    const uid =
+      platform !== "win32" && typeof process.getuid === "function" ? process.getuid() : null;
 
-  const observeLinuxPid = (pid: number): Effect.Effect<ObservedProcess | undefined> =>
-    observeLinuxPidResult(pid).pipe(
-      Effect.map((res) => (res.kind === "ok" ? res.process : undefined)),
-    );
-
-  const readDarwinPs = (
-    selection: ReadonlyArray<string>,
-  ): Effect.Effect<ReadonlyArray<ObservedProcess> | undefined> =>
-    spawner
-      .string(
-        ChildProcess.make(
-          "/bin/ps",
-          ["-ww", "-o", "pid=,ppid=,pgid=,uid=,stat=,lstart=,args=", ...selection],
-          {
-            env: { ...POSIX_PROCESS_LIST_ENV },
-            extendEnv: true,
-            stdin: "ignore",
-            stderr: "ignore",
-          },
-        ),
-      )
-      .pipe(
-        Effect.timeout(PROCESS_READ_TIMEOUT),
-        Effect.map(parseDarwinProcessTable),
-        Effect.orElseSucceed(() => undefined),
-      );
-
-  const readWindowsScript = (
-    script: string,
-  ): Effect.Effect<ReadonlyArray<ObservedProcess> | undefined> =>
-    spawner
-      .string(
-        ChildProcess.make(
-          windowsPowerShellPath(),
-          ["-NoProfile", "-NonInteractive", "-Command", script],
-          {
-            stdin: "ignore",
-            stderr: "ignore",
-          },
-        ),
-      )
-      .pipe(
-        Effect.timeout(PROCESS_READ_TIMEOUT),
-        Effect.map((text) => {
-          const trimmed = text.trim();
-          if (trimmed.length === 0) return [];
-          const parsed = parseWindowsProcessList(trimmed);
-          return parsed?.map(processEntryToObserved);
-        }),
-        Effect.orElseSucceed(() => undefined),
-      );
-
-  const readProcesses: Effect.Effect<ReadonlyArray<ObservedProcess> | undefined> = Effect.suspend(
-    () => {
-      if (platform === "darwin") {
-        return readDarwinPs(["-A"]).pipe(
-          Effect.map((rows) =>
-            rows !== undefined && rows.some((row) => row.pid === serverPid) ? rows : undefined,
-          ),
-        );
-      }
-      if (platform === "linux") {
-        return fs.readDirectory("/proc").pipe(
-          Effect.flatMap((names) =>
-            Effect.forEach(
-              names.filter((name) => /^\d+$/.test(name)),
-              (name) => observeLinuxPidResult(Number(name)),
-              { concurrency: 16 },
+    const observeLinuxPidResult = (
+      pid: number,
+    ): Effect.Effect<
+      | { readonly kind: "ok"; readonly process: ObservedProcess }
+      | { readonly kind: "missing" }
+      | { readonly kind: "unreadable" }
+    > =>
+      Effect.gen(function* () {
+        const stat = yield* fs.readFileString(`/proc/${pid}/stat`).pipe(
+          Effect.map((content) => ({ kind: "ok" as const, content })),
+          Effect.catch((error) =>
+            Effect.succeed(
+              error.reason._tag === "NotFound" || error.reason._tag === "PermissionDenied"
+                ? ({ kind: "missing" as const } as const)
+                : ({ kind: "unreadable" as const } as const),
             ),
           ),
-          Effect.map((results) => {
-            if (results.some((res) => res.kind === "unreadable")) return undefined;
-            const valid: Array<ObservedProcess> = [];
-            for (const res of results) {
-              if (res.kind === "ok") valid.push(res.process);
-            }
-            return valid.some((row) => row.pid === serverPid) ? valid : undefined;
-          }),
+        );
+        if (stat.kind !== "ok") return stat;
+        const status = yield* fs
+          .readFileString(`/proc/${pid}/status`)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        const cmdline = yield* fs
+          .readFileString(`/proc/${pid}/cmdline`)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        const parsed = parseLinuxProcStat(pid, stat.content, status, cmdline);
+        return parsed !== undefined
+          ? { kind: "ok" as const, process: parsed }
+          : { kind: "missing" as const };
+      });
+
+    const observeLinuxPid = (pid: number): Effect.Effect<ObservedProcess | undefined> =>
+      observeLinuxPidResult(pid).pipe(
+        Effect.map((res) => (res.kind === "ok" ? res.process : undefined)),
+      );
+
+    const readDarwinPs = (
+      selection: ReadonlyArray<string>,
+    ): Effect.Effect<ReadonlyArray<ObservedProcess> | undefined> =>
+      spawner
+        .string(
+          ChildProcess.make(
+            "/bin/ps",
+            ["-ww", "-o", "pid=,ppid=,pgid=,uid=,stat=,lstart=,args=", ...selection],
+            {
+              env: { ...POSIX_PROCESS_LIST_ENV },
+              extendEnv: true,
+              stdin: "ignore",
+              stderr: "ignore",
+            },
+          ),
+        )
+        .pipe(
+          Effect.timeout(processReadTimeout),
+          Effect.map(parseDarwinProcessTable),
           Effect.orElseSucceed(() => undefined),
         );
-      }
-      if (platform === "win32") {
-        return readWindowsScript(WINDOWS_PROCESS_LIST_SCRIPT).pipe(
-          Effect.map((rows) =>
-            rows !== undefined && rows.some((row) => row.pid === serverPid) ? rows : undefined,
-          ),
-        );
-      }
-      return Effect.succeed(undefined);
-    },
-  );
 
-  const observePid = (pid: number): Effect.Effect<ObservedProcess | undefined> => {
-    if (!Number.isSafeInteger(pid) || pid <= 0) return Effect.succeed(undefined);
-    if (platform === "darwin") {
-      return readDarwinPs(["-p", String(pid)]).pipe(
-        Effect.map((rows) => rows?.find((row) => row.pid === pid)),
-      );
-    }
-    if (platform === "linux") return observeLinuxPid(pid);
-    if (platform === "win32") {
-      return readWindowsScript(windowsSingleProcessScript(pid)).pipe(
-        Effect.map((rows) => rows?.find((row) => row.pid === pid)),
-      );
-    }
-    return Effect.succeed(undefined);
-  };
-
-  const readProcessEnvironment = (
-    processes: ReadonlyArray<ObservedProcess>,
-  ): Effect.Effect<ReadonlyMap<number, ProcessEnvTags> | undefined> => {
-    if (platform === "darwin") {
-      return spawner
+    const readWindowsScript = (
+      script: string,
+    ): Effect.Effect<ReadonlyArray<ObservedProcess> | undefined> =>
+      spawner
         .string(
-          ChildProcess.make("/bin/ps", ["-axww", "-E", "-o", "pid=,command="], {
-            env: { ...POSIX_PROCESS_LIST_ENV },
-            extendEnv: true,
+          ChildProcess.make(windowsPowerShellPath(), windowsPowerShellArgs(script), {
             stdin: "ignore",
             stderr: "ignore",
           }),
         )
         .pipe(
-          Effect.timeout(PROCESS_READ_TIMEOUT),
-          Effect.map((stdout) => parseDarwinPsEnvironments(stdout, processes)),
+          Effect.timeout(processReadTimeout),
+          Effect.map((text) => {
+            const trimmed = text.trim();
+            if (trimmed.length === 0) return [];
+            const parsed = parseWindowsProcessList(trimmed);
+            return parsed?.map(processEntryToObserved);
+          }),
           Effect.orElseSucceed(() => undefined),
         );
-    }
-    if (platform === "linux") {
-      const protectedPids = computeProtectedPids(processes, serverPid);
-      const candidates = processes.filter(
-        (proc) =>
-          !proc.zombie &&
-          !protectedPids.has(proc.pid) &&
-          (uid === null || proc.uid === null || proc.uid === uid),
-      );
-      return Effect.forEach(
-        candidates,
-        (proc) =>
-          fs.readFileString(`/proc/${proc.pid}/environ`).pipe(
-            Effect.map((content) => [proc.pid, parseProcEnvironString(content)] as const),
-            Effect.orElseSucceed(() => [proc.pid, undefined] as const),
-          ),
-        { concurrency: 16 },
-      ).pipe(
-        Effect.map((pairs) => {
-          const map = new Map<number, ProcessEnvTags>();
-          for (const [pid, tags] of pairs) {
-            if (tags !== undefined) map.set(pid, tags);
-          }
-          return map as ReadonlyMap<number, ProcessEnvTags>;
-        }),
-      );
-    }
-    return Effect.succeed(undefined);
-  };
 
-  const killWindowsVerified = (
-    targets: ReadonlyArray<{ readonly pid: number; readonly startTime: string }>,
-  ): Effect.Effect<void> => {
-    const entries: Array<ProcessEntry> = targets
-      .filter((target) => /^\d+$/u.test(target.startTime))
-      .map((target) => ({
-        pid: target.pid,
-        ppid: 0,
-        pgid: null,
-        started: target.startTime,
-        command: "",
-      }));
-    if (entries.length === 0) return Effect.void;
-    return spawner
-      .string(
-        ChildProcess.make(
-          windowsPowerShellPath(),
-          ["-NoProfile", "-NonInteractive", "-Command", windowsKillScript(entries)],
-          {
-            stdin: "ignore",
-            stderr: "ignore",
-          },
-        ),
-      )
-      .pipe(Effect.timeout(PROCESS_READ_TIMEOUT), Effect.asVoid, Effect.ignore);
-  };
+    const readProcesses: Effect.Effect<ReadonlyArray<ObservedProcess> | undefined> = Effect.suspend(
+      () => {
+        if (platform === "darwin") {
+          return readDarwinPs(["-A"]).pipe(
+            Effect.map((rows) =>
+              rows !== undefined && rows.some((row) => row.pid === serverPid) ? rows : undefined,
+            ),
+          );
+        }
+        if (platform === "linux") {
+          return fs.readDirectory("/proc").pipe(
+            Effect.flatMap((names) =>
+              Effect.forEach(
+                names.filter((name) => /^\d+$/.test(name)),
+                (name) => observeLinuxPidResult(Number(name)),
+                { concurrency: 16 },
+              ),
+            ),
+            Effect.map((results) => {
+              if (results.some((res) => res.kind === "unreadable")) return undefined;
+              const valid: Array<ObservedProcess> = [];
+              for (const res of results) {
+                if (res.kind === "ok") valid.push(res.process);
+              }
+              return valid.some((row) => row.pid === serverPid) ? valid : undefined;
+            }),
+            Effect.orElseSucceed(() => undefined),
+          );
+        }
+        if (platform === "win32") {
+          return readWindowsScript(WINDOWS_PROCESS_LIST_SCRIPT).pipe(
+            Effect.map((rows) =>
+              rows !== undefined && rows.some((row) => row.pid === serverPid) ? rows : undefined,
+            ),
+          );
+        }
+        return Effect.succeed(undefined);
+      },
+    );
 
-  const host: ProviderProcessLedgerHost = {
-    platform,
-    serverPid,
-    uid,
-    ownerId: ownProcessOwnerId(),
-    readProcesses,
-    observePid,
-    readProcessEnvironment,
-    signalPosix: (target, signal) => {
-      if (target.kind === "group") signalProcessGroup(target.pgid, signal);
-      else process.kill(target.pid, signal);
-    },
-    killWindowsVerified,
-  };
-  return host;
-});
+    const observePid = (pid: number): Effect.Effect<ObservedProcess | undefined> => {
+      if (!Number.isSafeInteger(pid) || pid <= 0) return Effect.succeed(undefined);
+      if (platform === "darwin") {
+        return readDarwinPs(["-p", String(pid)]).pipe(
+          Effect.map((rows) => rows?.find((row) => row.pid === pid)),
+        );
+      }
+      if (platform === "linux") return observeLinuxPid(pid);
+      if (platform === "win32") {
+        return readWindowsScript(windowsSingleProcessScript(pid)).pipe(
+          Effect.map((rows) => rows?.find((row) => row.pid === pid)),
+        );
+      }
+      return Effect.succeed(undefined);
+    };
+
+    const readProcessEnvironment = (
+      processes: ReadonlyArray<ObservedProcess>,
+    ): Effect.Effect<ReadonlyMap<number, ProcessEnvTags> | undefined> => {
+      if (platform === "darwin") {
+        return spawner
+          .string(
+            ChildProcess.make("/bin/ps", ["-axww", "-E", "-o", "pid=,command="], {
+              env: { ...POSIX_PROCESS_LIST_ENV },
+              extendEnv: true,
+              stdin: "ignore",
+              stderr: "ignore",
+            }),
+          )
+          .pipe(
+            Effect.timeout(processReadTimeout),
+            Effect.map((stdout) => parseDarwinPsEnvironments(stdout, processes)),
+            Effect.orElseSucceed(() => undefined),
+          );
+      }
+      if (platform === "linux") {
+        const protectedPids = computeProtectedPids(processes, serverPid);
+        const candidates = processes.filter(
+          (proc) =>
+            !proc.zombie &&
+            !protectedPids.has(proc.pid) &&
+            (uid === null || proc.uid === null || proc.uid === uid),
+        );
+        return Effect.forEach(
+          candidates,
+          (proc) =>
+            fs.readFileString(`/proc/${proc.pid}/environ`).pipe(
+              Effect.map((content) => [proc.pid, parseProcEnvironString(content)] as const),
+              Effect.orElseSucceed(() => [proc.pid, undefined] as const),
+            ),
+          { concurrency: 16 },
+        ).pipe(
+          Effect.map((pairs) => {
+            const map = new Map<number, ProcessEnvTags>();
+            for (const [pid, tags] of pairs) {
+              if (tags !== undefined) map.set(pid, tags);
+            }
+            return map as ReadonlyMap<number, ProcessEnvTags>;
+          }),
+        );
+      }
+      return Effect.succeed(undefined);
+    };
+
+    const WINDOWS_KILL_BATCH_SIZE = 200;
+
+    const killWindowsVerified = (
+      targets: ReadonlyArray<{ readonly pid: number; readonly startTime: string }>,
+    ): Effect.Effect<void> => {
+      const validTargets = targets.filter((target) => /^\d+$/u.test(target.startTime));
+      if (validTargets.length === 0) return Effect.void;
+      const batches: Array<ReadonlyArray<{ readonly pid: number; readonly startTime: string }>> =
+        [];
+      for (let i = 0; i < validTargets.length; i += WINDOWS_KILL_BATCH_SIZE) {
+        batches.push(validTargets.slice(i, i + WINDOWS_KILL_BATCH_SIZE));
+      }
+      return Effect.forEach(batches, (batch) =>
+        spawner
+          .string(
+            ChildProcess.make(
+              windowsPowerShellPath(),
+              windowsPowerShellArgs(windowsDirectKillScript(batch)),
+              {
+                stdin: "ignore",
+                stderr: "ignore",
+              },
+            ),
+          )
+          .pipe(Effect.timeout(processReadTimeout), Effect.asVoid, Effect.ignore),
+      ).pipe(Effect.asVoid);
+    };
+
+    const host: ProviderProcessLedgerHost = {
+      platform,
+      serverPid,
+      uid,
+      ownerId: ownProcessOwnerId(),
+      readProcesses,
+      observePid,
+      readProcessEnvironment,
+      signalPosix: (target, signal) => {
+        if (target.kind === "group") signalProcessGroup(target.pgid, signal);
+        else process.kill(target.pid, signal);
+      },
+      killWindowsVerified,
+    };
+    return host;
+  });
+
+export const makeDefaultHost = makeDefaultHostWithOptions();
+
+export const emptyRecoveryResult: ReapRecoveryResult = {
+  inspectedEntries: 0,
+  clearedEntries: 0,
+  skippedLiveOwnerEntries: 0,
+  stoppedPids: [],
+  stoppedThreadIds: [],
+  blocked: [],
+  isBlocked: () => false,
+  blockedReasonFor: () => undefined,
+};
+
+export function makeSharedBlockedRecord(entryId: string, reason: string): BlockedProviderProcess {
+  return { entryId, rootPid: 0, survivingPids: [], shared: true, reason };
+}
+
+export interface ProviderProcessLedgerOptions {
+  readonly graceMs?: number;
+  readonly confirmMs?: number;
+  readonly pollIntervalMs?: number;
+}
+
+export interface TrackedProviderProcessInput {
+  readonly pid: number;
+  readonly threadId?: string;
+  readonly shared?: boolean;
+  readonly providerInstanceId?: string;
+}
+
+export type ThreadClearanceResult =
+  | { readonly cleared: true }
+  | {
+      readonly cleared: false;
+      readonly reason: string;
+      readonly survivingPids: ReadonlyArray<number>;
+    };

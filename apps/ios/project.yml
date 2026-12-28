@@ -60,18 +60,20 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.specwithcode.ios
         PRODUCT_NAME: Persi
         PRODUCT_MODULE_NAME: SpecWithCode
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Persi
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        # iPad runs the app natively: every orientation, resizable windows, no UIRequiresFullScreen (2083).
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_NSCameraUsageDescription: Scan the QR code shown by Persi on your computer, and take photos or record video you choose to attach to a message.
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to Persi on computers in your home or office network.
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: Save pictures from your chats to your photo library.
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: Dictate messages and talk to Persi by voice, also from Siri and CarPlay. With Built-in voice, audio stays on this iPhone when on-device recognition supports your language. With GPT-Live, it goes to OpenAI on your own key. With your permission, recorded memos go through your Mac to OpenAI via ChatGPT.
-        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Turns what you say into message text and voice turns with Persi, with Apple's speech recognition, on this iPhone when your language allows.
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Dictate messages and talk to Persi by voice, also from Siri and CarPlay. With Built-in voice, audio stays on this device when on-device recognition supports your language. With GPT-Live, it goes to OpenAI on your own key. With your permission, recorded memos go through your Mac to OpenAI via ChatGPT.
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Turns what you say into message text and voice turns with Persi, with Apple's speech recognition, on this device when your language allows.
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_NSSupportsLiveActivities: YES
         # Persi Connect. Public values, read from the environment when
@@ -137,7 +139,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.specwithcode.ios.voice-activity
         PRODUCT_NAME: PersiVoiceActivity
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
         CODE_SIGN_ENTITLEMENTS: ""
       configs:

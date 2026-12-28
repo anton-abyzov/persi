@@ -1,4 +1,5 @@
 import Foundation
+import SWCTransport
 import UniformTypeIdentifiers
 #if os(iOS)
 import Photos
@@ -123,8 +124,8 @@ nonisolated enum PictureExport {
     case .unsupported: "Photos can't hold this kind of picture. Use Share instead."
     case .tooLarge: "This picture is over 64 MB, too large to save from here."
     case .transport: "The picture couldn't be loaded. Check the connection and try again."
-    case .noSpace: "There isn't enough space on this iPhone to save the picture."
-    case .restricted: "Saving to Photos is restricted on this iPhone."
+    case .noSpace: "There isn't enough space on this \(DeviceKind.current.noun) to save the picture."
+    case .restricted: "Saving to Photos is restricted on this \(DeviceKind.current.noun)."
     case .unavailable: "This picture is on a machine that isn't connected."
     case .other: "That didn't work. Try again."
     }

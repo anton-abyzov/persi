@@ -189,7 +189,8 @@ it.layer(NodeServices.layer)("Persi Jarvis helper in the Windows desktop build",
       assert.notInclude(resources(plain), "jarvis");
       assert.notProperty(win(plain), "signExts");
       assert.isFalse(files(plain).some((entry) => entry.includes("jarvis")));
-      assert.notInclude(resources(mac), "jarvis");
+      assert.notInclude(resources(mac), JSON.stringify(WINDOWS_LIVE_CONTROL_EXTRA_RESOURCES[0]));
+      assert.notInclude(resources(mac), '"to":"jarvis"');
       assert.isFalse(files(mac).some((entry) => entry.includes("jarvis")));
 
       assert.include(

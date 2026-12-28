@@ -145,7 +145,9 @@ export function groupStatusServices(
   services: ReadonlyArray<StatusService>,
 ): ReadonlyArray<StatusGroupView> {
   return STATUS_GROUPS.flatMap((group) => {
-    const members = services.filter((service) => service.group === group.id);
+    const members = services.filter(
+      (service) => service.group === group.id && service.id !== PERSI_SERVICES_ID,
+    );
     if (members.length === 0) return [];
     const known = members.filter((service) => service.level !== "unknown");
     return [
@@ -160,6 +162,78 @@ export function groupStatusServices(
       },
     ];
   });
+}
+
+/** The host's id for Persi's hosted services, which get their own section. */
+const PERSI_SERVICES_ID = "persi-services";
+export const PERSI_STATUS_PAGE_URL = "https://status.persi.dev/";
+const PENDING_RELEASE = "Pending release";
+
+/** The words Persi's public page uses, where they differ from this page's. */
+const PERSI_LEVEL_LABELS: Record<StatusLevel, string> = {
+  ...STATUS_LEVEL_LABELS,
+  major_outage: "Outage",
+  unknown: "Not checked",
+};
+
+/**
+ * Drops Persi's public status once its data has expired. The host does the same,
+ * but this page keeps its last snapshot when the host stops answering.
+ */
+export function expirePersiServices(
+  services: ReadonlyArray<StatusService>,
+  now: number,
+): ReadonlyArray<StatusService> {
+  return services.map((service) =>
+    service.id === PERSI_SERVICES_ID &&
+    service.staleAt !== undefined &&
+    !(now <= Date.parse(service.staleAt))
+      ? { ...service, level: "unknown", detail: "Persi status is out of date", components: [] }
+      : service,
+  );
+}
+
+export interface PersiServiceRow {
+  readonly id: string;
+  readonly name: string;
+  readonly level: StatusLevel;
+  readonly label: string;
+  readonly detail: string | null;
+}
+
+/**
+ * The "Persi services" section. `rows` starts with the overall state and is
+ * empty when the public page could not be read or is out of date; `message`
+ * then says why. null when the host is too old to report them.
+ */
+export function persiServicesView(services: ReadonlyArray<StatusService>): {
+  readonly rows: ReadonlyArray<PersiServiceRow>;
+  readonly message: string | null;
+} | null {
+  const service = services.find((entry) => entry.id === PERSI_SERVICES_ID);
+  if (service === undefined) return null;
+  if (service.components.length === 0) return { rows: [], message: service.detail };
+  const row = (entry: StatusComponent): PersiServiceRow => {
+    // The host marks a release file that is not attached yet in the detail; it counts as up.
+    const pending =
+      entry.level === "operational" && entry.detail?.startsWith(PENDING_RELEASE) === true;
+    return {
+      id: entry.id,
+      name: entry.name,
+      level: entry.level,
+      label: pending ? PENDING_RELEASE : PERSI_LEVEL_LABELS[entry.level],
+      detail: pending
+        ? entry.detail!.slice(PENDING_RELEASE.length).replace(/^:\s*/u, "") || null
+        : entry.detail,
+    };
+  };
+  return {
+    rows: [
+      row({ id: service.id, name: "Overall", level: service.level, detail: service.detail }),
+      ...service.components.map(row),
+    ],
+    message: null,
+  };
 }
 
 const isTrouble = (level: StatusLevel) =>
@@ -196,11 +270,12 @@ export function statusHeadline(services: ReadonlyArray<StatusService>): {
   }
   const level = rollupStatusLevels([...own, ...dependencies].map((service) => service.level));
   if (ownTrouble.length === 0) {
+    const persiTrouble = dependencyTrouble.some((service) => service.id === PERSI_SERVICES_ID);
     return {
       level: "degraded",
-      title: "Persi is operational",
+      title: persiTrouble ? "This machine is operational" : "Persi is operational",
       description: `${dependencyTrouble.map((service) => service.name).join(", ")} ${
-        dependencyTrouble.length === 1 ? "reports" : "report"
+        dependencyTrouble.length === 1 && !persiTrouble ? "reports" : "report"
       } issues.`,
     };
   }

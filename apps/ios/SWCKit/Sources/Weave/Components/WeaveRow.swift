@@ -273,6 +273,7 @@ struct WeaveRowButtonStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .background(configuration.isPressed ? Color.weave.line.opacity(0.5) : Color.clear)
+      .pointerHighlight()
   }
 }
 

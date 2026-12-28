@@ -5,6 +5,7 @@ final class OverviewUITests: SWCUITestCase {
   func testOverviewGroupsThreadsAndOpensOne() throws {
     launch()
     waitForHome()
+    try requireModalDrawer("it already holds the project's threads, so the chat has no Threads button")
     openProject("SpecWeave")
 
     tap(hittableButton("Threads"))

@@ -81,11 +81,12 @@ struct ApprovalCodesBlock: View {
       }
       .foregroundStyle(Color.weave.irisStrong)
       .padding(.horizontal, WeaveSpacing.gutter)
+      .readableWidth()
       .frame(maxWidth: .infinity, minHeight: WeaveSize.minTap)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .accessibilityHint("Shows each machine's code for this phone")
+    .accessibilityHint("Shows each machine's code for this \(DeviceKind.current.generic)")
     .accessibilityIdentifier("approval-block.show")
   }
 
@@ -136,12 +137,14 @@ struct ApprovalCodesBlock: View {
           .contentShape(Rectangle())
           .buttonStyle(.plain)
           .disabled(stopping)
-          .accessibilityHint("Pauses this phone on every machine listed")
+          .accessibilityHint("Pauses this \(DeviceKind.current.generic) on every machine listed")
           .accessibilityIdentifier("approval-block.stop")
       }
     }
     .padding(.horizontal, WeaveSpacing.gutter)
     .padding(.vertical, WeaveSpacing.s2)
+    // The tint behind it still spans the window.
+    .readableWidth()
   }
 
   /// "linux-mini  BWQ35F" copying on tap, like the chat's rows (1406).
@@ -221,7 +224,7 @@ struct ApprovalCodesBlock: View {
     confirmStop = true
   }
 
-  /// Pauses this phone on each listed machine with the machine page's
+  /// Pauses this phone or iPad on each listed machine with the machine page's
   /// Disconnect, so each one keeps offering Reconnect.
   private func stopAsking(_ ids: [String]) {
     stopIds = []

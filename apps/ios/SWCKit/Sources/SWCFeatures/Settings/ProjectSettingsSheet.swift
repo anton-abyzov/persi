@@ -58,10 +58,12 @@ struct ProjectSettingsSheet: View {
       .task { await load() }
       .sheet(isPresented: $pickingModel) {
         ModelPickerSheet(models: draft.coordinatorChoices, selectedId: draft.selectedChoice?.id, machine: model.machine(project.environmentId)?.displayName) { draft.pickCoordinatorModel($0) }
+          .presentationSizing(.form)
       }
       .sheet(isPresented: $pickingIcon) {
         ProjectIconPicker(title: draft.title, current: shownIcon, personal: summary?.kind == .personal) { draft.icon = $0 }
           .presentationDetents([.medium, .large])
+          .presentationSizing(.form)
           // Hidden, as on the settings sheet it opens from.
           .presentationDragIndicator(.hidden)
       }

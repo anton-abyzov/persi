@@ -134,6 +134,26 @@ enum Captured {
     ])
   }
 
+  /// An iPad differs from an iPhone in the device type alone.
+  @Test func anIPadPairsAsATablet() async throws {
+    let fake = FakeHTTP { _ in (200, Captured.token) }
+    _ = try await MachineHTTP(transport: fake, device: .tablet).exchangePairingCode("W779DCWZZ3P3", at: base, clientLabel: "iPad")
+    let body = String(decoding: try #require(fake.requests.first?.httpBody), as: UTF8.self)
+    #expect(formFields(body)["client_device_type"] == "tablet")
+    #expect(formFields(body)["client_os"] == "iOS")
+    let phone = MachineHTTP.tokenExchangeBody(code: "W779DCWZZ3P3", clientLabel: "iPad", device: .phone)
+    #expect(phone.contains("&client_device_type=mobile&client_os=iOS&"))
+    #expect(body == phone.replacingOccurrences(of: "client_device_type=mobile", with: "client_device_type=tablet"))
+  }
+
+  @Test func theKindComesFromTheHardwareIdentifier() {
+    #expect(DeviceKind(identifier: "iPad16,3") == .tablet)
+    #expect(DeviceKind(identifier: "iPhone17,1") == .phone)
+    #expect(DeviceKind(identifier: "arm64") == .phone)
+    #expect(DeviceKind(identifier: nil) == .phone)
+    #expect(DeviceKind.hardwareIdentifier(environment: ["SIMULATOR_MODEL_IDENTIFIER": "iPad17,2"]) == "iPad17,2")
+  }
+
   @Test func encodesLikeTheCapturedProbe() {
     // The probe sent client_label "Wire probe (Swift stand-in)" as below.
     #expect(FormQuery.encodeComponent("Wire probe (Swift stand-in)") == "Wire+probe+%28Swift+stand-in%29")

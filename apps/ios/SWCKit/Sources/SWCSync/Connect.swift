@@ -44,6 +44,9 @@ public protocol ConnectAccount: AnyObject, Sendable {
   var config: ConnectConfig { get }
   /// Waits until a saved session, if any, is restored.
   func load() async
+  /// The saved session is back, or it is certain that there is none. False
+  /// when `load()` gave up waiting: no session then says nothing yet.
+  var isRestored: Bool { get }
   /// The signed-in person, nil when signed out.
   var currentUser: ConnectUser? { get }
   func signIn(with method: ConnectSignInMethod) async throws
@@ -92,7 +95,7 @@ public struct ConnectState: Sendable, Hashable {
   }
 
   /// Shown while signed out after this phone was removed from the account.
-  public static let removedMessage = ConnectError.deviceRemovedMessage
+  public static var removedMessage: String { ConnectError.deviceRemovedMessage }
 }
 
 /// A phone on the signed-in account, for "Your phones".

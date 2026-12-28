@@ -103,6 +103,13 @@ public struct ComposerBar: View {
   /// as a dot, so it is drawn larger than the other composer glyphs.
   static let stopGlyphScale: CGFloat = 0.55
 
+  /// Command+Return belongs to the composer being typed in. A wide screen
+  /// shows the coordinator's composer beside the thread's, and the system
+  /// gives a shortcut both claim to the first one, whichever has focus.
+  static func sendShortcut(focused: Bool) -> KeyboardShortcut? {
+    focused ? KeyboardShortcut(.return, modifiers: .command) : nil
+  }
+
   private var isBlocked: Bool { blockedReason != nil }
   private var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasAttachments }
   private var canSend: Bool { !isEmpty && !isBlocked }
@@ -170,7 +177,7 @@ public struct ComposerBar: View {
           .onKeyPress(.return, phases: .down) { press in
             // Caps Lock and the number pad are modifiers too, but not chords.
             let chord = press.modifiers.intersection([.shift, .control, .option, .command])
-            // Send carries the Command+Return shortcut, and is away while the mic holds its slot.
+            // While this field has focus, Send carries the Command+Return shortcut; it is away while the mic holds its slot.
             guard chord.isEmpty || (chord == .command && micIsMain) else { return .ignored }
             if canSend { onSend() }
             return .handled
@@ -254,7 +261,7 @@ public struct ComposerBar: View {
         if canSend { onSend() }
       }
       .disabled(!canSend)
-      .keyboardShortcut(.return, modifiers: .command)
+      .keyboardShortcut(Self.sendShortcut(focused: (focus ?? $ownFocus).wrappedValue))
       .transition(.scale.combined(with: .opacity))
     }
   }
