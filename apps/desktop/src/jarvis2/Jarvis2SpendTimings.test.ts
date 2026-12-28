@@ -103,6 +103,21 @@ describe("Jarvis 2 planner refusal on the spend cap", () => {
     expect(plan.replyText).toContain("Persi Jarvis did not call");
     expect(plan.replyText).not.toContain("Studio");
   });
+
+  it("speaks the server's own refusal, so an unpriced model is never told as a reached cap", () => {
+    const reason =
+      'Persi Jarvis did not call OpenAI API: it has no reviewed price for the model "gpt-x", so it cannot keep your spend cap.';
+    const plan = decodeServerTurnResultToPlan({ ok: false, error: "unpriced_model", refusedReason: reason });
+    expect(plan.replyText).toBe(reason);
+    expect(plan.planError).toBe("unpriced_model");
+    expect(plan.actions).toEqual([]);
+    const zeroCap = decodeServerTurnResultToPlan({
+      ok: false,
+      error: "spend_cap_reached",
+      refusedReason: "Persi Jarvis did not call OpenAI API: per-token planner calls are off because the monthly spend cap is $0.",
+    });
+    expect(zeroCap.replyText).toContain("$0");
+  });
 });
 
 describe("Jarvis 2 stage timings", () => {

@@ -111,7 +111,9 @@ export type Jarvis2EnabledSource =
   | "env_hard_off"
   | "explicit_choice"
   | "legacy_saved"
-  | "platform_default";
+  | "platform_default"
+  /** The saved file exists but cannot be read: off, unless it still shows an explicit "on". */
+  | "unreadable_saved";
 
 /**
  * Effective Jarvis 2 on/off state (spec 2069 phase 3: default on for macOS).
@@ -566,17 +568,79 @@ export const JARVIS2_DEFAULT_CONFIG: Jarvis2Config = {
   monthlySpendCapUsd: JARVIS2_DEFAULT_MONTHLY_SPEND_CAP_USD,
 };
 
+/**
+ * Where a `local-openai-compatible` base URL points. Only plain `http(s)` URLs without embedded
+ * credentials count: `loopback` (localhost, 127.0.0.0/8, ::1) or `lan` (10/8, 172.16/12,
+ * 192.168/16, 169.254/16, fc00::/7, fe80::/10, `*.local`). Anything else is `other` and is treated
+ * like a cloud recipient: consent is required and the planner refuses to call it.
+ */
+export type Jarvis2LocalBaseUrlKind = "loopback" | "lan" | "other";
+
+function ipv4Octets(host: string): readonly number[] | null {
+  const parts = host.split(".");
+  if (parts.length !== 4) return null;
+  const octets = parts.map((part) => (/^\d{1,3}$/.test(part) ? Number(part) : Number.NaN));
+  return octets.every((octet) => Number.isInteger(octet) && octet >= 0 && octet <= 255) ? octets : null;
+}
+
+export function jarvis2LocalBaseUrlKind(url: string): Jarvis2LocalBaseUrlKind {
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return "other";
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "other";
+  if (parsed.username !== "" || parsed.password !== "") return "other";
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (host === "localhost" || host === "::1") return "loopback";
+  const v4 = ipv4Octets(host);
+  if (v4 !== null) {
+    const [a = -1, b = -1] = v4;
+    if (a === 127) return "loopback";
+    if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)) {
+      return "lan";
+    }
+    return "other";
+  }
+  if (host.includes(":")) {
+    if (/^f[cd][0-9a-f]{2}:/.test(host) || /^fe[89ab][0-9a-f]:/.test(host)) return "lan";
+    return "other";
+  }
+  if (host.endsWith(".local") && host.length > ".local".length) return "lan";
+  return "other";
+}
+
+/** Recipient named for a local model URL that is neither this Mac nor the local network. */
+export function jarvis2CustomEndpointRecipient(url: string): string {
+  let host = url.trim();
+  try {
+    host = new URL(host).host || host;
+  } catch {
+    // Keep the raw text: the user still sees where it would go.
+  }
+  return `Custom model server (${host})`;
+}
+
 export function jarvis2RecipientsOf(
   config: Pick<
     Jarvis2Config,
     "modelProvider" | "speechInput" | "voiceOutput" | "speakReplies" | "bypassMode"
-  >,
+  > &
+    Partial<Pick<Jarvis2Config, "baseUrl">>,
 ): readonly string[] {
   const seen = new Set<string>();
   const add = (recipient: string) => {
     if (recipient !== "Local Machine") seen.add(recipient);
   };
   add(JARVIS2_MODEL_CATALOG[config.modelProvider].recipient);
+  if (
+    config.modelProvider === "local-openai-compatible" &&
+    typeof config.baseUrl === "string" &&
+    jarvis2LocalBaseUrlKind(config.baseUrl) === "other"
+  ) {
+    add(jarvis2CustomEndpointRecipient(config.baseUrl));
+  }
   add(JARVIS2_SPEECH_INPUT_CATALOG[config.speechInput].recipient);
   if (config.speakReplies) {
     add(JARVIS2_VOICE_OUTPUT_CATALOG[config.voiceOutput].recipient);
@@ -611,17 +675,49 @@ export type Jarvis2PatchResult =
       readonly message: string;
     };
 
-const LOCALHOST_PREFIXES = ["http://127.0.0.1", "http://localhost", "http://[::1]"] as const;
-
 function isAllowedLocalBaseUrl(url: string): boolean {
-  const trimmed = url.trim().toLowerCase();
-  if (trimmed.includes("@")) return false;
-  return LOCALHOST_PREFIXES.some(
-    (prefix) => trimmed === prefix || trimmed.startsWith(`${prefix}:`) || trimmed.startsWith(`${prefix}/`),
-  );
+  return jarvis2LocalBaseUrlKind(url) !== "other";
+}
+
+/**
+ * Turns Jarvis 2 off and records the explicit choice, changing nothing else. Always succeeds, so
+ * "Use classic Persi Jarvis" works even when a stored value would fail today's validation.
+ */
+export function applyJarvis2DisablePatch(current: Jarvis2Config, nowMs: number): Jarvis2PatchResult {
+  const { enabledDefault: _dropped, ...rest } = current;
+  return {
+    ok: true,
+    config: {
+      ...rest,
+      version: current.version + 1,
+      previewEnabled: false,
+      enabledChoice: "off",
+      enabledChoiceAtMs: nowMs,
+    },
+    warnings: [],
+  };
 }
 
 export function applyJarvis2ConfigPatch(
+  current: Jarvis2Config,
+  patch: Jarvis2ConfigPatch,
+  nowMs: number,
+): Jarvis2PatchResult {
+  const result = applyJarvis2ConfigPatchChecked(current, patch, nowMs);
+  // Turning off never fails on another value: the rollback to classic must always be possible.
+  if (!result.ok && patch.previewEnabled === false) {
+    const off = applyJarvis2DisablePatch(current, nowMs);
+    return off.ok
+      ? {
+          ...off,
+          warnings: [`Persi Jarvis is off. The other changes were not saved: ${result.message}`],
+        }
+      : off;
+  }
+  return result;
+}
+
+function applyJarvis2ConfigPatchChecked(
   current: Jarvis2Config,
   patch: Jarvis2ConfigPatch,
   nowMs: number,
@@ -649,7 +745,7 @@ export function applyJarvis2ConfigPatch(
     return {
       ok: false,
       code: "invalid_base_url",
-      message: "local-openai-compatible baseUrl must point to localhost / 127.0.0.1 / [::1] without embedded credentials.",
+      message: "The local model address must be on this Mac (localhost, 127.0.0.1, [::1]) or your local network (10.x, 172.16-31.x, 192.168.x, .local), with no user name or password in it.",
     };
   }
 

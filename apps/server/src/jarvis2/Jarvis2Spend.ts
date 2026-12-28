@@ -13,7 +13,11 @@
  * - After the call, the reported usage is charged at the same rates; a call that reports
  *   no usage, or fails after it may have been billed, is charged its whole reservation.
  * - The month's total lives in `<stateDir>/jarvis2-spend.json` (0600), written atomically through
- *   a temporary file and a rename. A new UTC month starts at zero.
+ *   a temporary file and a rename. A new UTC month starts at zero. A damaged or unreadable file
+ *   stops per-token calls (fails closed) instead of resetting the month to $0; a charge that
+ *   cannot be saved is held in memory and written with the next save that succeeds.
+ * - A screenshot is reserved by its pixel area (read from the JPEG header), never under 8,000
+ *   tokens; one whose size cannot be read is reserved as 40,000.
  *
  * The figure is a local estimate at list rates, not a limit the provider enforces.
  */
@@ -78,8 +82,58 @@ export function jarvis2PlannerPricesFor(
 
 /** Output tokens a planner call may produce (`max_tokens` in the transports). */
 export const JARVIS2_PLANNER_MAX_OUTPUT_TOKENS = 512;
-/** Tokens one screenshot may cost on any vision route here, with headroom. */
+/**
+ * Tokens one screenshot may cost: at least this, and more for a large image (see
+ * `jarvis2ImageTokenCeiling`), since some vision routes bill by pixel area without a hard cap.
+ */
 export const JARVIS2_IMAGE_TOKEN_CEILING = 8_000;
+/** Pixels per token at the most expensive per-area rate a route here may bill (with headroom). */
+const PIXELS_PER_IMAGE_TOKEN = 400;
+/** A screenshot whose size cannot be read is reserved as this many tokens. */
+export const JARVIS2_UNKNOWN_IMAGE_TOKEN_CEILING = 40_000;
+
+/** Width and height from a JPEG's frame header, or null when it is not a readable JPEG. */
+export function jarvis2JpegSizeOf(bytes: Uint8Array): { readonly width: number; readonly height: number } | null {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  let offset = 2;
+  while (offset + 9 < bytes.length) {
+    if (bytes[offset] !== 0xff) return null;
+    const marker = bytes[offset + 1] ?? 0;
+    if (marker === 0xff) {
+      offset += 1;
+      continue;
+    }
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      offset += 2;
+      continue;
+    }
+    const length = ((bytes[offset + 2] ?? 0) << 8) | (bytes[offset + 3] ?? 0);
+    if (length < 2) return null;
+    const isFrame = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+    if (isFrame) {
+      const height = ((bytes[offset + 5] ?? 0) << 8) | (bytes[offset + 6] ?? 0);
+      const width = ((bytes[offset + 7] ?? 0) << 8) | (bytes[offset + 8] ?? 0);
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    offset += 2 + length;
+  }
+  return null;
+}
+
+/** Worst-case tokens for one screenshot: scales with its pixel area, never under the floor. */
+export function jarvis2ImageTokenCeiling(
+  size: { readonly width: number; readonly height: number } | null,
+): number {
+  if (size === null) return JARVIS2_UNKNOWN_IMAGE_TOKEN_CEILING;
+  return Math.max(JARVIS2_IMAGE_TOKEN_CEILING, Math.ceil((size.width * size.height) / PIXELS_PER_IMAGE_TOKEN));
+}
+
+/** Worst-case tokens for a base64 JPEG screenshot. */
+export function jarvis2ImageTokenCeilingOfBase64(base64: string): number {
+  // The frame header sits near the start; 64 KiB of base64 covers any EXIF block before it.
+  const head = Buffer.from(base64.slice(0, 64 * 1024 - ((64 * 1024) % 4)), "base64");
+  return jarvis2ImageTokenCeiling(jarvis2JpegSizeOf(head));
+}
 /** Tokens a chat template may add around each message. */
 const MESSAGE_OVERHEAD_TOKENS = 64;
 
@@ -97,13 +151,15 @@ export function jarvis2WorstInputTokens(input: {
   readonly system: string;
   readonly userText: string;
   readonly hasImage: boolean;
+  /** The screenshot's own ceiling (`jarvis2ImageTokenCeilingOfBase64`); the floor when absent. */
+  readonly imageTokens?: number;
 }): number {
   const encoder = new TextEncoder();
   return (
     encoder.encode(input.system).length +
     encoder.encode(input.userText).length +
     2 * MESSAGE_OVERHEAD_TOKENS +
-    (input.hasImage ? JARVIS2_IMAGE_TOKEN_CEILING : 0)
+    (input.hasImage ? Math.max(JARVIS2_IMAGE_TOKEN_CEILING, input.imageTokens ?? 0) : 0)
   );
 }
 
@@ -112,6 +168,7 @@ export function jarvis2WorstCallUsd(input: {
   readonly system: string;
   readonly userText: string;
   readonly hasImage: boolean;
+  readonly imageTokens?: number;
 }): number {
   return jarvis2CostOf(
     input.prices,
@@ -145,7 +202,12 @@ export interface Jarvis2SpendReservation {
 
 export type Jarvis2ReserveResult =
   | { readonly ok: true; readonly reservation: Jarvis2SpendReservation }
-  | { readonly ok: false; readonly message: string };
+  | {
+      readonly ok: false;
+      /** Absent for a cap refusal; `spend_unreadable` when the saved total cannot be read. */
+      readonly code?: "spend_unreadable";
+      readonly message: string;
+    };
 
 export interface Jarvis2SpendMeter {
   /** The current month's committed total (a new month reads as zero). */
@@ -172,6 +234,16 @@ export interface Jarvis2SpendMeter {
 
 /** Prefix of the error a refused planner call throws; the rest is the Persi message. */
 export const JARVIS2_SPEND_REFUSAL_PREFIX = "spend_cap_reached:";
+/**
+ * Other planner refusals thrown as `<code>:<Persi message>`. Distinct from the cap, so a model
+ * without a reviewed price is never reported as a reached cap.
+ */
+export const JARVIS2_PLANNER_REFUSAL_CODES = [
+  "unpriced_model",
+  "spend_meter_unavailable",
+  "spend_unreadable",
+  "local_base_url_not_local",
+] as const;
 
 export const jarvis2MonthOf = (ms: number): string => new Date(ms).toISOString().slice(0, 7);
 
@@ -190,23 +262,37 @@ function emptyMonth(month: string): Jarvis2SpendMonth {
 const nonNegative = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0;
 
-export function parseJarvis2SpendMonth(text: string, month: string): Jarvis2SpendMonth {
+/**
+ * This month's total from the spend file. An earlier month starts at zero. A damaged file, or one
+ * without a readable total, returns null: the meter then refuses per-token calls (fails closed)
+ * instead of resetting the month to $0.
+ */
+export function parseJarvis2SpendMonth(text: string, month: string): Jarvis2SpendMonth | null {
+  let value: Partial<Record<keyof Jarvis2SpendMonth, unknown>>;
   try {
-    const value = JSON.parse(text) as Partial<Record<keyof Jarvis2SpendMonth, unknown>>;
-    if (value.month === month && nonNegative(value.usd)) {
-      return {
-        v: 1,
-        month,
-        usd: value.usd,
-        calls: nonNegative(value.calls) ? Math.floor(value.calls) : 0,
-        inputTokens: nonNegative(value.inputTokens) ? Math.floor(value.inputTokens) : 0,
-        outputTokens: nonNegative(value.outputTokens) ? Math.floor(value.outputTokens) : 0,
-      };
-    }
+    value = JSON.parse(text) as Partial<Record<keyof Jarvis2SpendMonth, unknown>>;
   } catch {
-    // A damaged file starts the month again.
+    return null;
   }
-  return emptyMonth(month);
+  if (value === null || typeof value !== "object" || typeof value.month !== "string") return null;
+  if (!/^\d{4}-\d{2}$/.test(value.month) || !nonNegative(value.usd)) return null;
+  if (value.month < month) return emptyMonth(month);
+  if (value.month !== month) return null;
+  return {
+    v: 1,
+    month,
+    usd: value.usd,
+    calls: nonNegative(value.calls) ? Math.floor(value.calls) : 0,
+    inputTokens: nonNegative(value.inputTokens) ? Math.floor(value.inputTokens) : 0,
+    outputTokens: nonNegative(value.outputTokens) ? Math.floor(value.outputTokens) : 0,
+  };
+}
+
+/** Thrown by the meter when the spend file exists but cannot be read; per-token calls stop. */
+export class Jarvis2SpendUnreadableError extends Error {
+  constructor() {
+    super("spend_unreadable");
+  }
 }
 
 export function createJarvis2SpendMeter(options: {
@@ -220,6 +306,23 @@ export function createJarvis2SpendMeter(options: {
   const file = NodePath.join(options.stateDir, JARVIS2_SPEND_FILE);
   /** Reservations not yet committed, per month. */
   const reserved = new Map<string, number>();
+  /**
+   * Charges that could not be saved yet, per month. Counted against the cap and shown in the
+   * total, and folded into the next save that succeeds, so a failed save never loses a charge.
+   */
+  const unsaved = new Map<string, Omit<Jarvis2SpendMonth, "v" | "month">>();
+  const unsavedOf = (month: string) =>
+    unsaved.get(month) ?? { usd: 0, calls: 0, inputTokens: 0, outputTokens: 0 };
+  const withUnsaved = (current: Jarvis2SpendMonth): Jarvis2SpendMonth => {
+    const extra = unsavedOf(current.month);
+    return {
+      ...current,
+      usd: current.usd + extra.usd,
+      calls: current.calls + extra.calls,
+      inputTokens: current.inputTokens + extra.inputTokens,
+      outputTokens: current.outputTokens + extra.outputTokens,
+    };
+  };
   const open = new WeakSet<Jarvis2SpendReservation>();
   let chain: Promise<unknown> = Promise.resolve();
 
@@ -239,9 +342,19 @@ export function createJarvis2SpendMeter(options: {
     return next;
   };
 
+  /** The saved month; throws `Jarvis2SpendUnreadableError` when the file exists but is unreadable. */
   const load = async (month: string): Promise<Jarvis2SpendMonth> => {
-    const text = await NodeFs.readFile(file, "utf8").catch(() => null);
-    return text === null ? emptyMonth(month) : parseJarvis2SpendMonth(text, month);
+    let text: string;
+    try {
+      text = await NodeFs.readFile(file, "utf8");
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code === "ENOENT" || code === "ENOTDIR") return emptyMonth(month);
+      throw new Jarvis2SpendUnreadableError();
+    }
+    const parsed = parseJarvis2SpendMonth(text, month);
+    if (parsed === null) throw new Jarvis2SpendUnreadableError();
+    return parsed;
   };
 
   const save = async (value: Jarvis2SpendMonth): Promise<void> => {
@@ -260,7 +373,7 @@ export function createJarvis2SpendMeter(options: {
     month: () =>
       locked(async () => {
         const month = jarvis2MonthOf(nowMs());
-        const current = await load(month);
+        const current = withUnsaved(await load(month));
         return { ...current, reservedUsd: reserved.get(month) ?? 0 };
       }),
     reserve: ({ provider, prices, capUsd, worstUsd }) =>
@@ -276,7 +389,17 @@ export function createJarvis2SpendMeter(options: {
           return { ok: false, message: `Persi Jarvis could not estimate the cost of this ${label} call.` };
         }
         const month = jarvis2MonthOf(nowMs());
-        const current = await load(month);
+        let saved: Jarvis2SpendMonth;
+        try {
+          saved = await load(month);
+        } catch {
+          return {
+            ok: false,
+            code: "spend_unreadable",
+            message: `Persi Jarvis did not call ${label}: it cannot read this month's spend total, so it cannot keep your cap. Delete ${JARVIS2_SPEND_FILE} in the Persi data folder to start the month again at $0, or use the ChatGPT plan or a local model.`,
+          };
+        }
+        const current = withUnsaved(saved);
         const pending = reserved.get(month) ?? 0;
         if (current.usd + pending + worstUsd > capUsd) {
           return {
@@ -300,19 +423,28 @@ export function createJarvis2SpendMeter(options: {
         // Charged to the month it ends in, so a call that straddles a new month never rewrites
         // the file back to the old one.
         const month = jarvis2MonthOf(nowMs());
+        const extra = unsavedOf(month);
+        const charge = {
+          usd: extra.usd + charged,
+          calls: extra.calls + 1,
+          inputTokens: extra.inputTokens + (reported ? Math.floor(usage.inputTokens) : 0),
+          outputTokens: extra.outputTokens + (reported ? Math.floor(usage.outputTokens) : 0),
+        };
         try {
           const current = await load(month);
           await save({
             v: 1,
             month,
-            usd: current.usd + charged,
-            calls: current.calls + 1,
-            inputTokens: current.inputTokens + (reported ? Math.floor(usage.inputTokens) : 0),
-            outputTokens: current.outputTokens + (reported ? Math.floor(usage.outputTokens) : 0),
+            usd: current.usd + charge.usd,
+            calls: current.calls + charge.calls,
+            inputTokens: current.inputTokens + charge.inputTokens,
+            outputTokens: current.outputTokens + charge.outputTokens,
           });
+          unsaved.delete(month);
         } catch (error) {
-          // Not on disk: keep counting it in memory so this process still holds the cap.
-          reserved.set(month, (reserved.get(month) ?? 0) + charged);
+          // Not on disk: keep it (with any earlier unsaved charge) for the next save, so this
+          // process still holds the cap and the charge reaches the file once a save succeeds.
+          unsaved.set(month, charge);
           try {
             onSaveError(error);
           } catch {

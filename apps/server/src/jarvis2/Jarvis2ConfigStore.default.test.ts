@@ -212,13 +212,83 @@ describe("Jarvis 2 config store default on for macOS", () => {
       expect(migrated.enabledSource).toBe("platform_default");
       expect(NodeFS.readFileSync(configFile, "utf8")).toBe(writtenDefault);
 
+      // A damaged file never turns Jarvis 2 back on.
       writeLegacy("{not json");
       const corrupt = yield* store.read;
-      expect(corrupt.config.previewEnabled).toBe(true);
-      expect(corrupt.enabledSource).toBe("platform_default");
+      expect(corrupt.config.previewEnabled).toBe(false);
+      expect(corrupt.enabledSource).toBe("unreadable_saved");
       expect(NodeFS.readFileSync(configFile, "utf8")).toBe("{not json");
 
       expect(classicSnapshot(stateDir)).toEqual(before);
+    }).pipe(onPlatform("darwin"), Effect.provide(storeLayer())),
+  );
+
+  effectIt.effect(
+    "an unreadable file keeps an explicit choice, stays off otherwise, and an unrelated save keeps it off",
+    () =>
+      Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const store = yield* Jarvis2ConfigStoreLayer.Jarvis2ConfigStore;
+        const configFile = NodePath.join(stateDir, JARVIS2_CONFIG_FILE);
+        NodeFS.mkdirSync(stateDir, { recursive: true });
+
+        // Explicit off with a value this build cannot decode: still off.
+        NodeFS.writeFileSync(
+          configFile,
+          JSON.stringify({ ...JARVIS2_DEFAULT_CONFIG, version: 5, enabledChoice: "off", speedMode: "warp" }),
+        );
+        expect((yield* store.read).config.previewEnabled).toBe(false);
+        // An unrelated save replaces the file but never turns the preview on.
+        const saved = yield* store.patch({ speedMode: "ultra-fast" });
+        expect(saved.ok && saved.snapshot.config.previewEnabled).toBe(false);
+        expect(JSON.parse(NodeFS.readFileSync(configFile, "utf8"))).toMatchObject({ enabledChoice: "off" });
+        expect((yield* store.read).config.previewEnabled).toBe(false);
+
+        // Explicit on survives an undecodable value.
+        NodeFS.writeFileSync(
+          configFile,
+          JSON.stringify({ ...JARVIS2_DEFAULT_CONFIG, version: 5, enabledChoice: "on", speedMode: "warp" }),
+        );
+        const on = yield* store.read;
+        expect(on.config.previewEnabled).toBe(true);
+        expect(on.enabledSource).toBe("unreadable_saved");
+        // Consent never carries over from a file that cannot be read.
+        expect(on.config.consent).toBeNull();
+      }).pipe(onPlatform("darwin"), Effect.provide(storeLayer())),
+  );
+
+  effectIt.effect("the rollback to classic succeeds even when a stored value fails validation", () =>
+    Effect.gen(function* () {
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const store = yield* Jarvis2ConfigStoreLayer.Jarvis2ConfigStore;
+      const configFile = NodePath.join(stateDir, JARVIS2_CONFIG_FILE);
+      NodeFS.mkdirSync(stateDir, { recursive: true });
+      NodeFS.writeFileSync(
+        configFile,
+        `${JSON.stringify({
+          ...JARVIS2_DEFAULT_CONFIG,
+          version: 4,
+          previewEnabled: true,
+          enabledChoice: "on",
+          modelProvider: "local-openai-compatible",
+          baseUrl: "https://remote.example.com/v1",
+          monthlySpendCapUsd: 1e9,
+        })}\n`,
+      );
+      // Another save is refused on the bad values...
+      const other = yield* store.patch({ speedMode: "ultra-fast" });
+      expect(other.ok).toBe(false);
+      // ...but turning off always works, and writes atomically with no temp file left behind.
+      const off = yield* store.patch({ previewEnabled: false });
+      expect(off.ok && off.snapshot.config.previewEnabled).toBe(false);
+      expect(JSON.parse(NodeFS.readFileSync(configFile, "utf8"))).toMatchObject({
+        previewEnabled: false,
+        enabledChoice: "off",
+      });
+      expect((yield* store.read).config.previewEnabled).toBe(false);
+      expect(NodeFS.readdirSync(stateDir).filter((name) => name.startsWith(JARVIS2_CONFIG_FILE))).toEqual([
+        JARVIS2_CONFIG_FILE,
+      ]);
     }).pipe(onPlatform("darwin"), Effect.provide(storeLayer())),
   );
 });

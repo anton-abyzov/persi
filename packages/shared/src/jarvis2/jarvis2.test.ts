@@ -10,6 +10,7 @@ import {
   isJarvis2Enabled,
   isJarvis2HardDisabled,
   jarvis2ConsentValid,
+  jarvis2LocalBaseUrlKind,
   jarvis2RecipientsOf,
   platformRolloutFor,
 } from "./protocol.ts";
@@ -154,6 +155,92 @@ describe("Jarvis 2 shared protocol and provider contracts", () => {
       1_000,
     );
     expect(badBypass).toMatchObject({ ok: false, code: "invalid_bypass" });
+  });
+
+  it("accepts loopback and LAN local model addresses and treats any other one as a cloud recipient", () => {
+    for (const url of [
+      "http://127.0.0.1:11434/v1",
+      "http://localhost:1234/v1",
+      "http://[::1]:8080",
+      "http://127.8.0.1/v1",
+    ]) {
+      expect(jarvis2LocalBaseUrlKind(url), url).toBe("loopback");
+    }
+    for (const url of [
+      "http://192.168.1.20:11434/v1",
+      "http://10.0.0.5:8000",
+      "http://172.20.1.1/v1",
+      "http://studio-mac.local:11434/v1",
+      "http://[fd12::1]:8080",
+    ]) {
+      expect(jarvis2LocalBaseUrlKind(url), url).toBe("lan");
+    }
+    for (const url of [
+      "https://remote.example.com/v1",
+      "http://localhost.evil.example/v1",
+      "http://127.0.0.1.nip.io/v1",
+      "http://user:pass@localhost:11434/v1",
+      "http://172.32.0.1/v1",
+      "http://8.8.8.8/v1",
+      "file:///etc/passwd",
+      "not a url",
+    ]) {
+      expect(jarvis2LocalBaseUrlKind(url), url).toBe("other");
+    }
+    expect(
+      applyJarvis2ConfigPatch(
+        JARVIS2_DEFAULT_CONFIG,
+        { modelProvider: "local-openai-compatible", baseUrl: "http://192.168.1.20:11434/v1" },
+        1_000,
+      ).ok,
+    ).toBe(true);
+
+    // A saved file that skipped validation: the remote address needs consent like any cloud.
+    const remote = {
+      ...JARVIS2_DEFAULT_CONFIG,
+      modelProvider: "local-openai-compatible" as const,
+      baseUrl: "https://remote.example.com/v1",
+      speechInput: "apple-speech" as const,
+      voiceOutput: "macos-avspeech" as const,
+    };
+    expect(jarvis2RecipientsOf(remote)).toEqual(["Custom model server (remote.example.com)"]);
+    expect(jarvis2ConsentValid(remote)).toBe(false);
+    expect(
+      jarvis2RecipientsOf({ ...remote, baseUrl: "http://127.0.0.1:11434/v1" }),
+    ).toEqual([]);
+  });
+
+  it("always allows turning Jarvis 2 off, even when a stored value fails validation", () => {
+    const broken = {
+      ...JARVIS2_DEFAULT_CONFIG,
+      version: 3,
+      previewEnabled: true,
+      enabledChoice: "on" as const,
+      modelProvider: "local-openai-compatible" as const,
+      baseUrl: "https://remote.example.com/v1",
+      monthlySpendCapUsd: -4,
+    };
+    expect(applyJarvis2ConfigPatch(broken, { speedMode: "ultra-fast" }, 1_000).ok).toBe(false);
+    const off = applyJarvis2ConfigPatch(broken, { previewEnabled: false }, 2_000);
+    expect(off.ok).toBe(true);
+    if (off.ok) {
+      expect(off.config).toMatchObject({
+        previewEnabled: false,
+        enabledChoice: "off",
+        enabledChoiceAtMs: 2_000,
+        version: 4,
+      });
+    }
+    // Off plus another bad change: still off, and the warning says what was not saved.
+    const offAndBad = applyJarvis2ConfigPatch(
+      JARVIS2_DEFAULT_CONFIG,
+      { previewEnabled: false, bypassMode: "openai-live-1.2" },
+      3_000,
+    );
+    expect(offAndBad.ok && offAndBad.config.previewEnabled).toBe(false);
+    expect(offAndBad.ok && offAndBad.warnings.join(" ")).toContain("not saved");
+    // Turning on is still validated.
+    expect(applyJarvis2ConfigPatch(broken, { previewEnabled: true }, 4_000).ok).toBe(false);
   });
 });
 

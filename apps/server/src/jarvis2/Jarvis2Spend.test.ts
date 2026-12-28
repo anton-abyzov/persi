@@ -15,9 +15,14 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { buildMacSystemPrompt } from "./Jarvis2Router.ts";
 import {
+  JARVIS2_IMAGE_TOKEN_CEILING,
   JARVIS2_PLANNER_PRICES,
+  JARVIS2_UNKNOWN_IMAGE_TOKEN_CEILING,
   createJarvis2SpendMeter,
   jarvis2CostOf,
+  jarvis2ImageTokenCeiling,
+  jarvis2ImageTokenCeilingOfBase64,
+  jarvis2JpegSizeOf,
   jarvis2PlannerPricesFor,
   jarvis2WorstCallUsd,
   type Jarvis2SpendMeter,
@@ -114,7 +119,7 @@ describe("Jarvis 2 spend meter", () => {
       ["anthropic-api", "claude-opus-9"],
     ] as const) {
       await expect(transport({ ...request, provider, model })).rejects.toThrow(
-        /^spend_cap_reached:Persi Jarvis did not call .*no reviewed price.*Pick a listed model in Settings > Persi Jarvis/,
+        /^unpriced_model:Persi Jarvis did not call .*no reviewed price.*Pick a listed model in Settings > Persi Jarvis/,
       );
     }
     expect(calls).toEqual([]);
@@ -167,8 +172,11 @@ describe("Jarvis 2 spend meter", () => {
     const out = await transport(request);
     expect(out.replyText).toBe("Ok.");
     expect(saveErrors).toHaveLength(1);
-    // Not on disk, still held against the cap in this process.
-    expect((await meter.month()).reservedUsd).toBeCloseTo(jarvis2CostOf(TERRA, 1000, 100), 10);
+    // Not on disk, still counted in the total and held against the cap in this process.
+    const held = await meter.month();
+    expect(held.usd).toBeCloseTo(jarvis2CostOf(TERRA, 1000, 100), 10);
+    expect(held.calls).toBe(1);
+    expect(held.reservedUsd).toBe(0);
 
     // A failed request keeps its own error, not the save failure.
     const failing = (async () => new Response("no", { status: 503 })) as typeof fetch;
@@ -194,6 +202,66 @@ describe("Jarvis 2 spend meter", () => {
     expect((await t3(request)).replyText).toBe("Ok.");
   });
 
+  it("writes a charge that could not be saved with the next save that succeeds", async () => {
+    const stateDir = tempDir();
+    const file = NodePath.join(stateDir, JARVIS2_SPEND_FILE);
+    const saveErrors: unknown[] = [];
+    const meter = createJarvis2SpendMeter({
+      stateDir,
+      nowMs: () => JAN,
+      onSaveError: (error) => saveErrors.push(error),
+    });
+    const ok = countingFetch({ prompt_tokens: 1000, completion_tokens: 100 });
+    const transport = createLiveJarvis2Transport({
+      readSecret: async () => "sk-test",
+      fetchImpl: ok.fetchImpl,
+      spend: { meter, capUsd: 5 },
+    });
+    const one = jarvis2CostOf(TERRA, 1000, 100);
+    NodeFS.chmodSync(stateDir, 0o500);
+    try {
+      await transport(request);
+    } finally {
+      NodeFS.chmodSync(stateDir, 0o700);
+    }
+    expect(saveErrors).toHaveLength(1);
+    expect(NodeFS.existsSync(file)).toBe(false);
+    expect((await meter.month()).usd).toBeCloseTo(one, 10);
+
+    await transport(request);
+    const saved = JSON.parse(NodeFS.readFileSync(file, "utf8")) as { usd: number; calls: number };
+    expect(saved.calls).toBe(2);
+    expect(saved.usd).toBeCloseTo(2 * one, 10);
+    const month = await meter.month();
+    expect(month.usd).toBeCloseTo(2 * one, 10);
+    expect(month.calls).toBe(2);
+  });
+
+  it("reserves a large screenshot by its pixel area, never under the floor", () => {
+    // A minimal JPEG: SOI, then a baseline frame header (SOF0) for 5120x2880.
+    const jpeg = (width: number, height: number) =>
+      Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 0xff, width >> 8, width & 0xff, 0x03]);
+    expect(jarvis2JpegSizeOf(jpeg(5120, 2880))).toEqual({ width: 5120, height: 2880 });
+    expect(jarvis2ImageTokenCeilingOfBase64(jpeg(5120, 2880).toString("base64"))).toBe(
+      Math.ceil((5120 * 2880) / 400),
+    );
+    expect(jarvis2ImageTokenCeilingOfBase64(jpeg(800, 600).toString("base64"))).toBe(
+      JARVIS2_IMAGE_TOKEN_CEILING,
+    );
+    expect(jarvis2ImageTokenCeilingOfBase64("bm90IGEganBlZw==")).toBe(
+      JARVIS2_UNKNOWN_IMAGE_TOKEN_CEILING,
+    );
+    const big = jarvis2WorstCallUsd({
+      prices: TERRA,
+      system: "abc",
+      userText: "de",
+      hasImage: true,
+      imageTokens: jarvis2ImageTokenCeiling({ width: 5120, height: 2880 }),
+    });
+    const floor = jarvis2WorstCallUsd({ prices: TERRA, system: "abc", userText: "de", hasImage: true });
+    expect(big).toBeGreaterThan(floor);
+  });
+
   it("refuses before any network call or secret read when the cap would be passed", async () => {
     const stateDir = tempDir();
     const { calls, fetchImpl } = countingFetch({ prompt_tokens: 10, completion_tokens: 5 });
@@ -216,7 +284,7 @@ describe("Jarvis 2 spend meter", () => {
 
     const noMeter = createLiveJarvis2Transport({ readSecret, fetchImpl });
     await expect(noMeter({ ...request, provider: "anthropic-api" })).rejects.toThrow(
-      /^spend_cap_reached:/,
+      /^spend_meter_unavailable:/,
     );
 
     expect(calls).toEqual([]);
@@ -302,8 +370,12 @@ describe("Jarvis 2 spend meter", () => {
     const again = await meter.reserve({ provider: "openrouter", prices: ROUTER_PRICES, capUsd: 1, worstUsd: 0.6 });
     expect(again.ok).toBe(true);
 
+    // A damaged file fails closed: no reset to $0, and per-token calls are refused.
     NodeFS.writeFileSync(file, "{not json");
-    expect((await meter.month()).usd).toBe(0);
+    await expect(meter.month()).rejects.toThrow("spend_unreadable");
+    const refused = await meter.reserve({ provider: "openrouter", prices: ROUTER_PRICES, capUsd: 1, worstUsd: 0.01 });
+    expect(refused).toMatchObject({ ok: false, code: "spend_unreadable" });
+    expect(NodeFS.readFileSync(file, "utf8")).toBe("{not json");
   });
 
   it("keeps per-token spending off by default and validates the editable cap", async () => {

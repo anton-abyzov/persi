@@ -1294,7 +1294,12 @@ export type DesktopLiveAgentResult =
  */
 export type DesktopJarvis2Result =
   | { readonly ok: true; readonly value: unknown }
-  | { readonly ok: false; readonly error: string };
+  | {
+      readonly ok: false;
+      readonly error: string;
+      /** The server's plain Persi message for a refusal (e.g. a 422 planner refusal), when given. */
+      readonly refusedReason?: string;
+    };
 
 export interface DesktopJarvis2Event {
   readonly kind:

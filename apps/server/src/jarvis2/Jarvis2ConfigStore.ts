@@ -44,6 +44,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { writeFileStringAtomically } from "../atomicWrite.ts";
 import * as ServerConfig from "../config.ts";
 
 export type Jarvis2KeyPresence = Readonly<Record<Jarvis2SecretSlot, boolean>>;
@@ -60,6 +61,17 @@ export interface Jarvis2ConfigSnapshot {
 const ConfigJson = Schema.fromJsonString(Jarvis2ConfigSchema);
 const decodeConfigJson = Schema.decodeUnknownEffect(ConfigJson);
 const encodeConfigJson = Schema.encodeEffect(ConfigJson);
+
+/** The on/off choice an unreadable file still shows: "on" only when it says so explicitly. */
+function salvageChoice(raw: string | null): "on" | "off" {
+  if (raw === null) return "off";
+  try {
+    const value = JSON.parse(raw) as { readonly enabledChoice?: unknown } | null;
+    return value !== null && typeof value === "object" && value.enabledChoice === "on" ? "on" : "off";
+  } catch {
+    return "off";
+  }
+}
 
 const ALL_SLOTS: readonly Jarvis2SecretSlot[] = Object.values(JARVIS2_SECRET_SLOTS);
 
@@ -95,18 +107,48 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => null),
   );
 
-  const loadStoredConfig = Effect.gen(function* () {
+  /**
+   * The saved file: `null` when there is none; `unreadable` when it exists but cannot be decoded
+   * (a damaged file or a value this build does not know). An unreadable file never turns Jarvis 2
+   * on: it keeps an explicit "on" it still shows, and is off otherwise.
+   */
+  const loadStoredFile = Effect.gen(function* () {
+    const exists = yield* fs.exists(filePath).pipe(Effect.orElseSucceed(() => true));
+    if (!exists) return { kind: "missing" as const };
     const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
-    if (Option.isNone(raw)) return null;
+    if (Option.isNone(raw)) return { kind: "unreadable" as const, choice: salvageChoice(null) };
     const decoded = yield* decodeConfigJson(raw.value).pipe(Effect.option);
-    return Option.isSome(decoded) ? decoded.value : null;
+    if (Option.isSome(decoded)) return { kind: "ok" as const, config: decoded.value };
+    return { kind: "unreadable" as const, choice: salvageChoice(raw.value) };
   });
+
+  /** Safe stand-in for an unreadable file: the defaults with the switch the user last chose, or off. */
+  const unreadableBase = (choice: "on" | "off"): Jarvis2Config => ({
+    ...JARVIS2_DEFAULT_CONFIG,
+    previewEnabled: choice === "on",
+    enabledChoice: choice,
+  });
+
+  const loadStoredConfig = loadStoredFile.pipe(
+    Effect.map((file) =>
+      file.kind === "ok" ? file.config : file.kind === "unreadable" ? unreadableBase(file.choice) : null,
+    ),
+  );
 
   // Effective view only; never written back on read.
   const loadConfig = Effect.gen(function* () {
-    const stored = yield* loadStoredConfig;
+    const file = yield* loadStoredFile;
     const env = yield* HostProcessEnvironment;
     const nodePlatform = yield* HostProcessPlatform;
+    if (file.kind === "unreadable") {
+      const base = unreadableBase(file.choice);
+      const hardOff = resolveJarvis2Enabled({ stored: base, env, nodePlatform }).source === "env_hard_off";
+      return {
+        config: { ...base, previewEnabled: !hardOff && file.choice === "on" } satisfies Jarvis2Config,
+        enabledSource: hardOff ? ("env_hard_off" as const) : ("unreadable_saved" as const),
+      };
+    }
+    const stored = file.kind === "ok" ? file.config : null;
     const resolved = resolveJarvis2Enabled({ stored, env, nodePlatform });
     const base = stored ?? JARVIS2_DEFAULT_CONFIG;
     return {
@@ -115,13 +157,17 @@ const make = Effect.gen(function* () {
     };
   });
 
+  // Atomic (temporary file and rename), so a crash or a full disk never leaves half a file.
   const saveConfig = (config: Jarvis2Config): Effect.Effect<boolean> =>
     Effect.gen(function* () {
       const encoded = yield* encodeConfigJson(config);
-      yield* fs.makeDirectory(serverConfig.stateDir, { recursive: true });
-      yield* fs.writeFileString(filePath, `${encoded}\n`);
+      yield* writeFileStringAtomically({ filePath, contents: `${encoded}\n` });
       return true;
-    }).pipe(Effect.orElseSucceed(() => false));
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.orElseSucceed(() => false),
+    );
 
   const checkSlot = (slot: Jarvis2SecretSlot) =>
     secrets.get(slot).pipe(
@@ -167,7 +213,7 @@ const make = Effect.gen(function* () {
         const nodePlatform = yield* HostProcessPlatform;
         const base = stored ?? JARVIS2_DEFAULT_CONFIG;
         // Still on the platform default: mark it, so the bumped version does not read back as an
-        // older saved file.
+        // older saved file. An unreadable file carries an explicit choice, so it never qualifies.
         const followsDefault =
           resolveJarvis2Enabled({ stored, env: {}, nodePlatform }).source === "platform_default";
         const nowMs = yield* Clock.currentTimeMillis;
