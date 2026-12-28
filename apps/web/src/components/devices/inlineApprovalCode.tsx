@@ -89,7 +89,9 @@ export function DeviceApprovalCode({
         )}
       </p>
       <p className="mt-2 text-xs text-muted-foreground">
-        {tx("This device connects on its own once {machine} allows it.", { machine })}
+        {tx("This code lets this app open {machine}. It does not let agents start work there.", {
+          machine,
+        })}
       </p>
     </div>
   );

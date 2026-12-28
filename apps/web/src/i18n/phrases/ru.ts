@@ -1671,8 +1671,6 @@ export const ru: PhraseCatalog = {
     "Строка содержит адрес Persi этой машины, поэтому главная машина сможет достучаться до неё откуда угодно. Обновится само, как только Connect будет связан здесь. Входить на главной машине не нужно.",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "Persi связан на этой машине, поэтому строку можно создать сейчас. Входить в этом окне не нужно.",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "После этого главная машина сможет запускать работу здесь. Строка содержит адрес Persi этой машины, её адрес Tailscale или оба, поэтому сначала включите здесь удалённый доступ Persi или Tailscale. Дальше собственные ключи главной машины будут доступны этой машине; никому не нужно оставаться в системе.",
   "Search fonts…": "Поиск шрифтов…",
   "No fonts found.": "Шрифты не найдены.",
   "Hidden account": "Скрытый аккаунт",
@@ -1817,11 +1815,6 @@ export const ru: PhraseCatalog = {
   "Not allowed": "Не разрешено",
   Revoked: "Отозвано",
   Expired: "Истекло",
-  "On {coordinatorLabel}: done": "На {coordinatorLabel}: готово",
-  "{coordinatorLabel} can run work here · {access} · until {date}":
-    "{coordinatorLabel} может запускать работу здесь · {access} · до {date}",
-  "{coordinatorLabel} can run work here · {access}":
-    "{coordinatorLabel} может запускать работу здесь · {access}",
   "Open the installed desktop app to set this up.":
     "Откройте установленное приложение для компьютера, чтобы настроить это.",
   "Connect to {coordinatorLabel} first.": "Сначала подключитесь к {coordinatorLabel}.",
@@ -2830,7 +2823,6 @@ export const ru: PhraseCatalog = {
     "Не удалось проверить приватные машины. Обновите, чтобы повторить.",
   "Saved for the machine picker": "Сохранено для выбора машины",
   "Approve again": "Одобрить снова",
-  "Connect machine": "Подключить машину",
   "Stop workers": "Остановить воркеров",
   "Coordinators on this machine can no longer start threads on {label}. Workers already running there keep running.":
     "Координаторы на этой машине больше не могут запускать треды на {label}. Уже работающие там воркеры продолжают работать.",
@@ -2840,8 +2832,6 @@ export const ru: PhraseCatalog = {
   "No other machines yet. Add another computer or a server you rent below.":
     "Других машин пока нет. Добавьте ниже ещё один компьютер или арендованный сервер.",
   "Connect automatically": "Подключаться автоматически",
-  "Let agents on this machine start work on another computer.":
-    "Разрешить агентам на этой машине запускать работу на другом компьютере.",
   "Connect command": "Команда подключения",
   "this machine's ID": "ID этой машины",
   "Without its window, run this command on that machine instead:":
@@ -4186,10 +4176,6 @@ export const ru: PhraseCatalog = {
   "Each new thread gets its own branch and worktree, so parallel threads never share a checkout. Off: threads work in the project folder.":
     "Каждый новый тред получает свою ветку и worktree, поэтому параллельные треды не делят один checkout. Выкл.: треды работают в папке проекта.",
   "Adding a machine to this one?": "Добавляете машину к этой?",
-  "Agents on {here} already start work on {machines}. A line made here lets the machine you pick start work on {here}. To add a new machine to {here} instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "Агенты на {here} уже запускают работу на {machines}. Строка, созданная здесь, позволит выбранной машине запускать работу на {here}. Чтобы вместо этого добавить новую машину к {here}, откройте Persi на новой машине, выберите там «Присоединитесь к одному из своих компьютеров» и вставьте её строку здесь, в разделе «Добавить машину».",
-  "Agents here already start work on {machines}. A line made here lets the machine you pick start work on this one. To add a new machine to this one instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "Агенты на этой машине уже запускают работу на {machines}. Строка, созданная здесь, позволит выбранной машине запускать работу на этой. Чтобы вместо этого добавить новую машину к этой, откройте Persi на новой машине, выберите там «Присоединитесь к одному из своих компьютеров» и вставьте её строку здесь, в разделе «Добавить машину».",
   "{count} more": "ещё {count}",
   "The app updates when idle if enabled below, or the next time you quit it. The service updates once no session is working. With “Pause running work for updates” on, running work pauses for it after the wait below and continues after the update. Off means you install from here.":
     "Приложение обновляется в простое, если это включено ниже, или при следующем выходе. Служба обновляется, когда ни одна сессия не работает. Если включено «Приостанавливать работу для обновлений», идущая работа приостанавливается для неё после ожидания ниже и продолжается после обновления. «Выключено» значит, что вы устанавливаете отсюда.",
@@ -4243,8 +4229,6 @@ export const ru: PhraseCatalog = {
   "{label} can start work on this {machine}": "Этот {machine} принимает работу от {label}",
   "{count} of your machines can start work on this {machine}":
     "Этот {machine} принимает работу от ваших компьютеров: {count}",
-  "Pick it below and press Allow. Nothing to copy or paste.":
-    "Выберите его ниже и нажмите «Разрешить». Ничего копировать и вставлять не нужно.",
   "If this is your first machine, there is nothing to choose: continue.":
     "Если это ваш первый компьютер, выбирать нечего: продолжайте.",
   "Your phone: get Persi from the App Store or Google Play and sign in as {account}. This {machine} shows up there by itself, with every other computer on this account.":
@@ -4739,8 +4723,6 @@ export const ru: PhraseCatalog = {
   "1 running thread stops at {time}": "1 запущенный тред остановится в {time}",
   "Active until {time}": "Активно до {time}",
   "Add {machineLabel}": "Добавить {machineLabel}",
-  "Added {machineLabel}. Choose Allow on this line after Refresh.":
-    "{machineLabel} добавлена. После «Обновить» нажмите «Разрешить» в этой строке.",
   "After each turn, copies this machine's threads, existing ones too, to your other machines with the same project, so any of them can pick up. Uses a few more tokens.":
     "После каждого хода копирует треды этой машины, включая существующие, на ваши другие машины с тем же проектом, чтобы любая из них могла продолжить. Расходует чуть больше токенов.",
   "After you left with Away. Ask shows one button to bring it back.":
@@ -4749,8 +4731,6 @@ export const ru: PhraseCatalog = {
     "Эта машина ещё не подтвердила, что закрытие крышки ничего не переносит. Другая машина ещё может продолжить тред, когда эта перестанет отвечать. Когда это возможно, эта копия ставится на паузу.",
   "{machine} may still run an older version that continues a thread when this machine goes quiet. Until it confirms, such a thread pauses here. Update {machine} to end this.":
     "На {machine}, возможно, ещё работает старая версия, которая продолжает тред, когда эта машина перестаёт отвечать. Пока {machine} не подтвердит обратное, такой тред здесь ставится на паузу. Обновите {machine}, чтобы это прекратилось.",
-  "Agents on {hereLabel} can start work on {thereLabel}":
-    "Агенты на {hereLabel} могут запускать работу на {thereLabel}",
   "All sign-ins": "Все входы",
   "All sign-ins on this machine": "Все входы на этой машине",
   Allow: "Разрешить",
@@ -4778,8 +4758,6 @@ export const ru: PhraseCatalog = {
     "Не удалось прочитать проекты этой машины. Разрешение сохраняет свой выбор.",
   "Every other machine this app knows is already listed under Who can run work here in Settings > Machines. Change, revoke or restore it there.":
     "Все остальные машины, известные приложению, уже есть в разделе «Кто может запускать здесь работу» в «Настройки > Машины». Изменить, отозвать или восстановить доступ можно там.",
-  "Expired: that machine must allow workers here again":
-    "Истекло: та машина должна снова разрешить исполнителей здесь",
   Filter: "Фильтр",
   "Filter: {label}": "Фильтр: {label}",
   "Its work may use any sign-in on this machine.":
@@ -5201,13 +5179,11 @@ export const ru: PhraseCatalog = {
   "Stopped {date}.": "Остановлено {date}.",
   "Stopped.": "Остановлено.",
   "{there} stopped it.": "{there} остановил это.",
-  "{there} has not allowed it yet.": "{there} ещё не разрешил это.",
   "Allow…": "Разрешить…",
   "Set up…": "Настроить…",
   "Change…": "Изменить…",
   "Allow {there} to start work here for": "Разрешить {there} начинать работу здесь на",
   "More for {machine}": "Ещё для {machine}",
-  "Let {thereLabel} start work here": "Разрешить {thereLabel} начинать работу здесь",
   "Allow {there} to start work here": "Разрешить {there} начинать работу здесь",
   "Stop {there} starting work here": "Запретить {there} начинать работу здесь",
   "Allow {there} again to start work here": "Снова разрешить {there} начинать работу здесь",
@@ -5378,8 +5354,6 @@ export const ru: PhraseCatalog = {
     "У каждого свой код. Введите код с того устройства, которое хотите разрешить.",
   "Type the code shown on the device you want to allow":
     "Введите код с устройства, которое хотите разрешить",
-  "Allowed {device}. It can now use {machine}.":
-    "{device} разрешено. Теперь оно может использовать {machine}.",
   "ID {id}": "ID {id}",
   "Deny {device}": "Отклонить {device}",
   "Signed in to Persi as {account}": "Вход в Persi выполнен как {account}",
@@ -5391,8 +5365,6 @@ export const ru: PhraseCatalog = {
     "ID этого устройства: {id}. Машина показывает тот же ID рядом с ним.",
   "Open Persi on each machine below and type its code:":
     "Откройте Persi на каждой машине ниже и введите её код:",
-  "This device connects on its own once a machine allows it.":
-    "Это устройство подключится само, как только одна из машин его разрешит.",
   "A phone": "Телефон",
   "A tablet": "Планшет",
   "Allow {coordinatorLabel} to run work on {hereLabel}?":
@@ -5428,8 +5400,6 @@ export const ru: PhraseCatalog = {
     "Нет устройства, которое ждёт с этим кодом. Проверьте код на устройстве, которое запросило доступ к {machine}.",
   "No other devices yet. A phone or computer signed in to Persi asks here first, with a code.":
     "Других устройств пока нет. Телефон или компьютер, вошедший в Persi, сначала запрашивает доступ здесь, с кодом.",
-  "Not sent on their own. Each secret transfer asks first, and that card appears on the machine that asks, not on this one.":
-    "Сами по себе не отправляются. Каждая передача секретов сначала спрашивает разрешения, и эта карточка появляется на машине, которая запрашивает, а не на этой.",
   "Open Persi on {machine} and type this code:": "Откройте Persi на {machine} и введите этот код:",
   "Remove {device}?": "Удалить устройство {device}?",
   "Sign in to Persi again on this device to ask {machine} for approval.":
@@ -5441,8 +5411,6 @@ export const ru: PhraseCatalog = {
   "The list is right": "Список верный",
   "These devices were in use when {machine} updated, so they were kept. Remove any you do not know.":
     "Эти устройства работали во время обновления на {machine}, поэтому они сохранены. Удалите те, которые вы не знаете.",
-  "This device connects on its own once {machine} allows it.":
-    "Это устройство подключится само, как только {machine} его разрешит.",
   "This machine cannot check new devices yet. Open Persi on it and update.":
     "Эта машина пока не умеет проверять новые устройства. Откройте на ней Persi и обновите.",
   "This machine does not ask before new devices connect yet. Update it to choose which devices can use it.":
@@ -6056,10 +6024,6 @@ export const ru: PhraseCatalog = {
   "Only on {machine}": "Только на {machine}",
   "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
     "{there} может начинать работу на {here}: агенты на {there} могут запускать треды в проектах {here}. «Остановить» сразу отклоняет новую работу; уже запущенные треды останавливаются через 2 минуты. {here} может начинать работу на {there}: агенты на {here} могут запускать там треды в пределах доступа, выбранного в этой строке. Его можно выбрать на любой из двух машин.",
-  "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
-    "Разрешить это может только {machineLabel}. На {machineLabel} откройте «Настройки > Машины» и найдите карточку {hereLabel}: если там есть «Подключить», сначала подключите, затем нажмите «Разрешить…».",
-  "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":
-    "Ещё не настроено. Шаг 1: добавьте {machineLabel}, чтобы сервер {hereLabel} мог до неё достучаться. Шаг 2: «Разрешить».",
   "Its app": "Его приложение",
   "When that machine's app opens this one, it asks once for a code: the code shows there, and you type it here.":
     "Когда приложение той машины откроет эту, оно один раз попросит код: код показывается там, а вводите его здесь.",
@@ -6350,8 +6314,6 @@ export const ru: PhraseCatalog = {
   "Stop {here}'s workers on {there}": "Остановить воркеров {here} на {there}",
   "Address needs attention": "Проверьте адрес",
   "Let its app open this machine": "Разрешить её приложению открывать эту машину",
-  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "Чтобы открыть проекты этой машины с {machineLabel}, создайте здесь одноразовую ссылку и откройте её там.",
   "Could not change access on {machine}.": "Не удалось изменить доступ на {machine}.",
   "{machine} did not allow workers from this machine.":
     "{machine} не разрешил воркеров с этой машины.",

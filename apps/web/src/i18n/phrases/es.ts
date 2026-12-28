@@ -1679,8 +1679,6 @@ export const es: PhraseCatalog = {
     "La línea lleva la dirección de Persi de este equipo, así que tu equipo principal puede llegar a él desde cualquier lugar. Se actualiza sola cuando Connect se vincule aquí. Tu equipo principal no necesita tener la sesión iniciada.",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "Persi está vinculado en este equipo, así que puedes crear la línea ahora. No hace falta iniciar sesión en esta ventana.",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "Después tu equipo principal podrá iniciar trabajo aquí. La línea lleva la dirección de Persi de este equipo, su dirección de Tailscale o ambas, así que activa aquí primero el Acceso remoto de Persi o Tailscale. A partir de ahí, las claves del propio equipo principal llegan a este equipo; nadie necesita mantener la sesión iniciada.",
   "Search fonts…": "Buscar fuentes…",
   "No fonts found.": "No se encontraron fuentes.",
   "Hidden account": "Cuenta oculta",
@@ -1825,11 +1823,6 @@ export const es: PhraseCatalog = {
   "Not allowed": "No permitido",
   Revoked: "Revocado",
   Expired: "Vencido",
-  "On {coordinatorLabel}: done": "En {coordinatorLabel}: listo",
-  "{coordinatorLabel} can run work here · {access} · until {date}":
-    "{coordinatorLabel} puede ejecutar trabajo aquí · {access} · hasta el {date}",
-  "{coordinatorLabel} can run work here · {access}":
-    "{coordinatorLabel} puede ejecutar trabajo aquí · {access}",
   "Open the installed desktop app to set this up.":
     "Abre la app de escritorio instalada para configurarlo.",
   "Connect to {coordinatorLabel} first.": "Conéctate primero a {coordinatorLabel}.",
@@ -2851,7 +2844,6 @@ export const es: PhraseCatalog = {
     "No se pudieron comprobar los equipos privados. Actualiza para reintentar.",
   "Saved for the machine picker": "Guardado para el selector de equipos",
   "Approve again": "Aprobar de nuevo",
-  "Connect machine": "Conectar equipo",
   "Stop workers": "Detener workers",
   "Coordinators on this machine can no longer start threads on {label}. Workers already running there keep running.":
     "Los coordinadores de este equipo ya no pueden iniciar hilos en {label}. Los workers que ya se ejecutan allí siguen funcionando.",
@@ -2861,8 +2853,6 @@ export const es: PhraseCatalog = {
   "No other machines yet. Add another computer or a server you rent below.":
     "Aún no hay otros equipos. Añade abajo otro ordenador o un servidor que alquiles.",
   "Connect automatically": "Conectar automáticamente",
-  "Let agents on this machine start work on another computer.":
-    "Permitir que los agentes de este equipo inicien trabajo en otro ordenador.",
   "Connect command": "Comando de conexión",
   "this machine's ID": "el ID de este equipo",
   "Without its window, run this command on that machine instead:":
@@ -4212,10 +4202,6 @@ export const es: PhraseCatalog = {
   "Each new thread gets its own branch and worktree, so parallel threads never share a checkout. Off: threads work in the project folder.":
     "Cada hilo nuevo recibe su propia rama y worktree, así los hilos en paralelo nunca comparten un checkout. Desactivado: los hilos trabajan en la carpeta del proyecto.",
   "Adding a machine to this one?": "¿Vas a añadir un equipo a este?",
-  "Agents on {here} already start work on {machines}. A line made here lets the machine you pick start work on {here}. To add a new machine to {here} instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "Los agentes de {here} ya inician trabajo en {machines}. Una línea creada aquí permite que el equipo que elijas inicie trabajo en {here}. Para añadir un equipo nuevo a {here}, abre Persi en el equipo nuevo, elige allí «Únete a uno de tus equipos» y pega su línea aquí, en «Añadir un equipo».",
-  "Agents here already start work on {machines}. A line made here lets the machine you pick start work on this one. To add a new machine to this one instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "Los agentes de este equipo ya inician trabajo en {machines}. Una línea creada aquí permite que el equipo que elijas inicie trabajo en este. Para añadir un equipo nuevo a este, abre Persi en el equipo nuevo, elige allí «Únete a uno de tus equipos» y pega su línea aquí, en «Añadir un equipo».",
   "{count} more": "{count} más",
   "The app updates when idle if enabled below, or the next time you quit it. The service updates once no session is working. With “Pause running work for updates” on, running work pauses for it after the wait below and continues after the update. Off means you install from here.":
     "La app se actualiza en reposo si está activado abajo, o la próxima vez que la cierres. El servicio se actualiza cuando ninguna sesión está trabajando. Con «Pausar el trabajo en curso para actualizar» activado, el trabajo en curso se pausa tras la espera de abajo y continúa después de la actualización. Desactivado significa que instalas desde aquí.",
@@ -4269,8 +4255,6 @@ export const es: PhraseCatalog = {
   "{label} can start work on this {machine}": "{label} puede iniciar trabajo en este {machine}",
   "{count} of your machines can start work on this {machine}":
     "{count} de tus equipos pueden iniciar trabajo en este {machine}",
-  "Pick it below and press Allow. Nothing to copy or paste.":
-    "Elígelo abajo y pulsa Permitir. Nada que copiar ni pegar.",
   "If this is your first machine, there is nothing to choose: continue.":
     "Si este es tu primer equipo, no hay nada que elegir: continúa.",
   "Your phone: get Persi from the App Store or Google Play and sign in as {account}. This {machine} shows up there by itself, with every other computer on this account.":
@@ -4768,8 +4752,6 @@ export const es: PhraseCatalog = {
   "1 running thread stops at {time}": "1 hilo en curso se detiene a las {time}",
   "Active until {time}": "Activo hasta las {time}",
   "Add {machineLabel}": "Añadir {machineLabel}",
-  "Added {machineLabel}. Choose Allow on this line after Refresh.":
-    "Se añadió {machineLabel}. Elige Permitir en esta línea después de Actualizar.",
   "After each turn, copies this machine's threads, existing ones too, to your other machines with the same project, so any of them can pick up. Uses a few more tokens.":
     "Después de cada turno, copia los hilos de esta máquina, también los existentes, a tus otras máquinas con el mismo proyecto, para que cualquiera pueda continuarlos. Usa algunos tokens más.",
   "After you left with Away. Ask shows one button to bring it back.":
@@ -4778,8 +4760,6 @@ export const es: PhraseCatalog = {
     "Este equipo aún no ha confirmado que cerrar la tapa no mueve nada. Otro equipo aún podría continuar un hilo cuando este deje de responder. Esta copia se pausa cuando eso puede ocurrir.",
   "{machine} may still run an older version that continues a thread when this machine goes quiet. Until it confirms, such a thread pauses here. Update {machine} to end this.":
     "{machine} puede seguir con una versión anterior que continúa un hilo cuando este equipo deja de responder. Hasta que lo confirme, ese hilo se pausa aquí. Actualiza {machine} para terminar con esto.",
-  "Agents on {hereLabel} can start work on {thereLabel}":
-    "Los agentes de {hereLabel} pueden iniciar trabajo en {thereLabel}",
   "All sign-ins": "Todos los inicios de sesión",
   "All sign-ins on this machine": "Todos los inicios de sesión de esta máquina",
   Allow: "Permitir",
@@ -4807,8 +4787,6 @@ export const es: PhraseCatalog = {
     "No se pudieron leer los proyectos de esta máquina. El permiso conserva sus elecciones.",
   "Every other machine this app knows is already listed under Who can run work here in Settings > Machines. Change, revoke or restore it there.":
     "Todas las demás máquinas que conoce esta app ya aparecen en Quién puede ejecutar trabajo aquí, en Ajustes > Máquinas. Cámbialas, revócalas o restáuralas allí.",
-  "Expired: that machine must allow workers here again":
-    "Vencido: esa máquina debe volver a permitir workers aquí",
   Filter: "Filtrar",
   "Filter: {label}": "Filtro: {label}",
   "Its work may use any sign-in on this machine.":
@@ -5228,13 +5206,11 @@ export const es: PhraseCatalog = {
   "Stopped {date}.": "Detenido el {date}.",
   "Stopped.": "Detenido.",
   "{there} stopped it.": "{there} lo detuvo.",
-  "{there} has not allowed it yet.": "{there} aún no lo ha permitido.",
   "Allow…": "Permitir…",
   "Set up…": "Configurar…",
   "Change…": "Cambiar…",
   "Allow {there} to start work here for": "Permitir que {there} empiece trabajo aquí durante",
   "More for {machine}": "Más para {machine}",
-  "Let {thereLabel} start work here": "Dejar que {thereLabel} empiece trabajo aquí",
   "Allow {there} to start work here": "Permitir que {there} inicie trabajo aquí",
   "Stop {there} starting work here": "Impedir que {there} inicie trabajo aquí",
   "Allow {there} again to start work here": "Volver a permitir que {there} inicie trabajo aquí",
@@ -5404,7 +5380,6 @@ export const es: PhraseCatalog = {
     "Cada uno muestra su propio código. Escribe el código del dispositivo que quieres permitir.",
   "Type the code shown on the device you want to allow":
     "Escribe el código que muestra el dispositivo que quieres permitir",
-  "Allowed {device}. It can now use {machine}.": "{device} permitido. Ya puede usar {machine}.",
   "ID {id}": "ID {id}",
   "Deny {device}": "Denegar {device}",
   "Signed in to Persi as {account}": "Inició sesión en Persi como {account}",
@@ -5416,8 +5391,6 @@ export const es: PhraseCatalog = {
     "El ID de este dispositivo es {id}. El equipo muestra el mismo ID a su lado.",
   "Open Persi on each machine below and type its code:":
     "Abre Persi en cada equipo de abajo y escribe su código:",
-  "This device connects on its own once a machine allows it.":
-    "Este dispositivo se conecta solo en cuanto un equipo lo permita.",
   "A phone": "Un teléfono",
   "A tablet": "Una tableta",
   "Allow {coordinatorLabel} to run work on {hereLabel}?":
@@ -5453,8 +5426,6 @@ export const es: PhraseCatalog = {
     "Ningún dispositivo espera con ese código. Revisa el código que muestra el dispositivo que pidió acceso a {machine}.",
   "No other devices yet. A phone or computer signed in to Persi asks here first, with a code.":
     "Aún no hay otros dispositivos. Un teléfono u ordenador con sesión iniciada en Persi lo pide aquí primero, con un código.",
-  "Not sent on their own. Each secret transfer asks first, and that card appears on the machine that asks, not on this one.":
-    "No se envían solos. Cada transferencia de secretos pide permiso primero, y esa tarjeta aparece en el equipo que la pide, no en este.",
   "Open Persi on {machine} and type this code:": "Abre Persi en {machine} y escribe este código:",
   "Remove {device}?": "¿Quitar {device}?",
   "Sign in to Persi again on this device to ask {machine} for approval.":
@@ -5466,8 +5437,6 @@ export const es: PhraseCatalog = {
   "The list is right": "La lista es correcta",
   "These devices were in use when {machine} updated, so they were kept. Remove any you do not know.":
     "Estos dispositivos estaban en uso cuando {machine} se actualizó, así que se conservaron. Quita los que no conozcas.",
-  "This device connects on its own once {machine} allows it.":
-    "Este dispositivo se conecta solo en cuanto {machine} lo permita.",
   "This machine cannot check new devices yet. Open Persi on it and update.":
     "Este equipo aún no puede comprobar dispositivos nuevos. Abre Persi en él y actualízalo.",
   "This machine does not ask before new devices connect yet. Update it to choose which devices can use it.":
@@ -6084,10 +6053,6 @@ export const es: PhraseCatalog = {
   "Only on {machine}": "Solo en {machine}",
   "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
     "{there} puede empezar trabajo en {here}: los agentes de {there} pueden iniciar hilos en los proyectos de {here}. Detener rechaza el trabajo nuevo al instante; los hilos que ya ejecuta se detienen 2 minutos después. {here} puede empezar trabajo en {there}: los agentes de {here} pueden iniciar hilos allí, hasta el acceso elegido en esa línea. Puedes elegirlo en cualquiera de las dos máquinas.",
-  "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
-    "Solo {machineLabel} puede permitirlo. En {machineLabel}, abre Ajustes > Máquinas y busca la tarjeta de {hereLabel}: si ofrece Conectar, conéctala primero y luego elige Permitir… allí.",
-  "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":
-    "Aún sin configurar. Paso 1: añade {machineLabel} para que el servidor de {hereLabel} pueda llegar a él. Paso 2: Permitir.",
   "Its app": "Su app",
   "When that machine's app opens this one, it asks once for a code: the code shows there, and you type it here.":
     "Cuando la app de ese equipo abra este, pedirá un código una vez: el código aparece allí y lo escribes aquí.",
@@ -6381,8 +6346,6 @@ export const es: PhraseCatalog = {
   "Stop {here}'s workers on {there}": "Detener los workers de {here} en {there}",
   "Address needs attention": "La dirección necesita atención",
   "Let its app open this machine": "Permitir que su app abra esta máquina",
-  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "Para abrir los proyectos de esta máquina desde {machineLabel}, crea aquí un enlace de un solo uso y ábrelo allí.",
   "Could not change access on {machine}.": "No se pudo cambiar el acceso en {machine}.",
   "{machine} did not allow workers from this machine.":
     "{machine} no permitió workers de esta máquina.",

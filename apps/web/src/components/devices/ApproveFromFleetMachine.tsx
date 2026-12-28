@@ -5,7 +5,7 @@
  * inlineApprovalCode so the cards that show a code stay light on imports.
  */
 import { AuthAccessWriteScope, type EnvironmentId } from "@specweave-studio/contracts";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { useTx } from "../../i18n";
@@ -13,6 +13,7 @@ import { useEnvironment, usePrimaryEnvironmentId } from "../../state/environment
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { approveDeviceOnFleetMachine, usePrimaryFleetSnapshot } from "../../studio/fleet";
+import { actionError, beginMachineAction, useMachineAction } from "../settings/machineAction";
 import { Button } from "../ui/button";
 
 type Outcome =
@@ -42,11 +43,15 @@ export function ApproveFromFleetMachine({
   const [shownFor, setShownFor] = useState(code);
   // The code on screen now: an answer about an older code is dropped.
   const currentCode = useRef(code);
-  currentCode.current = code;
+  useLayoutEffect(() => {
+    currentCode.current = code;
+  }, [code]);
   if (shownFor !== code) {
     setShownFor(code);
     setOutcome({ kind: "idle" });
   }
+  const key = JSON.stringify(["approve-from", primaryEnvironmentId, environmentId]);
+  const pending = useMachineAction(key);
   const target =
     primaryEnvironmentId === null || environmentId === primaryEnvironmentId
       ? undefined
@@ -55,6 +60,11 @@ export function ApproveFromFleetMachine({
   const here = local?.label ?? tx("this machine");
 
   const approve = async () => {
+    const operation = beginMachineAction(key, "approve");
+    if (!operation) return;
+    operation.watch((text) => {
+      if (currentCode.current === code) setOutcome({ kind: "said", text });
+    });
     setOutcome({ kind: "busy" });
     const asked = code;
     try {
@@ -87,8 +97,10 @@ export function ApproveFromFleetMachine({
       if (currentCode.current !== asked) return;
       setOutcome({
         kind: "said",
-        text: error instanceof Error ? error.message : tx("Could not approve this device."),
+        text: actionError(error instanceof Error ? error : tx("Could not approve this device.")),
       });
+    } finally {
+      operation.finish();
     }
   };
 
@@ -96,16 +108,15 @@ export function ApproveFromFleetMachine({
     <div className="mt-3 space-y-1.5" data-approve-from-fleet={target.id}>
       <Button
         size="sm"
-        disabled={outcome.kind === "busy" || outcome.kind === "approved"}
+        disabled={!!pending || outcome.kind === "approved"}
         onClick={() => void approve()}
       >
-        {outcome.kind === "busy"
-          ? tx("Approving…")
-          : tx("Approve from {machine}", { machine: here })}
+        {pending ? tx("Approving…") : tx("Approve from {machine}", { machine: here })}
       </Button>
       {outcome.kind === "approved" ? (
         <p className="text-xs text-muted-foreground" data-approve-from-fleet-done="">
-          {tx("{machine} approved this device. Connecting…", { machine })}
+          {tx("{machine} approved this device. Connecting…", { machine })}{" "}
+          {tx("Agent access is unchanged.")}
         </p>
       ) : outcome.kind === "said" ? (
         <p role="alert" className="text-xs text-destructive-foreground">

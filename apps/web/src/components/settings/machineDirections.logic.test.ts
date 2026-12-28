@@ -48,24 +48,37 @@ describe("incomingLine", () => {
   const line = (workHere: MachineWorkHere | null, durations = true) =>
     incomingLine({ there: "m4", here: "linux-mini", workHere, durations, canSetUp: true });
 
+  it("keeps an active but unusable grant visible with its specific restriction", () => {
+    const restricted = line(here({ accounts: { kind: "none" } }));
+    expect(restricted).toMatchObject({ allowed: false, action: "stop" });
+    expect(restricted.facts).toContain("No sign-ins");
+    expect(line(here({ projects: { kind: "listed", projectIds: [] } })).facts).toContain(
+      "No projects allowed",
+    );
+  });
+
   it("says one sentence with its time limit and Stop", () => {
     const endsAt = "2026-11-20T15:00:00.000Z";
     expect(line(here({ endsAt }))).toEqual({
       allowed: true,
       sentence: "m4 can start work on linux-mini",
-      facts: ["All projects", `until ${day(endsAt)}`],
+      facts: ["All projects", `until ${day(endsAt)}`, "up to Auto"],
       note: null,
       action: "stop",
     });
-    expect(line(here()).facts).toEqual(["All projects", "until you stop it"]);
+    expect(line(here()).facts).toEqual(["All projects", "until you stop it", "up to Auto"]);
     // A machine from before time limits names no end for a renewing grant.
-    expect(line(here({ renews: true }), false).facts).toEqual(["All projects"]);
+    expect(line(here({ renews: true }), false).facts).toEqual(["All projects", "up to Auto"]);
   });
 
   it("names the day a sign-in that will not renew ends, the earlier of it and the time limit", () => {
     const expiresAt = "2027-01-02T05:11:41.150Z";
     // That machine holds no key to renew with: the access ends by itself on that day.
-    expect(line(here({ expiresAt })).facts).toEqual(["All projects", `until ${day(expiresAt)}`]);
+    expect(line(here({ expiresAt })).facts).toEqual([
+      "All projects",
+      `until ${day(expiresAt)}`,
+      "up to Auto",
+    ]);
     expect(line(here({ expiresAt, renews: false })).facts[1]).toBe(`until ${day(expiresAt)}`);
     // It renews: only the owner ends it.
     expect(line(here({ expiresAt, renews: true })).facts[1]).toBe("until you stop it");
@@ -102,7 +115,7 @@ describe("incomingLine", () => {
   it("offers the first-time setup for a machine never allowed", () => {
     expect(line(null)).toMatchObject({
       sentence: "m4 can't start work on linux-mini",
-      facts: ["Not set up"],
+      facts: [],
       action: "allow-setup",
     });
   });
@@ -117,6 +130,10 @@ describe("incomingLine", () => {
       allowed: false,
       sentence: "m4 can't start work on linux-mini",
       action: "allow-setup",
+    });
+    expect(line(here({ status: "expired", renews: true }))).toMatchObject({
+      action: "allow-setup",
+      allowed: false,
     });
     const expiredNoKey = here({ status: "expired", renews: false });
     expect(line(expiredNoKey)).toMatchObject({
@@ -186,14 +203,14 @@ describe("outgoingLine", () => {
     });
   });
 
-  it("says Not set up with Set up…, and who stopped it", () => {
+  it("offers setup without treating an unused direction as a problem, and names who stopped it", () => {
     expect(line(null, true)).toMatchObject({
       sentence: "Studio Mac can't start work on Work laptop",
-      facts: ["Not set up"],
+      facts: [],
       action: "set-up",
     });
     expect(line(workers("not-allowed", { status: "not_allowed" }), false)).toMatchObject({
-      note: "Work laptop has not allowed it yet.",
+      note: null,
       action: null,
     });
     expect(line(workers("not-allowed", { status: "revoked" }), false)).toMatchObject({

@@ -15,7 +15,7 @@ import {
   laterKeys,
   requestsToPrompt,
 } from "../../studio/connectDevices.logic";
-import { DeviceApprovalPrompt } from "./ConnectDeviceViews";
+import { ConnectDevicesList, DeviceApprovalPrompt } from "./ConnectDeviceViews";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -155,7 +155,7 @@ describe("the approval pop-up with several devices (1406)", () => {
     expect(prompt()).not.toBeNull();
     const allowed = [...document.querySelectorAll("[data-device-approval-allowed]")];
     expect(allowed.map((line) => line.textContent)).toEqual([
-      "Allowed iPhone · ID 9229. It can now use m4.",
+      "Persi on iPhone · ID 9229 can now open m4. Agent access is unchanged.",
     ]);
     expect(rows().map((row) => row.id)).toEqual(["request-a"]);
     expect(rows()[0]!.text).toContain("ID TSKR");
@@ -223,6 +223,65 @@ describe("one answer at a time (1406)", () => {
   const denies = () => [
     ...prompt()!.querySelectorAll<HTMLButtonElement>("button[data-device-deny]"),
   ];
+
+  it("keeps one approval across different waiting lists and reports a late failure after a refresh", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    let finish!: (problem: string) => void;
+    const onApprove = () => new Promise<string>((resolve) => (finish = resolve));
+    const nothing = async () => {};
+    const draw = (pending: ConnectDeviceRequest[]) =>
+      act(async () => {
+        root!.render(
+          <>
+            <DeviceApprovalPrompt
+              machine="Laptop"
+              environmentId="target"
+              requests={pending}
+              onApprove={onApprove}
+              onDeny={nothing}
+              onLater={nothing}
+            />
+            <ConnectDevicesList
+              snapshot={{
+                machine: "Laptop (renamed)",
+                health: "ok",
+                devices: [],
+                pending: [first, second],
+                needsReview: false,
+                notices: [],
+                canApprove: true,
+                canRepair: false,
+              }}
+              actions={{
+                environmentId: "target",
+                onApprove,
+                onDeny: nothing,
+                onRemove: nothing,
+                onConfirmReview: nothing,
+                onRepair: nothing,
+              }}
+              pendingOnlyFor="target"
+            />
+          </>,
+        );
+      });
+    await draw([first]);
+    await type("K7QX2M");
+    await act(async () => button("Allow").click());
+    const other = () => container.querySelector<HTMLButtonElement>("[data-device-deny]")!;
+    const disabled = other().disabled;
+    await draw([first, second]);
+    const codeAfterRefresh = codeBox().value;
+    const siblingStatus = container.querySelector("button[type=submit]")?.textContent;
+    await act(async () => finish("The code expired. Try again."));
+    expect(disabled).toBe(true);
+    expect(codeAfterRefresh).toBe("");
+    expect(siblingStatus).toBe("Allowing…");
+    expect(other().disabled).toBe(false);
+    expect(prompt()?.textContent).toContain("The code expired. Try again.");
+  });
 
   it("holds every Deny while an Allow is on its way", async () => {
     const denied: string[] = [];

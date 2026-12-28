@@ -17,6 +17,7 @@ import type {
 import { accessLabel, fleetWorkersView } from "../../studio/fleetWorkers";
 import type { MachineWorkerGrant, MachineWorkHere } from "./machinesSettings.logic";
 import {
+  workGrantAccessName,
   workGrantAllowsNoProject,
   workGrantNeedsRejoin,
   workGrantProjectsSummary,
@@ -40,6 +41,16 @@ export interface DirectionLine {
   readonly action: DirectionAction | null;
   /** The access in force ends soon and nothing here will renew it. */
   readonly warn?: true;
+}
+
+export function unknownDirection(from: string, to: string, tx: TranslatePhrase): DirectionLine {
+  return {
+    allowed: false,
+    sentence: tx("Could not verify agent access from {from} to {to}.", { from, to }),
+    facts: [],
+    note: null,
+    action: null,
+  };
 }
 
 /** Whether this machine can ask the other one for access, and the ask it left. */
@@ -76,7 +87,7 @@ export function incomingLine(
     return {
       allowed: false,
       sentence: cannot,
-      facts: [tx("Not set up")],
+      facts: [],
       note: null,
       action: input.canSetUp ? "allow-setup" : null,
     };
@@ -86,7 +97,12 @@ export function incomingLine(
       projects: workHere.projects,
       projectsUnreadable: workHere.projectsUnreadable,
     };
-    const projects = workGrantAllowsNoProject(grant, snapshot)
+    const noProjects = workGrantAllowsNoProject(grant, snapshot);
+    const noSignIns =
+      grant.accounts.kind === "none" ||
+      (grant.accounts.kind === "listed" && grant.accounts.instanceIds.length === 0);
+    const level = workGrantAccessName(grant, tx);
+    const projects = noProjects
       ? tx("No projects allowed")
       : grant.projects.kind === "linked"
         ? tx("Linked projects")
@@ -106,9 +122,17 @@ export function incomingLine(
         ? tx("until you stop it")
         : null;
     return {
-      allowed: true,
-      sentence: tx("{from} can start work on {to}", { from: there, to: here }),
-      facts: lasts ? [projects, lasts] : [projects],
+      allowed: !noProjects && !noSignIns,
+      sentence:
+        noProjects || noSignIns
+          ? cannot
+          : tx("{from} can start work on {to}", { from: there, to: here }),
+      facts: [
+        projects,
+        lasts,
+        level ? tx("up to {access}", { access: level }) : null,
+        noSignIns ? tx("No sign-ins") : null,
+      ].filter((fact): fact is string => fact !== null),
       note: null,
       action: "stop",
     };
@@ -173,6 +197,8 @@ export function askNote(
   const sent = ask?.sent;
   if (!sent) return null;
   const { there, here } = names;
+  if (sent.state === "waiting" && Date.now() - Date.parse(sent.askedAt) > 120_000)
+    return `${tx("{there} has not read this yet. Older versions of Persi cannot show requests.", { there })} ${allowThere(there, here, tx)}`;
   if (sent.state === "waiting")
     return `${tx("Asked {there} at {time}. It has not read this yet, which can take a minute.", { there, time: timeOf(sent.askedAt) })} ${tx("If nothing shows there:")} ${allowThere(there, here, tx)}`;
   if (sent.state === "received")
@@ -223,7 +249,7 @@ export function outgoingLine(
       ? {
           allowed: false,
           sentence: cannot,
-          facts: [tx("Not set up")],
+          facts: [],
           note: null,
           action: "set-up",
         }
@@ -243,7 +269,7 @@ export function outgoingLine(
           ? tx("Its access ran out.")
           : grant.status === "allowed" || grant.status === "expiring"
             ? tx("The grant state could not be confirmed. Refresh the machines or allow it again.")
-            : tx("{there} has not allowed it yet.", { there });
+            : null;
     // Access that ran out or was stopped did not come back by itself, so asking is the sure way.
     const askFirst =
       input.onlyThere === true ||
@@ -255,7 +281,7 @@ export function outgoingLine(
       allowed: false,
       sentence: cannot,
       facts: [],
-      note: [what, asked ?? manual].filter((part) => part !== null).join(" "),
+      note: [what, asked ?? manual].filter((part) => part !== null).join(" ") || null,
       action: asked
         ? null
         : askFirst && ask?.canAsk
@@ -271,7 +297,7 @@ export function outgoingLine(
       : grant.access === null
         ? tx("Allowed")
         : tx(accessLabel(grant.access)),
-    grant.renewable ? tx("renews by itself") : null,
+    grant.renewable && grant.status !== "expiring" ? tx("renews by itself") : null,
   ].filter((fact): fact is string => fact !== null);
   const ends =
     !grant.renewable && grant.expiresAt
@@ -284,7 +310,12 @@ export function outgoingLine(
     allowed: true,
     sentence: tx("{from} can start work on {to}", { from: here, to: there }),
     facts,
-    note: ends && asked ? `${ends} ${asked}` : ends,
+    note:
+      grant.renewable && grant.status === "expiring"
+        ? tx("Automatic renewal failed. Persi will retry.")
+        : ends && asked
+          ? `${ends} ${asked}`
+          : ends,
     action: offersAsk(grant, ask, input.onlyThere === true) && !asked ? "ask" : null,
     ...(grant.status === "expiring" ? { warn: true as const } : {}),
   };

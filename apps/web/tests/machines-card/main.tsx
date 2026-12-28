@@ -33,7 +33,8 @@ const PATH = "/settings/machines";
 const query = new URLSearchParams(location.search);
 const NAV_PATH = query.get("nav") ?? PATH;
 document.documentElement.classList.toggle("dark", query.get("theme") === "dark");
-setLocalePreference("en");
+const language = query.get("language");
+setLocalePreference(language === "de" || language === "ru" || language === "ja" ? language : "en");
 
 /** Raises the notice of a thread that waits on the person, as ThreadNotificationCoordinator does. */
 function raiseToast(thread: string) {

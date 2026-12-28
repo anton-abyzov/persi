@@ -10,6 +10,8 @@
  *
  * @module MachineCardDirections
  */
+import { actionError, beginMachineAction, workKey } from "./machineAction";
+import { toastManager } from "../ui/toast";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AuthAccessWriteScope, type EnvironmentId } from "@specweave-studio/contracts";
 import type {
@@ -43,6 +45,7 @@ import {
   WORK_GRANT_DURATION_CHOICES,
   formatTime,
   workGrantMachineLabel,
+  workGrantSummary,
   workGrantNeedsRejoin,
 } from "./machineWorkGrants.logic";
 import {
@@ -67,7 +70,9 @@ export type GrantChange =
 export function useWorkGrantChanges(
   environmentId: EnvironmentId | null,
   grants: ReturnType<typeof useMachineWorkGrants>,
+  here: string,
 ) {
+  const tx = useTx();
   const { snapshot } = grants;
   const canManage = useEnvironmentScope(environmentId, AuthAccessWriteScope);
   const [pending, setPending] = useState<EnvironmentId | null>(null);
@@ -75,54 +80,101 @@ export function useWorkGrantChanges(
   const [notice, setNotice] = useState<string | null>(null);
   /** The machine the last notice or error is about, so its card row shows it too. */
   const [about, setAbout] = useState<EnvironmentId | null>(null);
+  const failedWhileOff = useRef(false);
   useEffect(() => {
     if (about === null) return;
     const current = snapshot?.grants.find(
       (candidate) => candidate.coordinatorEnvironmentId === about,
     );
-    if (current?.status === "active") setNotice(null);
+    if (current?.status === "active") {
+      setNotice(null);
+      // Do not hide a failed edit to an already active grant.
+      if (failedWhileOff.current) {
+        setError(null);
+        failedWhileOff.current = false;
+      }
+    }
   }, [about, snapshot]);
   async function change(next: GrantChange) {
     if (pending || !canManage || environmentId === null) return;
     const before = snapshot?.grants.find(
       (candidate) => candidate.coordinatorEnvironmentId === next.input.coordinatorEnvironmentId,
     );
-    if (next.action === "revoke") {
-      const label = before?.machineLabel ?? "this machine";
-      // Fail closed: no mounted confirm host means no revoke.
-      const confirmed = await requestConfirmDialog(
-        `Stop ${label}?\n${label} can no longer start work here. Threads it started here stop in 2 minutes; their worktrees and changes stay. To undo, choose Allow… on its card.`,
-        { variant: "destructive" },
-      );
-      if (confirmed !== true) return;
-    }
-    const wasStopped = before !== undefined && before.status !== "active";
+    const operation = beginMachineAction(
+      workKey(next.input.coordinatorEnvironmentId, environmentId),
+      next.action,
+    );
+    if (!operation) return;
     setPending(next.input.coordinatorEnvironmentId);
-    setAbout(next.input.coordinatorEnvironmentId);
-    setError(null);
-    setNotice(null);
     try {
+      if (next.action === "revoke") {
+        const label = before?.machineLabel ?? tx("this machine");
+        // Fail closed: no mounted confirm host means no revoke.
+        const confirmed = await requestConfirmDialog(
+          [
+            tx("Stop {from} starting work on {to}?", { from: label, to: here }),
+            tx(
+              "Refuses new work at once. Threads it started here stop in 2 minutes; their worktrees and changes stay.",
+            ),
+            tx("To undo, choose Allow… on {machine}’s card.", { machine: label }),
+          ].join("\n"),
+          { variant: "destructive" },
+        );
+        if (confirmed !== true) return;
+      }
+
+      failedWhileOff.current = before?.status !== "active";
+      setAbout(next.input.coordinatorEnvironmentId);
+      setError(null);
+      setNotice(null);
+      operation.watch((message) => {
+        setError(message);
+        grants.refresh();
+      });
       const changed = await changeMachineWorkGrant(environmentId, next);
+      setError(null);
       const label =
         before?.machineLabel ?? workGrantMachineLabel(changed, (id) => machineNickname(id));
-      if (next.action === "revoke" && changed.status === "revoked")
+      if (next.action !== "revoke" && changed.status === "active") {
+        toastManager.add({
+          type: "success",
+          title: tx("Saved access for {machine}", { machine: label }),
+          description: snapshot ? workGrantSummary(changed, snapshot, tx) : undefined,
+        });
+      } else if (next.action === "revoke" && changed.status === "revoked")
         setNotice(
-          changed.runningThreads > 0 && changed.interruptAt
-            ? `${label} can no longer start work here. Its ${changed.runningThreads} running thread${changed.runningThreads === 1 ? "" : "s"} stop at ${formatTime(changed.interruptAt)}.`
-            : `${label} can no longer start work here.`,
+          [
+            tx("{from} can't start work on {to}", { from: label, to: here }),
+            changed.runningThreads > 0 && changed.interruptAt
+              ? changed.runningThreads === 1
+                ? tx("1 running thread stops at {time}.", { time: formatTime(changed.interruptAt) })
+                : tx("{count} running threads stop at {time}.", {
+                    count: String(changed.runningThreads),
+                    time: formatTime(changed.interruptAt),
+                  })
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · "),
         );
-      else if (
-        next.action === "restore" ||
-        (next.action === "update" && next.input.duration !== undefined && wasStopped)
-      )
-        setNotice(
-          workGrantNeedsRejoin(changed)
-            ? `${label} needs a new connection before it can start work here again. Allow it under Let another of your machines run work here.`
-            : `${label} may start work here again. If its card on ${label} still says it can't, choose Allow there once.`,
+      else if (workGrantNeedsRejoin(changed))
+        setError(
+          tx("Access is still off. Choose Allow… on {machine}’s card to review a new grant.", {
+            machine: label,
+          }),
         );
+      else if (next.action !== "update" || next.input.duration !== undefined)
+        setError(
+          tx("Could not verify agent access from {from} to {to}.", {
+            from: label,
+            to: here,
+          }),
+        );
+      else setNotice(tx("Saved access for {machine}", { machine: label }));
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not save this change.");
+      setError(actionError(failure));
     } finally {
+      operation.finish();
       setPending(null);
     }
   }
@@ -136,7 +188,9 @@ function AllowMenu({
   label,
   disabled,
   onAllow,
+  working,
 }: {
+  working: boolean;
   label: string;
   disabled: boolean;
   onAllow: (duration: StudioWorkGrantDuration) => void;
@@ -156,7 +210,7 @@ function AllowMenu({
           />
         }
       >
-        {tx("Allow…")}
+        {working ? tx("Saving…") : tx("Allow…")}
       </MenuTrigger>
       <MenuPopup align="end">
         <MenuGroup>
@@ -186,6 +240,7 @@ export function DirectionRow({
   button,
   message,
   wide = false,
+  optional = false,
   children,
 }: {
   line: DirectionLine;
@@ -194,11 +249,13 @@ export function DirectionRow({
   button: ReactNode;
   /** `button` is a group of controls, which goes under the sentence when it does not fit. */
   wide?: boolean;
+  optional?: boolean;
   /** More lines under the row, such as why its control cannot be used. */
   children?: ReactNode;
   /** The answer to the last change made from this row. */
   message?: { readonly text: string; readonly alert: boolean } | null;
 }) {
+  const tx = useTx();
   return (
     <div
       className="flex min-w-0 flex-col gap-0.5"
@@ -210,7 +267,7 @@ export function DirectionRow({
           aria-hidden
           className={`size-1.5 shrink-0 rounded-full ${line.allowed ? "bg-success" : "bg-muted-foreground/40"}`}
         />
-        <p className={`flex-1 text-xs ${wide ? "min-w-40" : "min-w-0"}`}>
+        <p className={`flex-1 break-words text-xs ${wide ? "min-w-40" : "min-w-0"}`}>
           <span className={line.allowed ? "text-foreground" : "text-foreground/80"}>
             {line.sentence}
           </span>
@@ -221,6 +278,9 @@ export function DirectionRow({
             </span>
           ))}
         </p>
+        {optional && button ? (
+          <span className="text-xs text-muted-foreground">{tx("Optional")}</span>
+        ) : null}
         {button}
       </div>
       {line.note ? (
@@ -253,7 +313,9 @@ export function IncomingButton({
   changes,
   onSetUp,
   details,
+  working = false,
 }: {
+  working?: boolean;
   line: DirectionLine;
   there: string;
   coordinatorEnvironmentId: EnvironmentId;
@@ -275,13 +337,14 @@ export function IncomingButton({
         aria-expanded={details.open}
         aria-controls={details.id}
         data-direction-action="allow-setup"
+        disabled={working}
         onClick={onSetUp}
       >
-        {tx(DIRECTION_ACTION_LABELS["allow-setup"])}
+        {working ? tx("Setting up…") : tx(DIRECTION_ACTION_LABELS["allow-setup"])}
       </Button>
     );
   if (!changes || (line.action !== "stop" && line.action !== "allow")) return null;
-  const busy = changes.pending !== null || !changes.canManage;
+  const busy = working || changes.pending !== null || !changes.canManage;
   if (line.action === "stop")
     return (
       <Button
@@ -295,7 +358,7 @@ export function IncomingButton({
           void changes.change({ action: "revoke", input: { coordinatorEnvironmentId } })
         }
       >
-        {tx(DIRECTION_ACTION_LABELS.stop)}
+        {working ? tx("Stopping…") : tx(DIRECTION_ACTION_LABELS.stop)}
       </Button>
     );
   // A machine from before time limits takes Allow again without one.
@@ -312,11 +375,12 @@ export function IncomingButton({
           void changes.change({ action: "restore", input: { coordinatorEnvironmentId } })
         }
       >
-        {tx("Allow again")}
+        {working ? tx("Saving…") : tx("Allow again")}
       </Button>
     );
   return (
     <AllowMenu
+      working={working}
       label={tx("Allow {there} to start work here for", { there })}
       disabled={busy}
       onAllow={(duration) =>
@@ -345,7 +409,9 @@ export function OutgoingButton({
   there,
   details,
   onOpen,
+  working = false,
 }: {
+  working?: boolean;
   line: DirectionLine;
   /** This machine's name, for the button's accessible name. */
   here: string;
@@ -364,9 +430,10 @@ export function OutgoingButton({
       aria-expanded={details.open}
       aria-controls={details.id}
       data-direction-action={line.action}
+      disabled={working}
       onClick={onOpen}
     >
-      {tx(DIRECTION_ACTION_LABELS[line.action])}
+      {working ? tx("Setting up…") : tx(DIRECTION_ACTION_LABELS[line.action])}
     </Button>
   );
 }
@@ -469,14 +536,14 @@ export function WorkerAccessSelect({
       }}
     >
       <SelectTrigger size="xs" className="w-auto min-w-0" aria-label={label}>
-        <SelectValue>{chosen?.label ?? tx("Allowed")}</SelectValue>
+        <SelectValue>{chosen ? tx(chosen.label) : tx("Allowed")}</SelectValue>
       </SelectTrigger>
       <SelectPopup align="start" alignItemWithTrigger={false}>
         <SelectGroup>
           <SelectGroupLabel>{tx("Most access a worker gets")}</SelectGroupLabel>
           {FLEET_WORKER_ACCESS_CHOICES.map((choice) => (
             <SelectItem key={choice.value} value={choice.value}>
-              {choice.label}
+              {tx(choice.label)}
             </SelectItem>
           ))}
         </SelectGroup>
@@ -539,7 +606,9 @@ export function OutgoingAccessControls({
   here,
   there,
   asks = false,
+  working = false,
 }: {
+  working?: boolean;
   access: OutgoingAccessLine;
   here: string;
   there: string;
@@ -594,7 +663,11 @@ export function OutgoingAccessControls({
               access.onConfirm();
             }}
           >
-            {view.confirm === "extend" ? tx("Extend") : tx("Change access")}
+            {working
+              ? tx("Saving…")
+              : view.confirm === "extend"
+                ? tx("Extend")
+                : tx("Change access")}
           </Button>
         )}
       </div>

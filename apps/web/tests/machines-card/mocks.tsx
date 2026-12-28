@@ -40,6 +40,7 @@ const SCENES = {
   /** Connected, both directions allowed, the outgoing grant ends on a date. */
   dated: {},
   renewable: { renewable: true },
+  "renewal-failed": { ending: true, renewable: true },
   offline: { offline: true },
   /** Attic Linux is connected but not on this machine's own list, so its card has no controls. */
   additional: { additional: true },
@@ -53,6 +54,8 @@ const SCENES = {
   code: { needsCode: true },
   /** Garden Mac is listed here but has not allowed this machine yet. */
   "not-allowed": { allowed: false },
+  "send-only": { noIncoming: true, renewable: true },
+  "legacy-expired": { legacyExpired: true, renewable: true },
   /** Access ran out both ways; the key here no longer works there, so nothing renewed (2089). */
   "ran-out": { ranOut: true, asks: { canAsk: true } },
   /** The same, asked from here: not read there yet, read there, and turned down. */
@@ -85,6 +88,8 @@ interface Scene {
   /** Garden Mac lets this machine start work there. */
   readonly allowed?: boolean;
   readonly ranOut?: boolean;
+  readonly noIncoming?: boolean;
+  readonly legacyExpired?: boolean;
   readonly ending?: boolean;
   readonly asks?: {
     readonly canAsk: boolean;
@@ -310,7 +315,9 @@ export const serverEnvironment = named({ configValueAtom: configAtoms }, "server
 /** Every scope, except changing access in the scene without it. */
 const allowed = (scope: AuthEnvironmentScope) => manage || scope !== AuthAccessWriteScope;
 export const useEnvironmentScope = (id: EnvironmentId | null, scope: AuthEnvironmentScope) =>
-  id !== null && allowed(scope);
+  id !== null &&
+  allowed(scope) &&
+  !(scene.legacyExpired && id === GARDEN && scope === AuthAccessWriteScope);
 export const readEnvironmentScope = useEnvironmentScope;
 export const useEnvironmentsWithScope = (
   ids: ReadonlyArray<EnvironmentId>,
@@ -384,10 +391,10 @@ const grantToGarden: StudioWorkGrant = {
   accounts: { kind: "all" },
   owner: "self",
   hopLimit: 2,
-  runtimeCap: "full-access",
+  runtimeCap: scene.legacyExpired ? "auto" : "full-access",
   expiresAt: null,
   endsAt: null,
-  status: scene.ranOut ? "expired" : "active",
+  status: scene.ranOut || scene.legacyExpired ? "expired" : "active",
   revokedAt: null,
   interruptAt: null,
   runningThreads: 0,
@@ -447,7 +454,7 @@ const fleet = store<StudioFleetSnapshot>({
   localHardware: hardware("Apple M4 Max", 16, 64, "desktop"),
 });
 const grants = store<StudioWorkGrantsSnapshot>({
-  grants: [grantToGarden],
+  grants: scene.noIncoming ? [] : [grantToGarden],
   durations: true,
   projects: [],
   accounts: [],
@@ -533,6 +540,10 @@ export async function allowIncomingStudioFleetWorkers(
 ): Promise<StudioFleetWorkersResult> {
   record("allowIncoming", { id, access });
   await answered();
+  grants.set({
+    ...grants.read(),
+    grants: [{ ...grantToGarden, status: "active", renews: true, runtimeCap: access }],
+  });
   return { id, workers: { ...ALLOWED, access } };
 }
 export async function stopStudioFleetWorkers(

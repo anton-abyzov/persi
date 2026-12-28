@@ -378,7 +378,9 @@ it("offers to join one of the account’s machines as the next action", async ()
   world.discovered = ["main"];
   await render();
   expect(row("machines").textContent).toContain("Join one of your machines");
-  expect(row("machines").textContent).toContain("Pick it below and press Allow.");
+  expect(row("machines").textContent).toContain(
+    "Choose which machine may send work here. A device code only approves app access.",
+  );
   // The card holds Allow and Skip; a second Continue would be a second way on.
   expect(button("Continue")).toBeUndefined();
   await act(async () => button("Skip")!.click());

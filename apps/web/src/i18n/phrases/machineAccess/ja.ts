@@ -2,10 +2,8 @@ import type { PhraseCatalog } from "../../phrases";
 
 /** Asking another machine to allow this one, and access that ends (2089). */
 export const machineAccessJa: PhraseCatalog = {
-  "{there} asks to start work here": "{there} がここで作業を開始する許可を求めています",
   "Its agents could then start threads on {here}. Nothing changes until you allow it.":
     "許可すると、そのエージェントが {here} でスレッドを開始できます。許可するまで何も変わりません。",
-  "Asked {there}": "{there} に依頼しました",
   "Choose Allow… on {there}. Its card in Settings > Machines follows it.":
     "{there} で「許可…」を選んでください。状況は「設定 > マシン」のカードに表示されます。",
   "{here} can't start work on {there} any more": "{here} は {there} で作業を開始できなくなりました",
@@ -46,6 +44,86 @@ export const machineAccessJa: PhraseCatalog = {
     "そのマシンにはこのマシンのキーがないため、依頼を読み取れません。そのマシンで「設定 > マシン」を開き、このマシンを許可してください。",
   "It also gets a key to this machine for a year: terminals, files, settings and sign-ins, plus access, updates and skills. It may use every project and sign-in here; limits set before are cleared.":
     "さらに、このマシンのキーを 1 年間受け取ります。対象はターミナル、ファイル、設定、サインインに加え、アクセス、アップデート、スキルです。ここにあるすべてのプロジェクトとサインインを使えます。以前に設定した制限は解除されます。",
-  "{coordinatorLabel} receives a key to {hereLabel} for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Its work is capped at {cap}. It may use every project and sign-in here; limits set before are cleared. Each secret transfer asks first, on {coordinatorLabel}.":
-    "{coordinatorLabel} は {hereLabel} のキーを 1 年間受け取ります。対象はターミナル、ファイル、設定、サインインに加え、アクセス、アップデート、スキルです。作業の上限は {cap} です。ここにあるすべてのプロジェクトとサインインを使えます。以前に設定した制限は解除されます。シークレットの転送は毎回まず {coordinatorLabel} で確認されます。",
+  "Work access from {to} to {from} stays the same.":
+    "{to} から {from} への作業権限は変わりません。",
+  "{from} uses a management key for {to}. New keys last a year. The key covers terminals, files, settings, sign-ins, access, updates and skills.":
+    "{from} は {to} の管理キーを使用します。新しいキーの有効期間は 1 年です。ターミナル、ファイル、設定、サインイン、アクセス権、更新、スキルを管理できます。",
+  "Secret file transfers ask first. A saved OpenAI key for live voice can sync automatically.":
+    "機密ファイルの転送には確認が必要です。ライブ音声用に保存した OpenAI キーは自動で同期されることがあります。",
+  "No reply yet. The change may still take effect. Refresh Machines to check before trying again.":
+    "まだ応答がありません。後から変更が反映される場合があります。再試行の前にマシン一覧を更新して確認してください。",
+  "Refresh Machines and check the result before retrying.":
+    "マシン一覧を更新し、結果を確認してから再試行してください。",
+  "{from} asks to start work on {to}": "{from} が {to} での作業開始をリクエストしています",
+  "Persi on {device} can now open {machine}. Agent access is unchanged.":
+    "{device} の Persi から {machine} を開けるようになりました。エージェントの権限は変わりません。",
+  "These codes let this app open the machines above. Agent access is unchanged.":
+    "このコードで、上のマシンをこのアプリから開けます。エージェントの権限は変わりません。",
+  "This code lets this app open {machine}. It does not let agents start work there.":
+    "このコードで、このアプリから {machine} を開けます。エージェントがそこで作業を開始する権限は付与されません。",
+  "Choose which machine may send work here. A device code only approves app access.":
+    "ここに作業を送れるマシンを選択してください。デバイスコードで許可されるのはアプリのアクセスのみです。",
+  "Agents on {from} can start threads on {to} with up to {level}.":
+    "{from} のエージェントは {to} で「{level}」を上限としてスレッドを開始できます。",
+  "This allows every project and sign-in on {to} and clears previous limits.":
+    "{to} のすべてのプロジェクトとサインインが許可され、以前の制限は解除されます。",
+  "Optional app connection": "任意のアプリ接続",
+  "This link lets Persi on {from} open {to}. Depending on your permissions, that includes chats, terminals, files, settings and sign-ins. Agent access is unchanged.":
+    "このリンクで、{from} の Persi から {to} を開けます。権限に応じてチャット、ターミナル、ファイル、設定、サインインを利用できます。エージェントの権限は変わりません。",
+  "Saved access for {machine}": "{machine} の権限を保存しました",
+  "Access is still off. Choose Allow… on {machine}’s card to review a new grant.":
+    "アクセスはまだ無効です。{machine} のカードで「許可…」を選び、新しい権限を確認してください。",
+  "Could not verify agent access from {from} to {to}.":
+    "{from} から {to} へのエージェントの権限を確認できませんでした。",
+  Optional: "任意",
+  "Stopping…": "停止中…",
+  "Agent access is unchanged.": "エージェントの権限は変わりません。",
+  "Connect app": "アプリを接続",
+  "One way": "一方向",
+  "Both ways": "双方向",
+  "Review this direction in Set up and repair below.":
+    "下の「セットアップと修復」でこの方向を確認してください。",
+  "Connect this app to {machine} to open its projects. Agent access is unchanged.":
+    "このアプリを {machine} に接続してプロジェクトを開きます。エージェントの権限は変わりません。",
+  "This app can open {machine}’s projects.": "このアプリから {machine} のプロジェクトを開けます。",
+  "Allow agents on {from} to start work on {to}":
+    "{from} のエージェントが {to} で作業を開始することを許可",
+  "Let {from} manage {to}?": "{from} が {to} を管理することを許可しますか？",
+  "Add lets {hereLabel} manage {machineLabel}. Allow separately lets its agents start work there.":
+    "「追加」で {hereLabel} から {machineLabel} を管理できます。そこでエージェントが作業を開始するには別途「許可」を選びます。",
+  "On {machineLabel}, open Settings > Machines and choose Allow… on {hereLabel}'s card.":
+    "{machineLabel} で「設定 > マシン」を開き、{hereLabel} のカードで「許可…」を選んでください。",
+  "{there} has not read this yet. Older versions of Persi cannot show requests.":
+    "{there} はまだリクエストを読んでいません。古いバージョンの Persi ではリクエストが表示されません。",
+  "Automatic renewal failed. Persi will retry.": "自動更新に失敗しました。Persi が再試行します。",
+  "Expired. Choose Allow… on {machine}’s card to review a new grant.":
+    "期限切れです。{machine} のカードで「許可…」を選び、新しい権限を確認してください。",
+  "Add a management key. You can allow agent work separately.":
+    "管理キーを追加します。エージェントの作業は別途許可できます。",
+  "Chosen sign-ins": "選択したサインイン",
+  "This removes these limits on {to}: {limits}.": "{to} の次の制限が解除されます：{limits}。",
+  "Remove limits and allow": "制限を解除して許可",
+  "Stop {from} starting work on {to}?": "{from} が {to} で作業を開始できないようにしますか？",
+  "To undo, choose Allow… on {machine}’s card.":
+    "元に戻すには、{machine} のカードで「許可…」を選びます。",
+  "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.":
+    "{from} は作業の送信を停止しました。{to} から応答がありません。有効期限までアクセス権が表示されます。{to} の「設定 > マシン > ここで作業を実行できるマシン」で取り消してください。",
+  "Persi will treat {from} as your own machine. It can forward work from another machine to {to} and may gain permission to manage schedules there.":
+    "Persi は {from} をあなたのマシンとして扱います。別のマシンからの作業を {to} に転送でき、そこでスケジュールの管理権限を得る場合があります。",
+  "Making a new key can lift a previous stop. Old sessions stay revoked.":
+    "新しいキーを作成すると、以前の停止が解除される場合があります。失効したセッションは復元されません。",
+  "This gives access to every project and sign-in on {to} and can clear existing limits.":
+    "{to} のすべてのプロジェクトとサインインが利用可能になり、既存の制限が解除される場合があります。",
+  "Pair and clear limits": "ペアリングして制限を解除",
+  "{from} can manage {to}. Check agent access on the machine card.":
+    "{from} から {to} を管理できます。マシンのカードでエージェントのアクセス権を確認してください。",
+  "{machine} now answers at its new address.": "{machine} が新しいアドレスで応答しました。",
+  "A join line lets the chosen machine manage this one. Allow agent work separately.":
+    "参加用の行を使うと、選択したマシンからこのマシンを管理できます。エージェントの作業は別途許可してください。",
+  "This line lets {from} manage {to} once added. Keep it private.":
+    "この行を追加すると、{from} から {to} を管理できます。他人に見せないでください。",
+  "Agents here can already start work on {machines}. To manage a new machine from here, make the line on that machine and paste it here.":
+    "このマシンのエージェントはすでに {machines} で作業を開始できます。ここから新しいマシンを管理するには、そのマシンで参加用の行を作成し、ここに貼り付けます。",
+  "Allow agent work separately. A new key can clear existing limits.":
+    "エージェントの作業は別途許可してください。新しいキーによって既存の制限が解除される場合があります。",
 };
