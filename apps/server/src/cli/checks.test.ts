@@ -43,8 +43,8 @@ const runCli = (root: string, args: ReadonlyArray<string>, env: Record<string, s
     // otherwise record its fake command in the machine's real receipt for HEAD.
     [CHECKS_RECEIPT_DIR_ENV]: NodePath.join(root, "receipts"),
     // The home decides what counts as a verification copy: this checkout may be one
-    // of the machine's own.
-    STUDIO_HOME: NodePath.join(root, "home"),
+    // of the machine's own. Not the fixture's home, so --base-dir still has to be read.
+    STUDIO_HOME: NodePath.join(root, "studio-home"),
     [THREAD_ENV]: "thread-under-test",
     ...env,
   };

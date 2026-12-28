@@ -77,7 +77,7 @@ it.layer(layer)("Project context durable delivery", (it) => {
     Effect.gen(function* () {
       // One millisecond for every delivery: their order must not depend on the clock.
       yield* Effect.acquireRelease(
-        Effect.sync(() => vi.useFakeTimers({ toFake: ["Date"], now: Date.now() })),
+        Effect.sync(() => vi.useFakeTimers({ toFake: ["Date"] })),
         () => Effect.sync(() => vi.useRealTimers()),
       );
       const home = yield* seed("round-trip-home");
