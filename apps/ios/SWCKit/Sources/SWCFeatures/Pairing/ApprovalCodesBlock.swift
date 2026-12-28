@@ -224,7 +224,7 @@ struct ApprovalCodesBlock: View {
     confirmStop = true
   }
 
-  /// Pauses this \(DeviceKind.current.generic) on each listed machine with the machine page's
+  /// Pauses this phone or iPad on each listed machine with the machine page's
   /// Disconnect, so each one keeps offering Reconnect.
   private func stopAsking(_ ids: [String]) {
     stopIds = []

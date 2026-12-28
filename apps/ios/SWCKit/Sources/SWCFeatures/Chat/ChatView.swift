@@ -1222,6 +1222,10 @@ private struct ChatScreen: View {
       if let machine = model.machine(machineId), machine.isDisconnected || !machine.canRetryConnection {
         return ConnectionNotice(message: machine.recoveryTitle, kind: .info, actionTitle: "Connection options", action: { nav.push(.machine(machineId)) })
       }
+      // Still signed in, and the computer may be up: "offline" would be wrong.
+      if let machine = model.machine(machineId), machine.signInUnconfirmed || machine.isRefusingSignIns {
+        return ConnectionNotice(message: machine.recoveryTitle, kind: .info, action: { model.engine.reconnect(machineId: machineId) })
+      }
       // The composer already explains a blocked send; the banner adds the way
       // out, and only mentions saved messages when there are some.
       let message: String

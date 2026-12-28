@@ -317,21 +317,28 @@ extension LiveEngine {
     // Cleared first so overlapping callers ask once.
     connect.wasSignedIn = false
     connect.sessionEndedElsewhere = true
+    let generation = connect.signInGeneration
     let removed: Bool
     do {
       removed = try await connect.relay.removalStatus()
     } catch {
       Self.log.error("Removal check failed: \(String(describing: error), privacy: .public)")
-      // Without an answer, ask again next time.
-      if case ConnectError.unreachable = error { connect.wasSignedIn = true }
+      // Without an answer, ask again next time, unless someone signed in meanwhile.
+      if case ConnectError.unreachable = error, Self.stillSignedOut(connect, since: generation) { connect.wasSignedIn = true }
       return
     }
-    // A device_removed refusal may have handled it meanwhile.
-    guard removed, !connect.wasRemoved else { return }
+    // A device_removed refusal may have handled it meanwhile, and a sign-in
+    // that finished during the question is newer than its answer.
+    guard removed, !connect.wasRemoved, Self.stillSignedOut(connect, since: generation) else { return }
     Self.log.info("This phone was removed from the Connect account while signed out")
     connect.wasRemoved = true
     await signOutOfConnect(unregister: false)
     updateConnect { $0.wasRemoved = true }
+  }
+
+  /// Nobody signed in or out here since `generation` was read.
+  private static func stillSignedOut(_ connect: ConnectRuntime, since generation: Int) -> Bool {
+    generation == connect.signInGeneration && connect.account.currentUser == nil && !connect.signingOut
   }
 
   /// The relay refused this phone's Clerk session even after a fresh token,
@@ -477,6 +484,9 @@ extension LiveEngine {
       await connectSessionEnded()
       return
     }
+    // Removed from the account, with a Clerk session that could not be ended
+    // here: its computers stay away until the next sign-in.
+    guard !connect.wasRemoved else { return }
     updateConnect { $0.isBusy = $0.macs.isEmpty }
     defer { if connect.refreshRun == run { updateConnect { $0.isBusy = false } } }
     let environments: [ConnectEnvironment]
@@ -496,7 +506,7 @@ extension LiveEngine {
       }
       return
     }
-    guard generation == connect.signInGeneration, !connect.signingOut, !connect.handlingRemoval, connect.account.currentUser != nil else { return }
+    guard generation == connect.signInGeneration, !connect.signingOut, !connect.handlingRemoval, !connect.wasRemoved, connect.account.currentUser != nil else { return }
     connect.lastRefresh = Date()
     // The relay just accepted this session, so its person is signed in, also
     // when the sign-in was restored too late for `startConnect` to see it.

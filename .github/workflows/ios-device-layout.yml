@@ -93,7 +93,7 @@ jobs:
         continue-on-error: true
         working-directory: apps/ios
         run: |
-          runtime=$(xcrun simctl list runtimes -j | python3 -I -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("platform")=="iOS" and x.get("isAvailable")]; r.sort(key=lambda x:[int(p) for p in x["version"].split(".")]); print(r[-1]["identifier"])')
+          runtime=$(xcrun simctl list runtimes -j | python3 -I -c 'import json,sys; import re; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("platform")=="iOS" and x.get("isAvailable")]; r=[x for x in r if re.search(r"iOS-[0-9]+(-[0-9]+)*$",x["identifier"])] or r; r.sort(key=lambda x:[int(p) for p in x["version"].split(".")]); print(r[-1]["identifier"])')
           udid=$(xcrun simctl create "layout iPhone 16" com.apple.CoreSimulator.SimDeviceType.iPhone-16 "$runtime")
           xcrun simctl boot "$udid"; xcrun simctl bootstatus "$udid" -b >/dev/null
           set -o pipefail
@@ -112,7 +112,7 @@ jobs:
         continue-on-error: true
         working-directory: apps/ios
         run: |
-          runtime=$(xcrun simctl list runtimes -j | python3 -I -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("platform")=="iOS" and x.get("isAvailable")]; r.sort(key=lambda x:[int(p) for p in x["version"].split(".")]); print(r[-1]["identifier"])')
+          runtime=$(xcrun simctl list runtimes -j | python3 -I -c 'import json,sys; import re; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("platform")=="iOS" and x.get("isAvailable")]; r=[x for x in r if re.search(r"iOS-[0-9]+(-[0-9]+)*$",x["identifier"])] or r; r.sort(key=lambda x:[int(p) for p in x["version"].split(".")]); print(r[-1]["identifier"])')
           type=$(xcrun simctl list devicetypes -j | python3 -I -c 'import json,sys; t=[x for x in json.load(sys.stdin)["devicetypes"] if x["name"].startswith("iPad")]; pro=[x for x in t if x["name"].startswith("iPad Pro 11-inch")]; print((pro or t)[-1]["identifier"])')
           echo "iPad simulator: $type on $runtime"
           udid=$(xcrun simctl create "layout iPad" "$type" "$runtime")

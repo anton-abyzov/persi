@@ -798,14 +798,6 @@ extension LiveEngine {
     return attachments
   }
 
-  /// A lost or slow connection may work a moment later. A refusal will not.
-  static func isWorthAnotherUpload(_ error: TransportError) -> Bool {
-    switch error {
-    case .timedOut, .unreachable, .closed: true
-    default: false
-    }
-  }
-
   public func attachmentURL(_ attachment: TranscriptAttachment, on environmentId: String) async throws -> URL? {
     guard let entry = machines[environmentId], entry.status.route != nil else { return nil }
     let payload: JSONValue = .object(["resource": .object([
@@ -1132,7 +1124,7 @@ extension LiveEngine {
   /// An error about the connection alone, remembered by the machine's chats so
   /// whichever shows it drops it once the machine connects.
   private func noteOffline(_ error: any Error, on entry: MachineEntry) {
-    for session in model?.cachedSessions(on: entry.environmentId) ?? [] { session.offlineError = error.localizedDescription }
+    for session in model?.cachedSessions(on: entry.environmentId) ?? [] { session.offlineErrors.insert(error.localizedDescription) }
   }
 
   private static func isLostConnection(_ error: TransportError) -> Bool {

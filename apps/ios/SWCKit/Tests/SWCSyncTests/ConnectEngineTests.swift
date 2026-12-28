@@ -29,8 +29,11 @@ final class FakeAccount: ConnectAccount {
   private(set) var signOutCount = 0
   /// Signing out goes on until the test ends it.
   var holdsSignOut = false
+  /// Clerk could not end the session, which stays cached.
+  var signOutError: (any Error)?
   func signOut() async throws {
     while holdsSignOut { try await Task.sleep(for: .milliseconds(2)) }
+    if let signOutError { throw signOutError }
     currentUser = nil
     signOutCount += 1
   }

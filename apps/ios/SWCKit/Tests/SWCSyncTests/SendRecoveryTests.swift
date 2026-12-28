@@ -1296,4 +1296,20 @@ import SWCWire
     h.engine.reconnect(machineId: env)
     #expect(await until { session.lastError == nil })
   }
+
+  /// Another chat's failure on the same machine adds its own text; this chat's
+  /// connection error still goes when the machine is back.
+  @Test func aSecondConnectionErrorKeepsTheFirstClearable() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    let session = h.model.session(for: h.project)
+    session.offlineErrors.insert("The photo could not be uploaded.")
+    session.lastError = "The photo could not be uploaded."
+    session.offlineErrors.insert(offline.localizedDescription)
+    session.clearOfflineError()
+    #expect(session.lastError == nil)
+    session.lastError = "The project is busy."
+    session.clearOfflineError()
+    #expect(session.lastError == "The project is busy.")
+  }
 }

@@ -612,15 +612,17 @@ public final class ChatSession: Identifiable {
   public var canEditCoordinatorModel = false
   /// Last send error, shown inline above the composer.
   public var lastError: String?
-  /// What this chat's last connection error says: "is offline", or a photo that
-  /// could not be uploaded. While `lastError` is this
-  /// text, it is about the connection and goes away with it; screens write
-  /// `lastError` as plain text, so the text itself tells the two apart.
-  var offlineError: String?
+  /// What connection errors said since the machine last connected: "is
+  /// offline", or a photo that could not be uploaded. While `lastError` is one
+  /// of these texts, it is about the connection and goes away with it; screens
+  /// write `lastError` as plain text, so the text itself tells the two apart.
+  /// A set, because another chat's failure on the same machine adds its own text.
+  var offlineErrors: Set<String> = []
 
   /// The machine is connected again. A refusal or a server error stays.
   func clearOfflineError() {
-    if let offlineError, lastError == offlineError { lastError = nil }
+    if let lastError, offlineErrors.contains(lastError) { self.lastError = nil }
+    offlineErrors = []
   }
   /// The conversation could not be loaded; `AppEngine.reload` tries again.
   public var loadError: String?
