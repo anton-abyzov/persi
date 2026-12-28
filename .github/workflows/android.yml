@@ -235,9 +235,12 @@ jobs:
           disable-animations: true
           working-directory: apps/android
           # The package service can lag sys.boot_completed on CI emulators; wait for it first.
+          # A slow boot can leave a "System UI isn't responding" dialog that keeps input focus from every
+          # test, so Android restarts such an app instead of asking. The last lines say who had focus.
           script: |
+            adb wait-for-device shell settings put global hide_error_dialogs 1
             adb wait-for-device shell 'for i in $(seq 1 90); do pm path android >/dev/null 2>&1 && exit 0; sleep 2; done; exit 1'
-            ./gradlew --console=plain :app:connectedDebugAndroidTest
+            ./gradlew --console=plain :app:connectedDebugAndroidTest; code=$?; adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'; adb shell dumpsys activity lastanr | head -n 20; exit $code
 
       - name: Upload test results
         if: always()
