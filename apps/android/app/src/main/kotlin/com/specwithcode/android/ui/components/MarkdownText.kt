@@ -193,7 +193,7 @@ private val CollapseFadeHeight = 64.dp
 private val CollapseClearHeight = 14.dp
 
 /** Steps in the fade, each a few dp tall: too small to see over text. */
-private const val CollapseFadeBands = 16
+internal const val CollapseFadeBands = 16
 
 /**
  * Fades out the last [CollapseFadeHeight] of what was drawn into [surface], as the iPhone's
@@ -204,16 +204,26 @@ private const val CollapseFadeBands = 16
  * offline in 4 of 5 runs, with the bands in none of 5.
  */
 private fun DrawScope.drawCollapseFade(surface: Color) {
-    val fade = CollapseFadeHeight.toPx().coerceAtMost(size.height)
-    val clear = CollapseClearHeight.toPx().coerceAtMost(fade)
-    val top = size.height - fade
-    val bottom = size.height - clear
-    val step = (bottom - top) / CollapseFadeBands
-    repeat(CollapseFadeBands) { band ->
+    val edges = collapseFadeEdges(size.height, CollapseFadeHeight.toPx(), CollapseClearHeight.toPx())
+    for (band in 0 until CollapseFadeBands) {
+        val top = edges[band].toFloat()
+        val height = edges[band + 1] - top
+        if (height <= 0f) continue
         val alpha = (band + 0.5f) / CollapseFadeBands
-        drawRect(surface.copy(alpha = alpha), topLeft = Offset(0f, top + band * step), size = Size(size.width, step))
+        drawRect(surface.copy(alpha = alpha), topLeft = Offset(0f, top), size = Size(size.width, height))
     }
-    drawRect(surface, topLeft = Offset(0f, bottom), size = Size(size.width, clear))
+    val clearTop = edges.last().toFloat()
+    drawRect(surface, topLeft = Offset(0f, clearTop), size = Size(size.width, size.height - clearTop))
+}
+
+/**
+ * The top of each fade band, then the top of the clear strip, in whole pixels. Two bands sharing
+ * a part-covered pixel row would both blend weakly there and let a line of text show through.
+ */
+internal fun collapseFadeEdges(height: Float, fade: Float, clear: Float): IntArray {
+    val top = (height - fade).coerceAtLeast(0f)
+    val bottom = (height - clear).coerceAtLeast(top)
+    return IntArray(CollapseFadeBands + 1) { (top + (bottom - top) * it / CollapseFadeBands).toInt() }
 }
 
 /** Parsed blocks, one after another. Reusable by viewers that parse once and render in pieces. */
