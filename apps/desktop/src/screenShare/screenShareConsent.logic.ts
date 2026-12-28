@@ -223,7 +223,8 @@ export class ScreenShareConsent {
     );
   }
 
-  proof(session: Session, body: Uint8Array): void {
+  /** Verifies the viewer's proof and installs session keys without touching prompt or slot state. */
+  verifyProof(session: Session, body: Uint8Array): boolean {
     try {
       const accepted = acceptScreenShareProof({
         start: session.start!,
@@ -235,12 +236,19 @@ export class ScreenShareConsent {
       // One start answers one proof. It is gone whether the proof held or not.
       delete session.start;
       session.code = accepted.code;
+      if (accepted.takeOver !== undefined) session.takeOver = accepted.takeOver;
       session.sealer = makeScreenShareSealer(accepted.keys.toViewer, session.sid);
       session.opener = makeScreenShareOpener(accepted.keys.toTarget, session.sid);
+      return true;
     } catch {
       delete session.start;
-      return this.owner.end(session, "handshake_failed");
+      this.owner.end(session, "handshake_failed");
+      return false;
     }
+  }
+
+  /** Admits a proven primary session: skips prompt on a valid grant, or asks locally. */
+  admitVerified(session: Session): void {
     session.cancelStage?.();
     const granted = !session.firstUse && this.deps.store.hasGrant(session.device.thumbprint);
     if (this.owner.turnedAway?.(session, !granted) === true) return;
@@ -260,6 +268,11 @@ export class ScreenShareConsent {
     this.showPrompt({ ...this.promptOf(session), stage: "ask", expiresAt });
     this.owner.sendState(session, { phase: "waiting_for_approval" });
     this.deps.changed();
+  }
+
+  proof(session: Session, body: Uint8Array): void {
+    if (!this.verifyProof(session, body)) return;
+    this.admitVerified(session);
   }
 
   private promptOf(session: Session): Omit<ScreenSharePromptView, "stage" | "expiresAt"> {

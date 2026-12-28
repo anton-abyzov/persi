@@ -224,6 +224,7 @@ export class ScreenShareHost {
         ...this.deps.sessions.status(),
         ...(readiness === undefined ? {} : { readiness }),
         ...(this.deps.onSetupRequest === undefined ? {} : { answersAsks: true }),
+        arbitrates: true,
       },
     });
   }

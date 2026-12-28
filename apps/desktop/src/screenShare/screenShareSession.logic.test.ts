@@ -58,7 +58,8 @@ describe("starting a session", () => {
 
     const r = rig();
     await connect(r, device);
-    r.sessions.opened(SID2, ENV, (await makeDevice()).device);
+    const second = await connect(r, await makeDevice("Second laptop"), { sid: SID2 });
+    expect(second?.states).toEqual([{ phase: "ended", reason: "busy", busy: "asking" }]);
     expect(r.closes).toEqual([{ sid: SID2, reason: "busy" }]);
     expect(r.prompts).toHaveLength(1);
   });

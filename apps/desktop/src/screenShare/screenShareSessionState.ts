@@ -70,6 +70,8 @@ export interface Session {
   phase: Phase;
   start?: ScreenShareTargetStart;
   code?: string;
+  /** 2090: takeover token proven inside this viewer's signed proof, if it asked to take over. */
+  takeOver?: string;
   firstUse: boolean;
   sealer?: ScreenShareSealer;
   opener?: ScreenShareOpener;

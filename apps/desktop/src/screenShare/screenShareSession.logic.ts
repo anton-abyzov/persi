@@ -60,6 +60,7 @@ import {
   decodeScreenShareJson,
   encodeScreenShareWire,
   type ScreenShareAuditOutcome,
+  type ScreenShareBusyDetail,
   type ScreenShareControlReason,
   type ScreenShareControlWhy,
   type ScreenShareControlState,
@@ -103,6 +104,13 @@ import { audit, controlAudit, newSession, type Session } from "./screenShareSess
 import { desktopReady, grabSessionFrame, type FrameDecision } from "./screenShareFrames.logic.ts";
 import { ScreenShareLock } from "./screenShareLock.logic.ts";
 import { ScreenShareConsent } from "./screenShareConsent.logic.ts";
+import {
+  decideContention,
+  incumbentGrantTier,
+  SCREEN_SHARE_HOST_MAX_CHALLENGERS,
+  TakeOverTokens,
+  viewerGrantTier,
+} from "./screenShareSlot.logic.ts";
 export { AUTHENTICATE_PAUSE_MS, AUTHENTICATE_TRIES } from "./screenShareConsent.logic.ts";
 
 /** After input is read, the machine looks this soon: long enough for most apps to have drawn it. */
@@ -170,6 +178,14 @@ const STRIKES: ReadonlySet<ScreenShareEndReason> = new Set([
 
 export class ScreenShareSessions {
   private session: Session | null = null;
+  /** 2090: viewers proving their device key while another session holds the slot. */
+  private readonly challengers = new Map<string, Session>();
+  /** 2090: the one proven challenger waiting for the outgoing session to finish teardown. */
+  private promoting: Session | null = null;
+  /** 2090: single-use takeover tokens bound to (incumbentSid, challengerThumbprint). */
+  private readonly takeOvers = new TakeOverTokens();
+  /** 2090: pending releaseViewer/hideBanner callbacks chained after helper teardown. */
+  private readonly pendingReleases = new Set<Promise<void>>();
   private pending: Promise<unknown> = Promise.resolve();
   /** The session whose banner is up. A late hide of an ended session never takes down a newer one's. */
   private bannerOf: Session | null = null;
@@ -214,7 +230,7 @@ export class ScreenShareSessions {
       sendControl: (session, state) => this.sendControl(session, state),
       goLive: (session) => this.goLive(session),
       start: (session, unlock) => this.startControl(session, "allowed_always", unlock),
-      end: (session, reason, why) => this.end(session, reason, false, why),
+      end: (session, reason, why) => this.endAny(session, reason, why),
       changed: (tp, on) => {
         const session = this.session;
         if (session?.device.thumbprint !== tp || session.phase !== "live") return;
@@ -261,6 +277,7 @@ export class ScreenShareSessions {
       supported: platformSupported && store.supported,
       busy:
         this.session !== null ||
+        this.promoting !== null ||
         this.teardowns.size > 0 ||
         this.updateFences.size > 0 ||
         this.deps.viewerBusy?.() === true,
@@ -272,7 +289,9 @@ export class ScreenShareSessions {
    * update never ends a live session; it waits for a later quiet moment.
    */
   fenceForUpdate(): symbol | null {
-    if (this.session !== null || this.lock.hasPending()) return null;
+    if (this.session !== null || this.promoting !== null || this.lock.hasPending()) return null;
+    this.endChallengers("busy");
+    this.takeOvers.clearAll();
     const fence = Symbol("update");
     const wasBusy = this.status().busy;
     this.updateFences.add(fence);
@@ -283,7 +302,7 @@ export class ScreenShareSessions {
 
   /** Whether `fence` still stands with no session open: what its holder may take down is its own. */
   holdsUpdateFence(fence: symbol): boolean {
-    return this.updateFences.has(fence) && this.session === null;
+    return this.updateFences.has(fence) && this.session === null && this.promoting === null;
   }
 
   /** The install that held `fence` did not quit the app. Lifts that fence only. */
@@ -342,6 +361,20 @@ export class ScreenShareSessions {
   // -------------------------------------------------------------------------
   // From the server.
 
+  private lookup(sid: string): Session | null {
+    if (this.session?.sid === sid) return this.session;
+    if (this.promoting?.sid === sid) return this.promoting;
+    return this.challengers.get(sid) ?? null;
+  }
+
+  private isActive(session: Session): boolean {
+    return (
+      this.session === session ||
+      this.promoting === session ||
+      this.challengers.get(session.sid) === session
+    );
+  }
+
   opened(sid: string, environmentId: string, device: ScreenShareViewerDevice): void {
     const { store, platformSupported } = this.deps;
     const refuse = (reason: ScreenShareEndReason) => {
@@ -349,37 +382,56 @@ export class ScreenShareSessions {
         audit(this.deps, { id: sid, device, outcome: "refused", reason, endedAt: this.deps.now() });
       this.deps.close(sid, reason);
     };
-    // A helper from the last session still on its way out: its banner is still up, so this waits.
-    if (this.session !== null || this.teardowns.size > 0 || this.updateFences.size > 0)
-      return this.deps.close(sid, "busy");
+    if (this.updateFences.size > 0 || this.promoting !== null) return this.deps.close(sid, "busy");
+    if (this.session === null) {
+      // A helper from the last session still on its way out: its banner is still up, so this waits.
+      if (this.teardowns.size > 0) return this.deps.close(sid, "busy");
+      if (!platformSupported || !store.supported) return refuse("unsupported");
+      if (!store.enabled) return refuse("off");
+      if (!this.deps.screenRecording()) return refuse("no_permission");
+      if (store.inCooldown(device.thumbprint)) return refuse("cooldown");
+      // Taken here, synchronously with the checks above: Ask Persi holds the screen.
+      const releaseViewer = this.deps.admitViewer ? this.deps.admitViewer() : () => undefined;
+      if (releaseViewer === null) return this.deps.close(sid, "busy");
+
+      const session = newSession(sid, environmentId, device, this.deps.now(), releaseViewer);
+      this.session = session;
+      this.checkControl(session);
+      session.cancelStage = this.deps.after(SCREEN_SHARE_HANDSHAKE_MS, () =>
+        this.end(session, "handshake_failed"),
+      );
+      this.deps.changed();
+      return;
+    }
+    // 2090: another session holds the slot. Let a bounded challenger prove its device key first
+    // so priority and takeover decisions rest on verified identity without disturbing the incumbent.
     if (!platformSupported || !store.supported) return refuse("unsupported");
     if (!store.enabled) return refuse("off");
     if (!this.deps.screenRecording()) return refuse("no_permission");
     if (store.inCooldown(device.thumbprint)) return refuse("cooldown");
-    // Taken here, synchronously with the checks above: Ask Persi holds the screen.
-    const releaseViewer = this.deps.admitViewer ? this.deps.admitViewer() : () => undefined;
-    if (releaseViewer === null) return this.deps.close(sid, "busy");
-
-    const session = newSession(sid, environmentId, device, this.deps.now(), releaseViewer);
-    this.session = session;
-    this.checkControl(session);
-    session.cancelStage = this.deps.after(SCREEN_SHARE_HANDSHAKE_MS, () =>
-      this.end(session, "handshake_failed"),
+    if (this.challengers.size >= SCREEN_SHARE_HOST_MAX_CHALLENGERS || this.challengers.has(sid))
+      return this.deps.close(sid, "busy");
+    for (const active of this.challengers.values()) {
+      if (active.device.thumbprint === device.thumbprint) return this.deps.close(sid, "busy");
+    }
+    const challenger = newSession(sid, environmentId, device, this.deps.now(), () => undefined);
+    this.challengers.set(sid, challenger);
+    challenger.cancelStage = this.deps.after(SCREEN_SHARE_HANDSHAKE_MS, () =>
+      this.endChallenger(challenger, "handshake_failed"),
     );
-    this.deps.changed();
   }
 
   /** A message from the viewer of `sid`, as the server passed it on. */
   received(sid: string, payload: Uint8Array): void {
-    const session = this.session;
-    if (session === null || session.sid !== sid || session.closing || payload.length === 0) return;
+    const session = this.lookup(sid);
+    if (session === null || session.closing || payload.length === 0) return;
     // Counted before the payload is kept: a viewer over the budget ends its session, and what
     // it queued is let go of, not opened.
     if (
       session.inboxQueue.length >= INBOX_RECORDS ||
       session.inboxBytes + payload.length > INBOX_BYTES
     )
-      return this.end(session, "protocol_error");
+      return this.endAny(session, "protocol_error");
     session.inboxQueue.push(payload);
     session.inboxBytes += payload.length;
     if (session.inboxRunning) return;
@@ -390,26 +442,35 @@ export class ScreenShareSessions {
 
   private async drainInbox(session: Session): Promise<void> {
     try {
-      while (this.session === session && session.inboxQueue.length > 0) {
+      while (this.isActive(session) && session.inboxQueue.length > 0) {
         const payload = session.inboxQueue.shift()!;
         session.inboxBytes -= payload.length;
         try {
           await this.handle(session, payload);
         } catch {
-          this.end(session, "protocol_error");
+          this.endAny(session, "protocol_error");
         }
       }
     } finally {
       session.inboxRunning = false;
-      if (this.session !== session) {
+      if (!this.isActive(session)) {
         session.inboxQueue.length = 0;
         session.inboxBytes = 0;
-      } else if (session.closing) this.end(session, "viewer_ended");
+      } else if (session.closing) this.endAny(session, "viewer_ended");
     }
   }
 
   /** The viewer's socket closed, or the server ended it with a reason of its own. */
   closed(sid: string, reason?: ScreenShareEndReason): void {
+    const challenger = this.challengers.get(sid);
+    if (challenger !== undefined) {
+      this.endChallenger(challenger, reason ?? "viewer_ended", undefined, false);
+      return;
+    }
+    if (this.promoting?.sid === sid) {
+      this.endChallenger(this.promoting, reason ?? "viewer_ended", undefined, false);
+      return;
+    }
     const session = this.session;
     if (session === null || session.sid !== sid) return;
     if (reason !== undefined || session.phase !== "live" || !session.inboxRunning)
@@ -424,6 +485,8 @@ export class ScreenShareSessions {
 
   /** The server went away: every session it carried is over. */
   disconnected(): void {
+    this.endChallengers("no_host", false);
+    this.takeOvers.clearAll();
     if (this.session !== null) this.end(this.session, "no_host");
   }
 
@@ -435,6 +498,10 @@ export class ScreenShareSessions {
   }
 
   setEnabled(on: boolean): Promise<boolean> {
+    if (!on) {
+      this.endChallengers("turned_off");
+      this.takeOvers.clearAll();
+    }
     const result = this.consent.setEnabled(on);
     if (!on) this.lock.force();
     return result;
@@ -452,6 +519,9 @@ export class ScreenShareSessions {
   }
 
   removeGrant(thumbprint: string): void {
+    this.takeOvers.revokeDevice(thumbprint);
+    if (this.promoting?.device.thumbprint === thumbprint)
+      this.endChallenger(this.promoting, "grant_removed");
     this.consent.removeGrant(thumbprint);
     this.lock.force(thumbprint);
   }
@@ -625,6 +695,8 @@ export class ScreenShareSessions {
 
   /** The app is quitting. */
   shutdown(): void {
+    this.endChallengers("app_quit");
+    this.takeOvers.clearAll();
     if (this.session !== null) this.end(this.session, "app_quit");
     this.lock.shutdown();
   }
@@ -634,6 +706,14 @@ export class ScreenShareSessions {
   private async handle(session: Session, payload: Uint8Array): Promise<void> {
     const type = payload[0];
     const body = payload.subarray(1);
+    if (this.challengers.get(session.sid) === session) {
+      if (type === SCREEN_SHARE_WIRE.hello && session.phase === "hello")
+        return this.consent.hello(session, body);
+      if (type === SCREEN_SHARE_WIRE.proof && session.phase === "proof")
+        return this.proofChallenger(session, body);
+      return this.endChallenger(session, "handshake_failed");
+    }
+    if (this.session !== session) return;
     if (type === SCREEN_SHARE_WIRE.hello && session.phase === "hello")
       return this.consent.hello(session, body);
     if (type === SCREEN_SHARE_WIRE.proof && session.phase === "proof")
@@ -1072,16 +1152,179 @@ export class ScreenShareSessions {
     this.deps.banner.hide();
   }
 
+  private endAny(session: Session, reason: ScreenShareEndReason, why?: "locked_no_grant"): void {
+    if (this.challengers.get(session.sid) === session || this.promoting === session) {
+      this.endChallenger(session, reason);
+      return;
+    }
+    this.end(session, reason, false, why);
+  }
+
+  private endChallengers(reason: ScreenShareEndReason, notify = true): void {
+    for (const challenger of [...this.challengers.values()]) {
+      this.endChallenger(challenger, reason, undefined, notify);
+    }
+    if (this.promoting !== null) {
+      this.endChallenger(this.promoting, reason, undefined, notify);
+    }
+  }
+
+  private endChallenger(
+    challenger: Session,
+    reason: ScreenShareEndReason,
+    extra?: { readonly busy?: ScreenShareBusyDetail; readonly takeOver?: string },
+    notify = true,
+  ): void {
+    const inMap = this.challengers.get(challenger.sid) === challenger;
+    const isPromoting = this.promoting === challenger;
+    if (!inMap && !isPromoting) return;
+    if (inMap) this.challengers.delete(challenger.sid);
+    if (isPromoting) this.promoting = null;
+    challenger.cancelStage?.();
+    delete challenger.cancelStage;
+    challenger.inboxQueue.length = 0;
+    challenger.inboxBytes = 0;
+    if (reason !== "busy" && this.deps.store.storeHealthy) {
+      audit(this.deps, {
+        id: challenger.sid,
+        device: challenger.device,
+        outcome: "refused",
+        reason,
+        endedAt: this.deps.now(),
+      });
+    }
+    if (notify) {
+      void this.track(
+        this.sendSealed(
+          challenger,
+          SCREEN_SHARE_RECORD.state,
+          encoder.encode(
+            JSON.stringify({
+              phase: "ended",
+              reason,
+              ...(extra?.busy === undefined ? {} : { busy: extra.busy }),
+              ...(extra?.takeOver === undefined ? {} : { takeOver: extra.takeOver }),
+            } satisfies ScreenShareSessionState),
+          ),
+          true,
+        ).finally(() => this.deps.close(challenger.sid, reason)),
+      );
+    }
+    if (isPromoting && this.session === null) this.deps.changed();
+  }
+
+  /** 2090: verifies a challenger's proof and arbitrates the slot without touching an incumbent first. */
+  private async proofChallenger(challenger: Session, body: Uint8Array): Promise<void> {
+    if (!this.consent.verifyProof(challenger, body)) return;
+    if (this.challengers.get(challenger.sid) !== challenger) return;
+    challenger.cancelStage?.();
+    delete challenger.cancelStage;
+
+    const incumbent = this.session;
+    if (incumbent === null) {
+      if (this.promoting !== null || this.updateFences.size > 0) {
+        this.endChallenger(challenger, "busy", { busy: "viewing" });
+        return;
+      }
+      await this.promoteChallenger(challenger, "idle", null);
+      return;
+    }
+
+    const now = this.deps.now();
+    const { store } = this.deps;
+    const challengerTier = viewerGrantTier(
+      store,
+      challenger.device.thumbprint,
+      challenger.firstUse,
+    );
+    const incumbentTier = incumbentGrantTier(store, incumbent);
+    const decision = decideContention({
+      incumbent,
+      challengerTier,
+      incumbentTier,
+      now,
+      promoting: this.promoting !== null,
+      consumeTakeOver: () =>
+        challenger.takeOver !== undefined &&
+        this.takeOvers.consume(
+          challenger.takeOver,
+          incumbent.sid,
+          challenger.device.thumbprint,
+          now,
+        ),
+    });
+
+    if (decision.kind === "refuse") {
+      const takeOver = decision.offerTakeOver
+        ? this.takeOvers.issue(incumbent.sid, challenger.device.thumbprint, now)
+        : undefined;
+      this.endChallenger(challenger, "busy", {
+        busy: decision.busy,
+        ...(takeOver === undefined ? {} : { takeOver }),
+      });
+      return;
+    }
+
+    await this.promoteChallenger(challenger, decision.kind, incumbent);
+  }
+
+  /**
+   * 2090: serializes incumbent teardown and promotes one proven challenger after rechecking every
+   * local invariant (enabled, supported, permission, update fence, grant, admission, front screen).
+   */
+  private async promoteChallenger(
+    challenger: Session,
+    kind: "idle" | "preempt_ask" | "reap_stale" | "take_over",
+    incumbent: Session | null,
+  ): Promise<void> {
+    this.challengers.delete(challenger.sid);
+    this.promoting = challenger;
+    if (incumbent !== null && this.session === incumbent) {
+      if (kind === "reap_stale") this.end(incumbent, "viewer_silent");
+      else this.end(incumbent, "busy", false, undefined, undefined, "preempted");
+    }
+    await this.controlGone();
+    while (this.pendingReleases.size > 0) await Promise.all(this.pendingReleases);
+    if (this.promoting !== challenger) return;
+
+    const { store, platformSupported } = this.deps;
+    if (!platformSupported || !store.supported)
+      return this.endChallenger(challenger, "unsupported");
+    if (!store.enabled) return this.endChallenger(challenger, "off");
+    if (!this.deps.screenRecording()) return this.endChallenger(challenger, "no_permission");
+    if (this.session !== null || this.teardowns.size > 0 || this.updateFences.size > 0)
+      return this.endChallenger(challenger, "busy", { busy: "viewing" });
+    if (store.inCooldown(challenger.device.thumbprint))
+      return this.endChallenger(challenger, "cooldown");
+    if (
+      (kind === "preempt_ask" || kind === "take_over") &&
+      (challenger.firstUse || !store.hasGrant(challenger.device.thumbprint))
+    ) {
+      return this.endChallenger(challenger, "grant_removed");
+    }
+    const releaseViewer = this.deps.admitViewer ? this.deps.admitViewer() : () => undefined;
+    if (releaseViewer === null) return this.endChallenger(challenger, "busy");
+
+    this.promoting = null;
+    challenger.releaseViewer = releaseViewer;
+    this.session = challenger;
+    this.checkControl(challenger);
+    this.deps.changed();
+    this.consent.admitVerified(challenger);
+  }
+
   private end(
     session: Session,
     reason: ScreenShareEndReason,
     leave = false,
     why?: "locked_no_grant",
     block?: ScreenShareHostBlock,
+    busy?: ScreenShareBusyDetail,
   ): void {
     if (this.session !== session) return;
     this.session = null;
     this.login = null;
+    this.takeOvers.clearForIncumbent(session.sid);
     const { store, capture, prompt } = this.deps;
     session.cancelStage?.();
     session.cancelLimit?.();
@@ -1092,8 +1335,22 @@ export class ScreenShareSessions {
     // Control ends first: every key let go, computer use back, before the banner goes.
     const helperGone = this.endControl(session, reason, leave);
     // The view counts until its helpers are gone, like the barrier that keeps new sessions out.
-    if (helperGone === null) session.releaseViewer();
-    else void helperGone.then(session.releaseViewer, session.releaseViewer);
+    if (helperGone === null) {
+      session.releaseViewer();
+    } else {
+      const done = helperGone.then(
+        () => {
+          session.releaseViewer();
+          if (wasLive) this.hideBanner(session);
+        },
+        () => {
+          session.releaseViewer();
+          if (wasLive) this.hideBanner(session);
+        },
+      );
+      this.pendingReleases.add(done);
+      void done.finally(() => this.pendingReleases.delete(done));
+    }
     // The receive queue is dropped, not opened.
     session.inboxQueue.length = 0;
     session.inboxBytes = 0;
@@ -1104,7 +1361,6 @@ export class ScreenShareSessions {
       // Not tracked by `idle()`: the wait is bounded by the link itself (`stop`), and a newer
       // session's work must not wait on it.
       if (helperGone === null) this.hideBanner(session);
-      else void helperGone.then(() => this.hideBanner(session));
     } else {
       prompt.hide();
       // Counted only once the device proved its key and a person was made to look.
@@ -1133,6 +1389,7 @@ export class ScreenShareSessions {
             reason,
             ...(why ? { why } : {}),
             ...(block ? { block } : {}),
+            ...(busy === undefined ? {} : { busy }),
           } satisfies ScreenShareSessionState),
         ),
         true,
