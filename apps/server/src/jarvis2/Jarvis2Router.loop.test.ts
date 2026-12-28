@@ -1,3 +1,7 @@
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import { JARVIS2_DEFAULT_CONFIG } from "@specweave-studio/shared/jarvis2/protocol";
 import {
   JARVIS2_LOOP_HISTORY_MAX_STEPS,
@@ -9,6 +13,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildMacSystemPrompt, executeJarvis2PlanTurn } from "./Jarvis2Router.ts";
+import { createJarvis2SpendMeter } from "./Jarvis2Spend.ts";
 import { createLiveJarvis2Transport } from "./Jarvis2Transports.ts";
 
 const NO_KEYS = {
@@ -150,6 +155,12 @@ describe("Jarvis 2 multi-step planner contract", () => {
     const transport = createLiveJarvis2Transport({
       readSecret: async (slot) => (slot === "jarvis2-openai-api" ? "sk-test" : null),
       fetchImpl: mockFetch,
+      spend: {
+        meter: createJarvis2SpendMeter({
+          stateDir: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "jarvis2-spend-loop-")),
+        }),
+        capUsd: 5,
+      },
     });
     const prompt = buildMacSystemPrompt({
       transcript: "Make a new note",

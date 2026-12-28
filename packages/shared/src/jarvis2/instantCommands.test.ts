@@ -188,7 +188,11 @@ describe("Jarvis 2 instant command parity", () => {
     }
     expect(parseInstantMacCommand("switch to Persi", final).kind).toBe("open_persi");
     expect(decide("switch to Persi Dev")).toBe("blocked");
-    expect(decide("switch to Persi settings")).toBe("blocked");
+    // "switch to Persi settings" names an allowlisted Persi page: it opens by id, never a focus step.
+    expect(parseInstantMacCommand("switch to Persi settings", final).kind).toBe("navigate_persi");
+    expect(
+      classifyJarvis2Action({ id: "f", kind: "focus_app", targetApp: "Persi settings" }).decision,
+    ).toBe("blocked");
 
     // Terminals, protected apps and messaging keep the physical-click rule (voice never approves).
     expect(decide("switch to Terminal")).toBe("confirm_physical_click");

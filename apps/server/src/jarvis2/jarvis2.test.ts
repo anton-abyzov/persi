@@ -688,6 +688,12 @@ rl.on("line", (line) => {
       transport: createLiveJarvis2Transport({
         readSecret: async (slot) => (slot === "jarvis2-openai-api" ? "sk-isolated" : null),
         fetchImpl: mockFetch,
+        spend: {
+          meter: createJarvis2SpendMeter({
+            stateDir: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "jarvis2-spend-nav-")),
+          }),
+          capUsd: 5,
+        },
       }),
     });
     expect(system).toContain("navigate_persi");

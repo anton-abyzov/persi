@@ -863,46 +863,46 @@ export class Jarvis2TurnEngine {
         const beforeCapture = await stopIfNeeded();
         if (beforeCapture !== null) return beforeCapture;
 
-      const captureStart = this.nowMs();
-      const look = await this.adapter.captureLook(true);
+        const captureStart = this.nowMs();
+        const look = await this.adapter.captureLook(true);
         captureMs += this.nowMs() - captureStart;
 
         const afterCapture = await stopIfNeeded();
         if (afterCapture !== null) return afterCapture;
 
-      const cachedLayout =
-        look.layoutOrientation ??
-        this.layoutCache.get(
-          look.bundleId,
-          look.windowTitle,
-          look.viewportWidth,
-          look.viewportHeight,
-          this.nowMs(),
-        );
+        const cachedLayout =
+          look.layoutOrientation ??
+          this.layoutCache.get(
+            look.bundleId,
+            look.windowTitle,
+            look.viewportWidth,
+            look.viewportHeight,
+            this.nowMs(),
+          );
         if (cachedLayout !== null) usedLayoutCache = true;
 
-      const plannerStart = this.nowMs();
-      let plan: Jarvis2TurnPlan;
-      try {
-        plan = await this.requestPlan({
-          transcript: transcriptForPlanner,
-          look,
-          cachedLayout,
-          signal: turnController.signal,
+        const plannerStart = this.nowMs();
+        let plan: Jarvis2TurnPlan;
+        try {
+          plan = await this.requestPlan({
+            transcript: transcriptForPlanner,
+            look,
+            cachedLayout,
+            signal: turnController.signal,
             stepIndex: step,
             stepHistory: [...stepHistory],
-        });
-      } catch (err) {
-        if (isAborted()) {
+          });
+        } catch (err) {
+          if (isAborted()) {
             return haltedOutcome(
               executedActionIds,
               usedLayoutCache,
               captureMs,
               plannerMs + (this.nowMs() - plannerStart),
             );
+          }
+          throw err;
         }
-        throw err;
-      }
         plannerMs += this.nowMs() - plannerStart;
         stepsRun = step;
 
@@ -914,19 +914,19 @@ export class Jarvis2TurnEngine {
           plan.planError.length > 0 &&
           plan.actions.length === 0
         ) {
-        const errReply = plan.replyText || plan.planError;
-        await this.maybeSpeak(errReply, turnController.signal);
-        if (isAborted()) {
+          const errReply = plan.replyText || plan.planError;
+          await this.maybeSpeak(errReply, turnController.signal);
+          if (isAborted()) {
             return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
-        }
-        return {
-          status: "planner_error",
+          }
+          return {
+            status: "planner_error",
             executedActionIds,
-          usedLayoutCache,
-          replyText: errReply,
-          timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
-        };
-      }
+            usedLayoutCache,
+            replyText: errReply,
+            timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+          };
+        }
 
         const planSignature = jarvis2PlanSignature(plan);
         identicalPlanStreak = planSignature === previousPlanSignature ? identicalPlanStreak + 1 : 1;
@@ -944,211 +944,243 @@ export class Jarvis2TurnEngine {
           note: plan.progressNote ?? "",
         });
 
-      if (plan.discoveredLayout !== undefined) {
-        this.layoutCache.put(plan.discoveredLayout, this.nowMs());
-      }
+        if (plan.discoveredLayout !== undefined) {
+          this.layoutCache.put(plan.discoveredLayout, this.nowMs());
+        }
 
-      let baseline = {
-        bundleId: look.bundleId,
-        appName: look.appName,
-        windowTitle: look.windowTitle,
-        fullHash: look.screenHash ?? "",
-        baseHash: baseScreenHashOf(look.screenHash),
-      };
-      let expectedSwitchedApp: string | null = null;
+        let baseline = {
+          bundleId: look.bundleId,
+          appName: look.appName,
+          windowTitle: look.windowTitle,
+          fullHash: look.screenHash ?? "",
+          baseHash: baseScreenHashOf(look.screenHash),
+        };
+        let expectedSwitchedApp: string | null = null;
         const stepRecord: Jarvis2StepHistoryEntry["actions"][number][] = [];
 
-      const cancelForScreenChange = async (msg: string): Promise<Jarvis2TurnOutcome> => {
-        if (this.adapter.cancelTurn !== undefined) {
-          await this.adapter.cancelTurn();
-        }
-        if (!isAborted()) {
-          await this.maybeSpeak(msg, turnController.signal);
-        }
-        return {
-          status: "cancelled_screen_changed",
-          executedActionIds,
-          usedLayoutCache,
-          replyText: msg,
-          timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+        const cancelForScreenChange = async (msg: string): Promise<Jarvis2TurnOutcome> => {
+          if (this.adapter.cancelTurn !== undefined) {
+            await this.adapter.cancelTurn();
+          }
+          if (!isAborted()) {
+            await this.maybeSpeak(msg, turnController.signal);
+          }
+          return {
+            status: "cancelled_screen_changed",
+            executedActionIds,
+            usedLayoutCache,
+            replyText: msg,
+            timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+          };
         };
-      };
 
-      for (const rawAction of plan.actions) {
+        for (const rawAction of plan.actions) {
           const beforeAction = await stopIfNeeded();
           if (beforeAction !== null) return beforeAction;
 
-        const action = scaleGestureActionToDisplayPoints(
-          scaleClickActionToDisplayPoints(rawAction, look),
-          look,
-        );
+          const action = scaleGestureActionToDisplayPoints(
+            scaleClickActionToDisplayPoints(rawAction, look),
+            look,
+          );
 
-        // Screen-change cancellation invariant: unless the previous action intentionally switched
-        // to `expectedSwitchedApp`, abort immediately if the foreground screen changed or became
-        // unreadable.
-        if (this.adapter.screenFingerprint !== undefined) {
-          const current = await this.adapter.screenFingerprint();
+          // Screen-change cancellation invariant: unless the previous action intentionally switched
+          // to `expectedSwitchedApp`, abort immediately if the foreground screen changed or became
+          // unreadable.
+          if (this.adapter.screenFingerprint !== undefined) {
+            const current = await this.adapter.screenFingerprint();
             const afterFingerprint = await stopIfNeeded();
             if (afterFingerprint !== null) return afterFingerprint;
-          if (current === null) {
-            return await cancelForScreenChange(
-              "Cancelled remaining actions because screen state could not be verified.",
-            );
-          }
-          if (expectedSwitchedApp !== null) {
-            if (!matchesExpectedApp(expectedSwitchedApp, current.appName, current.bundleId)) {
+            if (current === null) {
               return await cancelForScreenChange(
-                `Cancelled remaining actions because foreground app (${current.appName}) did not match ${expectedSwitchedApp}.`,
+                "Cancelled remaining actions because screen state could not be verified.",
               );
             }
-            baseline = {
-              bundleId: current.bundleId,
-              appName: current.appName,
-              windowTitle: current.windowTitle,
-              fullHash: current.screenHash,
-              baseHash: baseScreenHashOf(current.screenHash),
-            };
-            expectedSwitchedApp = null;
-          } else if (hasUnexpectedScreenChange(baseline, current)) {
-            return await cancelForScreenChange(
-              "Cancelled remaining actions because the screen changed.",
-            );
+            if (expectedSwitchedApp !== null) {
+              if (!matchesExpectedApp(expectedSwitchedApp, current.appName, current.bundleId)) {
+                return await cancelForScreenChange(
+                  `Cancelled remaining actions because foreground app (${current.appName}) did not match ${expectedSwitchedApp}.`,
+                );
+              }
+              baseline = {
+                bundleId: current.bundleId,
+                appName: current.appName,
+                windowTitle: current.windowTitle,
+                fullHash: current.screenHash,
+                baseHash: baseScreenHashOf(current.screenHash),
+              };
+              expectedSwitchedApp = null;
+            } else if (hasUnexpectedScreenChange(baseline, current)) {
+              return await cancelForScreenChange(
+                "Cancelled remaining actions because the screen changed.",
+              );
+            }
           }
-        }
 
-        let elementUnderPointerChecked = false;
-        let elementInfo: Jarvis2NativeElementInfo | null = null;
-        if (
-          action.kind === "click" &&
-          action.x !== undefined &&
-          action.y !== undefined &&
-          this.adapter.elementAtPoint !== undefined
-        ) {
-          elementUnderPointerChecked = true;
-          elementInfo = await this.adapter.elementAtPoint(action.x, action.y);
+          let elementUnderPointerChecked = false;
+          let elementInfo: Jarvis2NativeElementInfo | null = null;
+          if (
+            action.kind === "click" &&
+            action.x !== undefined &&
+            action.y !== undefined &&
+            this.adapter.elementAtPoint !== undefined
+          ) {
+            elementUnderPointerChecked = true;
+            elementInfo = await this.adapter.elementAtPoint(action.x, action.y);
             const afterElement = await stopIfNeeded();
             if (afterElement !== null) return afterElement;
-        }
+          }
 
-        // A gesture is checked like a click at its start, and again where it ends.
-        let gestureEndChecked = false;
-        let gestureEndInfo: Jarvis2NativeElementInfo | null = null;
-        const gestureEndpoints = jarvis2GestureEndpoints(action);
-        if (gestureEndpoints !== null && this.adapter.elementAtPoint !== undefined) {
-          elementUnderPointerChecked = true;
-          elementInfo = await this.adapter.elementAtPoint(
-            gestureEndpoints.start.x,
-            gestureEndpoints.start.y,
-          );
-          const afterGestureStart = await stopIfNeeded();
-          if (afterGestureStart !== null) return afterGestureStart;
-          if (gestureEndpoints.end !== null) {
-            gestureEndChecked = true;
-            gestureEndInfo = await this.adapter.elementAtPoint(
-              gestureEndpoints.end.x,
-              gestureEndpoints.end.y,
+          // A gesture is checked like a click at its start, and again where it ends.
+          let gestureEndChecked = false;
+          let gestureEndInfo: Jarvis2NativeElementInfo | null = null;
+          const gestureEndpoints = jarvis2GestureEndpoints(action);
+          if (gestureEndpoints !== null && this.adapter.elementAtPoint !== undefined) {
+            elementUnderPointerChecked = true;
+            elementInfo = await this.adapter.elementAtPoint(
+              gestureEndpoints.start.x,
+              gestureEndpoints.start.y,
             );
-            const afterGestureEnd = await stopIfNeeded();
-            if (afterGestureEnd !== null) return afterGestureEnd;
+            const afterGestureStart = await stopIfNeeded();
+            if (afterGestureStart !== null) return afterGestureStart;
+            if (gestureEndpoints.end !== null) {
+              gestureEndChecked = true;
+              gestureEndInfo = await this.adapter.elementAtPoint(
+                gestureEndpoints.end.x,
+                gestureEndpoints.end.y,
+              );
+              const afterGestureEnd = await stopIfNeeded();
+              if (afterGestureEnd !== null) return afterGestureEnd;
+            }
           }
-        }
 
-        const safetyContext: Jarvis2ActionSafetyContext = {
-          frontmostApp: baseline.appName,
-          frontmostBundleId: baseline.bundleId,
-          ...(elementUnderPointerChecked ? { elementUnderPointerChecked: true } : {}),
-          ...(elementInfo?.role ? { elementUnderPointerRole: elementInfo.role } : {}),
-          ...(elementInfo?.title ? { elementUnderPointerTitle: elementInfo.title } : {}),
-          ...(elementInfo?.ownerAppName
-            ? { elementUnderPointerOwnerApp: elementInfo.ownerAppName }
-            : {}),
-          ...(elementInfo?.ownerBundleId
-            ? { elementUnderPointerOwnerBundleId: elementInfo.ownerBundleId }
-            : {}),
-          ...(gestureEndChecked ? { gestureEndChecked: true } : {}),
-          ...(gestureEndInfo?.role ? { gestureEndRole: gestureEndInfo.role } : {}),
-          ...(gestureEndInfo?.title ? { gestureEndTitle: gestureEndInfo.title } : {}),
-          ...(gestureEndInfo?.ownerAppName
-            ? { gestureEndOwnerApp: gestureEndInfo.ownerAppName }
-            : {}),
-          ...(gestureEndInfo?.ownerBundleId
-            ? { gestureEndOwnerBundleId: gestureEndInfo.ownerBundleId }
-            : {}),
-          ...(this.homeDirectory !== undefined ? { homeDirectory: this.homeDirectory } : {}),
-        };
-
-        const classifyStart = this.stamp();
-        const verdict = classifyJarvis2Action(action, safetyContext);
-        const stepTiming: MutableActionTiming = {
-          id: action.id,
-          kind: action.kind,
-          decision: verdict.decision,
-          ok: false,
-          classifyMs: this.stamp() - classifyStart,
-          executeMs: 0,
-        };
-        actionTimings.push(stepTiming);
-        if (verdict.decision === "blocked") {
-          return {
-            status: "denied_approval",
-            executedActionIds,
-            usedLayoutCache,
-            replyText: verdict.reason,
-            timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+          const safetyContext: Jarvis2ActionSafetyContext = {
+            frontmostApp: baseline.appName,
+            frontmostBundleId: baseline.bundleId,
+            ...(elementUnderPointerChecked ? { elementUnderPointerChecked: true } : {}),
+            ...(elementInfo?.role ? { elementUnderPointerRole: elementInfo.role } : {}),
+            ...(elementInfo?.title ? { elementUnderPointerTitle: elementInfo.title } : {}),
+            ...(elementInfo?.ownerAppName
+              ? { elementUnderPointerOwnerApp: elementInfo.ownerAppName }
+              : {}),
+            ...(elementInfo?.ownerBundleId
+              ? { elementUnderPointerOwnerBundleId: elementInfo.ownerBundleId }
+              : {}),
+            ...(gestureEndChecked ? { gestureEndChecked: true } : {}),
+            ...(gestureEndInfo?.role ? { gestureEndRole: gestureEndInfo.role } : {}),
+            ...(gestureEndInfo?.title ? { gestureEndTitle: gestureEndInfo.title } : {}),
+            ...(gestureEndInfo?.ownerAppName
+              ? { gestureEndOwnerApp: gestureEndInfo.ownerAppName }
+              : {}),
+            ...(gestureEndInfo?.ownerBundleId
+              ? { gestureEndOwnerBundleId: gestureEndInfo.ownerBundleId }
+              : {}),
+            ...(this.homeDirectory !== undefined ? { homeDirectory: this.homeDirectory } : {}),
           };
-        }
 
-        if (verdict.decision === "confirm_physical_click") {
-            // A physical-click approval covers only this one action in this one step.
-          const approvalSummary = formatJarvis2ApprovalSummary(action, safetyContext);
-          const decision = await this.awaitPhysicalApproval(
-            action,
-            verdict.reason,
-            turnController.signal,
-            approvalSummary,
-          );
-          if (isAborted()) {
-            return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
-          }
-          // Strict invariant: voice-only approval is never accepted for irreversible steps.
-          if (!decision.approved || decision.method !== "physical_click") {
+          const classifyStart = this.stamp();
+          const verdict = classifyJarvis2Action(action, safetyContext);
+          const stepTiming: MutableActionTiming = {
+            id: action.id,
+            kind: action.kind,
+            decision: verdict.decision,
+            ok: false,
+            classifyMs: this.stamp() - classifyStart,
+            executeMs: 0,
+          };
+          actionTimings.push(stepTiming);
+          if (verdict.decision === "blocked") {
             return {
               status: "denied_approval",
               executedActionIds,
               usedLayoutCache,
-              replyText: "Action paused; physical click approval was not granted.",
+              replyText: verdict.reason,
               timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
             };
           }
-          // Re-verify the target window did not change while waiting for physical-click approval.
-          if (this.adapter.screenFingerprint !== undefined) {
-            const afterApproval = await this.adapter.screenFingerprint();
+
+          if (verdict.decision === "confirm_physical_click") {
+            // A physical-click approval covers only this one action in this one step.
+            const approvalSummary = formatJarvis2ApprovalSummary(action, safetyContext);
+            const decision = await this.awaitPhysicalApproval(
+              action,
+              verdict.reason,
+              turnController.signal,
+              approvalSummary,
+            );
             if (isAborted()) {
               return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
             }
-            if (afterApproval === null || hasUnexpectedScreenChange(baseline, afterApproval)) {
-              return await cancelForScreenChange(
-                "Cancelled approved action because the screen changed.",
-              );
+            // Strict invariant: voice-only approval is never accepted for irreversible steps.
+            if (!decision.approved || decision.method !== "physical_click") {
+              return {
+                status: "denied_approval",
+                executedActionIds,
+                usedLayoutCache,
+                replyText: "Action paused; physical click approval was not granted.",
+                timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+              };
+            }
+            // Re-verify the target window did not change while waiting for physical-click approval.
+            if (this.adapter.screenFingerprint !== undefined) {
+              const afterApproval = await this.adapter.screenFingerprint();
+              if (isAborted()) {
+                return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+              }
+              if (afterApproval === null || hasUnexpectedScreenChange(baseline, afterApproval)) {
+                return await cancelForScreenChange(
+                  "Cancelled approved action because the screen changed.",
+                );
+              }
             }
           }
-        }
 
           const beforeDispatch = await stopIfNeeded();
           if (beforeDispatch !== null) return beforeDispatch;
 
-        // Moving within Persi ends the turn: once Persi is in front nothing else runs, so no
-        // later step can click, type or scroll in Persi's windows.
-        if (action.kind === "navigate_persi") {
-          const navigateStart = this.stamp();
-          const navigated = await this.dispatchPersiNavigation(action, turnController.signal);
-          stepTiming.executeMs = this.stamp() - navigateStart;
-          stepTiming.ok = navigated !== "halted" && navigated.ok;
-          if (navigated === "halted") {
+          // Moving within Persi ends the turn: once Persi is in front nothing else runs, so no
+          // later step can click, type or scroll in Persi's windows.
+          if (action.kind === "navigate_persi") {
+            const navigateStart = this.stamp();
+            const navigated = await this.dispatchPersiNavigation(action, turnController.signal);
+            stepTiming.executeMs = this.stamp() - navigateStart;
+            stepTiming.ok = navigated !== "halted" && navigated.ok;
+            if (navigated === "halted") {
+              return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+            }
+            if (!navigated.ok) {
+              const failMsg = `Stopped because navigate_persi failed: ${navigated.detail}`;
+              await this.maybeSpeak(failMsg, turnController.signal);
+              return {
+                status: "action_failed",
+                executedActionIds,
+                usedLayoutCache,
+                replyText: failMsg,
+                timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+              };
+            }
+            executedActionIds.push(action.id);
+            await this.maybeSpeak(plan.replyText, turnController.signal);
+            if (isAborted()) {
+              return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+            }
+            return {
+              status: "completed_planned",
+              executedActionIds,
+              usedLayoutCache,
+              replyText: plan.replyText,
+              timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+            };
+          }
+
+          const executeStart = this.stamp();
+          const receipt = await this.adapter.executeAction(action);
+          stepTiming.executeMs = this.stamp() - executeStart;
+          stepTiming.ok = receipt.ok;
+          if (isAborted()) {
             return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
           }
-          if (!navigated.ok) {
-            const failMsg = `Stopped because navigate_persi failed: ${navigated.detail}`;
+          if (!receipt.ok) {
+            const failMsg = `Stopped because ${action.kind} failed: ${receipt.detail}`;
             await this.maybeSpeak(failMsg, turnController.signal);
             return {
               status: "action_failed",
@@ -1159,38 +1191,6 @@ export class Jarvis2TurnEngine {
             };
           }
           executedActionIds.push(action.id);
-          await this.maybeSpeak(plan.replyText, turnController.signal);
-          if (isAborted()) {
-            return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
-          }
-          return {
-            status: "completed_planned",
-            executedActionIds,
-            usedLayoutCache,
-            replyText: plan.replyText,
-            timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
-          };
-        }
-
-        const executeStart = this.stamp();
-        const receipt = await this.adapter.executeAction(action);
-        stepTiming.executeMs = this.stamp() - executeStart;
-        stepTiming.ok = receipt.ok;
-        if (isAborted()) {
-          return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
-        }
-        if (!receipt.ok) {
-          const failMsg = `Stopped because ${action.kind} failed: ${receipt.detail}`;
-          await this.maybeSpeak(failMsg, turnController.signal);
-          return {
-            status: "action_failed",
-            executedActionIds,
-            usedLayoutCache,
-            replyText: failMsg,
-            timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
-          };
-        }
-        executedActionIds.push(action.id);
           stepRecord.push({
             kind: action.kind,
             ...(action.label !== undefined ? { label: action.label } : {}),
@@ -1199,46 +1199,46 @@ export class Jarvis2TurnEngine {
           });
           const afterDispatch = await stopIfNeeded();
           if (afterDispatch !== null) return afterDispatch;
-        if ((action.kind === "open_app" || action.kind === "focus_app") && action.targetApp) {
-          expectedSwitchedApp = action.targetApp;
-        } else if (this.adapter.screenFingerprint !== undefined) {
-          // Refresh baseline after our own step when still in the same app so an intentional
-          // window-title change caused by this step does not cancel the remaining plan steps.
-          const postFp = await this.adapter.screenFingerprint();
-          if (isAborted()) {
-            return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
-          }
-          if (
-            postFp !== null &&
-            (baseline.bundleId === "" ||
-              baseline.bundleId === "unknown" ||
-              postFp.bundleId === baseline.bundleId)
-          ) {
-            baseline = {
-              bundleId: postFp.bundleId,
-              appName: postFp.appName,
-              windowTitle: postFp.windowTitle,
-              fullHash: postFp.screenHash,
-              baseHash: baseScreenHashOf(postFp.screenHash),
-            };
+          if ((action.kind === "open_app" || action.kind === "focus_app") && action.targetApp) {
+            expectedSwitchedApp = action.targetApp;
+          } else if (this.adapter.screenFingerprint !== undefined) {
+            // Refresh baseline after our own step when still in the same app so an intentional
+            // window-title change caused by this step does not cancel the remaining plan steps.
+            const postFp = await this.adapter.screenFingerprint();
+            if (isAborted()) {
+              return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+            }
+            if (
+              postFp !== null &&
+              (baseline.bundleId === "" ||
+                baseline.bundleId === "unknown" ||
+                postFp.bundleId === baseline.bundleId)
+            ) {
+              baseline = {
+                bundleId: postFp.bundleId,
+                appName: postFp.appName,
+                windowTitle: postFp.windowTitle,
+                fullHash: postFp.screenHash,
+                baseHash: baseScreenHashOf(postFp.screenHash),
+              };
+            }
           }
         }
-      }
 
-      if (isAborted()) {
-        return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
-      }
+        if (isAborted()) {
+          return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+        }
 
         if (isFinalStep) {
-      await this.maybeSpeak(plan.replyText, turnController.signal);
-      return {
-        status: "completed_planned",
-        executedActionIds,
-        usedLayoutCache,
-        replyText: plan.replyText,
+          await this.maybeSpeak(plan.replyText, turnController.signal);
+          return {
+            status: "completed_planned",
+            executedActionIds,
+            usedLayoutCache,
+            replyText: plan.replyText,
             ...(step > 1 ? { stepsRun: step } : {}),
-        timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
-      };
+            timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+          };
         }
         stepHistory.push({
           step,
@@ -1256,7 +1256,7 @@ export class Jarvis2TurnEngine {
       }
       if (this.activeTurnSettled === turnSettled) {
         this.activeTurnSettled = null;
-    }
+      }
       markTurnSettled();
     }
   }
