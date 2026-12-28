@@ -60,6 +60,7 @@ import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { signSystemHostProof } from "@specweave-studio/shared/systemHostProof";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as References from "effect/References";
@@ -1025,7 +1026,10 @@ describe.each(NO_HOST_ANSWERS)("the readiness and setup-ask routes (1519) on $ma
           controlWasAllowed: false,
         };
         yield* host.send(
-          JSON.stringify({ t: "status", status: { ...ON.status, readiness: missing } }),
+          JSON.stringify({
+            t: "status",
+            status: { ...ON.status, readiness: missing, answersAsks: true },
+          }),
         );
         let read: unknown = null;
         for (let attempt = 0; attempt < 40; attempt += 1) {
@@ -1043,18 +1047,35 @@ describe.each(NO_HOST_ANSWERS)("the readiness and setup-ask routes (1519) on $ma
           enabled: true,
           readiness: missing,
         });
-        const asked = yield* post(
+        // 2081: the answer waits for the app's own, and says what the app did with the ask.
+        const asking = yield* post(
           SCREEN_SHARE_ASK_SETUP_PATH,
           yield* asDevice(SCREEN_SHARE_ASK_SETUP_PATH),
-        );
-        assert.deepStrictEqual(JSON.parse(asked.body), { asked: true });
+        ).pipe(Effect.forkChild);
         const request = yield* host.text("setup_request");
         assert.strictEqual((request.device as { label: string }).label, "Work laptop");
+        yield* host.send(JSON.stringify({ t: "setup_ack", id: request.id, state: "queued" }));
+        const asked = yield* Fiber.join(asking);
+        assert.deepStrictEqual(JSON.parse(asked.body), { asked: true, delivery: "queued" });
+        // The asking device reads where its ask stands; the machine is as it was.
+        const after = JSON.parse(
+          (yield* post(SCREEN_SHARE_READINESS_PATH, yield* asDevice(SCREEN_SHARE_READINESS_PATH)))
+            .body,
+        ) as { enabled: boolean; ask?: { state: string } };
+        assert.strictEqual(after.ask?.state, "queued");
+        assert.strictEqual(after.enabled, true);
         const again = yield* post(
           SCREEN_SHARE_ASK_SETUP_PATH,
           yield* asDevice(SCREEN_SHARE_ASK_SETUP_PATH),
         );
-        assert.deepStrictEqual(JSON.parse(again.body), { asked: false, reason: "too_soon" });
+        const tooSoon = JSON.parse(again.body) as { retryInMs: number };
+        assert.deepStrictEqual(tooSoon, {
+          asked: false,
+          reason: "too_soon",
+          retryInMs: tooSoon.retryInMs,
+        });
+        assert.isAtMost(tooSoon.retryInMs, 10 * 60_000);
+        assert.isAbove(tooSoon.retryInMs, 9 * 60_000);
       }),
     ),
   );

@@ -772,8 +772,9 @@ export const routeLayer = HttpRouter.use((router) =>
     const relay = new ScreenShareRelay<HostStanding>();
     const setupServices = { relay, trust, secrets, systemKey };
     /** 2018: a Linux machine with no host attached says so itself, and whether its service is on. */
-    const readiness = Effect.gen(function* () {
-      const answer: ScreenShareMachineReadiness = relay.readiness();
+    const readiness = Effect.fnUntraced(function* (device: ScreenShareViewerDevice) {
+      // 2081: with the calling device's own ask, and nobody else's.
+      const answer: ScreenShareMachineReadiness = relay.readiness(device.thumbprint);
       if (platform !== "linux" || answer.app === "attached") return answer;
       return {
         ...answer,
@@ -800,7 +801,7 @@ export const routeLayer = HttpRouter.use((router) =>
     yield* router.add(
       "POST",
       SCREEN_SHARE_READINESS_PATH,
-      makeSetupHandler(SCREEN_SHARE_READINESS_PATH, setupServices, () => readiness),
+      makeSetupHandler(SCREEN_SHARE_READINESS_PATH, setupServices, readiness),
     );
     yield* router.add(
       "POST",
@@ -809,7 +810,8 @@ export const routeLayer = HttpRouter.use((router) =>
         SCREEN_SHARE_ASK_SETUP_PATH,
         setupServices,
         (device): Effect.Effect<ScreenShareAskSetupResult> =>
-          Effect.sync(() => relay.askSetup(device)),
+          // 2081: waits for the app's answer, at most `SCREEN_SHARE_ASK_SETUP_ACK_MS`.
+          Effect.promise(() => relay.askSetup(device)),
       ),
     );
   }),
