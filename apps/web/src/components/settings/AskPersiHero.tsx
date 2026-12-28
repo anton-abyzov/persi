@@ -118,8 +118,8 @@ function edgeWave(root: HTMLElement, from: { x: number; y: number }) {
 
 /**
  * The first page's hero: the pointer of the Persi Jarvis mark as a character. It squashes with the
- * microphone level, wakes when words arrive, and signs under the phrase when it hears you. No
- * frame is drawn while nothing moves. With reduced motion every move snaps.
+ * microphone level, wakes when words arrive, and signs when it hears you. No frame is drawn while
+ * nothing moves. With reduced motion every move snaps.
  */
 export function AskPersiHero({
   phase,
@@ -151,6 +151,7 @@ export function AskPersiHero({
   const root = useRef<HTMLDivElement>(null);
   const character = useRef<HTMLDivElement>(null);
   const words = useRef<HTMLSpanElement>(null);
+  const phraseSpan = useRef<{ dx0: number; dx1: number; y: number } | null>(null);
   const line = useRef<SVGPathElement>(null);
   const burst = useRef<SVGGElement>(null);
   const chip = useRef<HTMLSpanElement>(null);
@@ -167,6 +168,15 @@ export function AskPersiHero({
   useLayoutEffect(() => {
     const now = typeof performance === "undefined" ? 0 : performance.now();
     const p = props.current;
+    if (listening && words.current && root.current && words.current.offsetWidth > 0) {
+      const at = offsetIn(words.current, root.current);
+      const cx = root.current.offsetWidth / 2;
+      phraseSpan.current = {
+        dx0: at.x - 6 - cx,
+        dx1: at.x + words.current.offsetWidth + 4 - cx,
+        y: at.y + words.current.offsetHeight + 1,
+      };
+    }
     if (RECOGNIZED.has(phase) && !RECOGNIZED.has(p.phase)) p.heardAt = now;
     if (!RECOGNIZED.has(phase)) p.heardAt = -1;
     if (phase === "recognizing" && p.phase !== "recognizing") p.wordsAt = now;
@@ -175,7 +185,7 @@ export function AskPersiHero({
     p.playing = !!playing;
     p.pulse = pulse;
     wake.current();
-  }, [phase, playing, pulse]);
+  }, [phase, playing, pulse, listening, phrase]);
 
   useEffect(() => {
     const hero = root.current;
@@ -243,10 +253,22 @@ export function AskPersiHero({
       ch.rot.to(ch.rot.target + d);
     }
     function underline(): Point[] | null {
+      if (!hero) return null;
       const span = words.current;
-      if (!span || !hero) return null;
-      const at = offsetIn(span, hero);
-      return signature(at.x - 6, at.x + span.offsetWidth + 4, at.y + span.offsetHeight + 1);
+      if (span && span.offsetWidth > 0) {
+        const at = offsetIn(span, hero);
+        return signature(at.x - 6, at.x + span.offsetWidth + 4, at.y + span.offsetHeight + 1);
+      }
+      const saved = phraseSpan.current;
+      if (saved) {
+        const cx = hero.offsetWidth / 2;
+        return signature(cx + saved.dx0, cx + saved.dx1, saved.y);
+      }
+      if (hero.offsetWidth > 0 && hero.offsetHeight > 0) {
+        const cx = hero.offsetWidth / 2;
+        return signature(cx - 72, cx + 72, 152);
+      }
+      return null;
     }
     function draw(points: Point[] | null, fraction: number, alpha = 1) {
       const path = line.current;
@@ -625,7 +647,7 @@ export function AskPersiHero({
         </svg>
       </div>
       {phrase && listening && (
-        <p className="absolute inset-x-0 top-32 z-10 text-center text-base leading-6 font-semibold text-foreground motion-safe:transition-colors">
+        <p className="absolute inset-x-0 top-32 z-10 text-center text-base leading-6 font-semibold text-foreground">
           {/* Only shown once the microphone is actively listening; what the person said appears under "You said". */}
           <span className="me-1.5 text-compact font-normal text-muted-foreground">
             {tx("Try saying")}

@@ -16,7 +16,13 @@ import { afterEach, it, expect, vi } from "vite-plus/test";
 import { deferredPromise } from "../../../test/deferredPromise";
 import type { HandsBridge } from "./liveAgentBridge";
 import { PLAN_WATCH_MS } from "./AskPersiConnect";
-import HandsWelcome, { HandsSteps, VOICE_CHECK_START_TIMEOUT_MS } from "./HandsWelcome";
+import HandsWelcome, {
+  HandsSteps,
+  VOICE_CHECK_ELEVENLABS_PREPARE_TIMEOUT_MS,
+  VOICE_CHECK_START_TIMEOUT_MS,
+  VOICE_CHECK_STOP_TIMEOUT_MS,
+  VOICE_CHECK_WINDOWS_START_TIMEOUT_MS,
+} from "./HandsWelcome";
 
 vi.mock("../../i18n", () => ({
   useTx: () => (s: string, values: Record<string, string>) =>
@@ -1339,6 +1345,108 @@ it("cancels a hung voice check start, offers retry, and never times out once lis
     expect(text()).toContain("Listening…");
     expect(text()).toContain("Try saying");
     await act(async () => secondCheck.resolve(ok(report)));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("lets a slow ElevenLabs sample finish before starting the mic-start timeout at onReady", async () => {
+  vi.useFakeTimers();
+  try {
+    const { bridge, click, report, toReview, openVoiceOptions } = await mount(chosen);
+    await toReview();
+    await openVoiceOptions();
+    const slowSample = deferredPromise<ReturnType<typeof ok<LiveAgentPermissionReport>>>();
+    bridge.permissionAction.mockReturnValueOnce(slowSample.promise);
+    await click("Try ElevenLabs");
+    const ticket = bridge.permissionAction.mock.calls[0]![2]!;
+    // ElevenLabs synthesis can take up to 32 s before onReady; 20 s must not abort it.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    expect(bridge.cancelVoiceCheck).not.toHaveBeenCalled();
+    expect(text()).toContain("Getting ready");
+    // Once synthesis finishes and onReady fires, the 15 s mic-start budget applies.
+    act(() => ticket.onReady());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(VOICE_CHECK_START_TIMEOUT_MS - 1_000);
+    });
+    expect(bridge.cancelVoiceCheck).not.toHaveBeenCalled();
+    act(() => ticket.onSignal?.("listening"));
+    expect(text()).toContain("Listening…");
+    expect(text()).toContain("Try saying");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(VOICE_CHECK_ELEVENLABS_PREPARE_TIMEOUT_MS);
+    });
+    expect(bridge.cancelVoiceCheck).not.toHaveBeenCalled();
+    await act(async () => slowSample.resolve(ok(report)));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("allows up to 25 s on Windows for local speech model loading before timing out", async () => {
+  vi.useFakeTimers();
+  try {
+    const { bridge, click, report } = await mount({}, true, {}, {}, false, false, false, "windows");
+    const slowLoad = deferredPromise<ReturnType<typeof ok<LiveAgentPermissionReport>>>();
+    bridge.permissionAction.mockReturnValueOnce(slowLoad.promise);
+    await click("Try the mic");
+    const ticket = bridge.permissionAction.mock.calls[0]![2]!;
+    act(() => ticket.onReady());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    expect(bridge.cancelVoiceCheck).not.toHaveBeenCalled();
+    expect(text()).toContain("Getting ready");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(VOICE_CHECK_WINDOWS_START_TIMEOUT_MS - 20_000);
+    });
+    expect(bridge.cancelVoiceCheck).toHaveBeenCalledExactlyOnceWith(ticket.id);
+    expect(text()).toContain("Microphone didn’t start in time");
+    await act(async () => slowLoad.resolve(ok(report)));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("recovers immediately when Cancel is clicked during a hung permissions read, and bounds a hung helper cancel", async () => {
+  vi.useFakeTimers();
+  try {
+    const { bridge, click, report } = await mount();
+    const hungPerms = deferredPromise<ReturnType<typeof ok<LiveAgentPermissionReport>>>();
+    bridge.permissions.mockReturnValueOnce(hungPerms.promise);
+    await click("Try the mic");
+    expect(text()).toContain("Getting ready");
+    await click("Cancel voice check");
+    expect(text()).not.toContain("Cancelling voice check…");
+    expect(text()).not.toContain("Getting ready");
+    expect(text()).toContain("Welcome to Persi Jarvis");
+    // A second try works immediately and cancelling a hung helper settles after the stop timeout.
+    bridge.permissions.mockResolvedValueOnce(ok(report));
+    const hungHelper = deferredPromise<ReturnType<typeof ok<LiveAgentPermissionReport>>>();
+    bridge.permissionAction.mockReturnValueOnce(hungHelper.promise);
+    await click("Try the mic");
+    const ticket = bridge.permissionAction.mock.calls[0]![2]!;
+    act(() => ticket.onSignal?.("listening"));
+    // Click Cancel without awaiting the full stop wait yet: Cancelling shows first.
+    const cancelBtn = tree.root
+      .findAllByType("button")
+      .find((el) => el.props["aria-label"] === "Cancel voice check")!;
+    act(() => {
+      cancelBtn.props.onClick();
+    });
+    expect(bridge.cancelVoiceCheck).toHaveBeenCalledExactlyOnceWith(ticket.id);
+    expect(text()).toContain("Cancelling voice check…");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(VOICE_CHECK_STOP_TIMEOUT_MS);
+    });
+    expect(text()).not.toContain("Cancelling voice check…");
+    expect(text()).toContain("Welcome to Persi Jarvis");
+    await act(async () => {
+      hungPerms.resolve(ok(report));
+      hungHelper.resolve(ok(report));
+    });
   } finally {
     vi.useRealTimers();
   }
