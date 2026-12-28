@@ -238,11 +238,18 @@ export const PROJECT_SETTINGS_SEARCH_ROWS: readonly ProjectSettingsSearchRow[] =
     searchTerms: ["remove danger zone"],
   },
   {
+    id: "repository-instruction-file",
+    title: "Repository instruction file",
+    tab: "memory",
+    anchors: ["Repository instruction file"],
+    searchTerms: ["agents.md claude.md rules draft repository file"],
+  },
+  {
     id: "project-instructions",
     title: "Project instructions",
     tab: "memory",
     anchors: ["Project instructions"],
-    searchTerms: ["prompt standing context agents.md claude.md"],
+    searchTerms: ["prompt standing context app"],
   },
   {
     id: "project-memory",

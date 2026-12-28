@@ -390,7 +390,7 @@ describe("PersonalShare.setShared on", () => {
         .setShared({ enabled: true, machines: [desktop] })
         .pipe(Effect.flip);
       assert.strictEqual(refused.code, "not_connected");
-      assert.strictEqual(refused.message, PersonalShare.PERSONAL_SHARE_NOT_CONNECTED_MESSAGE);
+      assert.strictEqual(refused.message, PersonalShare.personalShareNotConnectedMessage());
       assert.deepStrictEqual(yield* storedSwitch, { enabled: false, machines: [] });
       assert.deepStrictEqual(harness.created, []);
       assert.deepStrictEqual(harness.writes, []);

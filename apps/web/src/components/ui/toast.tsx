@@ -5,6 +5,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { Toast } from "@base-ui/react/toast";
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   type CSSProperties,
@@ -22,6 +23,7 @@ import { Button, buttonVariants } from "~/components/ui/button";
 import { MorphIcon } from "~/components/MorphIcon";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { resolveThreadRouteTarget } from "~/threadRoutes";
 import { useViewerOverlayStore } from "~/viewerOverlayStore";
 import {
@@ -29,7 +31,11 @@ import {
   hasVisibleToastAction,
   shouldHideCollapsedToastContent,
   shouldRenderThreadScopedToast,
+  toastPositionBesideSheet,
+  toastRoomOverNav,
+  type ToastPosition,
 } from "./toast.logic";
+import { TOAST_ROOM_PROPERTY, useAppSheetOpen } from "./appSheetState";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./tooltip";
 import { ToastProgress } from "./toastProgress";
 
@@ -427,14 +433,6 @@ function ToastBodyContent({
   );
 }
 
-type ToastPosition =
-  | "top-left"
-  | "top-center"
-  | "top-right"
-  | "bottom-left"
-  | "bottom-center"
-  | "bottom-right";
-
 interface ToastProviderProps extends Toast.Provider.Props {
   position?: ToastPosition;
 }
@@ -557,7 +555,11 @@ function ToastProvider({
   );
 }
 
-function Toasts({ position }: { position: ToastPosition }) {
+function Toasts({ position: basePosition }: { position: ToastPosition }) {
+  const sheetOpen = useAppSheetOpen();
+  // From `md` on, AppSheet puts its nav in a column beside the page.
+  const overSheetNav = useMediaQuery("md") && sheetOpen;
+  const position = toastPositionBesideSheet(basePosition, overSheetNav);
   const { toasts } = Toast.useToastManager<ThreadToastData>();
   const activeThreadRef = useActiveThreadRefFromRoute();
   const isTop = position.startsWith("top");
@@ -565,6 +567,14 @@ function Toasts({ position }: { position: ToastPosition }) {
     shouldRenderThreadScopedToast(toast.data, activeThreadRef),
   );
   const visibleToastLayout = buildVisibleToastLayout(visibleToasts);
+  const roomOverNav = overSheetNav ? toastRoomOverNav(visibleToasts) : null;
+  // AppSheet's nav ends above this, so its last entries are never stuck under a toast.
+  useLayoutEffect(() => {
+    if (roomOverNav === null) return;
+    const { style } = document.documentElement;
+    style.setProperty(TOAST_ROOM_PROPERTY, roomOverNav);
+    return () => void style.removeProperty(TOAST_ROOM_PROPERTY);
+  }, [roomOverNav]);
   const aboveSignInDialog = visibleToasts.some((toast) => toast.data?.aboveSignInDialog === true);
   const viewerOverlayOpen = useViewerOverlayStore((state) => state.active !== null);
   const viewerThreadVisible = useViewerOverlayStore(
@@ -586,6 +596,9 @@ function Toasts({ position }: { position: ToastPosition }) {
       <Toast.Viewport
         className={cn(
           "fixed mx-auto flex w-[calc(100%-var(--toast-inset)*2)] max-w-90 [--toast-header-offset:var(--workspace-topbar-height)] [--toast-inset:--spacing(4)] sm:[--toast-inset:--spacing(8)]",
+          // Over the nav of an open sheet. Can end a little past the nav, in the page's empty left
+          // edge, but short of a card's first button.
+          overSheetNav && "max-w-72 xl:max-w-80 sm:[--toast-inset:--spacing(4)]",
           // Above the sign-in dialog (10000), below its menus (11000).
           aboveSignInDialog ? "z-[10500]" : "z-100",
           // Vertical positioning (clear of the viewer overlay header and artifact strip when open)

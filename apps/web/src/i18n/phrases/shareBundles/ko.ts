@@ -237,4 +237,19 @@ export const shareBundlesKo = {
   "Anthropic key": "Anthropic 키",
   "OpenAI key": "OpenAI 키",
   "Could not share these files. Try again.": "파일을 공유하지 못했습니다. 다시 시도하세요.",
+  "Settings access on this machine is required to create links.":
+    "링크를 만들려면 이 컴퓨터의 설정 접근 권한이 필요합니다.",
+  "Web links is off on this machine. Choose a link to turn it on.":
+    "이 컴퓨터에서 웹 링크가 꺼져 있습니다. 링크를 선택하면 켤 수 있습니다.",
+  "This machine is not linked to Connect. Links are served through Connect.":
+    "이 컴퓨터는 Connect에 연결되어 있지 않습니다. 링크는 Connect를 통해 제공됩니다.",
+  "They open the link in a browser and choose Open in Persi to keep a copy. In Persi they can also paste it under Settings > Integrations > Sharing > Receive from a link.":
+    "상대방은 브라우저에서 링크를 열고 'Open in Persi'를 선택해 사본을 보관합니다. Persi의 설정 > 연동 > 공유 > 링크로 받기에 붙여 넣을 수도 있습니다.",
+  "This makes a private link and a passcode. Send them to the person separately. Anyone with both can open it. Sending to a named Persi account is not available yet.":
+    "비공개 링크와 암호를 만듭니다. 상대방에게 따로따로 보내세요. 둘 다 가진 사람은 누구나 열 수 있습니다. 특정 Persi 계정으로 보내기는 아직 지원되지 않습니다.",
+  "Open Machines settings": "컴퓨터 설정 열기",
+  "Restore selection": "선택 복원",
+  "Undo the last change": "마지막 변경 취소",
+  "Turning Web links on also resumes paused links on this machine.":
+    "웹 링크를 켜면 이 컴퓨터에서 일시 중지된 링크도 다시 작동합니다.",
 };

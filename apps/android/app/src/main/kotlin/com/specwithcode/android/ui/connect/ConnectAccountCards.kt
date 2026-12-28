@@ -67,10 +67,10 @@ object ConnectAccountText {
     const val DELETE_TITLE = "Delete your account?"
     const val DELETE_MESSAGE =
         "This permanently deletes your Persi account, unlinks your computers from it and signs you out on every device. " +
-            "Persi keeps running on your computers, and computers you paired with a link or QR code stay. This can't be undone."
+            "Persi keeps running on your computers, and computers you connected with a QR code or link stay. This can't be undone."
     const val FOOTER = "Your computers signed in to this account appear on this phone."
     const val SIGN_OUT_TITLE = "Sign out?"
-    const val SIGN_OUT_MESSAGE = "This phone forgets the computers it reached through your account. Computers you paired with a link or QR code stay."
+    const val SIGN_OUT_MESSAGE = "This phone forgets the computers it reached through your account. Computers you connected with a QR code or link stay."
     const val SIGNED_OUT_CAPTION = "Sign in with the same Persi account as on your computer to reach it from anywhere."
 
     /** The account row: the name, else the email, else "Signed in"; the email under a name. */
@@ -223,7 +223,7 @@ fun ConnectSignInCard(signIn: SignInState, onSignIn: (String) -> Unit) {
 object ConnectNoComputersText {
     val STEPS = listOf(
         "Open Persi on your computer.",
-        "Open the account button at the bottom of the sidebar and sign in to Persi. Then turn it on in Settings > Machines, under Your phones.",
+        "Open the account button at the bottom of the sidebar and sign in to Persi. Then turn on Persi remote access in Settings > Machines.",
         "Your computer appears here. Tap it to start.",
     )
 

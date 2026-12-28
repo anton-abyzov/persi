@@ -108,7 +108,7 @@ export const recordMoveNote = (input: {
 }) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const projection = yield* orchestrator.getThreadProjection(input.threadId);
+    const projection = yield* orchestrator.getThreadRecords(input.threadId, []);
     const link = projection.thread.movedTo;
     if (link == null || link.kind !== "handoff" || link.threadId !== input.continuation) return;
     if (link.note === input.note) return;

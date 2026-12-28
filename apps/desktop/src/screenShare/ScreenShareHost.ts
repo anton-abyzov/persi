@@ -8,10 +8,14 @@
  * the proof, or another program takes the link over, that is shown at this
  * machine (`onLink`) and tried again later, never in a tight loop.
  */
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- one random id in a plain class, outside any Effect.
+import * as NodeCrypto from "node:crypto";
+
 import {
   decodeScreenShareHostFrame,
   encodeScreenShareHostFrame,
   isScreenShareSessionId,
+  SCREEN_SHARE_ASK_ID_PATTERN,
   SCREEN_SHARE_CLOSE_REFUSED,
   SCREEN_SHARE_HOST_PROOF_RENEW_MS,
   type ScreenShareEndReason,
@@ -19,6 +23,7 @@ import {
   type ScreenShareHostOutbound,
   type ScreenShareHostStatus,
   type ScreenShareReadiness,
+  type ScreenShareSetupAck,
   type ScreenShareViewerDevice,
 } from "@specweave-studio/contracts";
 
@@ -58,9 +63,17 @@ export interface ScreenShareHostDeps {
   readonly readiness?: () => ScreenShareReadiness | undefined;
   /**
    * A person's approved device asks the person here to finish setting up
-   * (1519). Only a notice may follow: nothing is turned on or granted.
+   * (1519). Only a reminder may follow: nothing is turned on or granted.
+   *
+   * 2081: `id` names the ask, and what this returns is answered to a server
+   * that named it. With this given, the status says that asks are answered.
    */
-  readonly onSetupRequest?: (device: ScreenShareViewerDevice) => void;
+  readonly onSetupRequest?: (
+    device: ScreenShareViewerDevice,
+    id: string,
+  ) => ScreenShareSetupAck | undefined;
+  /** 2081: the server took this link, each time, after the status went out. */
+  readonly onAttached?: () => void;
 }
 
 /** Waits between tries after an ordinary drop. */
@@ -207,8 +220,19 @@ export class ScreenShareHost {
     const readiness = this.deps.readiness?.();
     this.tell({
       t: "status",
-      status: { ...this.deps.sessions.status(), ...(readiness === undefined ? {} : { readiness }) },
+      status: {
+        ...this.deps.sessions.status(),
+        ...(readiness === undefined ? {} : { readiness }),
+        ...(this.deps.onSetupRequest === undefined ? {} : { answersAsks: true }),
+      },
     });
+  }
+
+  /** 2081: tells the server what became of an ask. False when no link is up: nothing was sent. */
+  ackSetup(id: string, state: ScreenShareSetupAck): boolean {
+    if (!this.attached || this.socket === null) return false;
+    this.tell({ t: "setup_ack", id, state });
+    return true;
   }
 
   private tell(message: ScreenShareHostOutbound): void {
@@ -304,15 +328,24 @@ export class ScreenShareHost {
       this.tries = 0;
       this.setLink("attached");
       if (this.socket !== null) this.renewLater(this.socket);
-      return this.publishStatus();
+      this.publishStatus();
+      this.deps.onAttached?.();
+      return;
     }
     if (message.t === "challenge") return this.challenged(message.nonce);
     // Before the server said `attached` it has not accepted this app: nothing else counts.
     if (!this.attached) return;
-    // An ask to set up carries no session: it only puts a notice up here.
+    // An ask to set up carries no session: it only leaves a reminder here.
     if (message.t === "setup_request") {
       const device = deviceOf(message.device);
-      if (device !== null) this.deps.onSetupRequest?.(device);
+      if (device === null) return;
+      // A server before 2081 names no ask and expects no answer; the reminder still needs a name.
+      const named =
+        typeof message.id === "string" && SCREEN_SHARE_ASK_ID_PATTERN.test(message.id)
+          ? message.id
+          : null;
+      const state = this.deps.onSetupRequest?.(device, named ?? NodeCrypto.randomUUID());
+      if (named !== null && state !== undefined) this.ackSetup(named, state);
       return;
     }
     if (typeof message.sid !== "string" || !isScreenShareSessionId(message.sid)) return;

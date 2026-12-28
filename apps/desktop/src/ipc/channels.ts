@@ -212,6 +212,12 @@ export const SCREEN_SHARE_CAPTURE_EVENT = "desktop:screen-share-capture-event";
 /** 2034: the main process asks a page to end its views of other machines (Persi Jarvis starts here). */
 export const SCREEN_SHARE_END_VIEWS_EVENT = "desktop:screen-share-end-views";
 export const SCREEN_SHARE_KEYS_TO_MACHINE_CHANNEL = "desktop:screen-share-keys-to-machine";
+/** 2081: the unanswered ask to set up screen sharing here, and a person's answer to it. On a Mac only. */
+export const SCREEN_SHARE_PENDING_ASK_CHANNEL = "desktop:screen-share-pending-ask";
+export const SCREEN_SHARE_ASK_SHOWN_CHANNEL = "desktop:screen-share-ask-shown";
+export const SCREEN_SHARE_ANSWER_ASK_CHANNEL = "desktop:screen-share-answer-ask";
+/** 2081: the main process tells the app's windows that the unanswered ask came, changed or went. */
+export const SCREEN_SHARE_PENDING_ASK_EVENT = "desktop:screen-share-pending-ask-event";
 /** From the prompt and banner windows only; never exposed on the app's bridge. */
 export const SCREEN_SHARE_WINDOW_CHANNEL = "desktop:screen-share-window";
 

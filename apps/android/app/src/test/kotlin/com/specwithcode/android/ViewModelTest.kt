@@ -219,10 +219,10 @@ class ViewModelTest {
         val vm = make(PairingViewModel::class) { PairingViewModel({ l: String, e: String? -> model.engine.pair(l, e) }) }
         vm.connect()
         advanceUntilIdle()
-        assertEquals("Paste the pairing link from your computer.", vm.ui.value.error)
+        assertEquals("Paste the connection link from your computer.", vm.ui.value.error)
         vm.onScanned("https://bad.example/pair#token=ABCD2345EFGH")
         advanceUntilIdle()
-        assertTrue(vm.ui.value.error!!.startsWith("This pairing link didn't work"))
+        assertTrue(vm.ui.value.error!!.startsWith("This connection link didn't work"))
         assertNull(vm.ui.value.paired)
         vm.onScanned("studio://pair?pairingUrl=" + java.net.URLEncoder.encode("https://new-box.local:3773/pair#token=ABCD2345EFGH", "UTF-8"))
         advanceUntilIdle()

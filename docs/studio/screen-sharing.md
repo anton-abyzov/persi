@@ -11,7 +11,7 @@ Screen sharing is off on every machine until a person turns it on at that machin
 
 ## Turn it on
 
-1. At the Mac you want to view, open Settings > Machines and find this Mac's card.
+1. At the Mac you want to view, open Settings > Machines. Under "This machine" there is a section named Screen sharing; the switch is there, not on a card. If that window is showing another machine, the section only says "Turn this on at that machine": switch the window back to this Mac first.
 2. Turn on "Let your approved devices view this machine's screen". macOS asks for Touch ID or your account password. That is the app
    checking that a person is at the machine; a click alone never turns it on.
 3. The first time, macOS also asks for Screen Recording for Persi
@@ -40,16 +40,37 @@ Open **Ready while away** under that device on the Mac. The checks are read-only
 Only a person at the Mac can turn sharing on and grant macOS permissions. Another device can see
 what is missing and ask that person, nothing more.
 
-- **On another device**, each Mac's card in Settings > Machines has a "Screen sharing:" line
-  before any view starts: "Ready to view and control", or what is missing, such as "Viewing ready ·
-  control needs Device Control and Data Access on Mac Studio". Below it are the steps in the order
-  they are done, each starting "On Mac Studio: ...". The line reads again every 30 seconds while the
-  page is visible and when the window comes back to the front. A Mac whose app is older than this
-  reads "Update Persi on Mac Studio to see what screen sharing needs there".
-- **Ask Mac Studio to set up** puts one quiet notification on that Mac: "Work laptop wants to view
-  or control this Mac". Clicking it opens Settings > Machines > Screen sharing there. The ask turns
-  nothing on, grants nothing and starts no session. One device can ask a Mac at most once every 10
-  minutes.
+- **On another device**, open the Mac's card in Settings > Machines. Under its two lines about
+  starting work is a screen line, before any view starts. While the screen cannot be viewed it reads
+  "You can't view Mac Studio's screen yet". One missing step follows as a sentence; two or more are
+  a list in the order they are done, each starting "On Mac Studio: ...". Otherwise it reads "Screen
+  sharing: Ready to view and control", or what control still needs, such as "Screen sharing: Viewing
+  ready · control needs Device Control and Data Access on Mac Studio". The line reads again every 30
+  seconds while the page is visible and when the window comes back to the front. A Mac whose app is
+  older than this reads "Update Persi on Mac Studio to see what screen sharing needs there". A
+  machine this window is not connected to has no such line: the top of its card says it is offline.
+- **The button at the top of the card says the same in short**, also while the card is folded.
+  See [View a machine](#view-a-machine).
+- **Remind me on Mac Studio**, at the end of the screen line, leaves a reminder in Persi on that
+  Mac. The next time its main window is in front, a banner reads "Work laptop wants to view this Mac's screen", says what is
+  missing, and has one action: **Turn on…** when sharing is off (the same Touch ID or password check
+  as the switch; cancelling it changes nothing), or **Open Screen sharing** when a macOS permission
+  is missing. **Not now** closes it for that ask, also after a restart; a later ask shows it again.
+  The banner goes by itself once nothing is missing. The reminder turns nothing on, grants nothing
+  and starts no session.
+- **What the asking card says afterwards.** "Reminder waiting on Mac Studio" (Persi there has it,
+  nobody has seen it yet), "Seen on Mac Studio" with the time (a Persi window showed it), "Persi is
+  not open on Mac Studio" (its server keeps the reminder for up to 24 hours and hands it over when
+  Persi opens; a restart of that server loses it), "Update Persi on Mac Studio first" (a version
+  that cannot confirm anything), or "Persi on Mac Studio did not answer" (remind again at once).
+  One device can remind a Mac once every 10 minutes, counted from the moment Persi there took the
+  reminder; "Already asked" says how many minutes are left.
+- **The macOS notification is a bonus.** One quiet notification still goes up per ask, and a click
+  opens Settings > Machines > Screen sharing in the main window. When notifications are denied for
+  Persi in System Settings > Notifications, or a Focus is on, macOS shows nothing and tells the app
+  nothing. The banner in the window does not depend on it.
+- **A Linux computer** has no window for a reminder when its screen service hosts, so its card
+  offers no reminder: turn sharing on at that machine.
 - **At the Mac**, Settings > Machines > Screen sharing has one row per need: the switch, "Show this
   screen" (Screen Recording) and "Control from your devices". Each blocked row says Not allowed in
   macOS and has **Open System Settings**, which shows macOS's own prompt the first time and then
@@ -81,7 +102,18 @@ else: no names, paths, devices or history. Only a person's approved device can r
 ## View a machine
 
 On another of your devices that is signed in to Persi and on that machine's approved
-list, open Settings > Machines and press "View screen" on the machine's card.
+list, open Settings > Machines and press "View screen" on the machine's card. The button is there
+on a folded card too, and says when there is nothing to view:
+
+| The button          | When                                                                                                                | A press                                                   |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| View screen         | The screen can be viewed, or the machine has not said. A device that is not approved there is refused in the viewer | Opens the viewer                                          |
+| Screen is off       | Screen sharing is off there                                                                                         | Opens the card at its screen line. No viewer, no reminder |
+| Can't view yet      | Something else is missing, such as Screen Recording, or Persi is not open there                                     | Opens the card at its screen line. No viewer, no reminder |
+| View screen, dimmed | This window is not connected to the machine                                                                         | Nothing                                                   |
+
+"Screen is off" and "Can't view yet" have no border, because they tell a state. Point at one to read
+why.
 
 In the desktop app the screen opens in a window of its own, titled "Screen of <machine>". Each
 machine gets one window, which remembers its size and place, so you can watch several machines side

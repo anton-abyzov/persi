@@ -7,6 +7,7 @@
  * CLI module graph (seconds of evaluation) loads; everything else defers to
  * the real CLI in ./binCli.ts.
  */
+import { adoptInvokedCliName } from "./cli/cliName.ts";
 import { isEntrypoint } from "./entrypoint.ts";
 import { installLiveDatabaseGuard } from "./persistence/liveDatabaseGuard.ts";
 import { quietSqliteExperimentalWarning } from "./quietWarnings.ts";
@@ -43,6 +44,8 @@ if (
 ) {
   // Before anything imports node:sqlite, which warns that it is experimental.
   quietSqliteExperimentalWarning();
+  // Before the module graph loads: some help text is built as its module is read.
+  adoptInvokedCliName();
   const command = process.argv[2];
   if (command === "managed-agents") {
     const { runManagedAgentsCli } = await import("./provider/managedAgents/cli.ts");

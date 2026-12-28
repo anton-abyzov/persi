@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
+import { CurrentProviderProcessOwner } from "../process/ProviderProcessSupervisor.ts";
 import * as OpenCodeRuntime from "./opencodeRuntime.ts";
 
 const OPENCODE_SERVER_IDLE_TTL = "30 seconds";
@@ -32,6 +33,7 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
   readonly directory: string;
   readonly serverPassword?: string;
   readonly environment?: NodeJS.ProcessEnv;
+  readonly providerInstanceId?: string;
   readonly verify?: (url: string) => Effect.Effect<string, OpenCodeRuntime.OpenCodeRuntimeError>;
 }) {
   const runtime = yield* OpenCodeRuntime.OpenCodeRuntime;
@@ -109,7 +111,15 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
                   ...(input.environment ? { environment: input.environment } : {}),
                   ...(input.verify ? { verify: input.verify } : {}),
                 })
-                .pipe(Effect.provideService(Scope.Scope, serverScope)),
+                .pipe(
+                  Effect.provideService(CurrentProviderProcessOwner, {
+                    shared: true,
+                    ...(input.providerInstanceId !== undefined
+                      ? { providerInstanceId: input.providerInstanceId }
+                      : {}),
+                  }),
+                  Effect.provideService(Scope.Scope, serverScope),
+                ),
             ),
           );
           if (Exit.isFailure(started)) {

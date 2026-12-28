@@ -105,7 +105,7 @@ public struct WeaveButton: View {
 private struct WeaveButtonPreview: View {
   var body: some View {
     VStack(spacing: WeaveSpacing.s3) {
-      WeaveButton("Pair a machine", systemImage: "qrcode.viewfinder", fullWidth: true) {}
+      WeaveButton("Scan QR code", systemImage: "qrcode.viewfinder", fullWidth: true) {}
       WeaveButton("Saving", fullWidth: true, isLoading: true) {}
       HStack {
         WeaveButton("Approve") {}

@@ -68,6 +68,12 @@ describe("provider spawn sites", () => {
     ]);
   });
 
+  it("wire ProviderProcessSupervisor.layer and ProviderProcessLedger.layer in server.ts", () => {
+    const serverSource = read("server.ts");
+    expect(serverSource).toContain("Layer.provide(ProviderProcessSupervisor.layer)");
+    expect(serverSource).toContain("Layer.provide(ProviderProcessLedger.layer)");
+  });
+
   it("set SpecWeave's thread variables only through the helper", () => {
     const handSet = PROVIDER_SPAWN_SCAN_DIRECTORIES.flatMap(listSources).filter(
       (path) =>

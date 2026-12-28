@@ -42,6 +42,8 @@ export const layerTextGenerationCheckoutTrust = Layer.effect(
     const generateEvalCases = optional(inner.generateEvalCases);
     const generateHandoffNote = optional(inner.generateHandoffNote);
     const generatePromptSuggestion = optional(inner.generatePromptSuggestion);
+    // Runs in an empty folder, so it reads no checkout's agent settings: passed through.
+    const generateInstructionRules = inner.generateInstructionRules;
     return TextGeneration.TextGeneration.of({
       generateCommitMessage: told(inner.generateCommitMessage),
       generatePrContent: told(inner.generatePrContent),
@@ -51,6 +53,7 @@ export const layerTextGenerationCheckoutTrust = Layer.effect(
       ...(generateEvalCases === undefined ? {} : { generateEvalCases }),
       ...(generateHandoffNote === undefined ? {} : { generateHandoffNote }),
       ...(generatePromptSuggestion === undefined ? {} : { generatePromptSuggestion }),
+      ...(generateInstructionRules === undefined ? {} : { generateInstructionRules }),
     } satisfies Service);
   }),
 );

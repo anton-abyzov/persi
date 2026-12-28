@@ -321,6 +321,9 @@ export function useStudioFleet(environmentId: EnvironmentId) {
     refresh: () => appAtomRegistry.refresh(fleetAtom(environmentId)),
   };
 }
+/** The fleet list as last read, for an answer that arrives after the render that asked. */
+export const readStudioFleetSnapshot = (environmentId: EnvironmentId) =>
+  Option.getOrNull(AsyncResult.value(appAtomRegistry.get(fleetAtom(environmentId))));
 /** The message of a bad-request failure, which the server words for the user. */
 /**
  * The error the server declared for this request. The request layer passes on
@@ -368,6 +371,28 @@ export function fleetAddFailureMessage(cause: Cause.Cause<unknown>): string {
       "EnvironmentHttpForbiddenError",
       "EnvironmentHttpInternalServerError",
     ]) ?? "Could not add this machine. Refresh, then retry."
+  );
+}
+
+/**
+ * What a server says when it refuses Allow (FleetWorkerGrantError there), listed so the
+ * outgoing line can show it translated. Team rules word their own refusal and are not here.
+ */
+export const ALLOW_WORKERS_REFUSALS = [
+  "Wait a minute before allowing workers on this machine again.",
+  "This machine is not configured.",
+  "The worker grant could not be saved.",
+  "Private machine configuration could not be read securely.",
+] as const;
+
+/** Why Allow was refused, in the server's words: a second change within a minute has to wait. */
+export function allowWorkersFailureMessage(cause: Cause.Cause<unknown>): string {
+  return (
+    messageOfDeclared(cause, [
+      "EnvironmentHttpBadRequestError",
+      "EnvironmentHttpForbiddenError",
+      "EnvironmentHttpInternalServerError",
+    ]) ?? "Could not allow workers on this machine. Refresh, then retry."
   );
 }
 
@@ -460,8 +485,7 @@ export async function allowStudioFleetWorkers(
     reportDefect: false,
   });
   appAtomRegistry.refresh(fleetAtom(environmentId));
-  if (result._tag === "Failure")
-    throw new Error("Could not allow workers on this machine. Refresh, then retry.");
+  if (result._tag === "Failure") throw new Error(allowWorkersFailureMessage(result.cause));
   return result.value;
 }
 

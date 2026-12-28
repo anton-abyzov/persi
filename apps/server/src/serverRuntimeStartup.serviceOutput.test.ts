@@ -7,6 +7,7 @@ import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 import * as TestConsole from "effect/testing/TestConsole";
 
+import { currentCliName } from "./cli/cliName.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -65,7 +66,7 @@ it.effect("writes no startup token or pairing URL to the service's output (AC-10
   Effect.gen(function* () {
     const service = yield* startupAccessOutput(true);
     expect(service.output).toContain("Connection string: http://127.0.0.1:8319");
-    expect(service.output).toContain("specwithcode pair --owner");
+    expect(service.output).toContain(`${currentCliName()} pair --owner`);
     expect(service.output).not.toContain(TOKEN);
     expect(service.output).not.toMatch(/Token:|Pairing URL:|\/pair#token=/);
     // Nothing is even issued: no startup link waits unused in the database.

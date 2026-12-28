@@ -3,8 +3,8 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#161616",
-  "theme_color": "#161616",
+  "background_color": "#16131d",
+  "theme_color": "#16131d",
   "icons": [
     {
       "src": "/favicon-32x32.png?v=21eea8bb",

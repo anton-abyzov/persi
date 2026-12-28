@@ -517,7 +517,7 @@ const make = Effect.gen(function* () {
         !command.limitRecoveryPolicyArm &&
         Option.isSome(availability)
       ) {
-        const thread = (yield* orchestrator.getThreadProjection(command.threadId)).thread;
+        const thread = (yield* orchestrator.getThreadRecords(command.threadId, [])).thread;
         const affinity = yield* availability.value.bind(thread.providerInstanceId);
         if (affinity)
           return yield* orchestrator.dispatch({ ...command, limitRecoveryAffinity: affinity });

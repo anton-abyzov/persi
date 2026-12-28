@@ -624,6 +624,23 @@ describe("safety rules", () => {
     expect(verdict(type("git push"), { ...code, focused: null, target: shell })).toBe("deny");
     for (const name of ["Terminal", "iTerm.app", "Persi", "Keychain Access", "System Settings.app"])
       expect(verdict({ verb: "open", name }), name).toBe("deny");
+    // Only a launch bound to the app, which ends the request, brings a protected app forward.
+    const bound = { launchOnly: true };
+    for (const name of [
+      "com.apple.Terminal",
+      "com.specweave.studio",
+      "com.apple.systempreferences",
+      "com.1password.1password",
+    ]) {
+      expect(verdict({ verb: "open", name }), name).toBe("deny");
+      expect(verdict({ verb: "open", name }, bound), name).toBe("allow");
+      expect(
+        assessCommand({ verb: "open", name }, { ...base, ...bound }, "windows").verdict,
+        name,
+      ).toBe("deny");
+    }
+    expect(verdict({ verb: "open", name: "com.apple.SecurityAgent" }, bound)).toBe("deny");
+    expect(verdict(type("ls"), { ...terminal, ...bound })).toBe("deny");
     expect(verdict({ verb: "open", name: "Safari.app" })).toBe("allow");
     for (const bundleId of ["com.1password.1password", "com.specweave.studio"])
       expect(verdict(click, { app: { name: "x", bundleId } }), bundleId).toBe("deny");

@@ -23,6 +23,7 @@ const OpenCodeTextGenerationOperation = Schema.Literals([
   "generatePromptSuggestion",
   "generateBranchName",
   "generateThreadTitle",
+  "generateInstructionRules",
 ]);
 
 const openCodeTextGenerationErrorContext = {

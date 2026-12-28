@@ -11,6 +11,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import { afterEach, vi } from "vite-plus/test";
 
+import { currentCliName } from "./cliName.ts";
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { INSTANCE_SETTINGS_FILE } from "../instanceSettings.ts";
@@ -48,7 +49,7 @@ it("explains an incomplete nightly installation and keeps repair on its installe
   expect(output).toContain("last login session ends");
   expect(output).toContain('sudo loginctl enable-linger "$(id -un)"');
   expect(output).toContain("[service-stopped]");
-  expect(output).toContain("Run `specweave-studio service install` to repair it.");
+  expect(output).toContain(`Run \`${currentCliName()} service install\` to repair it.`);
   expect(output).not.toContain("npx");
 });
 
@@ -58,11 +59,8 @@ it("reports a newer installed service and tells the CLI to catch up to it", () =
     "0.0.31",
   );
 
-  assert.include(
-    output,
-    "specweave-studio@0.0.32-nightly.1 (newer than this specweave-studio@0.0.31 CLI)",
-  );
-  assert.include(output, "Run `specweave-studio update 0.0.32-nightly.1` to match it");
+  assert.include(output, "Persi 0.0.32-nightly.1 (newer than this CLI, Persi 0.0.31)");
+  assert.include(output, `Run \`${currentCliName()} update 0.0.32-nightly.1\` to match it`);
   assert.notInclude(output, "npx");
 });
 

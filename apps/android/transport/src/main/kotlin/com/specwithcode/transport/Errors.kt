@@ -30,15 +30,15 @@ sealed class TransportException(message: String, cause: Throwable? = null) : Exc
     class Closed(val sent: Boolean = true) : TransportException("The connection to the computer closed.")
 
     /**
-     * The stored token is missing, expired or revoked. Pair again. [reason] is the server's
+     * The stored token is missing, expired or revoked. Connect again. [reason] is the server's
      * `EnvironmentAuthInvalidError` reason when it sent one; `device_reapproval_required`
      * means the computer wants this device approved again.
      */
     class NeedsRepair(val reason: String? = null) : TransportException(
         if (reason == REAPPROVAL_REQUIRED) {
-            "Approve this device again in Persi. Create a new pairing code on the receiving machine and sign in again."
+            "This computer has to approve this phone again. Show a new QR code on the computer and connect again."
         } else {
-            "This computer no longer accepts the app's sign-in. Pair it again."
+            "This computer no longer accepts the app's sign-in. Connect to it again."
         },
     ) {
         val reapprovalRequired: Boolean get() = reason == REAPPROVAL_REQUIRED
@@ -50,7 +50,7 @@ sealed class TransportException(message: String, cause: Throwable? = null) : Exc
 
     /** The one-time pairing code expired, was already used, or is wrong. */
     class PairingCodeRejected :
-        TransportException("That pairing code expired or was already used. Create a new one on your computer.")
+        TransportException("That QR code or connection link expired or was already used. Create a new one on your computer.")
 
     /** The server speaks a newer protocol than this app. */
     class AppTooOld(val descriptor: EnvironmentDescriptor) :
@@ -93,7 +93,7 @@ sealed class TransportException(message: String, cause: Throwable? = null) : Exc
 
     /**
      * The machine has not approved this phone yet. The owner types [code] on that machine; the
-     * app keeps asking every few seconds and gets in on its own. Never "pair again".
+     * app keeps asking every few seconds and gets in on its own. Never "connect again".
      */
     class AwaitingApproval(val code: String, message: String) : TransportException(message)
 

@@ -57,7 +57,7 @@ const val WELCOME_SIGN_IN_TEXT =
     "Sign in with the same Persi account as on your computer. Your computers appear here, wherever you are. " +
         "Every phone you sign in on gets the same computers."
 
-/** First launch: sign in with Connect, pair with a code, or look around with sample data. */
+/** First launch: sign in with Connect, connect with a QR code or link, or look around with sample data. */
 @Composable
 fun WelcomeScreen(signIn: SignInState, onSignIn: (String) -> Unit, onPair: () -> Unit, onSampleData: () -> Unit) {
     val colors = Weave.colors
@@ -118,7 +118,7 @@ fun WelcomeScreen(signIn: SignInState, onSignIn: (String) -> Unit, onPair: () ->
                 onClick = onPair,
                 modifier = Modifier.fillMaxWidth().heightIn(min = WeaveSize.minTap).testTag("welcome.pair"),
                 shape = RoundedCornerShape(WeaveRadius.lg),
-            ) { Text("Pair with a QR code or link") }
+            ) { Text("Connect with a QR code or link") }
             TextButton(
                 onClick = onSampleData,
                 modifier = Modifier.heightIn(min = WeaveSize.minTap).testTag("welcome.sampleData"),

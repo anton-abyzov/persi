@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import {
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useState,
   useSyncExternalStore,
@@ -53,6 +54,7 @@ const ThreadSidebar = lazy(() => import("./Sidebar"));
 import { DeferredViewerOverlayHost } from "./DeferredViewerOverlayHost";
 import { ViewerOverlayRouteGuard } from "./ViewerOverlayRouteGuard";
 import { LowDiskSpaceBanner } from "./LowDiskSpaceBanner";
+import { ScreenShareReminder } from "./screenShare/ScreenShareReminder";
 import { NextNeedsYouShortcut } from "./NextNeedsYouShortcut";
 import StudioSidebar from "./studio/shell/StudioSidebar";
 import { UnreachableHostsProvider } from "../studio/unreachableHosts";
@@ -389,6 +391,9 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
     window.addEventListener(HANDS_WELCOME, welcome);
     return () => window.removeEventListener(HANDS_WELCOME, welcome);
   }, []);
+  const openScreenShareSettings = useCallback(() => {
+    void navigate({ to: "/settings/machines", hash: "screen-sharing" });
+  }, [navigate]);
   const thisMac = usePrimaryEnvironment()?.environmentId ?? null;
   const openFeedback = useOpenFeedback();
   useEffect(() => {
@@ -413,7 +418,7 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
       }
       // A setup notice from screen sharing (1519): its section, on this machine's page.
       if (action === "open-screen-share-settings") {
-        void navigate({ to: "/settings/machines", hash: "screen-sharing" });
+        openScreenShareSettings();
       }
       // "Open in Persi" from the quick pop-up (1678): its conversation, here.
       const quickAsk = parseQuickAskOpenAction(action);
@@ -429,7 +434,7 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
     return () => {
       unsubscribe?.();
     };
-  }, [navigate, openFeedback, pathname, thisMac]);
+  }, [navigate, openFeedback, openScreenShareSettings, pathname, thisMac]);
 
   return (
     <UnreachableHostsProvider>
@@ -479,7 +484,16 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
           </Sidebar>
           {children}
           <SidebarControl />
-          <LowDiskSpaceBanner />
+          {/* One lane for the shell's notices: the disk notice pins itself to this same place, so
+              here it joins the flow and never lies over the reminder. */}
+          <div className="pointer-events-none fixed inset-x-0 top-[calc(var(--workspace-controls-top,0px)+var(--workspace-topbar-height,2.5rem)+0.5rem)] z-40 mx-auto flex w-[min(30rem,calc(100%-2rem))] flex-col gap-2 [&>[data-low-disk-space-banner]]:static [&>[data-low-disk-space-banner]]:w-full">
+            <ScreenShareReminder
+              // Settings and Usage open as a sheet over the shell, and so does the welcome.
+              covered={handsOpen || /^\/(settings|usage)(\/|$)/.test(pathname)}
+              onOpenSettings={openScreenShareSettings}
+            />
+            <LowDiskSpaceBanner />
+          </div>
           <FolderCopyWatchers />
           <DeferredViewerOverlayHost />
           <ViewerOverlayRouteGuard />

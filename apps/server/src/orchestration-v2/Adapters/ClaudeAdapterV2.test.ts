@@ -57,7 +57,11 @@ import * as TestClock from "effect/testing/TestClock";
 import { Tool } from "effect/ai";
 import { formatClaudeResumeCompactionQuestion } from "@specweave-studio/shared/claudeCompaction";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
-import { BACKGROUND_WORK_BLOCKS_CHANGE_FAILURE_CODE } from "@specweave-studio/shared/orchestrationV2ThreadError";
+import {
+  BACKGROUND_WORK_BLOCKS_CHANGE_FAILURE_CODE,
+  SAFEGUARD_REFUSAL_FAILURE_CODE,
+  SAFEGUARD_REFUSAL_MESSAGE,
+} from "@specweave-studio/shared/orchestrationV2ThreadError";
 import { SpawnExecutableResolution } from "@specweave-studio/shared/shell";
 import { makeProviderFailure } from "../ProviderFailure.ts";
 
@@ -3443,6 +3447,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       | undefined;
     readonly parentToolUseId?: string | null;
     readonly text?: string;
+    readonly stopReason?: "refusal";
   }) =>
     claudeSdkFrame({
       type: "assistant",
@@ -3452,7 +3457,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         type: "message",
         role: "assistant",
         content: [{ type: "text", text: input.text ?? "Claude could not complete this request." }],
-        stop_reason: null,
+        stop_reason: input.stopReason ?? null,
         stop_sequence: null,
         usage: {
           input_tokens: 1,
@@ -5537,6 +5542,153 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         if (apiErrorStatus !== 429)
           assert.notInclude(terminal.failure.message.toLowerCase(), "usage limit");
       }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+  );
+
+  const makeRefusalWithoutFallbackFrame = (uuid: string) =>
+    claudeSdkFrame({
+      type: "system",
+      subtype: "model_refusal_no_fallback",
+      original_model: "claude-opus-5-5",
+      request_id: "request-safeguard-refusal",
+      api_refusal_category: "example",
+      api_refusal_explanation: null,
+      refused_user_message_uuid: null,
+      content: "Safeguards flagged this message.",
+      session_id: WAKE_NATIVE_SESSION,
+      uuid,
+    });
+
+  it.effect.each([
+    { signal: "assistant stop reason", notice: false },
+    { signal: "stop reason after the no-fallback notice", notice: true },
+  ])("fails a turn the safeguards declined as a safeguard refusal ($signal)", (variant) =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make(`attempt-safeguard-refusal-${variant.signal}`),
+          text: "Continue.",
+          attachments: [],
+        }),
+      );
+      if (variant.notice) {
+        yield* Queue.offer(
+          harness.sdkMessages,
+          makeRefusalWithoutFallbackFrame("00000000-0000-4000-8000-000000000700"),
+        );
+      }
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeAssistantErrorFrame({
+          uuid: "00000000-0000-4000-8000-000000000701",
+          error: undefined,
+          text: "API Error: the model's safeguards flagged this session.",
+          stopReason: "refusal",
+        }),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000702",
+          result: "API Error",
+          isError: true,
+          terminalReason: "api_error",
+        }),
+      );
+
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.class, "provider_error");
+      assert.equal(terminal.failure.code, SAFEGUARD_REFUSAL_FAILURE_CODE);
+      assert.equal(terminal.failure.message, SAFEGUARD_REFUSAL_MESSAGE);
+      assert.equal(terminal.failure.retryable, false);
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+  );
+
+  it.effect("keeps another failure after a subagent's refusal notice as that failure", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-safeguard-refusal-subagent-then-error"),
+          text: "Continue.",
+          attachments: [],
+        }),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeRefusalWithoutFallbackFrame("00000000-0000-4000-8000-000000000720"),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeAssistantErrorFrame({
+          uuid: "00000000-0000-4000-8000-000000000721",
+          error: undefined,
+          parentToolUseId: "nested-tool",
+          stopReason: "refusal",
+        }),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000722",
+          result: "API Error",
+          isError: true,
+          terminalReason: "api_error",
+        }),
+      );
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.code, "api_error");
+      assert.equal(terminal.failure.message, "Claude gave up after repeated API errors.");
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+  );
+
+  it.effect("keeps a turn that went on after a refusal notice completed", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-safeguard-refusal-went-on"),
+          text: "Continue.",
+          attachments: [],
+        }),
+      );
+      // A subagent's refusal: the notice arrives, the main turn still answers.
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeRefusalWithoutFallbackFrame("00000000-0000-4000-8000-000000000710"),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeAssistantErrorFrame({
+          uuid: "00000000-0000-4000-8000-000000000711",
+          error: undefined,
+          parentToolUseId: "nested-tool",
+          stopReason: "refusal",
+        }),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000712",
+          result: "Done.",
+        }),
+      );
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "completed");
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
   );
 
   it.effect("surfaces a Claude safety model fallback without failing the turn", () =>

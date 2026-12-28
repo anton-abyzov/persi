@@ -225,7 +225,7 @@ private struct NoticePreview: View {
   var body: some View {
     VStack(spacing: WeaveSpacing.s4) {
       Banner("Showing saved data. Live updates resume when M4 reconnects.", kind: .info, onDismiss: {})
-      Banner("This pairing expires in 3 days.", title: "Pair again soon", kind: .warn, actionTitle: "Pair again", action: {})
+      Banner("This connection expires in 3 days.", title: "Connect again soon", kind: .warn, actionTitle: "Connect again", action: {})
       Banner("The server rejected the message: thread not found.", kind: .fail)
       Toast("Saved", kind: .pass)
     }

@@ -5,6 +5,7 @@ import {
   ThreadId,
 } from "@specweave-studio/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -330,6 +331,21 @@ describe("CoordinatorMessageReceiver delivery keeps its authority (review findin
         yield* receiver.flush;
         expect(harness.sends).toHaveLength(0);
         expect((yield* records)[0]!.state).toBe("refused");
+      }),
+    ),
+  );
+
+  it.effect("waits for the failed root turn's usage limit to reset before waking", () =>
+    run((receiver, harness) =>
+      Effect.gen(function* () {
+        harness.runs.set("limited", "failed");
+        harness.limitReset = DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 60 }));
+        yield* deliver(receiver, callerFrom(LINUX), request());
+        yield* settle;
+        expect(harness.sends).toHaveLength(0);
+        yield* TestClock.adjust("15 seconds");
+        yield* receiver.flush;
+        expect(harness.sends).toHaveLength(1);
       }),
     ),
   );
@@ -855,7 +871,7 @@ describe("CoordinatorMessageReceiver never steers (AC-13)", () => {
         expect(sent.creationSource).toBe("server");
         // Only reads and one send on threads: no pending request answered, no interrupt.
         expect(new Set(harness.threadCalls)).toEqual(
-          new Set(["getThreadShell", "getThreadProjection", "sendToThread"]),
+          new Set(["getThreadShell", "getThreadRecords", "sendToThread"]),
         );
         // No work origin is recorded and no policy is created for the sender.
         expect(new Set(harness.grantCalls)).toEqual(new Set(["peekPolicy", "managers"]));

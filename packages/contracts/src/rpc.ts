@@ -17,6 +17,7 @@ import { HANDOFF_BATCH_RPC_METHODS, handoffBatchRpcs } from "./handoffBatchRpc.t
 import { ARTIFACT_SNAPSHOTS_RPC_METHODS, artifactSnapshotsRpcs } from "./artifactSnapshotsRpc.ts";
 import { SHARE_BUNDLES_RPC_METHODS, shareBundlesRpcs } from "./shareBundlesRpc.ts";
 import { projectSyncRpcs } from "./projectSync.ts";
+import { projectCopiesRpcs } from "./projectCopies.ts";
 import { documentSessionRpcs } from "./documentSession.ts";
 import { PROJECT_PLAN_LINK_RPC_METHODS, projectPlanLinkRpcs } from "./projectPlanLinkRpc.ts";
 import { LIMIT_HANDOFF_RPC_METHODS, limitHandoffRpcs } from "./limitHandoff.ts";
@@ -214,6 +215,10 @@ import {
 } from "./review.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
 import {
+  PROJECT_INSTRUCTION_FILE_RPC_METHODS,
+  projectInstructionFileRpcs,
+} from "./projectInstructionFile.ts";
+import {
   ModsApproveInput,
   ModsDisableInput,
   ModsError,
@@ -222,6 +227,7 @@ import {
   MOD_SUMMARY_RPC_METHODS,
   modSummaryRpcs,
 } from "./mods.ts";
+import { ModsChangeCount, ModsReadInput, ModsReadResult } from "./modProposals.ts";
 import {
   ComposerDraftError,
   ComposerDraftGetResult,
@@ -501,6 +507,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
 export const WS_METHODS = {
   ...PROJECT_WORKSPACE_RPC_METHODS,
+  ...PROJECT_INSTRUCTION_FILE_RPC_METHODS,
   ...MACHINE_HANDOFF_RPC_METHODS,
   ...GITHUB_SIGN_IN_RPC_METHODS,
   ...MCP_SIGN_IN_RPC_METHODS,
@@ -683,6 +690,8 @@ export const WS_METHODS = {
   modsSpecweave: "mods.specweave",
   modsApprove: "mods.approve",
   modsDisable: "mods.disable",
+  modsRead: "mods.read",
+  modsSubscribeChanges: "mods.subscribeChanges",
 
   // Unsent composer drafts
   composerDraftsGet: "composerDrafts.get",
@@ -1093,6 +1102,19 @@ const WsModsDisableRpc = Rpc.make(WS_METHODS.modsDisable, {
   payload: ModsDisableInput,
   success: ModsListResult,
   error: Schema.Union([ModsError, EnvironmentAuthorizationError]),
+});
+
+const WsModsReadRpc = Rpc.make(WS_METHODS.modsRead, {
+  payload: ModsReadInput,
+  success: ModsReadResult,
+  error: Schema.Union([ModsError, EnvironmentAuthorizationError]),
+});
+
+const WsModsSubscribeChangesRpc = Rpc.make(WS_METHODS.modsSubscribeChanges, {
+  payload: Schema.Struct({}),
+  success: ModsChangeCount,
+  error: EnvironmentAuthorizationError,
+  stream: true,
 });
 
 const WsComposerDraftsGetRpc = Rpc.make(WS_METHODS.composerDraftsGet, {
@@ -2611,6 +2633,11 @@ export const WsUsageLimitHistoryRpcGroup = RpcGroup.make(...usageLimitHistoryRpc
   RpcScopeAuthorization,
 );
 
+/** The repository instruction file editor (1688); its own group for the same depth reason. */
+export const WsProjectInstructionFileRpcGroup = RpcGroup.make(
+  ...projectInstructionFileRpcs,
+).middleware(RpcScopeAuthorization);
+
 /** Usage and Git summaries for mods (1626); its own group for the same depth reason. */
 export const WsModSummariesRpcGroup = RpcGroup.make(...modSummaryRpcs).middleware(
   RpcScopeAuthorization,
@@ -2722,6 +2749,11 @@ export const WsProjectSyncRpcGroup = RpcGroup.make(...projectSyncRpcs).middlewar
   RpcScopeAuthorization,
 );
 
+/** Bounded project-copy discovery and guarded adoption (`projectCopies.ts`); its own group for depth. */
+export const WsProjectCopiesRpcGroup = RpcGroup.make(...projectCopiesRpcs).middleware(
+  RpcScopeAuthorization,
+);
+
 /** Live document sessions (`documentSession.ts`); its own group for the same depth reason. */
 export const WsDocumentSessionRpcGroup = RpcGroup.make(...documentSessionRpcs).middleware(
   RpcScopeAuthorization,
@@ -2802,8 +2834,14 @@ export const WsSkillEvalsRpcGroup = RpcGroup.make(...skillEvalsRpcs).middleware(
 export const WsAssistantReachRpcGroup = RpcGroup.make(ProjectAssistantReachProposeRpc).middleware(
   RpcScopeAuthorization,
 );
+/** Reviewing a proposed mod and hearing that mods changed (1626); its own group for the same depth reason. */
+export const WsModsLiveRpcGroup = RpcGroup.make(
+  WsModsReadRpc,
+  WsModsSubscribeChangesRpc,
+).middleware(RpcScopeAuthorization);
 
 export const WsRpcGroup = WsCoreRpcGroup.merge(WsComposerDraftsRpcGroup)
+  .merge(WsModsLiveRpcGroup)
   .merge(WsNativeConnectionsRpcGroup)
   .merge(WsStatusPageRpcGroup)
   .merge(WsVoiceRpcGroup)
@@ -2825,6 +2863,7 @@ export const WsRpcGroup = WsCoreRpcGroup.merge(WsComposerDraftsRpcGroup)
   .merge(WsResetAnnouncementRpcGroup)
   .merge(WsFolderCopyRpcGroup)
   .merge(WsProjectKnowledgeRpcGroup)
+  .merge(WsProjectInstructionFileRpcGroup)
   .merge(WsProjectPlanningRpcGroup)
   .merge(WsProjectSkillsActionsRpcGroup)
   .merge(WsProjectFilesRpcGroup)
@@ -2833,6 +2872,7 @@ export const WsRpcGroup = WsCoreRpcGroup.merge(WsComposerDraftsRpcGroup)
   .merge(WsArtifactSnapshotsRpcGroup)
   .merge(WsShareBundlesRpcGroup)
   .merge(WsProjectSyncRpcGroup)
+  .merge(WsProjectCopiesRpcGroup)
   .merge(WsCloneDestinationRpcGroup)
   .merge(WsOpenModelsRpcGroup)
   .merge(WsProvisionRpcGroup)

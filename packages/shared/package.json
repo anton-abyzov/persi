@@ -112,6 +112,10 @@
       "types": "./src/projectFavicon.ts",
       "import": "./src/projectFavicon.ts"
     },
+    "./projectMark": {
+      "types": "./src/projectMark.ts",
+      "import": "./src/projectMark.ts"
+    },
     "./projectIconLegacy": {
       "types": "./src/projectIconLegacy.ts",
       "import": "./src/projectIconLegacy.ts"
@@ -904,6 +908,14 @@
     "./codexAuthHandoff": {
       "types": "./src/codexAuthHandoff.ts",
       "import": "./src/codexAuthHandoff.ts"
+    },
+    "./cliNames": {
+      "types": "./src/cliNames.ts",
+      "import": "./src/cliNames.ts"
+    },
+    "./installedCli": {
+      "types": "./src/installedCli.ts",
+      "import": "./src/installedCli.ts"
     },
     "./studioIdentity": {
       "types": "./src/studioIdentity.ts",

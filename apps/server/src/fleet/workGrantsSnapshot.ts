@@ -186,6 +186,7 @@ export const workGrantsSnapshot = (input: {
         legacy: policy.legacy,
         routines:
           policy.legacy || WorkGrants.routinesAllowed(policy, grantKindOf(policy, managers)),
+        messageThreads: WorkGrants.messageThreadsAllowed(policy),
         kind: grantKindOf(policy.legacy ? { ...policy, owner: "self" } : policy, managers),
         renews:
           policy.revokedAt === null && !ended && managers.has(policy.coordinatorEnvironmentId),

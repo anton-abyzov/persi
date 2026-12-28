@@ -214,17 +214,21 @@ extension LiveEngine {
 /// referring to a previous upload when the owner eventually sends the draft.
 public struct PersonalConversationDraft: Equatable, Sendable {
   public let text: String
-  public let photos: [OutgoingImage]
+  public let photos: [OutgoingMedia]
   public var isEmpty: Bool { text.isEmpty && photos.isEmpty }
 
-  public init(text: String, photos: [OutgoingImage], preparingPhotos: Bool) throws {
-    guard !preparingPhotos else { throw SyncError.sendBlocked("Wait for your photos to finish preparing, then try again.") }
+  public init(text: String, photos: [OutgoingMedia], preparingPhotos: Bool) throws {
+    guard !preparingPhotos else { throw SyncError.sendBlocked("Wait for your attachments to finish preparing, then try again.") }
     guard !PersonalDraftReferences.containsLocalReference(text) else {
       throw SyncError.sendBlocked("Your draft points to a local file. Remove the path or attach the photo, then try again.")
     }
-    guard photos.allSatisfy({ !$0.data.isEmpty && $0.data.count <= PhotoAttachmentEncoder.maximumBytes }),
+    guard photos.count <= MediaLimits.maximumPerMessage else { throw SyncError.sendBlocked(MediaLimits.tooMany) }
+    guard photos.allSatisfy({ $0.file.map(OutgoingMediaStore.holds) ?? true }) else {
+      throw SyncError.sendBlocked(OutgoingMediaStore.gone.errorDescription ?? "")
+    }
+    guard photos.allSatisfy({ $0.isVideo ? $0.sizeBytes > 0 && $0.sizeBytes <= MediaLimits.maximumVideoBytes : !$0.data.isEmpty && $0.data.count <= PhotoAttachmentEncoder.maximumBytes }),
       photos.reduce(0, { $0 + $1.data.count }) <= PhotoAttachmentEncoder.maximumTotalBytes else {
-      throw SyncError.sendBlocked("A draft photo is missing or too large. Remove it or choose a smaller photo and try again.")
+      throw SyncError.sendBlocked("A draft photo or video is missing or too large. Remove it or choose a smaller one and try again.")
     }
     self.text = text
     self.photos = photos
@@ -234,9 +238,7 @@ public struct PersonalConversationDraft: Equatable, Sendable {
     guard current == self, destination.isEmpty else {
       throw SyncError.sendBlocked("The new topic is ready. A draft changed, so both drafts stayed where they were.")
     }
-    return try Self(text: text, photos: photos.map {
-      OutgoingImage(id: UUID().uuidString, name: $0.name, data: $0.data, preview: $0.preview)
-    }, preparingPhotos: false)
+    return try Self(text: text, photos: photos.map { $0.copy() }, preparingPhotos: false)
   }
 }
 

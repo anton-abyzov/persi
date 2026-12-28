@@ -762,7 +762,7 @@ class LiveEngine(
         val reason = when {
             !capable -> "Update Persi on ${entry.label} to change this from the phone."
             !entry.online -> "${entry.label} is offline."
-            !entry.settingsWritable -> "This phone's pairing with ${entry.label} can't change settings."
+            !entry.settingsWritable -> "This phone's connection to ${entry.label} can't change settings."
             else -> null
         }
         return MachineReplyStyles(
@@ -1029,7 +1029,7 @@ class LiveEngine(
     /**
      * After a stream or call failed on a live socket: checks the session when the failure was
      * an authorization error, and on direct routes after any failure, so a revoke moves the
-     * machine to "Pair again" instead of resubscribing forever. A Connect route is checked only
+     * machine to "Connect again" instead of resubscribing forever. A Connect route is checked only
      * on authorization errors, because checking it means reconnecting.
      */
     internal suspend fun verifyAfterFailure(entry: MachineEntry, error: Throwable) {

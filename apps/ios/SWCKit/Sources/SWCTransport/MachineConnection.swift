@@ -310,6 +310,13 @@ public actor MachineConnection {
     return try await http.uploadSigned(body, contentType: contentType, relativeURL: relativeURL, at: route.httpBase)
   }
 
+  /// Streams a file to a signed URL this machine issued, on the route in use.
+  @discardableResult
+  public func uploadSigned(file: URL, sizeBytes: Int, contentType: String, relativeURL: String) async throws -> Data {
+    guard status.state == .connected, let route = status.route else { throw TransportError.unreachable("Offline") }
+    return try await http.uploadSigned(file: file, sizeBytes: sizeBytes, contentType: contentType, relativeURL: relativeURL, at: route.httpBase)
+  }
+
   /// A fresh ticket for the device hub, bought on the route in use with that
   /// route's own credential: DPoP for Connect, the bearer token otherwise.
   /// Returns the route's origin with it, since the hub lives on the same origin.

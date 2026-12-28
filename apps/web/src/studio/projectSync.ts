@@ -31,6 +31,7 @@ import { useSyncExternalStore } from "react";
 import { isUnknownSyncCall } from "../components/studio/projectSyncDialog.logic";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { registerProjectSyncCacheInvalidator } from "./projectCopiesState";
 
 const projectSync = {
   status: createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -222,6 +223,7 @@ export function forgetSyncStatus(keys: ReadonlyArray<string>): void {
   for (const key of keys) dropped = reads.delete(key) || dropped;
   if (dropped) changed();
 }
+registerProjectSyncCacheInvalidator(forgetSyncStatus);
 
 /** For tests: the memory is module state. */
 export function resetSyncStatusForTest(): void {

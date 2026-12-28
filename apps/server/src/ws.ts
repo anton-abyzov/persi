@@ -147,6 +147,7 @@ import {
   ModsError,
   firstFeatureGuideFinishedIn,
   type Project,
+  isModApprovalCard,
 } from "@specweave-studio/contracts";
 import { resolveServerBackgroundActivitySettings } from "@specweave-studio/shared/backgroundActivitySettings";
 import {
@@ -161,12 +162,17 @@ import { RpcSerialization, RpcServer } from "effect/rpc";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as CardAnswerGate from "./orchestration-v2/CardAnswerGate.ts";
+import * as ModApprovalRequests from "./mods/ModApprovalRequests.ts";
+import * as ModsRpc from "./mods/ModsRpc.ts";
+import * as ProjectMods from "./mods/ProjectMods.ts";
 import * as ModApprovalGate from "./mods/ModApprovalGate.ts";
 import * as StudioMods from "./mods/StudioMods.ts";
 import * as ComposerDrafts from "./composerDrafts/ComposerDrafts.ts";
 import * as StatusMonitor from "./statusPage/StatusMonitor.ts";
 import * as VoiceSpeech from "./voice/VoiceSpeech.ts";
 import * as ModGitSummary from "./mods/ModGitSummary.ts";
+import * as ProjectInstructionFileRpc from "./project/ProjectInstructionFileRpc.ts";
 import { readSharedSpecweaveProgress } from "./mods/SpecweaveProgress.ts";
 import * as TelegramChannel from "./channels/TelegramChannel.ts";
 import * as GoogleAccountService from "./integrations/google/GoogleAccountService.ts";
@@ -188,6 +194,8 @@ import * as ScheduledTaskRpc from "./scheduledTasks/ScheduledTaskRpc.ts";
 import * as SnapshotService from "./artifactSnapshots/SnapshotService.ts";
 import * as SnapshotRpc from "./artifactSnapshots/SnapshotRpc.ts";
 import * as BundleService from "./shareBundles/BundleService.ts";
+import * as ProjectCopies from "./project/ProjectCopies.ts";
+import * as ProjectCopiesRpc from "./project/ProjectCopiesRpc.ts";
 import * as BundleRpc from "./shareBundles/BundleRpc.ts";
 import * as MachineResourceActions from "./resourceTelemetry/MachineResourceActions.ts";
 import * as MachineResources from "./resourceTelemetry/MachineResources.ts";
@@ -1775,6 +1783,27 @@ const layerWsRpc = (
       const keybindings = yield* Keybindings.Keybindings;
       const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
       const studioMods = yield* StudioMods.StudioMods;
+      // The mods service sits below the project store; from here on it reads
+      // each project's `.specweave/mods`.
+      yield* (yield* ProjectMods.ModProjects).connect(projectStore.list());
+      // A project added, archived, deleted or moved changes which mods are
+      // offered. Followed once for the server, whichever connection is first.
+      yield* studioMods.followProjectChanges(
+        Stream.unwrap(
+          applicationEvents.latestApplicationSequence.pipe(
+            Effect.map((afterSequence) =>
+              applicationEvents
+                .streamApplicationEvents({ afterSequence })
+                .pipe(
+                  Stream.filter(
+                    (event) => "aggregateKind" in event && event.type.startsWith("project."),
+                  ),
+                ),
+            ),
+          ),
+        ),
+      );
+      const modApprovalRefusalText = yield* CardAnswerGate.makeCardAnswerRefusalText;
       const telegramChannel = yield* TelegramChannel.TelegramChannel;
       const googleAccount = yield* GoogleAccountService.GoogleAccountService;
       const writingStyle = yield* WritingStyleService.WritingStyleService;
@@ -2567,14 +2596,30 @@ const layerWsRpc = (
                                 ),
                               ),
                             )
-                          : ThreadMessageIntake.dispatchCommand(
-                              ThreadManagementService.withCreationProvenance(command, {
-                                createdBy: "user",
-                                creationSource:
-                                  "creationSource" in command ? command.creationSource : "web",
-                              }),
-                              answeredBy,
-                            )
+                          : // A mod approval card: the server approves the mod at the card's
+                            // hash, then resolves the card. A card is never the approval itself.
+                            command.type === "runtime-request.respond" &&
+                              isModApprovalCard(command.requestId)
+                            ? answeredBy.pipe(
+                                Effect.flatMap((provenance) =>
+                                  ModApprovalRequests.answerModApproval(
+                                    {
+                                      threads: threadManagement,
+                                      mods: studioMods,
+                                      refusalText: modApprovalRefusalText,
+                                    },
+                                    CardAnswerIntake.withAnswerProvenance(command, provenance),
+                                  ),
+                                ),
+                              )
+                            : ThreadMessageIntake.dispatchCommand(
+                                ThreadManagementService.withCreationProvenance(command, {
+                                  createdBy: "user",
+                                  creationSource:
+                                    "creationSource" in command ? command.creationSource : "web",
+                                }),
+                                answeredBy,
+                              )
                   ).pipe(Effect.provide(intakeContext)),
                 )
                 .pipe(
@@ -4062,6 +4107,7 @@ const layerWsRpc = (
     Layer.merge(ScheduledTaskRpc.layerRpcHandlers(currentSession.scopes, answeredBy)),
     Layer.merge(SnapshotRpc.layerRpcHandlers(answeredBy)),
     Layer.merge(BundleRpc.layerRpcHandlers(answeredBy)),
+    Layer.merge(ProjectCopiesRpc.layerRpcHandlers(currentSession, answeredBy)),
     // Machine resource leaderboard (1904): the stream and the owner actions.
     Layer.merge(MachineResourcesRpc.layerRpcHandlers),
     Layer.merge(
@@ -4246,6 +4292,7 @@ const inferredWebSocketLayer = Layer.unwrap(
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const snapshots = yield* SnapshotService.SnapshotService;
     const shareBundles = yield* BundleService.BundleService;
+    const projectCopies = yield* ProjectCopies.ProjectCopies;
     // One sampler and one action runner for every connection (1904): the per-connection
     // handler layer is built per socket, so it only sees what is passed in here.
     const machineResources = yield* MachineResources.MachineResources;
@@ -4255,6 +4302,7 @@ const inferredWebSocketLayer = Layer.unwrap(
     const browserExtension = yield* BrowserExtension.BrowserExtension;
     const designLayers = yield* ProjectWorkspaceRpc.DesignWsHandlers;
     const skillsActionsHandlers = yield* ProjectSkillsActionsRpc.makeSkillsActionsRpcHandlers;
+    const instructionFileHandlers = yield* ProjectInstructionFileRpc.makeRpcHandlers;
     const answerProvenanceOf = yield* CardAnswerIntake.makeAnswerProvenanceResolver;
     // The real device list, in context here as for card answers: voice-only calls check it (1690).
     const deviceTrust = yield* ConnectDeviceTrust.ConnectDeviceTrust;
@@ -4316,7 +4364,7 @@ const inferredWebSocketLayer = Layer.unwrap(
               fileWatches,
             ).pipe(
               Layer.merge(ComposerDrafts.layerRpcHandlers),
-              Layer.merge(StatusMonitor.layerRpcHandlers),
+              Layer.merge(Layer.merge(StatusMonitor.layerRpcHandlers, ModsRpc.layerRpcHandlers)),
               Layer.merge(VoiceSpeech.layerRpcHandlers),
               Layer.merge(ProjectConnectionRpc.layerNativeApplyHandlers),
               Layer.merge(ChromeBridge.layerRpcHandlers),
@@ -4349,6 +4397,7 @@ const inferredWebSocketLayer = Layer.unwrap(
                   UsageResetLedger.layerRpcHandlers,
                   ResetAnnouncementMonitor.layerRpcHandlers,
                   skillsActionsHandlers,
+                  instructionFileHandlers,
                 ),
               ),
               Layer.merge(
@@ -4370,6 +4419,7 @@ const inferredWebSocketLayer = Layer.unwrap(
                   Layer.succeed(PullRequestService.PullRequestService, pullRequests),
                   Layer.succeed(SnapshotService.SnapshotService, snapshots),
                   Layer.succeed(BundleService.BundleService, shareBundles),
+                  Layer.succeed(ProjectCopies.ProjectCopies, projectCopies),
                   Layer.succeed(MachineResources.MachineResources, machineResources),
                   Layer.succeed(
                     MachineResourceActions.MachineResourceActions,

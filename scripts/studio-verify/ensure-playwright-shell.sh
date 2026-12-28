@@ -22,7 +22,7 @@ RUNNER_OS_NAME="${RUNNER_OS:-$(uname -s)}"
 CLI="apps/server/node_modules/playwright-core/cli.js"
 
 find_shell() {
-  local roots=("$HOME/.cache/ms-playwright" "$HOME/AppData/Local/ms-playwright")
+  local roots=("$HOME/.cache/ms-playwright" "$HOME/Library/Caches/ms-playwright" "$HOME/AppData/Local/ms-playwright")
   if [ -n "${LOCALAPPDATA:-}" ]; then
     roots+=("$LOCALAPPDATA/ms-playwright")
   fi

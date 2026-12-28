@@ -12,6 +12,7 @@ import * as EffectAcpErrors from "@specweave-studio/effect-acp/errors";
 import type * as EffectAcpSchema from "@specweave-studio/effect-acp/compat";
 import * as NodeBuffer from "node:buffer";
 import { withOwnAccountHome } from "../../accountHome.ts";
+import { ProviderProcessSupervisor } from "../../process/ProviderProcessSupervisor.ts";
 import { headlessChildProcessEnvironment } from "../RuntimeInstructions.ts";
 import {
   hasGitHubSpawnToken,
@@ -307,6 +308,9 @@ export const makeAcpClientTerminals = (
             // Each terminal owns a scope so the spawned process is reliably reaped:
             // closing the scope kills a still-running command and frees the handle.
             const terminalScope = yield* Scope.make();
+            const superviseTerminalProcess = yield* (yield* ProviderProcessSupervisor).reserve.pipe(
+              Effect.provideService(Scope.Scope, terminalScope),
+            );
             const child = yield* restore(
               options.spawner
                 .spawn(
@@ -334,6 +338,11 @@ export const makeAcpClientTerminals = (
               Effect.onExit((exit) =>
                 Exit.isFailure(exit) ? Scope.close(terminalScope, Exit.void) : Effect.void,
               ),
+            );
+            const terminalThreadId = sessionEnvironment?.SPECWEAVE_STUDIO_THREAD_ID;
+            yield* superviseTerminalProcess(
+              Number(child.pid),
+              terminalThreadId ? { threadId: terminalThreadId } : undefined,
             );
 
             const terminalId = `studio-term-${nextTerminalNumber}`;

@@ -1,92 +1,94 @@
 /* The three-pane shell: projects and chats, the coordinator, the project's threads.
    Unlayered on purpose, so these rules settle the look where a feature utility
    and a shell class meet on one element. Colors come from the app's semantic
-   tokens only; the default palette below is what gives them their warmth.
+   tokens only; the default palette below is the brand's: cool violet neutrals.
    The brand accent is Weave iris: #6d4fb5 in light, #a88cf6 in dark. */
 
 /* Default palette. A chosen theme sets data-theme-id and keeps its own colors. */
 html:not([data-theme-id]),
 html[data-theme-id=""] {
-  --background: #fcfcfb;
-  --foreground: #1f1f1f;
+  --background: #f8f7f9;
+  --foreground: #241523;
   --card: #ffffff;
-  --card-foreground: #1f1f1f;
+  --card-foreground: #241523;
   --popover: #ffffff;
-  --popover-foreground: #1f1f1f;
+  --popover-foreground: #241523;
   --primary: #6d4fb5;
   --primary-foreground: #ffffff;
-  --secondary: #f3f3f3;
-  --secondary-foreground: #1f1f1f;
-  --muted: #f3f3f3;
-  --muted-foreground: #5c5b58;
-  --accent: #f0f0ef;
-  --accent-foreground: #1f1f1f;
-  --border: #e3e3e2;
-  --input: #d9d9d7;
-  --sidebar: #fbfbf9;
-  --sidebar-foreground: #1f1f1f;
-  --sidebar-muted-foreground: #5c5b58;
-  --sidebar-control-surface: #f0f0ef;
-  --sidebar-row-hover: #f0f0ef;
-  --sidebar-row-active: #e4e4e3;
-  --sidebar-row-selected: #edece9;
-  --sidebar-border: #e3e3e2;
+  --secondary: #efedf2;
+  --secondary-foreground: #241523;
+  --muted: #efedf2;
+  --muted-foreground: #675d69;
+  --accent: #e9e6ef;
+  --accent-foreground: #241523;
+  --border: #dedae5;
+  --input: #cfc9d9;
+  --sidebar: #f1eff4;
+  --sidebar-foreground: #241523;
+  --sidebar-muted-foreground: #675d69;
+  --sidebar-control-surface: #e9e6ef;
+  --sidebar-row-hover: #e9e6ef;
+  --sidebar-row-active: #e0d9ef;
+  --sidebar-row-selected: #e6defa;
+  --sidebar-border: #dedae5;
   --shell-waiting: #9a4f08;
   --shell-working: #2563a8;
   --shell-done: #35704a;
   --shell-failed: #b42318;
   --shell-link: #6d4fb5;
+  /* amber-700 is 4.45:1 on the warning surface over this canvas; this is 5.3:1. */
+  --warning-foreground: #9a4f08;
 }
 html:not([data-theme-id]) [data-app-sidebar],
 html[data-theme-id=""] [data-app-sidebar] {
-  --background: #fbfbf9;
-  --foreground: #1f1f1f;
+  --background: #f1eff4;
+  --foreground: #241523;
   --card: #ffffff;
-  --card-foreground: #1f1f1f;
-  --accent: #f0f0ef;
-  --accent-foreground: #1f1f1f;
-  --muted: #f0f0ef;
-  --muted-foreground: #5c5b58;
-  --border: #e3e3e2;
-  --input: #d9d9d7;
-  --sidebar: #fbfbf9;
-  --sidebar-foreground: #1f1f1f;
-  --sidebar-muted-foreground: #5c5b58;
-  --sidebar-control-surface: #f0f0ef;
-  --sidebar-row-hover: #f0f0ef;
-  --sidebar-row-active: #e4e4e3;
-  --sidebar-row-selected: #edece9;
-  --sidebar-border: #e3e3e2;
+  --card-foreground: #241523;
+  --accent: #e9e6ef;
+  --accent-foreground: #241523;
+  --muted: #e9e6ef;
+  --muted-foreground: #675d69;
+  --border: #dedae5;
+  --input: #cfc9d9;
+  --sidebar: #f1eff4;
+  --sidebar-foreground: #241523;
+  --sidebar-muted-foreground: #675d69;
+  --sidebar-control-surface: #e9e6ef;
+  --sidebar-row-hover: #e9e6ef;
+  --sidebar-row-active: #e0d9ef;
+  --sidebar-row-selected: #e6defa;
+  --sidebar-border: #dedae5;
 }
 html.dark:not([data-theme-id]),
 html.dark[data-theme-id=""] {
-  --background: #262624;
-  --foreground: #f5f4ee;
-  --card: #30302e;
-  --card-foreground: #f5f4ee;
-  --popover: #30302e;
-  --popover-foreground: #f5f4ee;
-  --surface-raised: #30302e;
+  --background: #16131d;
+  --foreground: #f3eff9;
+  --card: #201c29;
+  --card-foreground: #f3eff9;
+  --popover: #201c29;
+  --popover-foreground: #f3eff9;
+  --surface-raised: #272233;
   /* White on the light iris fill is under 3:1; the dark on-iris ink is 6.6:1. */
   --primary: #a88cf6;
   --primary-foreground: #1b1328;
-  --secondary: rgb(250 249 245 / 6%);
-  --secondary-foreground: #f5f4ee;
-  --muted: rgb(250 249 245 / 6%);
-  --muted-foreground: #b0aea5;
-  --accent: rgb(250 249 245 / 8%);
-  --accent-foreground: #f5f4ee;
-  --border: rgb(222 220 209 / 14%);
-  --input: rgb(222 220 209 / 24%);
-  --sidebar: #1f1e1d;
-  --sidebar-foreground: #f5f4ee;
-  --sidebar-muted-foreground: #b0aea5;
-  --sidebar-control-surface: rgb(250 249 245 / 6%);
-  --sidebar-row-hover: rgb(250 249 245 / 6%);
-  --sidebar-row-active: rgb(250 249 245 / 11%);
-  --sidebar-row-selected: rgb(250 249 245 / 9%);
-  --sidebar-border: rgb(222 220 209 / 14%);
-  --sidebar-stage-fade: #1f1e1d;
+  --secondary: rgb(243 239 249 / 6%);
+  --secondary-foreground: #f3eff9;
+  --muted: rgb(243 239 249 / 6%);
+  --muted-foreground: #a69fb2;
+  --accent: rgb(243 239 249 / 8%);
+  --accent-foreground: #f3eff9;
+  --border: rgb(190 178 222 / 16%);
+  --input: rgb(190 178 222 / 26%);
+  --sidebar: #110e17;
+  --sidebar-foreground: #f3eff9;
+  --sidebar-muted-foreground: #a69fb2;
+  --sidebar-control-surface: rgb(243 239 249 / 6%);
+  --sidebar-row-hover: rgb(243 239 249 / 6%);
+  --sidebar-row-active: rgb(243 239 249 / 12%);
+  --sidebar-row-selected: #2b2340;
+  --sidebar-border: rgb(190 178 222 / 16%);
+  --sidebar-stage-fade: #110e17;
   --shell-waiting: #e8a85c;
   --shell-working: #7fb2ea;
   --shell-done: #86c394;
@@ -96,25 +98,25 @@ html.dark[data-theme-id=""] {
 }
 html.dark:not([data-theme-id]) [data-app-sidebar],
 html.dark[data-theme-id=""] [data-app-sidebar] {
-  --background: #1f1e1d;
-  --foreground: #f5f4ee;
-  --card: #30302e;
-  --card-foreground: #f5f4ee;
-  --accent: rgb(250 249 245 / 8%);
-  --accent-foreground: #f5f4ee;
-  --muted: rgb(250 249 245 / 6%);
-  --muted-foreground: #b0aea5;
-  --border: rgb(222 220 209 / 14%);
-  --input: rgb(222 220 209 / 24%);
-  --sidebar: #1f1e1d;
-  --sidebar-foreground: #f5f4ee;
-  --sidebar-muted-foreground: #b0aea5;
-  --sidebar-control-surface: rgb(250 249 245 / 6%);
-  --sidebar-row-hover: rgb(250 249 245 / 6%);
-  --sidebar-row-active: rgb(250 249 245 / 11%);
-  --sidebar-row-selected: rgb(250 249 245 / 9%);
-  --sidebar-border: rgb(222 220 209 / 14%);
-  --sidebar-stage-fade: #1f1e1d;
+  --background: #110e17;
+  --foreground: #f3eff9;
+  --card: #201c29;
+  --card-foreground: #f3eff9;
+  --accent: rgb(243 239 249 / 8%);
+  --accent-foreground: #f3eff9;
+  --muted: rgb(243 239 249 / 6%);
+  --muted-foreground: #a69fb2;
+  --border: rgb(190 178 222 / 16%);
+  --input: rgb(190 178 222 / 26%);
+  --sidebar: #110e17;
+  --sidebar-foreground: #f3eff9;
+  --sidebar-muted-foreground: #a69fb2;
+  --sidebar-control-surface: rgb(243 239 249 / 6%);
+  --sidebar-row-hover: rgb(243 239 249 / 6%);
+  --sidebar-row-active: rgb(243 239 249 / 12%);
+  --sidebar-row-selected: #2b2340;
+  --sidebar-border: rgb(190 178 222 / 16%);
+  --sidebar-stage-fade: #110e17;
 }
 /* A chosen theme has no status colors of its own; borrow its semantic ones. */
 :root {

@@ -5,6 +5,7 @@ import type {
   ProvisionRootStep,
 } from "@specweave-studio/contracts";
 
+import { currentCliName } from "../cli/cliName.ts";
 import { type ExecOptions, mirroredUrl, userManagerEnv } from "./host.ts";
 import {
   CLAUDE_VERSION,
@@ -123,7 +124,7 @@ export async function runRootStep(ctx: Ctx, plan: RootPlan): Promise<ProvisionRo
   }
   if (result === null) {
     await ctx.log(
-      `root steps not run: run ${step.command} in this machine's terminal, then specwithcode provision again`,
+      `root steps not run: run ${step.command} in this machine's terminal, then ${currentCliName()} provision again`,
     );
     return step;
   }
@@ -395,7 +396,7 @@ export async function applyServerItem(
       "drop-in written",
       "changed",
       `Wrote ${dropIn}; it applies when the service next restarts. Restart it when no threads run.`,
-      "specwithcode service restart",
+      `${currentCliName()} service restart`,
     ),
   };
 }

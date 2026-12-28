@@ -4,6 +4,17 @@ import SWCWire
 /// Sends one HTTP request. Swapped for a fake in tests.
 public protocol HTTPTransport: Sendable {
   func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
+  /// Sends `file` as the request body without reading it into memory.
+  func upload(_ request: URLRequest, fromFile file: URL) async throws -> (Data, HTTPURLResponse)
+}
+
+public extension HTTPTransport {
+  /// For transports that only know whole bodies, such as the fakes in tests.
+  func upload(_ request: URLRequest, fromFile file: URL) async throws -> (Data, HTTPURLResponse) {
+    var request = request
+    request.httpBody = try Data(contentsOf: file, options: .mappedIfSafe)
+    return try await send(request)
+  }
 }
 
 /// `URLSession` without cookies or caching: the server must see only the bearer token.
@@ -28,6 +39,16 @@ public struct URLSessionHTTPTransport: HTTPTransport {
     var request = request
     request.setPhoneUserAgent()
     let (data, response) = try await session.data(for: request)
+    guard let http = response as? HTTPURLResponse else {
+      throw TransportError.invalidResponse("Not an HTTP response")
+    }
+    return (data, http)
+  }
+
+  public func upload(_ request: URLRequest, fromFile file: URL) async throws -> (Data, HTTPURLResponse) {
+    var request = request
+    request.setPhoneUserAgent()
+    let (data, response) = try await session.upload(for: request, fromFile: file)
     guard let http = response as? HTTPURLResponse else {
       throw TransportError.invalidResponse("Not an HTTP response")
     }
@@ -164,6 +185,25 @@ public struct MachineHTTP: Sendable {
     return try await perform(request, timeout: timeout, authenticated: false)
   }
 
+  /// How long a file of `bytes` may take: the usual two minutes, plus a second
+  /// for each 128 KiB, so a slow link that keeps moving is not cut off.
+  public static func uploadTimeout(bytes: Int) -> Duration {
+    .seconds(120 + max(0, bytes) / (128 * 1024))
+  }
+
+  /// Posts a file to a signed URL the machine issued, streaming it from disk.
+  @discardableResult
+  public func uploadSigned(file: URL, sizeBytes: Int, contentType: String, relativeURL: String, at httpBase: URL) async throws -> Data {
+    guard relativeURL.hasPrefix("/"), !relativeURL.hasPrefix("//") else { throw TransportError.invalidAddress(relativeURL) }
+    // The size only stretches the whole upload. A link that goes quiet is still given up on after two minutes.
+    let timeout = Self.uploadTimeout(bytes: sizeBytes)
+    var request = try makeRequest(httpBase, relativeURL, timeout: .seconds(120))
+    request.httpMethod = "POST"
+    request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+    let transport = self.transport
+    return try await perform(request, timeout: timeout, authenticated: false) { try await transport.upload($0, fromFile: file) }
+  }
+
   public func websocketTicket(token: String, at httpBase: URL) async throws -> WebSocketTicket {
     var request = try makeRequest(httpBase, "/api/auth/websocket-ticket", timeout: requestTimeout)
     request.httpMethod = "POST"
@@ -282,11 +322,11 @@ public struct MachineHTTP: Sendable {
 
   /// Runs the request under a hard deadline and maps failures. `authenticated`
   /// requests turn a 401 `invalid_credential` into `.needsRepair`.
-  func perform(_ request: URLRequest, timeout: Duration, authenticated: Bool) async throws -> Data {
+  func perform(_ request: URLRequest, timeout: Duration, authenticated: Bool, using exchange: (@Sendable (URLRequest) async throws -> (Data, HTTPURLResponse))? = nil) async throws -> Data {
     let transport = self.transport
     let (data, response): (Data, HTTPURLResponse)
     do {
-      (data, response) = try await withDeadline(timeout) { try await transport.send(request) }
+      (data, response) = try await withDeadline(timeout) { try await (exchange ?? transport.send)(request) }
     } catch let error as TransportError {
       throw error
     } catch is CancellationError {

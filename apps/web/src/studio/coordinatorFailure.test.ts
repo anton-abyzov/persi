@@ -1,9 +1,14 @@
+import {
+  SAFEGUARD_REFUSAL_FAILURE_CODE,
+  SAFEGUARD_REFUSAL_MESSAGE,
+} from "@specweave-studio/shared/orchestrationV2ThreadError";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   coordinatorFailureActions,
   coordinatorFailureResetAt,
   coordinatorFailureText,
+  coordinatorFailureTitle,
   coordinatorFixAction,
   formatResetWhen,
   nameMachineInText,
@@ -166,6 +171,38 @@ describe("a coordinator whose project folder is missing", () => {
       relink: false,
       switchModel: true,
     });
+  });
+});
+
+describe("a message the model's safeguards declined", () => {
+  const byCode = { message: SAFEGUARD_REFUSAL_MESSAGE, code: SAFEGUARD_REFUSAL_FAILURE_CODE };
+  // The coordinator's shell carries the sentence, not the code.
+  const byText = { message: SAFEGUARD_REFUSAL_MESSAGE };
+
+  it.each([
+    ["the failure code", byCode],
+    ["the host's sentence", byText],
+  ])("says so and offers no retry of that message, from %s", (_source, failure) => {
+    expect(coordinatorFailureTitle(failure)).toBe("The model declined this message.");
+    expect(coordinatorFailureActions(failure, true)).toEqual({
+      retryLabel: null,
+      relink: false,
+      switchModel: true,
+    });
+    const text = coordinatorFailureText({
+      failure: { runId: "run-1", errorClass: "provider_error", ...failure },
+      machineLabel: "studio-host",
+      profileLabel: "Claude Code · Opus 5.5",
+      nowMs: NOW,
+      canSwitchModel: true,
+    });
+    expect(text).toEqual({ body: SAFEGUARD_REFUSAL_MESSAGE, detail: null, usageLimit: false });
+  });
+
+  it("leaves every other failure as a coordinator that did not answer, with its retry", () => {
+    const failure = { message: "Claude gave up after repeated API errors.", code: "api_error" };
+    expect(coordinatorFailureTitle(failure)).toBe("The coordinator did not answer.");
+    expect(coordinatorFailureActions(failure, true).retryLabel).toBe("Retry last message");
   });
 });
 

@@ -1,7 +1,7 @@
 import XCTest
 
 /// Opens host files a reply links to, against a real server. Skipped unless
-/// `SWC_LIVE_LINK` holds a fresh pairing link. The server needs a thread `SWC_LIVE_THREAD`
+/// `SWC_LIVE_LINK` holds a fresh connection link. The server needs a thread `SWC_LIVE_THREAD`
 /// whose reply links `cue-sheet.html`, `notes.md`, `run.txt` and `data.json`.
 /// `SWC_SHOT_DIR`, when set, receives each screenshot as a PNG as well.
 @MainActor
@@ -18,21 +18,12 @@ final class LiveArtifactTests: XCTestCase {
 
   func testOpenLinkedHostFiles() throws {
     guard let link = env["SWC_LIVE_LINK"], !link.isEmpty else {
-      throw XCTSkip("Set SWC_LIVE_LINK to a pairing link to run live tests.")
+      throw XCTSkip("Set SWC_LIVE_LINK to a connection link to run live tests.")
     }
     let threadName = env["SWC_LIVE_THREAD"] ?? "Make remote coding feel local"
     app.launch()
 
-    let pair = app.buttons["Pair with a link or QR code"].firstMatch
-    let pairMachine = app.buttons["Pair a machine"].firstMatch
-    XCTAssertTrue(pair.waitForExistence(timeout: 20) || pairMachine.exists, "Welcome screen did not appear")
-    (pair.exists ? pair : pairMachine).tap()
-    let field = app.textFields["Pairing link"]
-    XCTAssertTrue(field.waitForExistence(timeout: 5))
-    field.tap()
-    field.typeText(link)
-    app.buttons["Connect"].tap()
-    XCTAssertTrue(field.waitForNonExistence(timeout: 30), "Pairing did not finish: \(visibleText())")
+    connectFromWelcome(app, link: link)
 
     openDrawer()
     let thread = drawerRow(threadName)

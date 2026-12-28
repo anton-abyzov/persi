@@ -159,6 +159,13 @@ describe("test-sharded split across jobs", () => {
     expect(() => parseArgs(["--shards", "6", "--run", "2,2", "--out", "o"])).toThrow("--run");
     expect(() => parseArgs(["--merge"])).toThrow("--merge");
     expect(parseArgs(["--merge", "a", "b"])).toEqual({ merge: ["a", "b"] });
+    expect(parseArgs(["--expect-total", "24", "--merge", "a", "b"])).toEqual({
+      merge: ["a", "b"],
+      expectTotal: 24,
+    });
+    expect(() => parseArgs(["--expect-total", "0", "--merge", "a"])).toThrow("--expect-total");
+    expect(() => parseArgs(["--expect-total", "25", "--merge", "a"])).toThrow("--expect-total");
+    expect(() => parseArgs(["--expect-total", "24", "--out", "o"])).toThrow("--expect-total");
   });
 
   it("passes a partial run with no files, and leaves the file checks to --merge", () => {
@@ -180,5 +187,61 @@ describe("test-sharded split across jobs", () => {
     expect(
       mergeSummaries([job([shard(1, 0, 0), shard(2, 0, 0)], changedTest), job([shard(3, 0, 0), shard(4, 0, 0)], changedTest)]),
     ).toMatchObject({ ok: false, reason: "no shard ran a changed server test file" });
+  });
+
+  it("rejects duplicate, out-of-range, empty, or inconsistent shard summaries", () => {
+    const job = (shards, extra = {}) => ({ total: 4, changed: null, changedTestFiles: [], shards, ...extra });
+    expect(mergeSummaries([])).toMatchObject({
+      ok: false,
+      reason: "no shard summaries provided",
+    });
+    expect(
+      mergeSummaries([
+        job([shard(1, 0, 2), shard(2, 0, 1)]),
+        job([shard(1, 0, 2), shard(3, 0, 1), shard(4, 0, 1)]),
+      ]),
+    ).toMatchObject({
+      ok: false,
+      reason: "duplicate result for shard 1",
+    });
+    expect(
+      mergeSummaries([
+        job([shard(0, 0, 1), shard(1, 0, 2), shard(2, 0, 1)]),
+        job([shard(3, 0, 1), shard(4, 0, 1), shard(5, 0, 1)]),
+      ]),
+    ).toMatchObject({
+      ok: false,
+      reason: "shard index out of range: 0, 5",
+    });
+    expect(
+      mergeSummaries([
+        job([shard(1, 0, 2), shard(2, 0, 1)], { total: 4 }),
+        job([shard(3, 0, 1), shard(4, 0, 1)], { total: 6 }),
+      ]),
+    ).toMatchObject({
+      ok: false,
+      reason: "inconsistent shard totals: 4, 6",
+    });
+    expect(
+      mergeSummaries([job([shard(1, 0, 1)], { total: 0 })]),
+    ).toMatchObject({
+      ok: false,
+      reason: "invalid shard total in summaries: 0",
+    });
+    expect(
+      mergeSummaries(
+        [job([shard(1, 0, 2), shard(2, 0, 1)]), job([shard(3, 0, 1), shard(4, 0, 1)])],
+        { expectTotal: 24 },
+      ),
+    ).toMatchObject({
+      ok: false,
+      reason: "expected 24 shards, got total 4",
+    });
+    expect(
+      mergeSummaries(
+        [job([shard(1, 0, 2), shard(2, 0, 1)]), job([shard(3, 0, 1), shard(4, 0, 1)])],
+        { expectTotal: 4 },
+      ),
+    ).toMatchObject({ ok: true, total: 4 });
   });
 });

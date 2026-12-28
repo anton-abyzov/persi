@@ -16,6 +16,7 @@ import { AppRoot } from "./AppRoot";
 import { AppAtomRegistryProvider } from "./rpc/atomRegistry";
 import { whenLocaleReady } from "./i18n";
 import { applyPlatform, platformOf } from "./lib/platformConventions";
+import { installToneMotion } from "./components/studio/shell/toneMotion";
 import { reloadOnceForChunkLoadError } from "./lib/chunkReloadGuard";
 import { restoreLastLocation, trackLastLocation } from "./lib/lastSessionLocation";
 import {
@@ -104,6 +105,7 @@ export const startup = Promise.all([
     // chunk fetched after boot can fail on every visit, and clearing it on each
     // good boot would reload that page forever.
     if (reloadScheduled) return;
+    installToneMotion();
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement, {
       // Keep React's console report, and keep the component stack for the
       // route error page's "Copy error" report.

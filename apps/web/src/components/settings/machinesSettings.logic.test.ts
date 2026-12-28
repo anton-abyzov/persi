@@ -17,9 +17,13 @@ import type {
 } from "@specweave-studio/contracts/studioFleet";
 
 import {
+  ACCOUNT_NOT_REPORTED,
+  accountsSummary,
   buildMachineRows,
   canAllowBack,
+  cardConnectSource,
   copyRole,
+  onSamePersiAccount,
   pairingLinkBaseUrl,
   rejoinedMachineOf,
   replacedMachineRecords,
@@ -398,6 +402,22 @@ describe("machine rows", () => {
       },
     ]);
     expect(hidden[1]?.accounts).toBeNull();
+  });
+
+  it("tells a machine with no sign-in from one whose sign-ins are not known", () => {
+    const accountsOf = (machine: object) =>
+      buildMachineRows({
+        environments: [env(m4, "M4MAX"), { ...env(m3, "MacBook Pro"), ...machine }],
+        primaryEnvironmentId: m4,
+        fleet: null,
+        canPair: true,
+        projects: [],
+        hostBlocks: [{ environmentId: m3, providers: [] }],
+      })[1]?.accounts;
+    expect(accountsOf({ configKnown: true })).toEqual([]);
+    // Connected, but its settings are not in yet; then offline with no saved reading.
+    expect(accountsOf({ configKnown: false })).toBeNull();
+    expect(accountsOf({ configKnown: true, phase: "disconnected" })).toBeNull();
   });
 
   it("reuses the limits model's accounts and also on", () => {
@@ -997,5 +1017,52 @@ describe("old records of a machine that joined again", () => {
     const here = rows[0]!.projects.own[0]!;
     expect(here.role).toBe("coordinator");
     expect([here.roleLabel, here.elsewhere[0]?.roleLabel]).toEqual(["", ""]);
+  });
+});
+
+describe("another machine's card", () => {
+  const here = EnvironmentId.make("env-here");
+  const there = EnvironmentId.make("env-there");
+
+  it("needs both machines on this window's Persi account", () => {
+    expect(onSamePersiAccount(new Set([here, there]), here, there)).toBe(true);
+    expect(onSamePersiAccount(new Set([there]), here, there)).toBe(false);
+    expect(onSamePersiAccount(new Set([here]), here, there)).toBe(false);
+    expect(onSamePersiAccount(new Set([there]), null, there)).toBe(false);
+  });
+
+  it("counts the sign-ins that report an account, without naming one", () => {
+    const account = (key: string, identity: string) => ({
+      key,
+      provider: key,
+      identity,
+      alsoOn: [],
+    });
+    expect(accountsSummary(null).text).toBe("Connect to see its accounts.");
+    expect(accountsSummary([]).text).toBe("No account reported.");
+    const silent = account("cursor", ACCOUNT_NOT_REPORTED);
+    expect(accountsSummary([silent]).text).toBe("Account not reported");
+    const codex = account("codex", "someone@example.com");
+    expect(accountsSummary([silent, codex])).toEqual({ text: "1 provider signed in" });
+    expect(accountsSummary([silent, codex, account("claude", "x@example.com")])).toEqual({
+      text: "{count} providers signed in",
+      values: { count: "2" },
+    });
+  });
+
+  it("shows one Connect: the row's, unless only the fleet's can help", () => {
+    const connect = { action: "connect", enabled: true } as const;
+    const ready = { enabled: true, label: "Connect" };
+    expect(cardConnectSource(null, null)).toBeNull();
+    expect(cardConnectSource(ready, null)).toBe("row");
+    expect(cardConnectSource(ready, connect)).toBe("row");
+    expect(cardConnectSource(null, connect)).toBe("fleet");
+    expect(cardConnectSource(ready, { action: "approve-again", enabled: false })).toBe("fleet");
+    // A machine reached over Persi only is connected without the pairing the row asks for.
+    const pairing = { enabled: false, label: "Pairing needs setup" };
+    expect(cardConnectSource(pairing, connect)).toBe("fleet");
+    expect(cardConnectSource(pairing, { action: null, enabled: false })).toBe("row");
+    // One already being saved stays as it reads.
+    expect(cardConnectSource({ enabled: false, label: "Connecting…" }, connect)).toBe("row");
   });
 });

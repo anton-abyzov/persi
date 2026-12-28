@@ -32,6 +32,7 @@ vi.mock("./MachineSummary", () => ({
 
 import { AddDeviceDialog } from "./AddDeviceDialog";
 import type { MachineSetup } from "./MachineSummary";
+import { takePhoneCodeRequest } from "./phoneCodeRequest";
 
 const nothing = () => undefined;
 const base = {
@@ -106,9 +107,13 @@ describe("Add a device or machine", () => {
     const view = show({ setup: done });
     view.press("A computer");
     expect(view.choices().map(([, checked]) => checked)).toEqual([false, true]);
-    expect(view.qr()).toEqual(["https://specwithcode.com/download"]);
+    expect(view.qr()).toEqual(["https://persi.dev/download"]);
     expect(view.text()).toContain("Pick M4 as the main machine and press Allow there.");
     expect(view.text()).not.toContain("phones linked");
+  });
+
+  it("says that one phone works with several computers", () => {
+    expect(show({ setup: done }).text()).toContain("One phone works with all your computers.");
   });
 
   it("offers only the fallback in a build without Connect", () => {
@@ -116,20 +121,24 @@ describe("Add a device or machine", () => {
       setup: { ...base, connect: { kind: "unavailable" }, phones: null, step: { kind: "done" } },
     });
     expect(view.qr()).toEqual([]);
-    expect(view.text()).toContain("This build pairs phones over your own network.");
+    expect(view.text()).toContain(
+      "This build works without an account. Connect a phone with a QR code.",
+    );
     view.press("A computer");
     expect(view.text()).toContain("This build adds computers with a join line or a code.");
   });
 
   it("closes and hands each fallback its place in Settings > Machines", () => {
     let view = show({ setup: done });
-    view.press("Pair with a private QR code");
+    view.press("Show QR code");
+    expect(takePhoneCodeRequest()).toBe(true);
     expect(view.onOpenChange).toHaveBeenCalledWith(false);
     expect(view.onShowFallback).toHaveBeenCalledWith("phone-connect");
     act(() => renderer?.unmount());
     view = show({ setup: done, initialChoice: "computer" });
     view.press("Use a join line");
     expect(view.onShowFallback).toHaveBeenCalledWith("private-machines-add");
+    expect(takePhoneCodeRequest()).toBe(false);
   });
 
   it("shows the Connect step and no code while this machine is signed out", () => {

@@ -206,7 +206,10 @@ def stable_notes(version, release, releases, included, now, pending=()):
             lines += ['', f'<details><summary>From {other}</summary>', '', body, '', '</details>']
     text = '\n'.join(lines).strip() + '\n'
     if len(text) > NOTES_LIMIT:
-        text = text[:NOTES_LIMIT].rsplit('\n', 1)[0] + '\n\n(Notes shortened; see each included release.)\n'
+        text = text[:NOTES_LIMIT].rsplit('\n', 1)[0]
+        # A prior build can contain its own nested maintenance section.
+        depth = text.count('<details>') - text.count('</details>')
+        text += '\n\n' + '</details>\n' * max(0, depth) + '\n(Notes shortened; see each included release.)\n'
     return text
 
 

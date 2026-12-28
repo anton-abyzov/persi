@@ -40,7 +40,7 @@ struct PersonalContinuationSheet: View {
     if let reason = session.sendBlockedReason { return reason }
     if !session.isLoaded || session.isStale { return "Wait for this conversation to reconnect and try again." }
     if session.isRunning || session.queuedCount > 0 { return "Wait for the current reply and queued messages to finish." }
-    if router.pendingPhotoBatches[target, default: 0] > 0 { return "Wait for your photos to finish preparing." }
+    if router.pendingPhotoBatches[target, default: 0] > 0 { return "Wait for your attachments to finish preparing." }
     return nil
   }
 
@@ -126,7 +126,7 @@ struct PersonalContinuationSheet: View {
         LabeledContent("Items staying on \(source)", value: String(preview.skippedCount))
       }
       if !selection.draft.isEmpty {
-        Text("Your draft and any photos will be editable here and in the new topic.")
+        Text("Your draft and any photos or videos will be editable here and in the new topic.")
       }
       Text("Replies may contain private information.").font(.subheadline.weight(.medium))
       Text("The next reply uses the model, connected accounts and permissions on \(name). Local files, tool activity and pending requests stay on \(source).")

@@ -175,7 +175,7 @@ export const claudeSweepHarness = (input: {
             ...(input.pending ? { pendingRuntimeRequest: input.pending.summary } : {}),
           } as never;
         }),
-      getThreadProjection: (threadId) =>
+      getThreadRecords: (threadId) =>
         Effect.sync(
           () =>
             ({

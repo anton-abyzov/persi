@@ -76,11 +76,14 @@ export function useCloseMachineTerminal(): (environmentId: EnvironmentId) => voi
 export function MachineTerminalButton({
   environmentId,
   environmentLabel,
+  label,
   open,
   onOpenChange,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
+  /** Shorter words where the machine is already named beside it, already translated. */
+  readonly label?: string | undefined;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }) {
@@ -90,7 +93,7 @@ export function MachineTerminalButton({
   return (
     <Button size="xs" variant="outline" aria-expanded={open} onClick={() => onOpenChange(!open)}>
       <TerminalIcon aria-hidden />
-      {open ? tx("Close terminal") : `Terminal on ${environmentLabel}`}
+      {open ? tx("Close terminal") : (label ?? `Terminal on ${environmentLabel}`)}
     </Button>
   );
 }

@@ -4,6 +4,7 @@ import { QrCode } from "@specweave-studio/shared/qrCode";
 import * as Effect from "effect/Effect";
 import { HttpServer } from "effect/http";
 
+import { currentCliName } from "./cli/cliName.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 
@@ -155,7 +156,7 @@ export const formatServiceServeOutput = (connectionString: string): string =>
     "Persi server is ready.",
     `Connection string: ${connectionString}`,
     "No pairing link is printed here, because this output goes to the service log.",
-    "To approve this machine's first device, run `specwithcode pair --owner` as this OS user.",
+    `To approve this machine's first device, run \`${currentCliName()} pair --owner\` as this OS user.`,
     "",
   ].join("\n");
 

@@ -66,6 +66,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServiceUpdateHold from "../serviceUpdate/ServiceUpdateHold.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as ProviderProcessLedger from "../process/ProviderProcessLedger.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "./IdAllocator.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
@@ -382,6 +383,7 @@ export const layerWithOptions = (
       const fileSystem = yield* FileSystem.FileSystem;
       const workflowPath = yield* Path.Path;
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
+      const processLedger = yield* ProviderProcessLedger.ProviderProcessLedger;
       /**
        * A native Claude session resumed by an instance with another config
        * home needs its transcript there first. Failure is logged, not raised:
@@ -2678,6 +2680,18 @@ export const layerWithOptions = (
                 });
                 yield* touchActivity(input.providerSessionId);
                 return existing.exposedRuntime;
+              }
+
+              const processClearance = yield* processLedger.ensureClearedForThread({
+                threadId: input.threadId,
+                providerInstanceId: input.modelSelection.instanceId,
+              });
+              if (!processClearance.cleared) {
+                return yield* new ProviderSessionOpenError({
+                  instanceId: input.modelSelection.instanceId,
+                  providerSessionId: input.providerSessionId,
+                  cause: processClearance.reason,
+                });
               }
 
               const adapter = yield* registry.get(input.modelSelection.instanceId).pipe(

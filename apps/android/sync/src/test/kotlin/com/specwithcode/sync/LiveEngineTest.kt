@@ -661,7 +661,7 @@ class LiveEngineTest {
         val (_, model) = start()
         val style = eventually { model.value.replyStyle(ProjectRef("env-1", "proj_1")) }
         assertFalse(style.canChange)
-        assertEquals("This phone's pairing with M4 can't change settings.", style.readOnlyReason)
+        assertEquals("This phone's connection to M4 can't change settings.", style.readOnlyReason)
     }
 
     @Test

@@ -27,21 +27,41 @@ release asset names:
 The CLI installs as `persi`, `specwithcode` and `specweave-studio`. All three start the same program.
 The npm package `persi` adds only the `persi` command.
 
+No install has all three on every platform, so text never hard-codes a name:
+
+| Install                       | Commands                                      |
+| ----------------------------- | --------------------------------------------- |
+| npm `persi`                   | `persi`                                       |
+| npm `specwithcode`            | `specwithcode`, `specweave-studio`            |
+| `install.sh`, fleet installer | `specwithcode`, `specweave-studio`, `persi`\* |
+| Desktop app command installer | `persi`\*, `specwithcode`                     |
+| `install.ps1` (Windows)       | `specweave-studio`, `persi`\*                 |
+
+\* Left out when another program already owns the name.
+
+- **CLI output** uses the name the person ran: `currentCliName()` in `apps/server/src/cli/cliName.ts`. An npm command is a link named after itself, so its own path wins over a `STUDIO_CLI_NAME` inherited from an outer shell. The other launchers start `bin.mjs` and set the variable.
+- **A running server, and the agents it starts,** use the name the server was started with. A background service always runs a launcher called `specweave-studio`, so there the server looks for a command that is really installed (`packages/shared/src/installedCli.ts`), `persi` first.
+- **The desktop app** does the same lookup with `localCliName()`. Web pages, which cannot look, say `persi`; onboarding adds that an older install uses `specwithcode`.
+- **A command for another machine** goes through `crossMachineCliName`.
+
+`apps/server/src/cli/cliNameText.test.ts` fails when text hard-codes `specweave-studio <command>`.
+
 Nothing an install depends on changed. Every identity in the table under "Rename scope" below
 still applies, and these stay SpecWithCode as well:
 
-| Identity                         | Value                                                                        | Why it stays                                                                                                  |
-| -------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Linux `productName`              | `SpecWithCode`, `SpecWithCode (Nightly)`                                     | It names the `/opt` folder, which the old app opens again after a `.deb` upgrade. The menu entry shows Persi. |
-| Windows executable               | `SpecWithCode.exe`                                                           | The command shim, installed page shortcuts and taskbar pins point at it.                                      |
-| Release assets without a version | `SpecWithCode-<arch>.<ext>`                                                  | Shared links use this name. The same files are also published as `Persi-<arch>.<ext>`.                        |
-| userData folder                  | `SpecWithCode`                                                               | Chromium profile and Windows safeStorage keys.                                                                |
-| Installed pages folder           | `SpecWithCode Apps`                                                          | Pages people installed and their shortcuts live there (`artifactAppsFolderName`).                             |
-| Session label                    | `SpecWithCode Desktop`                                                       | Saved sessions carry it and device lists match on it.                                                         |
-| Command shim markers             | the lines the command installer wrote into shell startup files               | Remove finds them by their text.                                                                              |
-| Font family in rendered pages    | `SpecWithCode Display`                                                       | Saved pages name it.                                                                                          |
-| Speech terms                     | `SpecWithCode` in the voice vocabulary                                       | It corrects how the earlier name is heard.                                                                    |
-| Commands, packages, home         | `specwithcode`, `specweave-studio`, `@specweave-studio/*`, `~/.specwithcode` | Installed launchers, services and data.                                                                       |
+| Identity                         | Value                                                                        | Why it stays                                                                                                                                                                                                        |
+| -------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux `productName`              | `SpecWithCode`, `SpecWithCode (Nightly)`                                     | It names the `/opt` folder, which the old app opens again after a `.deb` upgrade. The menu entry shows Persi.                                                                                                       |
+| Xcode project, targets, schemes  | `SpecWithCode.xcodeproj`, `SpecWithCode*`, Swift module `SpecWithCode`       | Developer names only. The built iPhone and Watch bundles, executables and processes are Persi (`productName` and `PRODUCT_NAME` in `apps/ios/project.yml`); `scanIosProductNames` in the brand audit keeps them so. |
+| Windows executable               | `SpecWithCode.exe`                                                           | The command shim, installed page shortcuts and taskbar pins point at it.                                                                                                                                            |
+| Release assets without a version | `SpecWithCode-<arch>.<ext>`                                                  | Shared links use this name. The same files are also published as `Persi-<arch>.<ext>`.                                                                                                                              |
+| userData folder                  | `SpecWithCode`                                                               | Chromium profile and Windows safeStorage keys.                                                                                                                                                                      |
+| Installed pages folder           | `SpecWithCode Apps`                                                          | Pages people installed and their shortcuts live there (`artifactAppsFolderName`).                                                                                                                                   |
+| Session label                    | `SpecWithCode Desktop`                                                       | Saved sessions carry it and device lists match on it.                                                                                                                                                               |
+| Command shim markers             | the lines the command installer wrote into shell startup files               | Remove finds them by their text.                                                                                                                                                                                    |
+| Font family in rendered pages    | `SpecWithCode Display`                                                       | Saved pages name it.                                                                                                                                                                                                |
+| Speech terms                     | `SpecWithCode` in the voice vocabulary                                       | It corrects how the earlier name is heard.                                                                                                                                                                          |
+| Commands, packages, home         | `specwithcode`, `specweave-studio`, `@specweave-studio/*`, `~/.specwithcode` | Installed launchers, services and data.                                                                                                                                                                             |
 
 Text that another machine or an older build wrote is read under both names (update messages,
 device messages, the app's own page, user agents): see the patterns marked

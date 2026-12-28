@@ -15,6 +15,7 @@ import {
 } from "@specweave-studio/contracts";
 import { findSquashedText, squashedTextMessage } from "@specweave-studio/shared/threadReport";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { compactThreadList, MCP_RESULT_MAX_BYTES } from "../../mcpResultBudget.ts";
@@ -33,6 +34,7 @@ import {
   waitRemote,
   withoutMachine,
 } from "./remote.ts";
+import { HeldQueueGuard } from "../../../orchestration-v2/HeldQueueGuard.ts";
 import * as RemoteWorkers from "../../../fleet/RemoteWorkers.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import { accountInGrant } from "../../../fleet/workGrantPolicy.ts";
@@ -56,6 +58,9 @@ import {
   assertThreadInGrant,
   assertThreadSignInInGrant,
   assertThreadWritable,
+  hereOf,
+  refuseAnsweringOwnersCards,
+  refuseReleasingHeldQueue,
   refusePrivateCallerRemote,
   workGrantOf,
 } from "../../workGrantAccess.ts";
@@ -76,8 +81,10 @@ const assertPersonalAssistantProjectAccess = (caller: Caller, targetProjectId: P
 /**
  * Work another machine started here reaches only threads in the projects
  * its grant covers. A thread that does not exist is the handler's to report.
+ * Returns this machine's name when only the owner's Messages choice let the
+ * call through, which leaves the thread's cards and held queue to the owner.
  */
-const guardThread = (threadId: string, access: "read" | "write" | "send" = "read") =>
+const guardThread = (threadId: string, access: "read" | "write" | "send" | "interrupt" = "read") =>
   Effect.gen(function* () {
     const caller = yield* loadCaller();
     const shell = yield* caller.threads
@@ -91,9 +98,28 @@ const guardThread = (threadId: string, access: "read" | "write" | "send" = "read
     if (shell === null) return;
     yield* assertThreadInGrant(work, shell);
     if (access === "read") return;
-    yield* assertThreadWritable(work, shell);
+    const ground = yield* assertThreadWritable(
+      work,
+      shell,
+      access === "write" ? "change" : "message",
+    );
     // A message runs the thread on its own sign-in.
     if (access === "send") yield* assertThreadSignInInGrant(work, shell);
+    return ground === "messages" ? hereOf(work) : undefined;
+  });
+
+/** Runs a send the Messages choice let through, without releasing a held queue. */
+const keepingHeldQueue = <A, E, R>(here: string, send: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const refused = yield* Ref.make(false);
+    return yield* send.pipe(
+      Effect.provideService(HeldQueueGuard, { refused }),
+      Effect.catch((error) =>
+        Effect.flatMap(Ref.get(refused), (held) =>
+          Effect.fail<E | OrchestratorMcpFailure>(held ? refuseReleasingHeldQueue(here) : error),
+        ),
+      ),
+    );
   });
 
 /**
@@ -391,10 +417,14 @@ const handlers = {
           input,
           (local) =>
             Effect.gen(function* () {
-              yield* guardThread(local.threadId, "send");
+              const messagedOn = yield* guardThread(local.threadId, "send");
               const scope = yield* McpInvocationContext.McpInvocationContext;
               const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-              return yield* service.sendToThread(scope, local);
+              const send = service.sendToThread(scope, local);
+              if (messagedOn === undefined) return yield* send;
+              if ((local.answersRequestIds ?? []).length > 0)
+                return yield* refuseAnsweringOwnersCards(messagedOn);
+              return yield* keepingHeldQueue(messagedOn, send);
             }),
           // The other machine cannot read this thread, so it receives the user's words.
           (machine, remote) =>
@@ -431,6 +461,7 @@ const handlers = {
             }),
         );
       }),
+    "message",
   ),
   // A wait runs up to an hour, so a client whose sign-in is revoked meanwhile stops waiting.
   studio_thread_wait: McpToolAccess.reads((input) =>
@@ -491,7 +522,7 @@ const handlers = {
           input,
           (local) =>
             Effect.gen(function* () {
-              yield* guardThread(local.threadId, "write");
+              yield* guardThread(local.threadId, "interrupt");
               const scope = yield* McpInvocationContext.McpInvocationContext;
               const service = yield* OrchestratorMcpService.OrchestratorMcpService;
               return yield* service.interruptThread(scope, local);
@@ -499,6 +530,7 @@ const handlers = {
           interruptRemote,
         );
       }),
+    "message",
   ),
   studio_threads_stop_all: McpToolAccess.writes((input) =>
     Effect.gen(function* () {

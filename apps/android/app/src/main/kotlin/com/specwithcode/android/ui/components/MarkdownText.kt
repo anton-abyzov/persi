@@ -42,7 +42,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.layout
@@ -148,15 +147,16 @@ fun MarkdownText(
     Column(modifier, verticalArrangement = Arrangement.spacedBy(if (collapsed && isLong) 0.dp else WeaveSpacing.s2)) {
         val content: @Composable () -> Unit = {
             Column(
+                // Clip and fade sit outside the height cap: inside it they would see the full reply.
                 Modifier
+                    .then(if (isClipped) Modifier.clipToBounds() else Modifier)
+                    .then(if (fades) Modifier.drawWithContent { drawContent(); drawCollapseFade(surface) } else Modifier)
                     .layout { measurable, constraints ->
                         val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
                         if (collapsible && fullHeight != placeable.height) fullHeight = placeable.height
                         val height = if (isClipped) minOf(placeable.height, capPx) else placeable.height
                         layout(placeable.width, height.coerceIn(constraints.minHeight, constraints.maxHeight)) { placeable.place(0, 0) }
-                    }
-                    .then(if (isClipped) Modifier.clipToBounds() else Modifier)
-                    .then(if (fades) Modifier.drawWithContent { drawContent(); drawCollapseFade(surface) } else Modifier),
+                    },
             ) {
                 MarkdownBlocks(opening.blocks, links = links)
             }
@@ -192,29 +192,38 @@ private val CollapseFadeHeight = 64.dp
 /** The bottom stretch that is fully clear, so a line cut by the clip edge never shows. */
 private val CollapseClearHeight = 14.dp
 
+/** Steps in the fade, each a few dp tall: too small to see over text. */
+internal const val CollapseFadeBands = 16
+
 /**
  * Fades out the last [CollapseFadeHeight] of what was drawn into [surface], as the iPhone's
  * `CollapseFade` mask. It paints the surface colour over the text rather than masking it, so no
  * offscreen layer or blend mode is needed.
+ *
+ * The fade is solid bands, not a gradient brush: with the gradient the API 35 CI emulator went
+ * offline in 4 of 5 runs, with the bands in none of 5.
  */
 private fun DrawScope.drawCollapseFade(surface: Color) {
-    val fade = CollapseFadeHeight.toPx().coerceAtMost(size.height)
-    val clear = CollapseClearHeight.toPx().coerceAtMost(fade)
-    val top = size.height - fade
-    val bottom = size.height - clear
-    drawRect(
-        brush = Brush.verticalGradient(
-            0f to surface.copy(alpha = 0f),
-            0.45f to surface.copy(alpha = 0.45f),
-            0.8f to surface.copy(alpha = 0.8f),
-            1f to surface,
-            startY = top,
-            endY = bottom,
-        ),
-        topLeft = Offset(0f, top),
-        size = Size(size.width, bottom - top),
-    )
-    drawRect(surface, topLeft = Offset(0f, bottom), size = Size(size.width, clear))
+    val edges = collapseFadeEdges(size.height, CollapseFadeHeight.toPx(), CollapseClearHeight.toPx())
+    for (band in 0 until CollapseFadeBands) {
+        val top = edges[band].toFloat()
+        val height = edges[band + 1] - top
+        if (height <= 0f) continue
+        val alpha = (band + 0.5f) / CollapseFadeBands
+        drawRect(surface.copy(alpha = alpha), topLeft = Offset(0f, top), size = Size(size.width, height))
+    }
+    val clearTop = edges.last().toFloat()
+    drawRect(surface, topLeft = Offset(0f, clearTop), size = Size(size.width, size.height - clearTop))
+}
+
+/**
+ * The top of each fade band, then the top of the clear strip, in whole pixels. Two bands sharing
+ * a part-covered pixel row would both blend weakly there and let a line of text show through.
+ */
+internal fun collapseFadeEdges(height: Float, fade: Float, clear: Float): IntArray {
+    val top = (height - fade).coerceAtLeast(0f)
+    val bottom = (height - clear).coerceAtLeast(top)
+    return IntArray(CollapseFadeBands + 1) { (top + (bottom - top) * it / CollapseFadeBands).toInt() }
 }
 
 /** Parsed blocks, one after another. Reusable by viewers that parse once and render in pieces. */

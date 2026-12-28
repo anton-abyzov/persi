@@ -13,22 +13,36 @@ export interface DesktopUpdateNotice {
 export type DesktopUpdateNoticePoster = (notice: DesktopUpdateNotice, onClick: () => void) => void;
 
 // A notification Electron garbage-collects no longer reports its click, so
-// each one stays referenced until it is clicked or closed.
-const shownUpdateNotifications = new Set<Electron.Notification>();
+// each one stays referenced until it is clicked, closed or refused.
+const keptNotifications = new Set<Electron.Notification>();
 
-const postNativeUpdateNotice: DesktopUpdateNoticePoster = (notice, onClick) => {
+/**
+ * Posts one system notification and keeps it until its click can no longer come.
+ * `onFailed` hears why the system did not show it, when the system says so.
+ */
+export const postKeptNotification = (
+  options: { readonly title: string; readonly body: string; readonly silent?: boolean },
+  onClick: () => void,
+  onFailed?: (error: string) => void,
+): void => {
   if (typeof Electron.Notification?.isSupported !== "function") return;
   if (!Electron.Notification.isSupported()) return;
-  const notification = new Electron.Notification({ title: notice.title, body: notice.body });
-  shownUpdateNotifications.add(notification);
+  const notification = new Electron.Notification(options);
+  keptNotifications.add(notification);
   notification.on("click", () => {
-    shownUpdateNotifications.delete(notification);
+    keptNotifications.delete(notification);
     onClick();
   });
-  notification.on("close", () => shownUpdateNotifications.delete(notification));
-  notification.on("failed", () => shownUpdateNotifications.delete(notification));
+  notification.on("close", () => keptNotifications.delete(notification));
+  notification.on("failed", (_event, error) => {
+    keptNotifications.delete(notification);
+    onFailed?.(error);
+  });
   notification.show();
 };
+
+const postNativeUpdateNotice: DesktopUpdateNoticePoster = (notice, onClick) =>
+  postKeptNotification({ title: notice.title, body: notice.body }, onClick);
 
 /** How update notices reach the system; tests replace it. */
 export const DesktopUpdateNotifier = Context.Reference<DesktopUpdateNoticePoster>(

@@ -1,4 +1,5 @@
 import type { ProjectIconColor } from "@specweave-studio/contracts";
+import type { ProjectMarkShape } from "@specweave-studio/shared/projectMark";
 import { projectIconTileClassName } from "../projectIconColors";
 import { cn } from "~/lib/utils";
 
@@ -23,13 +24,54 @@ function monogramMetrics(text: string) {
   return { fontSize: 7.6, y: 10.75, letterSpacing: -0.25 };
 }
 
+// One element of the seeded motif, in the letters' colour at its own opacity.
+// Plain shapes only: no <defs>, ids or filters, so a hundred marks on one page
+// share nothing that could collide and nothing is rasterised twice.
+function MarkShape({ shape }: { readonly shape: ProjectMarkShape }) {
+  const paint = (fill: boolean, strokeWidth?: number) =>
+    fill
+      ? { fill: "currentColor", fillOpacity: shape.opacity }
+      : {
+          fill: "none",
+          stroke: "currentColor",
+          strokeOpacity: shape.opacity,
+          strokeWidth: strokeWidth ?? 0.7,
+          strokeLinecap: "round" as const,
+        };
+  switch (shape.kind) {
+    case "circle":
+      return (
+        <circle cx={shape.cx} cy={shape.cy} r={shape.r} {...paint(shape.fill, shape.strokeWidth)} />
+      );
+    case "ellipse":
+      return (
+        <ellipse
+          cx={shape.cx}
+          cy={shape.cy}
+          rx={shape.rx}
+          ry={shape.ry}
+          transform={`rotate(${shape.rotate} ${shape.cx} ${shape.cy})`}
+          {...paint(false, shape.strokeWidth)}
+        />
+      );
+    case "path":
+      return <path d={shape.d} {...paint(shape.fill, shape.strokeWidth)} />;
+  }
+}
+
+/**
+ * A project's lettered tile. With `shapes` it is the generated mark a project
+ * gets by default (1750); without, the plain monogram a user picked.
+ */
 export function ProjectMonogram({
   text,
   color,
+  shapes,
   className,
 }: {
   readonly text: string;
   readonly color: ProjectIconColor;
+  readonly shapes?: ReadonlyArray<ProjectMarkShape> | undefined;
   readonly className?: string | undefined;
 }) {
   const metrics = monogramMetrics(text);
@@ -44,12 +86,16 @@ export function ProjectMonogram({
     >
       <svg
         viewBox="0 0 16 16"
+        data-project-mark={shapes ? "generated" : "monogram"}
         className={cn(
           "size-full overflow-hidden rounded-[25%] font-sans select-none",
           projectIconTileClassName(color),
         )}
         style={{ backgroundImage: TILE_SHADE }}
       >
+        {shapes?.map((shape, index) => (
+          <MarkShape key={index} shape={shape} />
+        ))}
         <text
           x="8"
           y={metrics.y}

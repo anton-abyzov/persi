@@ -72,7 +72,7 @@ import SWCTransport
     #expect(machine.recoveryMessage.contains("Tailscale"))
     machine.status = .needsRepair
     #expect(machine.recoveryTitle == "Connection needs attention")
-    #expect(machine.recoveryMessage.hasPrefix("Use Persi to restore access."))
+    #expect(machine.recoveryMessage.hasPrefix("The direct connection expired"))
     #expect(!machine.canRetryConnection)
     machine.viaConnect = true
     machine.status = .offline

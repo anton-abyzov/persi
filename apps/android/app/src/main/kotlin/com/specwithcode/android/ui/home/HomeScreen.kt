@@ -246,7 +246,7 @@ fun HomeScreen(
                     item("empty") {
                         EmptyState(
                             "No projects yet",
-                            if (state.machines.isEmpty()) "Pair a machine to see its projects here." else "Projects you create in Persi on your computer show up here.",
+                            if (state.machines.isEmpty()) "Connect a computer to see its projects here." else "Projects you create in Persi on your computer show up here.",
                         )
                     }
                 }

@@ -6865,7 +6865,9 @@ export function makeAcpAdapterV2(
             .pipe(
               Effect.provideService(
                 CurrentProviderProcessOwner,
-                threadId === null ? undefined : { threadId },
+                threadId === null
+                  ? { providerInstanceId: options.instanceId }
+                  : { threadId, providerInstanceId: options.instanceId },
               ),
               Effect.provideService(Scope.Scope, runtimeScope),
               Effect.provideService(Crypto.Crypto, options.crypto),
@@ -6947,7 +6949,9 @@ export function makeAcpAdapterV2(
               .pipe(
                 Effect.provideService(
                   CurrentProviderProcessOwner,
-                  threadId === null ? undefined : { threadId },
+                  threadId === null
+                    ? { providerInstanceId: options.instanceId }
+                    : { threadId, providerInstanceId: options.instanceId },
                 ),
                 Effect.provideService(Scope.Scope, replacementScope),
                 Effect.provideService(Crypto.Crypto, options.crypto),

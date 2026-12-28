@@ -51,7 +51,7 @@ Tailscale and no router forwarding. In the desktop app on the host, open the acc
 sidebar and choose **Sign in to Persi**, then enable
 **Persi remote access** for that environment in **Settings → Machines**.
 The account is optional: without it, Persi runs the same on this machine
-and you can still pair devices directly.
+and you can still [connect without an account](#connect-without-an-account).
 
 For a command-line host, run:
 
@@ -74,12 +74,27 @@ connection. Pull request diffs and provider settings keep working after the
 previous credential expires. A failed renewal affects that request; it does not
 disconnect an otherwise healthy conversation.
 
-## Pair over a LAN or private network
+## Connect without an account
 
-Use direct pairing when the other device can reach the host's network address.
+Use a QR code or a connection link when the other device can reach the host's network address: on
+the same network, over Tailscale or at a public address.
+
+To connect a phone:
+
+1. On the computer, open Persi, go to **Settings → Machines** and press **Add a device or machine**.
+2. Choose **A phone**, then **Show QR code**. If the computer has no address a phone can reach yet,
+   Persi says what to turn on: **Network access** or **Tailscale HTTPS**.
+3. On the phone, scan the QR code in the Persi app. You can also copy the connection link and paste
+   it there.
+
+The QR code and the link hold the same one-time code. It works once and lasts 5 minutes. One phone
+can connect to several computers: show a new QR code on each. See
+[Connect an iPhone to your computers](./phone.md#connect-an-iphone-to-your-computers).
+
+### Connect a browser or another desktop app
 
 On a desktop host, open **Settings → Machines**, enable **Network access**,
-then create a pairing link using an address the other device can reach. Changing
+then create a connection link using an address the other device can reach. Changing
 network access restarts the desktop app. You can turn it off in the same place.
 
 For a command-line host, replace `<private-ip>` with the host's LAN or tailnet
@@ -95,13 +110,13 @@ If a server is already running, generate a fresh link without restarting it:
 persi pair
 ```
 
-Scan the QR code on your phone, or paste the pairing URL under **Settings →
-Machines → Advanced → Saved connections → Add connection** in the receiving app.
+Scan the QR code it prints with the Persi app on your phone, or paste the connection link under
+**Settings → Machines → Advanced → Saved connections → Add connection** in the receiving app.
 Connection settings are under **Settings → Machines** on web and desktop, and in
 the **Machines** card in the phone app's **Settings**. A loopback address
 such as `127.0.0.1` reaches only the device opening the link.
 
-Pairing authorizes that device for future connections. Use a fresh one-time link
+This authorizes that device for future connections. Use a fresh one-time link
 for each new device; you do not need the original token to reconnect. Links
 created in Settings can only be copied from the client that created them while
 its Machines page stays open. If you leave or reload that page, create
@@ -135,7 +150,7 @@ configured as trusted. Revoke a device later under **Settings → Machines**.
 ### Who can approve a device
 
 Approvals are per machine. A device waiting on a machine shows a six-character
-code, and only these can type it there:
+approval code, and only these can type it there:
 
 - The Persi app on that machine.
 - On a machine without the app, a browser signed in with the startup link that
@@ -196,8 +211,8 @@ On web and desktop, select the route count under the machine's name in
 **Settings → Machines** to see its routes. Drag a route to change the order,
 or remove it. The phone app picks the route by itself, and you cannot reorder
 routes there. On the phone, open a machine to choose **Reconnect**,
-**Disconnect** or **Pair again**; **Add a device or machine** is in the list of
-machines. Signing out of Persi removes only that route; a machine
+**Disconnect** or **Connect again**; **Add another computer** is at the end of the
+list of machines. Signing out of Persi removes only that route; a machine
 you can still reach another way stays saved.
 
 ### Balance new threads across machines
@@ -241,7 +256,7 @@ For an already-running server:
 persi pair --tailscale
 ```
 
-The pairing link uses an address such as `https://machine.tailnet.ts.net/`.
+The connection link uses an address such as `https://machine.tailnet.ts.net/`.
 The mapping created by `pair --tailscale` persists across restarts. Remove its
 default-port mapping with:
 
@@ -256,11 +271,11 @@ If that port is already in use, choose another with
 
 No hosted web app is published yet. A hosted deployment of the web app needs an HTTPS
 endpoint. It connects directly
-to your server; a hosted pairing link does not make an unreachable backend
+to your server; a hosted connection link does not make an unreachable backend
 reachable or convert HTTP to HTTPS.
 
-For a plain HTTP LAN endpoint, use the direct pairing URL in a browser that can
-open it, or pair from the desktop app. On mobile, an IP address entered without a
+For a plain HTTP LAN endpoint, use the connection link in a browser that can
+open it, or connect from the desktop app. On mobile, an IP address entered without a
 scheme uses HTTP, so include `https://` when your server uses HTTPS.
 
 ## Desktop-managed SSH
@@ -362,8 +377,8 @@ through its MCP server. See [outside agents](./outside-agents.md) for setup.
 ## Manage or revoke access
 
 On the host, **Settings → Machines** lets authorized administrators create
-pairing links and revoke client sessions. Revoking an unused link prevents new
-pairings; revoke a device's session to remove its existing access. Command-line
+connection links and revoke client sessions. Revoking an unused link stops anyone from
+using it; revoke a device's session to remove its existing access. Command-line
 management is available through `persi auth --help`.
 
 A session with an open connection stays listed after its access credential
@@ -381,12 +396,12 @@ The selected scopes replace the default permissions. The same option works with
 standard client permissions and issued bearer sessions retain administrative
 permissions.
 
-To change an existing client's permissions, create a fresh pairing link with the
+To change an existing client's permissions, create a fresh connection link with the
 scopes it needs. In a browser opened directly on the environment, open that link
 to replace the browser's current grant. For a saved remote environment, use
-**Add connection** on web and desktop, or **Pair again** on the machine's page on
-the phone, with the fresh link or code; pairing the same environment replaces its
-saved grant. Reconnecting alone does not change permissions.
+**Add connection** on web and desktop, or **Connect again** on the machine's page on
+the phone, with the fresh link or QR code; connecting to the same environment again
+replaces its saved grant. Reconnecting alone does not change permissions.
 
 Grouping checkouts does not combine their permissions. Shared project settings
 require `orchestration:operate` on every member environment; actions on one
@@ -402,7 +417,7 @@ Settings changes, provider management, and environment maintenance can be grante
 separately from access administration. New standard pairings include these
 permissions. Existing clients can stay connected after an update, but newly separated
 features may require pairing again with the permissions they need. Older clients
-may show controls that the server denies. Create a fresh pairing link to change
+may show controls that the server denies. Create a fresh connection link to change
 a client's permissions.
 
 `filesystem:read` allows browsing host files, opening workspace files, and viewing
@@ -444,7 +459,7 @@ On a command-line host, `persi connect unlink` disables exposure while retaining
 your login; `persi connect logout` also clears that login. Background-service
 [removal](./background-service.md#manage-the-service) is separate.
 
-Treat pairing URLs and authorization codes as passwords. Do not include them in
+Treat connection links, QR codes and authorization codes as passwords. Do not include them in
 screenshots, logs, or bug reports.
 
 ## Troubleshoot remote access

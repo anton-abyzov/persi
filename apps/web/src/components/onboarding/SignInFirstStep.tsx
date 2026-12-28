@@ -314,7 +314,7 @@ export function SignInFirstStep({
       {linked && email ? (
         <p className="mt-3 text-sm text-muted-foreground" data-testid="sign-in-first-phone">
           {tx(
-            "Your phone: get Persi at specwithcode.com/get and sign in as {account}. This {machine} shows up there by itself.",
+            "Your phone: get Persi from the App Store or Google Play and sign in as {account}. This {machine} shows up there by itself, with every other computer on this account.",
             { account: email, machine },
           )}
         </p>

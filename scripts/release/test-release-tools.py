@@ -22,6 +22,7 @@ sys.path.insert(0, str(HERE))
 
 os.environ.pop('GITHUB_REPOSITORY', None)  # The tests expect the default repository, not a CI run's own.
 import release_tools  # noqa: E402
+import release_context  # noqa: E402
 
 GIT = ['git', '-c', 'user.name=Release Test', '-c', 'user.email=release-test@example.invalid',
        '-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=main']
@@ -200,6 +201,110 @@ class Versions(unittest.TestCase):
 
 
 class Notes(Temporary):
+    def test_verified_public_context(self):
+        sha, snapshot = 'a' * 40, 'b' * 40
+        pr = {'mergeCommit': {'oid': sha}, 'headRefName': 'fix/2074-viewer',
+              'body': 'Do not print this.\r\n## Release note\r\n\r\nReconnect without losing your place.\r\n\r\nPrivate notes.'}
+        data = {'app': {'isPrivate': False, 'p91': pr, 'p92': pr},
+                'umb': {'isPrivate': False, 'ref': {'target': {'oid': snapshot}}}}
+        entries = [{'type': 'tree', 'name': '2074-viewer'}]
+        tree = {'repository': {'object': {'entries': entries}}}
+        records = [('feat(web): reconnect (#91)', '', '', sha), ('fix: other (#92)', '', '', 'c' * 40)]
+        def render():
+            with mock.patch.object(release_context, 'query', side_effect=[data, tree]):
+                metadata = release_context.public_data([(r[3], r[0]) for r in records])
+            return '\n'.join(release_tools.release_sections(records, True, metadata))
+        result = render()
+        self.assertIn('Reconnect without losing your place.', result)
+        self.assertNotIn('Private', result)
+        self.assertIn('/persi/pull/91', result)
+        self.assertNotIn('/pull/92', result)
+        self.assertIn('/tree/' + snapshot + '/.specweave/increments/2074-viewer', result)
+        entries[0]['name'] = '2074-t' + '3code'
+        self.assertNotIn('/tree/', render())
+        self.assertIn('/pull/91', render())
+        entries[0]['name'] = '2074-viewer'
+        entries.append({'type': 'tree', 'name': '2074-another'})
+        self.assertNotIn('/tree/', render())
+        entries.pop()
+        data['umb']['isPrivate'] = True
+        self.assertNotIn('specweave-umb', render())
+        data['app']['isPrivate'] = True
+        self.assertNotIn('https:', render())
+
+    def test_untrusted_copy_and_fallback(self):
+        for unsafe in ['@people', '[link](url)', '<img>', 'https://example.com', '#45', 'x' * 401]:
+            pr = {'body': '## Release note\n' + unsafe, 'files': {'nodes': [{'path': 'docs/user/chat-history.md'}]}}
+            self.assertEqual(release_context.context('x', pr)[3], 'Updated guides: chat history.')
+        self.assertEqual(release_context.context('x', {'body': 'Part of increment 2042-test'})[0], '2042')
+        self.assertEqual(release_context.context('x', {'body': '## Summary\nUnreviewed details.'})[3], '')
+
+    def test_future_guides_and_partial_results(self):
+        sha = 'a' * 40
+        pr = {'mergeCommit': {'oid': sha}, 'headRefName': 'fix/2026-12-27-guides',
+              'body': '## Release note\n\nIn 1.3.44 use Settings > Updates on macOS/Linux.',
+              'files': {'nodes': [{'path': 'docs/user/updates.md'}]}}
+        payload = {'errors': [{'type': 'NOT_FOUND'}], 'data': {
+            'app': {'isPrivate': False, 'p42': pr, 'p43': None},
+            'umb': {'isPrivate': False, 'ref': None}}}
+        response = subprocess.CompletedProcess([], 1, stdout=json.dumps(payload))
+        with mock.patch.object(subprocess, 'run', return_value=response):
+            metadata = release_context.public_data([(sha, 'docs: update (#42)'), ('b' * 40, 'other (#43)')])
+        for title in ('docs: explain updates', 'Add an update guide'):
+            result = '\n'.join(release_tools.release_sections([(title + ' (#42)', '', '', sha)], True, metadata))
+            self.assertIn('### Guides and docs', result)
+            self.assertIn('Settings > Updates on macOS/Linux', result)
+            self.assertIn('/pull/42', result)
+            self.assertNotIn('Maintenance', result)
+            self.assertNotIn('Highlights', result)
+        self.assertIsNone(release_context.context(sha, pr)[0])
+
+    def test_internal_docs_stay_in_maintenance(self):
+        pr = {'files': {'nodes': [{'path': 'apps/server/AGENTS.md'}]}}
+        records = [('docs: update server instructions (#42)', '', '', 'a')]
+        result = release_tools.release_sections(records, True, ({'a': ('42', pr)}, {}))
+        self.assertIn('<details><summary>Maintenance</summary>', result)
+        self.assertNotIn('### Guides and docs', result)
+        pr['files'] = {'nodes': None, 'pageInfo': None}
+        self.assertEqual(release_context.context('a', pr)[3], '')
+
+    def test_incomplete_files_never_guess_ui_location(self):
+        files = {'nodes': [{'path': 'apps/server/src/auth/RpcAuthorization.ts'},
+                           {'path': 'apps/web/src/mods/ModApprovalCard.tsx'}]}
+        self.assertEqual(release_context.context('x', {'files': files})[3], 'Affected areas: web app, server.')
+        files['pageInfo'] = {'hasNextPage': True}
+        self.assertEqual(release_context.context('x', {'files': files})[3], '')
+
+    def test_distinct_secondary_changes_and_revert_survive(self):
+        records = [('1234: feat: add themes', '', '', 'a'), ('1234: fix: menus', 'Keep menus open', '', 'b'),
+                   ('revert: 1234: add fonts', '', '', 'c'), ('1234: feat: add fonts', '', '', 'd')]
+        result = '\n'.join(release_tools.release_sections(records, True, ({}, {})))
+        self.assertIn('Add themes', result)
+        self.assertIn('Keep menus open', result)
+        self.assertIn('### Improvements and fixes\n\n- Rolled back “add fonts”', result)
+        self.assertEqual(result.count('fonts'), 1)
+
+    def test_real_recent_public_ranges(self):
+        cases = [
+            ('f573005bc', 'Say exactly when a thread can move (#2113)'),
+            ('7afa1796c', "Say that a helper's routine also stops a move, fix archived benchmark paths (#2115)"),
+            ('493efd6e5', 'Screen viewer: a designed stage, header and ended, waiting and error states (#2116)'),
+            ('a788aa25e', "Screen viewer: a locked machine's notice gets its own mark (#2118)"),
+            ('10e7bd671', 'ci: enforce exact-once server shard indices in verdict merge (#2122)'),
+        ]
+        verified, records = {}, []
+        for short, subject in cases:
+            sha = next(key for key in release_context.COPY if key.startswith(short))
+            verified[sha] = (subject[-5:-1], {})
+            records.append((subject, '', '', sha))
+        result = '\n'.join(release_tools.release_sections(records, True, (verified, {'2067': 'snapshot'})))
+        for text in ('Guide update', 'keep running', 'redirect the routine', 'distinct icon', '/pull/2115',
+                     '/pull/2113', 'Increment 2067', 'Maintenance', 'duplicate server test groups'):
+            self.assertIn(text, result)
+        self.assertEqual(result.count('Increment 2067'), 1)
+        self.assertLess(result.index('### Highlights'), result.index('<details>'))
+        self.assertEqual(release_tools.public_notes(result), result)
+
     def test_priority_and_identity(self):
         records = [
             ('fix(web): 1234: repaint button (#11)', '', ''),
@@ -306,7 +411,7 @@ Full access: Git work for the task needs no approval (#2068)
                                   text=True, env=GIT_ENV).stdout.strip()
 
         base = commit('Previous release')
-        commit('Show usage per project (#250)')
+        usage = commit('Show usage per project (#250)')
         # A subject the public notes check refuses never reaches the draft, so a release cut by a
         # workflow does not stop for a hand edit. Assembled so this file passes the same check.
         commit('README: when %s resumes (#251)' % ('T' + '3 Code'))
@@ -317,6 +422,19 @@ Full access: Git work for the task needs no approval (#2068)
         commit('fix: folded (#253)\r\n\r\nRelease-note: First part\r\n  second part\r\nRelease-priority: highlight\r\n')
         head = commit('Prepare Persi 1.2.0 release')
         text = release_tools.notes(repo, head, '1.2.0', base)
+        rules = self.root / 'public.json'
+        rules.write_text(json.dumps({'deny': ['blocked-slug']}))
+        metadata = ({usage: ('250', {'headRefName': 'fix/2074-viewer'})},
+                    {'2074': 'https://github.com/example/2074-blocked-slug'})
+        with mock.patch.object(release_context, 'public_data', return_value=metadata), mock.patch.dict(
+                os.environ, STUDIO_PUBLIC_RULES=str(rules)):
+            self.assertEqual(release_tools.notes(repo, head, '1.2.0', base, public_context=True), text)
+        with mock.patch.object(release_context, 'public_data', side_effect=subprocess.TimeoutExpired('gh', 10)):
+            self.assertEqual(release_tools.notes(repo, head, '1.2.0', base, public_context=True), text)
+        with mock.patch.object(release_tools, 'PRIVATE_REPO', 'acme/dev'), mock.patch.object(
+                release_context, 'public_data') as fetch:
+            self.assertEqual(release_tools.notes(repo, head, '1.2.0', base, public_context=True), text)
+            fetch.assert_not_called()
         self.assertNotIn('unfinished', text)
         self.assertIn('### Highlights\n\n- First part second part\n- Share a project\n', text)
         self.assertIn('Share a project ([#252]', release_tools.notes(repo, head, '1.2.0', base, True))

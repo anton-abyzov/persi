@@ -55,7 +55,7 @@ struct ConnectPhonesCard: View {
     }
   }
 
-  static let footer = "A removed phone signs out and can't reach your Macs until it signs in again."
+  static let footer = "A removed phone signs out and can't reach your computers until it signs in again."
 
   /// `isThisPhone` is set when the relay marks the row as the caller's
   /// session or its device id is this phone's own, so removing it here is
@@ -66,8 +66,8 @@ struct ConnectPhonesCard: View {
 
   static func confirmMessage(_ phone: ConnectPhone) -> String {
     phone.isThisPhone
-      ? "This signs this iPhone out of Persi. It forgets the Macs it reached through your account; Macs you paired with a link or QR code stay."
-      : "\(phone.title) stops getting notifications and signs out. It can't reach your Macs until it signs in again."
+      ? "This signs this iPhone out of Persi. It forgets the computers it reached through your account. Computers you connected with a QR code stay."
+      : "\(phone.title) stops getting notifications and signs out. It can't reach your computers until it signs in again."
   }
 
   private func load() async {

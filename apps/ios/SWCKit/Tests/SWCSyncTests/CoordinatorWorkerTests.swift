@@ -77,6 +77,17 @@ struct CoordinatorWorkerTests {
     )
     #expect(ThreadAttention.personRequest(nestedSecret)?.id == nestedSecret.pendingRuntimeRequest?.id)
 
+    // A mod's approval card is the person's alone, also when a subagent proposed the mod.
+    var nestedMod = try child("nested-mod", parent: "worker_1")
+    nestedMod.pendingRuntimeRequest = PendingRuntimeRequestSummary(
+      id: "mod-approve:usage-pane:" + String(repeating: "c", count: 64) + ":n1",
+      kind: .userInput,
+      createdAt: now
+    )
+    #expect(ThreadAttention.personRequest(nestedMod)?.id == nestedMod.pendingRuntimeRequest?.id)
+    #expect(ShellSummaries.activity(nestedMod) == .needsYou)
+    #expect(ThreadAttention.isPersonOnlyQuestionCard("update-reopen:mod-approve:usage-pane:abc:n1"))
+
     var coordinatorWorker = try child("coord-worker", parent: "project-coordinator:proj_1")
     coordinatorWorker.pendingRuntimeRequest = PendingRuntimeRequestSummary(
       id: "ask-user:worker:1",

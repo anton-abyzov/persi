@@ -86,6 +86,7 @@ import { PierreEntryIcon } from "./chat/PierreEntryIcon";
 import { PinnedPageTabIcon } from "./chat/PinnedPageTab";
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
+import { ModPaneSurfaceIcon, modPaneSurfaceTitle } from "../mods/ModPaneTab";
 
 interface RightPanelTabsProps {
   mode: PreviewPanelMode;
@@ -638,6 +639,8 @@ function surfaceTitle(
       return surface.reference.title;
     case "device":
       return surface.title ?? surface.target?.name ?? "Device";
+    case "mod-pane":
+      return modPaneSurfaceTitle(surface);
     case "preview": {
       const snapshot = surface.resourceId ? sessions[surface.resourceId] : null;
       if (!snapshot || snapshot.navStatus._tag === "Idle") return "Browser";
@@ -719,6 +722,8 @@ function SurfaceIcon({
       );
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
+    case "mod-pane":
+      return <ModPaneSurfaceIcon />;
     case "page":
       return <PinnedPageTabIcon />;
     case "device":

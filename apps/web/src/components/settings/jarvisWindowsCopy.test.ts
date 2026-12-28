@@ -287,6 +287,7 @@ describe("hearingCheckCopy on Windows", () => {
       "noPermission",
       "noRecognizer",
       "noMicrophone",
+      "startTimeout",
       "unavailable",
       "heard",
     ] as const) {
