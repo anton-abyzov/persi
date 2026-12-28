@@ -2,18 +2,23 @@
 // that belongs to an input method's composition is left to it. A desktop window narrower
 // than the phone breakpoint still sends on Enter and keeps focus; a touch phone or tablet, in
 // either orientation, keeps Return for new lines.
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+const assert = NodeAssert.default;
+
 const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : "playwright"
+  process.env.PLAYWRIGHT_MODULE
+    ? NodeURL.pathToFileURL(process.env.PLAYWRIGHT_MODULE).href
+    : "playwright"
 );
 const output =
   process.env.UI_EVIDENCE_DIR ?? process.env.PROJECT_UI_OUTPUT ?? "/tmp/studio-project-ui";
 const port = Number(process.env.PROJECT_UI_PORT ?? 5788);
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE ?? process.env.PLAYWRIGHT_EXECUTABLE_PATH;
-await fs.mkdir(output, { recursive: true });
+await NodeFSP.mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   ...(executablePath ? { executablePath } : {}),
@@ -46,7 +51,7 @@ try {
     await page.keyboard.type("second line");
     assert.equal(await input.inputValue(), "First line\nsecond line");
     assert.deepEqual(await sends(page), []);
-    await page.screenshot({ path: path.join(output, "enter-desktop-before.png") });
+    await page.screenshot({ path: NodePath.join(output, "enter-desktop-before.png") });
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => window.__projectCalls.some((c) => c.command === "send"));
     assert.deepEqual(await sends(page), ["First line\nsecond line"]);
@@ -96,7 +101,7 @@ try {
     await page.waitForTimeout(300);
     assert.deepEqual(composing, [false, false]);
     assert.deepEqual(await sends(page), ["First line\nsecond line"]);
-    await page.screenshot({ path: path.join(output, "enter-composition.png") });
+    await page.screenshot({ path: NodePath.join(output, "enter-composition.png") });
     results.push({ case: "Enter during composition does not send", defaultPrevented: composing });
     // After composition the next Enter sends.
     await page.keyboard.press("Enter");
@@ -132,7 +137,7 @@ try {
     await page.waitForFunction(() => document.querySelector("#project-prompt").value === "");
     // A hardware keyboard keeps typing: the composer still holds focus after the send.
     assert.equal(await page.evaluate(() => document.activeElement?.id), "project-prompt");
-    await page.screenshot({ path: path.join(output, "enter-narrow-desktop.png") });
+    await page.screenshot({ path: NodePath.join(output, "enter-narrow-desktop.png") });
     results.push({ case: "600px desktop window Enter sends and keeps focus" });
     assert.deepEqual(errors, []);
     await context.close();
@@ -151,7 +156,7 @@ try {
     await page.waitForTimeout(300);
     assert.equal(await input.inputValue(), "On a phone\n");
     assert.deepEqual(await sends(page), []);
-    await page.screenshot({ path: path.join(output, "enter-phone.png") });
+    await page.screenshot({ path: NodePath.join(output, "enter-phone.png") });
     await page.locator('[aria-label="Send to coordinator"]').tap();
     await page.waitForFunction(() => window.__projectCalls.some((c) => c.command === "send"));
     results.push({ case: "touch phone Return is a new line; Send button sends" });
@@ -175,12 +180,15 @@ try {
     await page.waitForTimeout(300);
     assert.equal(await input.inputValue(), "Sideways\n");
     assert.deepEqual(await sends(page), []);
-    await page.screenshot({ path: path.join(output, "enter-landscape-phone.png") });
+    await page.screenshot({ path: NodePath.join(output, "enter-landscape-phone.png") });
     results.push({ case: "844px landscape touch phone Return is a new line" });
     assert.deepEqual(errors, []);
     await context.close();
   }
-  await fs.writeFile(path.join(output, "enter-send.json"), JSON.stringify(results, null, 2));
+  await NodeFSP.writeFile(
+    NodePath.join(output, "enter-send.json"),
+    JSON.stringify(results, null, 2),
+  );
   console.log(JSON.stringify(results, null, 2));
 } finally {
   await browser.close();

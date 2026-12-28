@@ -1,12 +1,17 @@
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+const assert = NodeAssert.default;
+
 const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : "playwright"
+  process.env.PLAYWRIGHT_MODULE
+    ? NodeURL.pathToFileURL(process.env.PLAYWRIGHT_MODULE).href
+    : "playwright"
 );
 const output = process.env.PROJECT_UI_OUTPUT ?? "/tmp/studio-project-ui";
-await fs.mkdir(output, { recursive: true });
+await NodeFSP.mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
@@ -14,7 +19,7 @@ const browser = await chromium.launch({
     : {}),
 });
 const shot = (page, name) =>
-  page.screenshot({ path: path.join(output, `0980-${name}.png`), fullPage: true });
+  page.screenshot({ path: NodePath.join(output, `0980-${name}.png`), fullPage: true });
 const fitsWidth = (page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
@@ -171,8 +176,8 @@ try {
   await shot(page, "routines-mobile-form");
   assert.deepEqual(errors, []);
 
-  await fs.writeFile(
-    path.join(output, "0980-routines-evidence.json"),
+  await NodeFSP.writeFile(
+    NodePath.join(output, "0980-routines-evidence.json"),
     JSON.stringify(
       {
         scope:

@@ -1,11 +1,14 @@
 // Real ProjectRow and attention aggregation; isolated data, no live stores/providers.
-import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+
+const assert = NodeAssert.default;
+
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
 process.env.PWDEBUG = "0";
 process.env.PLAYWRIGHT_HTML_OPEN = "never";
 const output = process.env.UI_EVIDENCE_DIR ?? "/tmp/badge-stability-evidence";
-await mkdir(output, { recursive: true });
+await NodeFSP.mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.PLAYWRIGHT_EXECUTABLE
@@ -75,7 +78,7 @@ try {
       });
       await page.close();
     }
-  await writeFile(`${output}/receipt.json`, JSON.stringify(receipt, null, 2));
+  await NodeFSP.writeFile(`${output}/receipt.json`, JSON.stringify(receipt, null, 2));
   console.log(JSON.stringify(receipt));
 } finally {
   await browser.close();

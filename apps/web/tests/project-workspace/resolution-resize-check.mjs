@@ -1,9 +1,12 @@
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import { pathToFileURL } from "node:url";
-const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeURL from "node:url";
+
+const assert = NodeAssert.default;
+
+const { chromium } = await import(NodeURL.pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 const output = process.env.PROJECT_UI_OUTPUT ?? "/tmp/studio-resolution-resize";
-await fs.mkdir(output, { recursive: true });
+await NodeFSP.mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH,
@@ -74,7 +77,7 @@ try {
   await page.locator("#project-prompt:visible").waitFor();
   assert.equal(await panel.isVisible(), false);
   assert.deepEqual(errors, []);
-  await fs.writeFile(
+  await NodeFSP.writeFile(
     `${output}/receipt.json`,
     JSON.stringify(
       {

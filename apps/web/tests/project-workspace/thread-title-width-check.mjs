@@ -1,6 +1,9 @@
 // How much of a long thread name the header shows at each panel width. Headless.
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+
+const assert = NodeAssert.default;
+
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
 const output = process.env.PROJECT_UI_OUTPUT ?? "/tmp/studio-thread-title-width";
 const assertRoom = process.env.THREAD_TITLE_ASSERT === "1";
@@ -17,7 +20,7 @@ const widths = [
   [960, 380],
   [1200, 500],
 ];
-await fs.mkdir(output, { recursive: true });
+await NodeFSP.mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH,
@@ -91,7 +94,7 @@ try {
     await header.screenshot({ path: `${output}/header-renaming.png` });
   }
   assert.deepEqual(errors, []);
-  await fs.writeFile(
+  await NodeFSP.writeFile(
     `${output}/receipt.json`,
     JSON.stringify({ headless: true, results }, null, 2),
   );

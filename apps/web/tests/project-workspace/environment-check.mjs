@@ -1,12 +1,15 @@
 // Actual production components with explicitly mocked host operations. No provider execution.
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+
+const assert = NodeAssert.default;
+
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
 process.env.PWDEBUG = "0";
 process.env.PLAYWRIGHT_HTML_OPEN = "never";
 const output = process.env.UI_EVIDENCE_DIR;
 assert(output, "Use a new explicit evidence directory");
-await fs.mkdir(output, { recursive: false });
+await NodeFSP.mkdir(output, { recursive: false });
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.PLAYWRIGHT_EXECUTABLE
@@ -133,7 +136,7 @@ try {
     }
   checks.push("390/768/1440 light and dark settings stay within viewport bounds");
   assert.deepEqual(errors, []);
-  await fs.writeFile(
+  await NodeFSP.writeFile(
     `${output}/receipt.json`,
     JSON.stringify(
       {

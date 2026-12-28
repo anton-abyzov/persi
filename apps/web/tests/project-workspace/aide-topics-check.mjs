@@ -1,12 +1,17 @@
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+const assert = NodeAssert.default;
+
 const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : "playwright"
+  process.env.PLAYWRIGHT_MODULE
+    ? NodeURL.pathToFileURL(process.env.PLAYWRIGHT_MODULE).href
+    : "playwright"
 );
 const output = process.env.PROJECT_UI_OUTPUT ?? "/tmp/studio-project-ui";
-await fs.mkdir(output, { recursive: true });
+await NodeFSP.mkdir(output, { recursive: true });
 const origin = `http://127.0.0.1:${process.env.PROJECT_UI_PORT ?? 5788}`;
 const browser = await chromium.launch({
   headless: true,
@@ -16,7 +21,7 @@ const browser = await chromium.launch({
   ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}),
 });
 const shot = (page, name) =>
-  page.screenshot({ path: path.join(output, `1190-${name}.png`), fullPage: false });
+  page.screenshot({ path: NodePath.join(output, `1190-${name}.png`), fullPage: false });
 // Every word the pane and an open thread's header show or announce, without the
 // thread titles, which are the person's own words.
 const paneWords = (page) =>

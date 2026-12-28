@@ -1,11 +1,14 @@
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
-const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+const assert = NodeAssert.default;
+
+const { chromium } = await import(NodeURL.pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 const output = process.env.UI_EVIDENCE_DIR;
 const port = Number(process.env.PROJECT_UI_PORT ?? 5797);
-await fs.mkdir(output, { recursive: true });
+await NodeFSP.mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH,
@@ -97,7 +100,7 @@ try {
       assert.equal(await page.evaluate(() => window.__recoveryUploads.length), 2);
       assert.equal(await page.locator("#project-prompt").inputValue(), "Preserve my unsent draft");
       await page.screenshot({
-        path: path.join(output, `${viewport.width}-${scenario}.png`),
+        path: NodePath.join(output, `${viewport.width}-${scenario}.png`),
         fullPage: true,
         animations: "disabled",
       });
@@ -152,7 +155,7 @@ try {
       assert.equal(await page.evaluate(() => window.__recoveryUploads.length), 0);
       assert.equal(await page.evaluate(() => window.__recoveryAssets.length), 0);
       await page.screenshot({
-        path: path.join(output, `${viewport.width}-${scenario}-reload.png`),
+        path: NodePath.join(output, `${viewport.width}-${scenario}-reload.png`),
         fullPage: true,
         animations: "disabled",
       });
@@ -173,8 +176,8 @@ try {
     }
   }
 } finally {
-  await fs.writeFile(
-    path.join(output, "recovery-race-results.json"),
+  await NodeFSP.writeFile(
+    NodePath.join(output, "recovery-race-results.json"),
     JSON.stringify(results, null, 2),
   );
   await browser.close();

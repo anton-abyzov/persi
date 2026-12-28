@@ -2,17 +2,19 @@
 // worker whose turn ended with live background commands, and a remote worker
 // read that has not answered. Run with the fixture served (serve.mjs);
 // PWDEBUG=0, PLAYWRIGHT_HTML_OPEN=never. UI_EXPECT=before only captures.
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+const assert = NodeAssert.default;
 
 process.env.PWDEBUG = "0";
 process.env.PLAYWRIGHT_HTML_OPEN = "never";
-const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
+const { chromium } = await import(NodeURL.pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 const output = process.env.UI_EVIDENCE_DIR ?? "/tmp/swc-background-work-evidence";
 const name = process.env.UI_SHOT_NAME ?? "after";
-await fs.mkdir(output, { recursive: true });
+await NodeFSP.mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
@@ -42,8 +44,8 @@ try {
       .getAttribute("data-tone")
       .catch(() => null),
   };
-  await page.screenshot({ path: path.join(output, `${name}.png`) });
-  await fs.writeFile(path.join(output, `${name}.json`), JSON.stringify(receipt, null, 2));
+  await page.screenshot({ path: NodePath.join(output, `${name}.png`) });
+  await NodeFSP.writeFile(NodePath.join(output, `${name}.json`), JSON.stringify(receipt, null, 2));
   console.log(JSON.stringify(receipt));
   if (process.env.UI_EXPECT !== "before") {
     assert.ok(receipt.waiting.some((row) => row.includes("Tournament chat video")));

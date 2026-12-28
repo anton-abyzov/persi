@@ -1,11 +1,13 @@
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 
-const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
+const assert = NodeAssert.default;
+
+const { chromium } = await import(NodeURL.pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 const output = process.env.UI_EVIDENCE_DIR ?? "/tmp/swc-blocked-attention-evidence";
-await fs.mkdir(output, { recursive: true });
+await NodeFSP.mkdir(output, { recursive: true });
 const browser = await chromium.launch({ headless: true });
 const receipts = [];
 try {
@@ -47,7 +49,7 @@ try {
         false,
       );
       await page.screenshot({
-        path: path.join(output, `blocked-${width}-${theme}.png`),
+        path: NodePath.join(output, `blocked-${width}-${theme}.png`),
         fullPage: true,
       });
       receipts.push({ width, theme, waitingRows: 5, idleRows: 0, attention: 6 });
@@ -55,7 +57,7 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
-  await fs.writeFile(path.join(output, "receipt.json"), JSON.stringify(receipts, null, 2));
+  await NodeFSP.writeFile(NodePath.join(output, "receipt.json"), JSON.stringify(receipts, null, 2));
   console.log(JSON.stringify(receipts));
 } finally {
   await browser.close();

@@ -1,9 +1,9 @@
 // Double-clicking the title of a thread on another machine, headless.
-import fs from "node:fs/promises";
+import * as NodeFSP from "node:fs/promises";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
 const output = process.env.PROJECT_UI_OUTPUT ?? "/tmp/studio-remote-rename";
 const threadId = process.env.REMOTE_RENAME_THREAD ?? "remote-worker";
-await fs.mkdir(output, { recursive: true });
+await NodeFSP.mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH,
@@ -30,7 +30,7 @@ try {
     toast: await page.locator("[data-slot='toast-title']").allInnerTexts(),
   };
   await header.screenshot({ path: `${output}/remote-header.png` });
-  await fs.writeFile(`${output}/receipt.json`, JSON.stringify(result, null, 2));
+  await NodeFSP.writeFile(`${output}/receipt.json`, JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));
 } finally {
   await browser.close();

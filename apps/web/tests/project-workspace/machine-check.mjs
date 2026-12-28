@@ -1,11 +1,14 @@
 // Run against serve.mjs. Checks the coordinator machine choice for a project on two machines.
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+
+const assert = NodeAssert.default;
+
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 process.env.PWDEBUG = "0";
 process.env.PLAYWRIGHT_HTML_OPEN = "never";
 const output = process.env.UI_EVIDENCE_DIR ?? "/tmp/studio-coordinator-machine";
-await fs.mkdir(output, { recursive: true });
+await NodeFSP.mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.PLAYWRIGHT_EXECUTABLE

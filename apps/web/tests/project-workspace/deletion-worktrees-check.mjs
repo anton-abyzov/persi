@@ -1,13 +1,16 @@
 // Run against serve.mjs. The project's worktrees and their removal are in-memory fixtures;
 // the real reading and guarded removal are covered by apps/server/src/project/ProjectWorktreeCleanup.test.ts.
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+
+const assert = NodeAssert.default;
+
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 process.env.PWDEBUG = "0";
 process.env.PLAYWRIGHT_HTML_OPEN = "never";
 const output = process.env.UI_EVIDENCE_DIR ?? "/tmp/project-deletion-worktrees";
 const port = process.env.PROJECT_UI_PORT ?? "5788";
-await fs.mkdir(output, { recursive: true });
+await NodeFSP.mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.PLAYWRIGHT_EXECUTABLE

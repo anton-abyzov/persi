@@ -1,12 +1,17 @@
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+const assert = NodeAssert.default;
+
 const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : "playwright"
+  process.env.PLAYWRIGHT_MODULE
+    ? NodeURL.pathToFileURL(process.env.PLAYWRIGHT_MODULE).href
+    : "playwright"
 );
 const output = process.env.PROJECT_UI_OUTPUT ?? "/tmp/studio-project-ui";
-await fs.mkdir(output, { recursive: true });
+await NodeFSP.mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
@@ -66,16 +71,16 @@ try {
     assert.equal(style.linkUnderline, "none", `${theme}: the chip is a pill, not underlined text`);
     const [r, , b] = style.linkColor.match(/\d+/g).map(Number);
     assert.ok(b > r, `${theme}: the chip is blue (${style.linkColor})`);
-    await conversation.screenshot({ path: path.join(output, `thread-cards-${theme}.png`) });
+    await conversation.screenshot({ path: NodePath.join(output, `thread-cards-${theme}.png`) });
   }
   await page.evaluate(() => document.documentElement.classList.remove("dark"));
   await view.click();
   await page.getByLabel("Thread Consolidate the skills", { exact: true }).waitFor();
-  await page.screenshot({ path: path.join(output, "thread-cards-open-card.png") });
+  await page.screenshot({ path: NodePath.join(output, "thread-cards-open-card.png") });
   await page.getByLabel("Close thread pane").click();
   await link.click();
   await page.getByLabel("Thread Review the landing page", { exact: true }).waitFor();
-  await page.screenshot({ path: path.join(output, "thread-cards-open-link.png") });
+  await page.screenshot({ path: NodePath.join(output, "thread-cards-open-link.png") });
   await page.getByLabel("Close thread pane").click();
   // A delegated worker's ID contains %3A; the coordinator pasted it raw. Its chip opens it.
   const delegated = conversation.getByRole("button", {
@@ -90,7 +95,7 @@ try {
   );
   await delegated.click();
   await page.getByLabel("Thread Record the tutorials", { exact: true }).waitFor();
-  await page.screenshot({ path: path.join(output, "thread-links-open-delegated.png") });
+  await page.screenshot({ path: NodePath.join(output, "thread-links-open-delegated.png") });
   await page.getByLabel("Close thread pane").click();
   // A link to a thread this machine does not have is a muted chip that says why.
   const dead = conversation.getByRole("link", {
@@ -115,7 +120,7 @@ try {
     );
     await page.mouse.move(0, 0);
     await delegated.hover();
-    await message.screenshot({ path: path.join(output, `thread-links-${theme}.png`) });
+    await message.screenshot({ path: NodePath.join(output, `thread-links-${theme}.png`) });
   }
   await page.evaluate(() => document.documentElement.classList.remove("dark"));
   // A long title is cut short with an ellipsis instead of pushing the chat sideways.
@@ -138,7 +143,7 @@ try {
   assert.ok(fit.cardRight <= fit.viewport, `the card fits the phone (${fit.cardRight}px)`);
   assert.equal(fit.sideways, false, "the chat does not scroll sideways");
   assert.equal(fit.ellipsized, true, "the long title is cut short");
-  await page.screenshot({ path: path.join(output, "thread-cards-phone.png") });
+  await page.screenshot({ path: NodePath.join(output, "thread-cards-phone.png") });
   assert.deepEqual(errors, []);
   console.log(`thread cards check passed; screenshots in ${output}`);
 } finally {

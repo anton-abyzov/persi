@@ -1,16 +1,21 @@
 // A coordinator that names a worker by its plain title still gives a clickable link.
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+const assert = NodeAssert.default;
+
 process.env.PWDEBUG = "0";
 process.env.PLAYWRIGHT_HTML_OPEN = "never";
 const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : "playwright"
+  process.env.PLAYWRIGHT_MODULE
+    ? NodeURL.pathToFileURL(process.env.PLAYWRIGHT_MODULE).href
+    : "playwright"
 );
 const output = process.env.PROJECT_UI_OUTPUT ?? "/tmp/studio-project-ui";
 const port = Number(process.env.PROJECT_UI_PORT ?? 5788);
-await fs.mkdir(output, { recursive: true });
+await NodeFSP.mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
@@ -42,12 +47,12 @@ try {
       (dark) => document.documentElement.classList.toggle("dark", dark),
       theme === "dark",
     );
-    await conversation.screenshot({ path: path.join(output, `mention-${theme}.png`) });
+    await conversation.screenshot({ path: NodePath.join(output, `mention-${theme}.png`) });
   }
   await page.evaluate(() => document.documentElement.classList.remove("dark"));
   await chip.click();
   await page.getByLabel("Thread Release Chrome extension", { exact: true }).waitFor();
-  await page.screenshot({ path: path.join(output, "mention-open.png") });
+  await page.screenshot({ path: NodePath.join(output, "mention-open.png") });
   assert.deepEqual(errors, []);
   console.log(`mention check passed; screenshots in ${output}`);
 } finally {

@@ -1,12 +1,15 @@
 // Project settings Overrides and Environment repositories against the `?overrides` fixture. Headless only.
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+
+const assert = NodeAssert.default;
+
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
 process.env.PWDEBUG = "0";
 process.env.PLAYWRIGHT_HTML_OPEN = "never";
 const output = process.env.UI_EVIDENCE_DIR;
 assert(output, "Use a new explicit evidence directory");
-await fs.mkdir(output, { recursive: false });
+await NodeFSP.mkdir(output, { recursive: false });
 const port = Number(process.env.PROJECT_UI_PORT ?? 5788);
 const browser = await chromium.launch({
   headless: true,
