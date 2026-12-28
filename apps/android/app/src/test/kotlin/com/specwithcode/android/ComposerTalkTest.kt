@@ -13,6 +13,7 @@ import com.specwithcode.sync.FixtureLiveRelay
 import com.specwithcode.sync.FixtureScenario
 import com.specwithcode.sync.LivePhase
 import com.specwithcode.sync.MemoryPhonePreferences
+import com.specwithcode.sync.PersiVoiceController
 import com.specwithcode.sync.VoiceAudioUse
 import com.specwithcode.sync.VoiceEngineChoice
 import com.specwithcode.sync.VoiceListener
@@ -147,6 +148,30 @@ class ComposerTalkTest {
         runCurrent()
         assertEquals(0, setup.platform.listens, "End started capture during a typed answer")
         assertFalse(setup.host.ui.value.isRunning)
+    }
+
+    private fun TestScope.sample(scenario: FixtureScenario): Pair<AppSession, FixtureEngine> {
+        val engine = FixtureEngine(scenario, aideEnabled = true, scope = backgroundScope)
+        engine.latencyMs = 0
+        engine.streamDelayMs = 0
+        return AppSession(AppModel(engine), EngineMode.Sample(scenario), backgroundScope) to engine
+    }
+
+    /** A Talk link can start its turn before the host hears of the session it opened with. */
+    @Test fun aTurnRightAfterASessionSwitchGoesToTheNewSession() = runTest {
+        for (typed in listOf(false, true)) {
+            val (empty) = sample(FixtureScenario.Empty)
+            val (next, engine) = sample(FixtureScenario.Default)
+            val sessions = MutableStateFlow(empty)
+            val host = VoiceTalkHost(sessions, MemoryPhonePreferences(), backgroundScope, platform = { CountingPlatform() }, now = { testScheduler.currentTime })
+            host.start()
+            runCurrent()
+            sessions.value = next
+            if (typed) host.askWhatNeedsMe() else host.talk()
+            waitFor { engine.spokenSends.isNotEmpty() }
+            val words = if (typed) PersiVoiceController.WHAT_NEEDS_ME else PersiVoiceController.FIXTURE_WORDS
+            assertEquals(listOf(words), engine.spokenSends.map { it.text })
+        }
     }
 
     /** "Stop reply" in the live panel is the one control that interrupts and keeps listening. */
