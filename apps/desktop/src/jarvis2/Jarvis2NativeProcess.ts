@@ -431,6 +431,7 @@ export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
   private async shutdown(): Promise<void> {
     const child = this.child;
     if (!child) {
+      this.rl?.close();
       this.listeners.clear();
       return;
     }

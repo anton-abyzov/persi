@@ -338,7 +338,8 @@ async function runCodexSubscriptionTurn(input: {
     >();
 
     let rl: NodeReadline.Interface | null = null;
-    const alive = () => child.exitCode === null && child.signalCode === null;
+    const alive = () =>
+      child.pid !== undefined && child.exitCode === null && child.signalCode === null;
     const cleanup = () => {
       rl?.close();
       try {
