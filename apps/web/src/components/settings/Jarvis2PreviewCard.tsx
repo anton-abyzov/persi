@@ -45,7 +45,26 @@ interface Jarvis2ConfigResponse {
   readonly keys: Readonly<Record<Jarvis2SecretSlot, boolean>>;
   readonly consentValid?: boolean;
   readonly recipients?: readonly string[];
+  readonly spend?: Jarvis2SpendView | null;
+  readonly timings?: Readonly<
+    Record<string, { readonly count: number; readonly p50Ms: number; readonly p90Ms: number }>
+  > | null;
 }
+
+interface Jarvis2SpendView {
+  readonly month: string;
+  readonly usd: number;
+  readonly reservedUsd: number;
+  readonly calls: number;
+}
+
+const TIMING_STAGE_LABELS: readonly (readonly [string, string])[] = [
+  ["speech", "Speech"],
+  ["capture", "Look"],
+  ["planner", "Planner"],
+  ["action", "Each action"],
+  ["total", "Total"],
+];
 
 interface Jarvis2RuntimeStatus {
   readonly enabled: boolean;
@@ -109,6 +128,9 @@ export function Jarvis2PreviewCard({
   const [keys, setKeys] = useState<Readonly<Record<Jarvis2SecretSlot, boolean>> | null>(null);
   const [consentValid, setConsentValid] = useState(true);
   const [recipients, setRecipients] = useState<readonly string[]>([]);
+  const [spend, setSpend] = useState<Jarvis2SpendView | null>(null);
+  const [timings, setTimings] = useState<Jarvis2ConfigResponse["timings"]>(null);
+  const [capDraft, setCapDraft] = useState<string | null>(null);
   const [status, setStatus] = useState<Jarvis2RuntimeStatus | null>(null);
   const [permissions, setPermissions] = useState<Jarvis2PermissionSnapshot | null>(null);
   const [events, setEvents] = useState<
@@ -137,6 +159,8 @@ export function Jarvis2PreviewCard({
       if (parsed.keys) setKeys(parsed.keys);
       setConsentValid(parsed.consentValid ?? true);
       setRecipients(Array.isArray(parsed.recipients) ? parsed.recipients : []);
+      setSpend(parsed.spend ?? null);
+      setTimings(parsed.timings ?? null);
     }
     if (statusRes.ok && typeof statusRes.value === "object" && statusRes.value !== null) {
       const parsedStatus = statusRes.value as Jarvis2RuntimeStatus;
@@ -457,6 +481,51 @@ export function Jarvis2PreviewCard({
                   </Button>
                 </div>
               }
+            />
+          ) : null}
+
+          {selectedModelDesc.billing === "api_key" ? (
+            <SettingsRow
+              title="Monthly Spend Cap"
+              description={`Persi refuses a per-token planner call before sending it when its worst case would pass this cap. $0 sends none. This month (estimate at ceiling rates): $${(spend?.usd ?? 0).toFixed(2)} over ${spend?.calls ?? 0} calls. The ChatGPT plan and local models are not metered.`}
+              control={
+                <div className="flex items-center gap-1.5">
+                  <Input
+                    aria-label="Jarvis 2 monthly spend cap in US dollars"
+                    type="number"
+                    size="sm"
+                    min={0}
+                    step={1}
+                    value={capDraft ?? String(config.monthlySpendCapUsd)}
+                    onChange={(e) => setCapDraft(e.target.value)}
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy || capDraft === null || capDraft.trim() === ""}
+                    onClick={() => {
+                      const next = Number(capDraft);
+                      setCapDraft(null);
+                      void patchConfig({ monthlySpendCapUsd: next });
+                    }}
+                  >
+                    Save
+                  </Button>
+                </div>
+              }
+            />
+          ) : null}
+
+          {timings && (timings.total?.count ?? 0) > 0 ? (
+            <SettingsRow
+              title="Stage Timings"
+              description={TIMING_STAGE_LABELS.filter(([key]) => (timings[key]?.count ?? 0) > 0)
+                .map(
+                  ([key, label]) =>
+                    `${label} p50 ${timings[key]!.p50Ms} ms, p90 ${timings[key]!.p90Ms} ms`,
+                )
+                .join(" · ")}
+              control={<Badge variant="outline">{timings.total!.count} turns</Badge>}
             />
           ) : null}
 

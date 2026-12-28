@@ -21,6 +21,13 @@ import {
 } from "@specweave-studio/shared/jarvis2/protocol";
 import { parseJarvis2PlannerJson } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
 import type { Jarvis2PlannerTransport } from "./Jarvis2Router.ts";
+import {
+  JARVIS2_SPEND_REFUSAL_PREFIX,
+  isJarvis2MeteredProvider,
+  jarvis2WorstCallUsd,
+  type Jarvis2SpendMeter,
+  type Jarvis2TokenUsage,
+} from "./Jarvis2Spend.ts";
 
 const PLANNER_TIMEOUT_MS = 20_000;
 const DEFAULT_LOCAL_BASE_URL = "http://127.0.0.1:11434/v1";
@@ -49,6 +56,39 @@ export interface Jarvis2TransportDeps {
   readonly hostEnv?: Readonly<Record<string, string | undefined>>;
   readonly fetchImpl?: typeof fetch;
   readonly codexBinary?: string;
+  /**
+   * The monthly meter and cap for per-token providers (OpenAI API, OpenRouter, Anthropic API).
+   * Without it those providers refuse before any network call.
+   */
+  readonly spend?: { readonly meter: Jarvis2SpendMeter; readonly capUsd: number };
+}
+
+interface Jarvis2ChatReply {
+  readonly text: string;
+  readonly usage: Jarvis2TokenUsage | null;
+}
+
+function tokenCount(raw: unknown): number | null {
+  return typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? raw : null;
+}
+
+/** OpenAI-style `usage.prompt_tokens` / `completion_tokens`, or null when not reported. */
+function openAiUsageOf(data: unknown): Jarvis2TokenUsage | null {
+  const usage = (data as { readonly usage?: Record<string, unknown> } | null)?.usage;
+  const inputTokens = tokenCount(usage?.prompt_tokens);
+  const outputTokens = tokenCount(usage?.completion_tokens);
+  return inputTokens === null || outputTokens === null ? null : { inputTokens, outputTokens };
+}
+
+/** Anthropic `usage.input_tokens` (+ cache tokens) / `output_tokens`, or null when not reported. */
+function anthropicUsageOf(data: unknown): Jarvis2TokenUsage | null {
+  const usage = (data as { readonly usage?: Record<string, unknown> } | null)?.usage;
+  const input = tokenCount(usage?.input_tokens);
+  const outputTokens = tokenCount(usage?.output_tokens);
+  if (input === null || outputTokens === null) return null;
+  const cacheWrite = tokenCount(usage?.cache_creation_input_tokens) ?? 0;
+  const cacheRead = tokenCount(usage?.cache_read_input_tokens) ?? 0;
+  return { inputTokens: input + cacheWrite + cacheRead, outputTokens };
 }
 
 function buildMinimalSubprocessEnv(
@@ -101,7 +141,7 @@ async function runOpenAiStyleChat(input: {
   readonly screenshotBase64?: string | undefined;
   readonly extraHeaders?: Readonly<Record<string, string>>;
   readonly fetchImpl: typeof fetch;
-}): Promise<string> {
+}): Promise<Jarvis2ChatReply> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PLANNER_TIMEOUT_MS);
   try {
@@ -141,7 +181,10 @@ async function runOpenAiStyleChat(input: {
       readonly choices?: ReadonlyArray<{ readonly message?: { readonly content?: unknown } }>;
     };
     const rawContent = data.choices?.[0]?.message?.content;
-    return typeof rawContent === "string" ? rawContent : "";
+    return {
+      text: typeof rawContent === "string" ? rawContent : "",
+      usage: openAiUsageOf(data),
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -154,7 +197,7 @@ async function runAnthropicMessages(input: {
   readonly userText: string;
   readonly screenshotBase64?: string | undefined;
   readonly fetchImpl: typeof fetch;
-}): Promise<string> {
+}): Promise<Jarvis2ChatReply> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PLANNER_TIMEOUT_MS);
   try {
@@ -193,12 +236,14 @@ async function runAnthropicMessages(input: {
     const data = (await res.json()) as {
       readonly content?: ReadonlyArray<{ readonly type?: string; readonly text?: string }>;
     };
-    return (
-      data.content
-        ?.filter((block) => block.type === "text" && typeof block.text === "string")
-        .map((block) => block.text ?? "")
-        .join("\n") ?? ""
-    );
+    return {
+      text:
+        data.content
+          ?.filter((block) => block.type === "text" && typeof block.text === "string")
+          .map((block) => block.text ?? "")
+          .join("\n") ?? "",
+      usage: anthropicUsageOf(data),
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -526,6 +571,18 @@ export function createLiveJarvis2Transport(deps: Jarvis2TransportDeps): Jarvis2P
       transcript: request.transcript,
     });
 
+    if (isJarvis2MeteredProvider(request.provider)) {
+      return await runMeteredPlannerCall({
+        provider: request.provider,
+        model: request.model,
+        system,
+        userText,
+        screenshotBase64: request.screenshotBase64,
+        deps,
+        fetchImpl,
+      });
+    }
+
     let rawText = "";
     switch (request.provider) {
       case "machine-chatgpt-codex": {
@@ -540,59 +597,19 @@ export function createLiveJarvis2Transport(deps: Jarvis2TransportDeps): Jarvis2P
         });
         break;
       }
-      case "openai-api": {
-        const key = await deps.readSecret("jarvis2-openai-api");
-        if (!key) throw new Error("missing_secret:jarvis2-openai-api");
-        rawText = await runOpenAiStyleChat({
-          url: "https://api.openai.com/v1/chat/completions",
-          apiKey: key,
-          model: request.model,
-          system,
-          userText,
-          screenshotBase64: request.screenshotBase64,
-          fetchImpl,
-        });
-        break;
-      }
-      case "openrouter": {
-        const key = await deps.readSecret("jarvis2-openrouter");
-        if (!key) throw new Error("missing_secret:jarvis2-openrouter");
-        rawText = await runOpenAiStyleChat({
-          url: "https://openrouter.ai/api/v1/chat/completions",
-          apiKey: key,
-          model: request.model,
-          system,
-          userText,
-          screenshotBase64: request.screenshotBase64,
-          extraHeaders: { "X-Title": "Persi Jarvis 2" },
-          fetchImpl,
-        });
-        break;
-      }
-      case "anthropic-api": {
-        const key = await deps.readSecret("jarvis2-anthropic-api");
-        if (!key) throw new Error("missing_secret:jarvis2-anthropic-api");
-        rawText = await runAnthropicMessages({
-          apiKey: key,
-          model: request.model,
-          system,
-          userText,
-          screenshotBase64: request.screenshotBase64,
-          fetchImpl,
-        });
-        break;
-      }
       case "local-openai-compatible": {
         const base = (request.baseUrl ?? DEFAULT_LOCAL_BASE_URL).replace(/\/+$/, "");
-        rawText = await runOpenAiStyleChat({
-          url: `${base}/chat/completions`,
-          apiKey: null,
-          model: request.model,
-          system,
-          userText,
-          screenshotBase64: request.screenshotBase64,
-          fetchImpl,
-        });
+        rawText = (
+          await runOpenAiStyleChat({
+            url: `${base}/chat/completions`,
+            apiKey: null,
+            model: request.model,
+            system,
+            userText,
+            screenshotBase64: request.screenshotBase64,
+            fetchImpl,
+          })
+        ).text;
         break;
       }
       case "claude-code-subscription":
@@ -601,6 +618,86 @@ export function createLiveJarvis2Transport(deps: Jarvis2TransportDeps): Jarvis2P
 
     return parseJarvis2PlannerJson(rawText);
   };
+}
+
+/**
+ * One per-token planner call: the monthly cap is checked and the worst case reserved before the
+ * secret is read or any request is sent; the reported usage (or, when none, the whole
+ * reservation) is charged afterwards, also when the call fails after it may have been billed.
+ */
+async function runMeteredPlannerCall(input: {
+  readonly provider: "openai-api" | "openrouter" | "anthropic-api";
+  readonly model: string;
+  readonly system: string;
+  readonly userText: string;
+  readonly screenshotBase64: string | undefined;
+  readonly deps: Jarvis2TransportDeps;
+  readonly fetchImpl: typeof fetch;
+}) {
+  const { provider, deps } = input;
+  if (deps.spend === undefined) {
+    throw new Error(
+      `${JARVIS2_SPEND_REFUSAL_PREFIX}Persi Jarvis 2 did not call this per-token provider because its spend meter is unavailable.`,
+    );
+  }
+  const worstUsd = jarvis2WorstCallUsd({
+    system: input.system,
+    userText: input.userText,
+    hasImage: input.screenshotBase64 !== undefined && input.screenshotBase64.length > 0,
+  });
+  const reserved = await deps.spend.meter.reserve({
+    provider,
+    capUsd: deps.spend.capUsd,
+    worstUsd,
+  });
+  if (!reserved.ok) {
+    throw new Error(`${JARVIS2_SPEND_REFUSAL_PREFIX}${reserved.message}`);
+  }
+  let reply: Jarvis2ChatReply | null = null;
+  let sent = false;
+  try {
+    const slot =
+      provider === "openai-api"
+        ? "jarvis2-openai-api"
+        : provider === "openrouter"
+          ? "jarvis2-openrouter"
+          : "jarvis2-anthropic-api";
+    const key = await deps.readSecret(slot);
+    if (!key) throw new Error(`missing_secret:${slot}`);
+    sent = true;
+    reply =
+      provider === "anthropic-api"
+        ? await runAnthropicMessages({
+            apiKey: key,
+            model: input.model,
+            system: input.system,
+            userText: input.userText,
+            screenshotBase64: input.screenshotBase64,
+            fetchImpl: input.fetchImpl,
+          })
+        : await runOpenAiStyleChat({
+            url:
+              provider === "openai-api"
+                ? "https://api.openai.com/v1/chat/completions"
+                : "https://openrouter.ai/api/v1/chat/completions",
+            apiKey: key,
+            model: input.model,
+            system: input.system,
+            userText: input.userText,
+            screenshotBase64: input.screenshotBase64,
+            ...(provider === "openrouter" ? { extraHeaders: { "X-Title": "Persi Jarvis 2" } } : {}),
+            fetchImpl: input.fetchImpl,
+          });
+  } finally {
+    if (sent) {
+      // A request that left this machine may have been billed: charge what it reports, or all of it.
+      await deps.spend.meter.commit(reserved.reservation, reply?.usage ?? null);
+    } else {
+      // Nothing was sent (no key): release the reservation at no charge.
+      await deps.spend.meter.release(reserved.reservation);
+    }
+  }
+  return parseJarvis2PlannerJson(reply?.text ?? "");
 }
 
 export async function synthesizeJarvis2CloudVoice(input: {

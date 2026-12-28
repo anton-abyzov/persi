@@ -45,6 +45,8 @@ import {
   probeLocalCodexBinary,
   synthesizeJarvis2CloudVoice,
 } from "./Jarvis2Transports.ts";
+import { JARVIS2_SPEND_REFUSAL_PREFIX, createJarvis2SpendMeter } from "./Jarvis2Spend.ts";
+import { createJarvis2TimingsLog } from "./Jarvis2Timings.ts";
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const VALID_SECRET_SLOTS = new Set<string>(Object.values(JARVIS2_SECRET_SLOTS));
@@ -127,6 +129,29 @@ const routeLayer = HttpRouter.use(
     const config = yield* ServerConfig.ServerConfig;
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     const store = yield* Jarvis2ConfigStoreLayer.Jarvis2ConfigStore;
+    const spendMeter = createJarvis2SpendMeter({ stateDir: config.stateDir });
+    const timingsLog = createJarvis2TimingsLog({ stateDir: config.stateDir });
+
+    /** This month's estimated per-token spend and the stage summary for Settings. */
+    const meterSnapshot = Effect.promise(async () => {
+      const [month, timings] = await Promise.all([
+        spendMeter.month().catch(() => null),
+        timingsLog.summary().catch(() => null),
+      ]);
+      return {
+        spend:
+          month === null
+            ? null
+            : {
+                month: month.month,
+                usd: month.usd,
+                reservedUsd: month.reservedUsd,
+                calls: month.calls,
+                estimate: true as const,
+              },
+        timings,
+      };
+    });
 
     const verifierNow = secrets.get(DESKTOP_OWNER_VERIFIER_SECRET).pipe(
       Effect.map(Option.getOrNull),
@@ -226,7 +251,22 @@ const routeLayer = HttpRouter.use(
       Effect.gen(function* () {
         const gate = yield* authorize;
         if (!gate.ok) return jsonResponse({ error: gate.error }, gate.status);
-        return jsonResponse(yield* store.read);
+        const snapshot = yield* store.read;
+        return jsonResponse({ ...snapshot, ...(yield* meterSnapshot) });
+      }),
+    );
+
+    yield* router.add(
+      "POST",
+      JARVIS2_ROUTES.timings,
+      Effect.gen(function* () {
+        const gate = yield* authorize;
+        if (!gate.ok) return jsonResponse({ error: gate.error }, gate.status);
+        const rawBody = yield* readJsonBody;
+        const written = yield* Effect.promise(() => timingsLog.append(rawBody).catch(() => null));
+        if (written === null) return jsonResponse({ ok: false, error: "storage_write_failed" }, 500);
+        if (!written) return jsonResponse({ error: "bad_request" }, 400);
+        return jsonResponse({ ok: true });
       }),
     );
 
@@ -327,7 +367,11 @@ const routeLayer = HttpRouter.use(
         if (Option.isNone(decoded)) {
           return jsonResponse({ error: "bad_request" }, 400);
         }
-        const liveTransport = createLiveJarvis2Transport({ readSecret: readSecretAsync, hostEnv });
+        const liveTransport = createLiveJarvis2Transport({
+          readSecret: readSecretAsync,
+          hostEnv,
+          spend: { meter: spendMeter, capUsd: snapshot.config.monthlySpendCapUsd },
+        });
         const result = yield* runJarvis2PlannerEffect(() =>
           executeJarvis2PlanTurn({
             config: snapshot.config,
@@ -365,11 +409,13 @@ const routeLayer = HttpRouter.use(
           Effect.catch((msg) =>
             Effect.succeed({
               ok: false,
-              error: msg,
+              error: msg.startsWith(JARVIS2_SPEND_REFUSAL_PREFIX) ? "spend_cap_reached" : msg,
               provider: snapshot.config.modelProvider,
               model: snapshot.config.modelName,
               fallbackAttempted: false as const,
-              refusedReason: msg,
+              refusedReason: msg.startsWith(JARVIS2_SPEND_REFUSAL_PREFIX)
+                ? msg.slice(JARVIS2_SPEND_REFUSAL_PREFIX.length)
+                : msg,
               replyText: "",
               actions: [],
               prompt: { stablePrefix: "", dynamicContext: "", promptHypothesisNote: "" },

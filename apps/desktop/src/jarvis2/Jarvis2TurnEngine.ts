@@ -14,7 +14,11 @@
  * - Deterministic safety gate using the REAL OS foreground app + AX element under pointer +
  *   screenshot-to-display coordinate conversion; stops batch on the first failed step.
  */
-import type { Jarvis2TextParserId } from "@specweave-studio/shared/jarvis2/protocol";
+import type {
+  Jarvis2ActionTiming,
+  Jarvis2TextParserId,
+  Jarvis2TurnTimingRecord,
+} from "@specweave-studio/shared/jarvis2/protocol";
 import {
   Jarvis2LayoutCache,
   classifyJarvis2Action,
@@ -121,6 +125,11 @@ export interface Jarvis2TurnOutcome {
     readonly totalMs: number;
   };
 }
+
+/** A turn's timing record before the server stamps `v` and `atMs` and sanitizes it. */
+export type Jarvis2TurnTimingDraft = Omit<Jarvis2TurnTimingRecord, "v" | "atMs">;
+
+type MutableActionTiming = { -readonly [K in keyof Jarvis2ActionTiming]: Jarvis2ActionTiming[K] };
 
 function baseScreenHashOf(hash: string | undefined): string {
   if (!hash) return "";
@@ -232,6 +241,8 @@ export class Jarvis2TurnEngine {
   private readonly onSessionStop:
     | ((reason: Jarvis2TakeoverReason) => Promise<void> | void)
     | undefined;
+  private readonly onTurnTimings: ((record: Jarvis2TurnTimingDraft) => void) | undefined;
+  private turnSeq = 0;
   private readonly requestPlan: (input: {
     readonly transcript: string;
     readonly look: Jarvis2ScreenLook;
@@ -260,6 +271,8 @@ export class Jarvis2TurnEngine {
     readonly layoutCache?: Jarvis2LayoutCache;
     readonly nowMs: () => number;
     readonly onSessionStop?: (reason: Jarvis2TakeoverReason) => Promise<void> | void;
+    /** Content-free stage durations of each turn that was not ignored (never throws back). */
+    readonly onTurnTimings?: (record: Jarvis2TurnTimingDraft) => void;
     readonly requestPlan: (input: {
       readonly transcript: string;
       readonly look: Jarvis2ScreenLook;
@@ -282,8 +295,14 @@ export class Jarvis2TurnEngine {
     this.layoutCache = options.layoutCache ?? new Jarvis2LayoutCache();
     this.nowMs = options.nowMs;
     this.onSessionStop = options.onSessionStop;
+    this.onTurnTimings = options.onTurnTimings;
     this.requestPlan = options.requestPlan;
     this.awaitPhysicalApproval = options.awaitPhysicalApproval;
+  }
+
+  /** The clock for stage timings only: read only when someone records them. */
+  private stamp(): number {
+    return this.onTurnTimings === undefined ? 0 : this.nowMs();
   }
 
   get isStopped(): boolean {
@@ -362,7 +381,33 @@ export class Jarvis2TurnEngine {
 
   async handleUtterance(
     rawTranscript: string,
-    options?: { readonly isPartial?: boolean },
+    options?: { readonly isPartial?: boolean; readonly speechMs?: number },
+  ): Promise<Jarvis2TurnOutcome> {
+    const actionTimings: MutableActionTiming[] = [];
+    const turnId = `t${(++this.turnSeq).toString(36)}-${Math.round(this.stamp()).toString(36)}`;
+    const outcome = await this.runUtterance(rawTranscript, options, actionTimings);
+    if (outcome.status !== "ignored" && this.onTurnTimings !== undefined) {
+      try {
+        this.onTurnTimings({
+          turnId,
+          status: outcome.status,
+          captureMs: outcome.timingMs.captureMs,
+          plannerMs: outcome.timingMs.plannerMs,
+          totalMs: outcome.timingMs.totalMs,
+          speechMs: options?.speechMs ?? null,
+          actions: actionTimings,
+        });
+      } catch {
+        // Timings are best-effort and never change a turn.
+      }
+    }
+    return outcome;
+  }
+
+  private async runUtterance(
+    rawTranscript: string,
+    options: { readonly isPartial?: boolean } | undefined,
+    actionTimings: MutableActionTiming[],
   ): Promise<Jarvis2TurnOutcome> {
     const startMs = this.nowMs();
     const isPartial = options?.isPartial ?? false;
@@ -476,11 +521,21 @@ export class Jarvis2TurnEngine {
         return await this.handleInstalledPersi(instant.kind, turnController.signal, startMs);
       }
       if (instant.kind === "open_app" && this.textParser !== "planner-direct") {
+        const instantClassifyStart = this.stamp();
         const instantVerdict = classifyJarvis2Action({
           id: `instant-open-${instant.canonicalApp}`,
           kind: "open_app",
           targetApp: instant.canonicalApp,
         });
+        const instantTiming: MutableActionTiming = {
+          id: "instant-open",
+          kind: "open_app",
+          decision: instantVerdict.decision,
+          ok: false,
+          classifyMs: this.stamp() - instantClassifyStart,
+          executeMs: 0,
+        };
+        actionTimings.push(instantTiming);
         if (instantVerdict.decision === "blocked") {
           return {
             status: "denied_approval",
@@ -513,7 +568,10 @@ export class Jarvis2TurnEngine {
             };
           }
         }
+        const openStart = this.stamp();
         const opened = await this.adapter.openApp(instant.canonicalApp);
+        instantTiming.executeMs = this.stamp() - openStart;
+        instantTiming.ok = opened.ok;
         if (isAborted()) return haltedOutcome([], false, 0, 0);
         const reply = opened.ok
           ? `Opened ${instant.canonicalApp}.`
@@ -686,7 +744,17 @@ export class Jarvis2TurnEngine {
             : {}),
         };
 
+        const classifyStart = this.stamp();
         const verdict = classifyJarvis2Action(action, safetyContext);
+        const stepTiming: MutableActionTiming = {
+          id: action.id,
+          kind: action.kind,
+          decision: verdict.decision,
+          ok: false,
+          classifyMs: this.stamp() - classifyStart,
+          executeMs: 0,
+        };
+        actionTimings.push(stepTiming);
         if (verdict.decision === "blocked") {
           return {
             status: "denied_approval",
@@ -736,7 +804,10 @@ export class Jarvis2TurnEngine {
           return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
         }
 
+        const executeStart = this.stamp();
         const receipt = await this.adapter.executeAction(action);
+        stepTiming.executeMs = this.stamp() - executeStart;
+        stepTiming.ok = receipt.ok;
         if (isAborted()) {
           return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
         }

@@ -4,10 +4,19 @@
  * honest capability states (never inventing unproven provider or Skydive internals), and
  * isolated configuration schema with zero coupling to legacy `liveAgent`.
  */
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 export const JARVIS2_ENV_FLAG = "JARVIS_2_ENABLED";
 export const JARVIS2_CONFIG_FILE = "jarvis2-config.json";
+/** Month-by-month estimated per-token spend of Jarvis 2 planner calls. Never `live-agent-spend.json`. */
+export const JARVIS2_SPEND_FILE = "jarvis2-spend.json";
+/** Content-free per-turn stage timings (ids, kinds, decisions and milliseconds only). */
+export const JARVIS2_TIMINGS_FILE = "jarvis2-timings.jsonl";
+/** Default monthly cap on estimated per-token planner spend, in USD. 0 sends no per-token call. */
+export const JARVIS2_DEFAULT_MONTHLY_SPEND_CAP_USD = 5;
+/** Highest cap Settings accepts, in USD. */
+export const JARVIS2_MAX_MONTHLY_SPEND_CAP_USD = 1000;
 const JARVIS2_CONSENT_VERSION = 1;
 export const JARVIS2_ROUTE_PREFIX = "/api/jarvis2";
 
@@ -19,6 +28,7 @@ export const JARVIS2_ROUTES = {
   instant: `${JARVIS2_ROUTE_PREFIX}/instant`,
   turn: `${JARVIS2_ROUTE_PREFIX}/turn`,
   speak: `${JARVIS2_ROUTE_PREFIX}/speak`,
+  timings: `${JARVIS2_ROUTE_PREFIX}/timings`,
 } as const;
 
 export const JARVIS2_SECRET_SLOTS = {
@@ -255,6 +265,11 @@ export interface Jarvis2SpeechInputDescriptor {
   readonly secretSlot: Jarvis2SecretSlot | null;
   readonly requiresLocalWeights: boolean;
   readonly macosBuiltIn: boolean;
+  /**
+   * The Mac helper can listen with this engine today. Must match the desktop's
+   * `isJarvis2WiredSpeechInput`; a catalog test keeps them in sync.
+   */
+  readonly desktopWired: boolean;
   readonly status: Jarvis2CapabilityState;
   readonly notes: string;
 }
@@ -270,6 +285,7 @@ export const JARVIS2_SPEECH_INPUT_CATALOG: Readonly<
     secretSlot: null,
     requiresLocalWeights: false,
     macosBuiltIn: true,
+    desktopWired: true,
     status: "verified",
     notes: "Built-in macOS on-device speech recognition; free and zero downloads.",
   },
@@ -281,6 +297,7 @@ export const JARVIS2_SPEECH_INPUT_CATALOG: Readonly<
     secretSlot: null,
     requiresLocalWeights: true,
     macosBuiltIn: false,
+    desktopWired: true,
     status: "not_installed",
     notes:
       "Runs on this Mac only: audio never leaves it. Uses the Parakeet model Persi Jarvis downloads (Settings > Persi Jarvis) and checks every file against its pinned checksum before listening; Jarvis 2 never downloads it and never switches to Apple Speech by itself.",
@@ -293,6 +310,7 @@ export const JARVIS2_SPEECH_INPUT_CATALOG: Readonly<
     secretSlot: null,
     requiresLocalWeights: true,
     macosBuiltIn: false,
+    desktopWired: false,
     status: "unverified_unknown",
     notes:
       "Replaceable local ASR contract. Streaming latency vs. Parakeet in Jarvis 2 is unmeasured and weights are not downloaded automatically.",
@@ -305,8 +323,10 @@ export const JARVIS2_SPEECH_INPUT_CATALOG: Readonly<
     secretSlot: JARVIS2_SECRET_SLOTS.openaiTranscribe,
     requiresLocalWeights: false,
     macosBuiltIn: false,
-    status: "verified",
-    notes: "Cloud streaming STT billed on user OpenAI API key ($0.017/min); never silent fallback.",
+    desktopWired: false,
+    status: "unsupported",
+    notes:
+      "Not wired in Jarvis 2 yet: the Mac helper does not stream audio to OpenAI, so Persi refuses to start listening with it. Choose Apple Speech or local Parakeet.",
   },
 };
 
@@ -426,6 +446,10 @@ export const Jarvis2ConfigSchema = Schema.Struct({
   halfDuplexEchoSafe: Schema.Boolean,
   allowPaidFallback: Schema.Literal(false),
   consent: Schema.NullOr(Jarvis2ConsentSchema),
+  /** Older config files have no cap: they decode to the default rather than resetting. */
+  monthlySpendCapUsd: Schema.Number.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(JARVIS2_DEFAULT_MONTHLY_SPEND_CAP_USD)),
+  ),
 });
 export type Jarvis2Config = typeof Jarvis2ConfigSchema.Type;
 
@@ -445,6 +469,7 @@ export const Jarvis2ConfigPatchSchema = Schema.Struct({
   speakReplies: Schema.optional(Schema.Boolean),
   halfDuplexEchoSafe: Schema.optional(Schema.Boolean),
   agreeRecipients: Schema.optional(Schema.Boolean),
+  monthlySpendCapUsd: Schema.optional(Schema.Number),
 });
 export type Jarvis2ConfigPatch = typeof Jarvis2ConfigPatchSchema.Type;
 
@@ -466,6 +491,7 @@ export const JARVIS2_DEFAULT_CONFIG: Jarvis2Config = {
   halfDuplexEchoSafe: true,
   allowPaidFallback: false,
   consent: null,
+  monthlySpendCapUsd: JARVIS2_DEFAULT_MONTHLY_SPEND_CAP_USD,
 };
 
 export function jarvis2RecipientsOf(
@@ -503,7 +529,12 @@ export type Jarvis2PatchResult =
   | { readonly ok: true; readonly config: Jarvis2Config; readonly warnings: readonly string[] }
   | {
       readonly ok: false;
-      readonly code: "blocked_tos" | "invalid_base_url" | "invalid_bypass" | "storage_write_failed";
+      readonly code:
+        | "blocked_tos"
+        | "invalid_base_url"
+        | "invalid_bypass"
+        | "invalid_spend_cap"
+        | "storage_write_failed";
       readonly message: string;
     };
 
@@ -549,6 +580,15 @@ export function applyJarvis2ConfigPatch(
     };
   }
 
+  const nextCap = patch.monthlySpendCapUsd ?? current.monthlySpendCapUsd;
+  if (!Number.isFinite(nextCap) || nextCap < 0 || nextCap > JARVIS2_MAX_MONTHLY_SPEND_CAP_USD) {
+    return {
+      ok: false,
+      code: "invalid_spend_cap",
+      message: `The monthly spend cap must be between $0 and $${JARVIS2_MAX_MONTHLY_SPEND_CAP_USD}. Use $0 to send no per-token planner calls.`,
+    };
+  }
+
   const providerChanged = nextProvider !== current.modelProvider;
   const nextModelName =
     patch.modelName !== undefined
@@ -577,6 +617,7 @@ export function applyJarvis2ConfigPatch(
     halfDuplexEchoSafe: patch.halfDuplexEchoSafe ?? current.halfDuplexEchoSafe,
     allowPaidFallback: false,
     consent: current.consent,
+    monthlySpendCapUsd: Math.round(nextCap * 100) / 100,
   };
 
   const prevRecipients = jarvis2RecipientsOf(current).join("|");
@@ -618,4 +659,145 @@ export function applyJarvis2ConfigPatch(
     config: { ...candidate, consent: finalConsent },
     warnings,
   };
+}
+
+/** Lines kept in `jarvis2-timings.jsonl`; older lines are trimmed away on write. */
+export const JARVIS2_TIMINGS_MAX_LINES = 2000;
+
+/** One action of a turn: its id and kind as the planner named them, the gate's decision, ms. */
+export interface Jarvis2ActionTiming {
+  readonly id: string;
+  readonly kind: string;
+  readonly decision: string;
+  readonly ok: boolean;
+  readonly classifyMs: number;
+  readonly executeMs: number;
+}
+
+/**
+ * One turn's stage durations. Holds no screenshot, transcript, reply, app name, window title,
+ * label, typed text or coordinates: only ids, kinds, decisions and milliseconds.
+ */
+export interface Jarvis2TurnTimingRecord {
+  readonly v: 1;
+  readonly atMs: number;
+  readonly turnId: string;
+  readonly status: string;
+  readonly captureMs: number;
+  readonly plannerMs: number;
+  readonly totalMs: number;
+  /** First partial transcript to the final one, when the turn came from the microphone. */
+  readonly speechMs: number | null;
+  readonly actions: readonly Jarvis2ActionTiming[];
+}
+
+const TIMING_TOKEN = /^[a-z][a-z0-9_]{0,39}$/;
+const TIMING_ID = /^[A-Za-z0-9_-]{1,32}$/;
+const MAX_TIMING_ACTIONS = 64;
+const MAX_STAGE_MS = 3_600_000;
+
+function stageMs(raw: unknown): number | null {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
+  return Math.min(MAX_STAGE_MS, Math.max(0, Math.round(raw)));
+}
+
+/**
+ * Rebuilds a timing record field by field from untrusted input, keeping only the allowlisted
+ * fields. Any free-text field that is not a short token or id is replaced, never copied, so no
+ * content can reach the timings file. Null when the record is unusable.
+ */
+export function sanitizeJarvis2TimingRecord(
+  raw: unknown,
+  nowMs: number,
+): Jarvis2TurnTimingRecord | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const r = raw as Record<string, unknown>;
+  const totalMs = stageMs(r.totalMs);
+  if (totalMs === null) return null;
+  const status = typeof r.status === "string" && TIMING_TOKEN.test(r.status) ? r.status : "other";
+  const turnId = typeof r.turnId === "string" && TIMING_ID.test(r.turnId) ? r.turnId : "turn";
+  const actions: Jarvis2ActionTiming[] = [];
+  if (Array.isArray(r.actions)) {
+    for (const [index, item] of r.actions.slice(0, MAX_TIMING_ACTIONS).entries()) {
+      if (typeof item !== "object" || item === null) continue;
+      const a = item as Record<string, unknown>;
+      actions.push({
+        id: typeof a.id === "string" && TIMING_ID.test(a.id) ? a.id : `a${index + 1}`,
+        kind: typeof a.kind === "string" && TIMING_TOKEN.test(a.kind) ? a.kind : "other",
+        decision:
+          typeof a.decision === "string" && TIMING_TOKEN.test(a.decision) ? a.decision : "other",
+        ok: a.ok === true,
+        classifyMs: stageMs(a.classifyMs) ?? 0,
+        executeMs: stageMs(a.executeMs) ?? 0,
+      });
+    }
+  }
+  return {
+    v: 1,
+    atMs: Math.round(nowMs),
+    turnId,
+    status,
+    captureMs: stageMs(r.captureMs) ?? 0,
+    plannerMs: stageMs(r.plannerMs) ?? 0,
+    totalMs,
+    speechMs: stageMs(r.speechMs),
+    actions,
+  };
+}
+
+export interface Jarvis2StageSummary {
+  readonly count: number;
+  readonly p50Ms: number;
+  readonly p90Ms: number;
+}
+
+export type Jarvis2TimingStage =
+  | "speech"
+  | "capture"
+  | "planner"
+  | "classify"
+  | "action"
+  | "total";
+
+function percentile(sorted: readonly number[], p: number): number {
+  if (sorted.length === 0) return 0;
+  const rank = Math.ceil(p * sorted.length) - 1;
+  return sorted[Math.min(sorted.length - 1, Math.max(0, rank))]!;
+}
+
+/**
+ * p50 and p90 per stage (nearest rank). Capture and planner count only turns that reached them
+ * (non-zero); classify and action count every recorded action.
+ */
+export function summarizeJarvis2Timings(
+  records: readonly Jarvis2TurnTimingRecord[],
+): Readonly<Record<Jarvis2TimingStage, Jarvis2StageSummary>> {
+  const buckets: Record<Jarvis2TimingStage, number[]> = {
+    speech: [],
+    capture: [],
+    planner: [],
+    classify: [],
+    action: [],
+    total: [],
+  };
+  for (const record of records) {
+    buckets.total.push(record.totalMs);
+    if (record.captureMs > 0) buckets.capture.push(record.captureMs);
+    if (record.plannerMs > 0) buckets.planner.push(record.plannerMs);
+    if (record.speechMs !== null) buckets.speech.push(record.speechMs);
+    for (const action of record.actions) {
+      buckets.classify.push(action.classifyMs);
+      buckets.action.push(action.executeMs);
+    }
+  }
+  const out = {} as Record<Jarvis2TimingStage, Jarvis2StageSummary>;
+  for (const stage of Object.keys(buckets) as Jarvis2TimingStage[]) {
+    const sorted = [...buckets[stage]].sort((a, b) => a - b);
+    out[stage] = {
+      count: sorted.length,
+      p50Ms: percentile(sorted, 0.5),
+      p90Ms: percentile(sorted, 0.9),
+    };
+  }
+  return out;
 }
