@@ -19,6 +19,7 @@ import com.specwithcode.transport.MachineRoute
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -51,7 +52,9 @@ class StartScreenTest {
 
     @After fun tearDown() {
         store.clear()
-        engines.forEach { it.shutdown() }
+        // On the engine's own lane: from here it could clear the machines while a publish reads them,
+        // and that exception would fail whichever test runs next.
+        lane.submit { engines.forEach { it.shutdown() } }.get(10, TimeUnit.SECONDS)
         lane.shutdownNow()
         Dispatchers.resetMain()
         main.shutdownNow()
