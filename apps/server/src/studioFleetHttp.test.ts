@@ -84,6 +84,8 @@ const phoneAuth = {
   otherSessions: [] as Array<{ sessionId: string; subject: string }>,
   /** Machines that hold a management key here. */
   managers: [] as string[],
+  /** Machines given worker access here, and when. */
+  workers: [] as Array<{ environmentId: string; issuedAt: number }>,
   pairingLinks: [] as Array<{
     ttl?: Duration.Duration;
     label?: string;
@@ -334,6 +336,11 @@ async function api(
             ...phoneAuth.managers.map((environmentId) => ({
               ...clientSession(`key-${environmentId}`, "fleet-invitation", "bot"),
               scopes: [AuthAccessWriteScope],
+              principal: { kind: "coordinator", environmentId },
+            })),
+            ...phoneAuth.workers.map(({ environmentId, issuedAt }) => ({
+              ...clientSession(`worker-${environmentId}`, "mcp-client", "bot"),
+              issuedAt: DateTime.makeUnsafe(issuedAt),
               principal: { kind: "coordinator", environmentId },
             })),
             ...phoneAuth.otherSessions.map((entry) =>
@@ -2163,6 +2170,7 @@ describe("asking another machine to allow this one (2089)", () => {
   });
   afterEach(() => {
     phoneAuth.managers = [];
+    phoneAuth.workers = [];
     vi.unstubAllGlobals();
   });
   it("leaves one ask for a machine that can read it, and mints nothing", async () => {
@@ -2229,6 +2237,26 @@ describe("asking another machine to allow this one (2089)", () => {
       expect(await sent(dir)).toEqual(["env-m1"]);
     } finally {
       await connect.dispose();
+    }
+  });
+  it("stops showing an ask once that machine got access here by any route, and shows a later one", async () => {
+    const server = await api();
+    const shown = async () =>
+      ((await asksOf(server)) as { received: Array<{ id: string }> }).received.map(({ id }) => id);
+    try {
+      await server.request();
+      const receivedAt = DateTime.toEpochMillis(DateTime.nowUnsafe()) - 60_000;
+      await receiveAsk(server.baseDir(), { environmentId: "env-m1", id: "first-ask" }, receivedAt);
+      phoneAuth.workers = [{ environmentId: "env-m1", issuedAt: receivedAt - 1 }];
+      expect(await shown()).toEqual(["first-ask"]);
+      phoneAuth.workers = [{ environmentId: "env-other", issuedAt: receivedAt + 1 }];
+      expect(await shown()).toEqual(["first-ask"]);
+      phoneAuth.workers = [{ environmentId: "env-m1", issuedAt: receivedAt + 1 }];
+      expect(await shown()).toEqual([]);
+      await receiveAsk(server.baseDir(), { environmentId: "env-m1", id: "second-ask" });
+      expect(await shown()).toEqual(["second-ask"]);
+    } finally {
+      await server.dispose();
     }
   });
   it("takes an ask or an answer only from this machine's own access manager", async () => {

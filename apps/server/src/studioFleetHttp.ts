@@ -118,7 +118,7 @@ import { defaultLocalMachineFacts } from "./fleet/machineProbeFacts.ts";
 import * as PhoneLinks from "./fleet/phoneLinks.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as WorkGrants from "./fleet/WorkGrants.ts";
-import { managingCoordinators } from "./fleet/workGrantPolicy.ts";
+import { coordinatorOfPrincipal, managingCoordinators } from "./fleet/workGrantPolicy.ts";
 import { coordinatorLabels, workGrantsSnapshot } from "./fleet/workGrantsSnapshot.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
@@ -373,11 +373,6 @@ export const layer = HttpApiBuilder.group(
           Effect.orElseSucceed(() => "kept" as const),
         ),
       );
-    /** Access was gained there, so an ask to that machine must not be read again. */
-    const endAsk = (environmentId: string, workers: Pick<StudioFleetWorkers, "status">) =>
-      workers.status === "allowed"
-        ? Effect.tryPromise(() => forgetSentAsk(config.baseDir, environmentId)).pipe(Effect.ignore)
-        : Effect.void;
     /**
      * Adds the machine a line names and allows its workers. Adding spends the
      * line for a management token there, so a machine this call added leaves
@@ -420,7 +415,6 @@ export const layer = HttpApiBuilder.group(
               : Effect.void,
           ),
         );
-        yield* endAsk(added.environmentId, workers);
         return { added, workers };
       }).pipe(Effect.uninterruptible);
     /**
@@ -559,8 +553,23 @@ export const layer = HttpApiBuilder.group(
             yield* Effect.tryPromise(() => forgetSentAsk(config.baseDir, ask.environmentId)).pipe(
               Effect.ignore,
             );
+        const sessions = yield* environmentAuth
+          .listSessions()
+          .pipe(Effect.orElseSucceed((): ReadonlyArray<never> => []));
+        /** When the machine last got worker access here, however it was allowed. */
+        const allowedAt = (environmentId: string) =>
+          Math.max(
+            0,
+            ...sessions.flatMap((session) =>
+              session.subject === EnvironmentAuth.MCP_CLIENT_SUBJECT &&
+              coordinatorOfPrincipal(session.principal) === environmentId
+                ? [DateTime.toEpochMillis(session.issuedAt)]
+                : [],
+            ),
+          );
         return workerAsksView(file, {
           canAsk: yield* askableMachines,
+          allowedAt,
           fleet: new Set(machines.map((machine) => machine.environmentId)),
           workersOf,
         });
@@ -926,10 +935,6 @@ export const layer = HttpApiBuilder.group(
               .pipe(Effect.mapError(grantFailure));
             const remote = yield* RemoteWorkers.RemoteWorkers;
             if (remote.recheckAuth) yield* remote.recheckAuth.pipe(Effect.ignore);
-            const allowedOn = (yield* attempt(() =>
-              readFleetConfig(config.baseDir),
-            ))?.machines.find((machine) => machine.id === payload.id);
-            if (allowedOn !== undefined) yield* endAsk(allowedOn.environmentId, workers);
             return { id: payload.id, workers };
           }),
         )
@@ -1121,7 +1126,7 @@ export const layer = HttpApiBuilder.group(
               });
             }
             // Answered: gone here at once, not at the next read of that machine.
-            if (result.value.workers.status === "allowed")
+            if (result.value.workers.problem === null)
               yield* Effect.tryPromise(() =>
                 receiveAsk(config.baseDir, { environmentId: target.environmentId, id: null }),
               ).pipe(Effect.ignore);

@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   ask: vi.fn(async () => undefined),
   decline: vi.fn(async () => undefined),
   extend: vi.fn(),
+  refreshGrants: vi.fn(),
 }));
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => "env-here",
@@ -25,6 +26,7 @@ vi.mock("../studio/fleet", () => ({
   askMachineToAllow: state.ask,
   declineMachineAsk: state.decline,
   allowStudioFleetWorkers: state.extend,
+  refreshMachineWorkGrants: state.refreshGrants,
 }));
 vi.mock("../hooks/useLocalStorage", () => ({
   useLocalStorage: () => [
@@ -43,6 +45,7 @@ vi.mock("./settings/IncomingWorkerSetup", () => ({
 vi.mock("./ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 
 import { MachineAccessNotice } from "./MachineAccessNotice";
+import { getLocalePreference, loadLocaleCatalogs, setLocalePreference } from "../i18n";
 import { machineAccessNews } from "./machineAccessNotice.logic";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -92,6 +95,8 @@ describe("a request from another machine", () => {
     expect(state.allow).toHaveBeenCalledOnce();
     expect(state.decline).not.toHaveBeenCalled();
     await act(async () => state.input!.onGranted({}));
+    // An open Settings > Machines reads the new access too.
+    expect(state.refreshGrants).toHaveBeenCalledExactlyOnceWith("env-here");
     expect(renderer.toJSON()).toBeNull();
   });
   it("sends Not now for the ask on screen", async () => {
@@ -105,6 +110,27 @@ describe("a request from another machine", () => {
     await render();
     await press("data-access-later");
     expect(text()).toContain("Try again.");
+  });
+  it("says a refused answer or ask in the chosen language", async () => {
+    const before = getLocalePreference();
+    await loadLocaleCatalogs("de");
+    setLocalePreference("de");
+    try {
+      state.decline.mockRejectedValueOnce(new Error("Could not save this answer. Try again."));
+      await render();
+      await press("data-access-later");
+      expect(text()).toContain("Diese Antwort konnte nicht gespeichert werden.");
+      await act(async () => renderer.unmount());
+      state.snapshot = fleet([laptop({ status: "expired", expiresAt: inDays(-1) })]);
+      state.ask.mockRejectedValueOnce(
+        new Error("Could not ask that machine. Refresh, then retry."),
+      );
+      await render();
+      await press("data-access-ask");
+      expect(text()).toContain("Jener Rechner konnte nicht gefragt werden.");
+    } finally {
+      setLocalePreference(before);
+    }
   });
   it("says why Allow cannot run here instead of offering it", async () => {
     state.unavailable = "Open the installed desktop app to set this up.";

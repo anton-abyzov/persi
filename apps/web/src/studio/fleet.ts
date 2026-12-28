@@ -952,9 +952,12 @@ export function useMachineWorkGrants(environmentId: EnvironmentId | null) {
     snapshot: Option.getOrNull(AsyncResult.value(result)),
     loading: result.waiting,
     failed: result._tag === "Failure",
-    refresh: () => appAtomRegistry.refresh(workGrantsAtom(environmentId)),
+    refresh: () => refreshMachineWorkGrants(environmentId),
   };
 }
+/** Reads "Who can run work here" again, for a change made outside that list. */
+export const refreshMachineWorkGrants = (environmentId: EnvironmentId | null) =>
+  appAtomRegistry.refresh(workGrantsAtom(environmentId));
 
 function failureMessage(cause: unknown, fallback: string) {
   return badRequestMessage(cause as Cause.Cause<unknown>) ?? fallback;

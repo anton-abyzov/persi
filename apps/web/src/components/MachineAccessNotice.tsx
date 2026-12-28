@@ -17,6 +17,7 @@ import {
   allowStudioFleetWorkers,
   askMachineToAllow,
   declineMachineAsk,
+  refreshMachineWorkGrants,
   usePrimaryFleetSnapshot,
 } from "../studio/fleet";
 import { DEFAULT_FLEET_WORKER_ACCESS, fleetWorkersAllowFailure } from "../studio/fleetWorkers";
@@ -121,6 +122,8 @@ function AskedNotice({
     accountJoin:
       environment?.serverConfig?.environment.capabilities.fleetAccountJoinWorkers === true,
     onGranted: () => {
+      // Settings > Machines may be open behind this notice.
+      refreshMachineWorkGrants(here);
       toastManager.add({
         type: "success",
         title: tx("{from} can now start work on {to}", { from: there, to: hereLabel }),
@@ -299,6 +302,7 @@ function Notice({
   readonly actions: ReactNode;
   readonly children: ReactNode;
 }) {
+  const tx = useTx();
   return (
     <Alert
       variant={kind === "asked" ? "info" : "warning"}
@@ -314,7 +318,7 @@ function Notice({
         <span>{children}</span>
         {problem ? (
           <span role="alert" className="text-destructive-foreground">
-            {problem}
+            {tx(problem)}
           </span>
         ) : null}
         <span className="flex flex-wrap gap-2">{actions}</span>

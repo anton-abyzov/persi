@@ -47,7 +47,7 @@ import {
 import { MachineColorButton } from "./MachineColor";
 import { askMachineToAllow } from "../../studio/fleet";
 import { fleetWorkersView } from "../../studio/fleetWorkers";
-import { incomingLine, outgoingAskOf, outgoingLine } from "./machineDirections.logic";
+import { askNote, incomingLine, outgoingAskOf, outgoingLine } from "./machineDirections.logic";
 import { MachineSetupAndRepair, useAddForAgentsAllowed } from "./MachineSetupAndRepair";
 import {
   cardConnectSource,
@@ -723,7 +723,7 @@ export function MachineRow({
                 direction="outgoing"
                 line={outgoing}
                 wide={access !== null}
-                message={askError ? { text: askError, alert: true } : null}
+                message={askError ? { text: tx(askError), alert: true } : null}
                 button={
                   access ? (
                     <>
@@ -731,7 +731,10 @@ export function MachineRow({
                         access={access}
                         here={hereLabel}
                         there={nickname}
-                        asks={outgoing.action === "ask" || ask?.sent != null}
+                        asks={
+                          outgoing.action === "ask" ||
+                          askNote(ask, { there: nickname, here: hereLabel }, tx) !== null
+                        }
                       />
                       {askButton}
                     </>

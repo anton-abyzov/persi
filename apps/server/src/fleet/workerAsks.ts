@@ -284,7 +284,9 @@ export const silenceAsk = (
 export const askAnswered = (
   ask: Pick<SentAsk, "heldUntil">,
   workers: Pick<StudioFleetWorkers, "status" | "expiresAt"> | undefined,
-): boolean => workers?.status === "allowed" && workers.expiresAt !== ask.heldUntil;
+): boolean =>
+  (workers?.status === "allowed" || workers?.status === "expiring") &&
+  workers.expiresAt !== ask.heldUntil;
 
 /** What the app shows of both sides. */
 export function workerAsksView(
@@ -295,6 +297,8 @@ export function workerAsksView(
     /** Machines still in this machine's fleet file. */
     readonly fleet: ReadonlySet<string>;
     readonly workersOf: (environmentId: string) => StudioFleetWorkers | undefined;
+    /** When a machine last got worker access here: an ask from before that is answered. */
+    readonly allowedAt?: (environmentId: string) => number;
   },
   now: number = currentMillis(),
 ): StudioFleetWorkerAsks {
@@ -314,7 +318,12 @@ export function workerAsksView(
         };
       }),
     received: file.received
-      .filter((ask) => input.fleet.has(ask.environmentId) && !silenced.has(ask.environmentId))
+      .filter(
+        (ask) =>
+          input.fleet.has(ask.environmentId) &&
+          !silenced.has(ask.environmentId) &&
+          (input.allowedAt?.(ask.environmentId) ?? 0) <= ask.receivedAt,
+      )
       .map((ask) => ({
         environmentId: ask.environmentId as EnvironmentId,
         id: ask.id,
