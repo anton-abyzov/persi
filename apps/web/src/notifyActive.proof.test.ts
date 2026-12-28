@@ -324,6 +324,15 @@ describe.skipIf(hosts.length !== 2)("one question, one popup, across two real se
     expect(shown(result.outcome)).toEqual(["app-laptop-1436"]);
     expect(result.outcome["app-desk-1436"]).toBe("badge");
 
+    // The desk's window left in front on a desk nobody is at holds nothing back.
+    deskApp.focused = true;
+    await deskApp.report();
+    result = await askOwner("desk idle 10 min with its window left in front");
+    expect(result.ownerInUse).toBe(false);
+    expect(result.outcome["app-laptop-1436"]).toBe("toast");
+    deskApp.focused = false;
+    await deskApp.report();
+
     // He switched to the laptop 121 s after his last input on the desk: the
     // desk's popup stops and the laptop shows it.
     await deskInput(121);

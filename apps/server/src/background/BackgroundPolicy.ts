@@ -278,11 +278,13 @@ export interface OwnerInUse {
 }
 
 /**
- * Whether a person is using this server's own machine now (1436 AC-01, AC-13).
- * Only a live desktop or web app on this machine counts, so a server nobody
- * opens is never in use. A lock or suspension vetoes both signals. A live
- * foreground lease counts even when the host has been idle for a long time.
- * Otherwise require recent host input, discounting stale and agent readings.
+ * Whether a person is using this server's own machine now (1436 AC-01, AC-13,
+ * D-07). Only a live desktop or web app on this machine counts, so a server
+ * nobody opens is never in use. A lock or suspension vetoes every signal. A
+ * host input reading that can be trusted decides alone, so an app left in
+ * front on a machine nobody is at is not in use. Without one (stale, missing,
+ * a report older than the window, or agent input within it) only a foreground
+ * app touched within the window counts.
  */
 export function ownerMachineInUse(input: {
   readonly leases: Iterable<ClientActivityLease>;
@@ -302,24 +304,37 @@ export function ownerMachineInUse(input: {
             nowMs - DateTime.toEpochMillis(lease.updatedAt) <= NOTIFICATION_TARGET_STALE_MS,
         );
   const power = input.hostPower;
+  const reportAgeMs = Math.max(0, nowMs - DateTime.toEpochMillis(power.updatedAt));
   const reading =
     power.stale || power.idleSeconds === null || !Number.isFinite(power.idleSeconds)
       ? null
-      : Math.max(0, power.idleSeconds * 1_000) +
-        Math.max(0, nowMs - DateTime.toEpochMillis(power.updatedAt));
+      : Math.max(0, power.idleSeconds * 1_000) + reportAgeMs;
   if (own.length === 0) return { inUse: false, reason: "no-lease", inputAgeMs: reading };
   if (power.suspended) return { inUse: false, reason: "suspended", inputAgeMs: reading };
   if (power.locked === "true") return { inUse: false, reason: "locked", inputAgeMs: reading };
-  if (own.some((lease) => isForegroundLease(lease, input.now)))
-    return { inUse: true, reason: "foreground", inputAgeMs: reading };
   const agentInput =
     power.lastAgentInputAtMs !== undefined &&
     nowMs - power.lastAgentInputAtMs <= OWNER_IN_USE_WINDOW_MS;
-  if (reading !== null && !agentInput)
+  // A report older than the window says nothing about now: the shell that
+  // sends it may have stopped while a person is still typing in the app.
+  if (reading !== null && !agentInput && reportAgeMs <= OWNER_IN_USE_WINDOW_MS)
     return reading <= OWNER_IN_USE_WINDOW_MS
       ? { inUse: true, reason: "input", inputAgeMs: reading }
       : { inUse: false, reason: "idle", inputAgeMs: reading };
-  return { inUse: false, reason: agentInput ? "agent-input" : "no-reading", inputAgeMs: reading };
+  // A focused window alone is not a person: it stays focused on a machine
+  // nobody is at. An app that never reported a time (an older one, or one
+  // nobody touched yet) counts on its 45 s "recently interacted" flag.
+  const touched = (lease: ClientActivityLease) =>
+    lease.lastInteractionAt === undefined
+      ? lease.recentlyInteracted
+      : nowMs - DateTime.toEpochMillis(lease.lastInteractionAt) <= OWNER_IN_USE_WINDOW_MS;
+  if (own.some((lease) => isForegroundLease(lease, input.now) && touched(lease)))
+    return { inUse: true, reason: "foreground", inputAgeMs: reading };
+  return {
+    inUse: false,
+    reason: agentInput ? "agent-input" : reading === null ? "no-reading" : "idle",
+    inputAgeMs: reading,
+  };
 }
 
 /** The record of each change of target or ownerInUse (1436 AC-05). */

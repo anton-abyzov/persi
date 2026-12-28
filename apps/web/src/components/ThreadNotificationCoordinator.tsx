@@ -85,7 +85,7 @@ import {
   ownerMachineReachable,
   readNotificationTarget,
 } from "../notificationTarget";
-import { OWNER_HOLD_RECHECK_MS, readOwnerHold } from "../notificationOwnerHold";
+import { heldAlertBadges, OWNER_HOLD_RECHECK_MS, readOwnerHold } from "../notificationOwnerHold";
 import {
   recordNotificationDelivery,
   type NotificationDeliveryOutcome,
@@ -956,7 +956,41 @@ function EnvironmentNotifications({
                 why,
               });
             if (hold.hold) {
-              record("held-back", phase === "first" ? "owner-in-use" : "owner-still-in-use");
+              // Held back, an unfocused app still badges what it counts, as
+              // its sidebar does: only the popup and the sound wait.
+              let badged = false;
+              if (
+                phase === "first" &&
+                !focusedNow() &&
+                notificationsConnected() &&
+                (hasDesktopNotifications(latest.current.mode) || needsUser)
+              ) {
+                const read = targetRead ?? (await readNotificationTarget(environmentId));
+                if (!mounted.current || !isNotificationOwner() || stillCurrent() === null)
+                  return false;
+                targetRead = read;
+                badged = heldAlertBadges({
+                  read,
+                  ownClientId: backgroundActivityClientId(),
+                  ownEnvironmentId: presence.current.ownEnvironmentId,
+                  ownerMachineId: holdOwner,
+                  ownerReachable: ownerReachableNow(holdOwner),
+                });
+                if (badged)
+                  onNotification(alertTag, {
+                    environmentId,
+                    actionKey: action ? String(identity) : null,
+                    close: () => undefined,
+                  });
+              }
+              record(
+                "held-back",
+                phase === "recheck"
+                  ? "owner-still-in-use"
+                  : badged
+                    ? "owner-in-use-badged"
+                    : "owner-in-use",
+              );
               if (phase === "recheck") return true;
               holds.current.set(
                 eventKey,
@@ -980,19 +1014,36 @@ function EnvironmentNotifications({
             // use never asks, and with no answer the sound plays, as before.
             let soundElsewhere = false;
             if (inApp && hasNotificationSound(mode) && soundChanged && !interactedRecentlyHere()) {
-              const read = targetRead ?? (await readNotificationTarget(environmentId));
+              const read =
+                targetRead ??
+                (await readNotificationTarget(environmentId, Date.now(), phase === "recheck"));
               if (!mounted.current || !isNotificationOwner() || stillCurrent() === null)
                 return false;
               targetRead = read;
               if (holdOwner === environmentId) ownerInUse = read.ownerInUse ?? null;
               soundElsewhere = isNotificationTarget(read, backgroundActivityClientId()) === false;
+              // On the owner machine with a person at it, every other app holds
+              // back (1436 AC-11), so the sound is this app's to play. Its own
+              // server says so, which for a remote worker is not the serving one.
+              if (soundElsewhere && presence.current.ownEnvironmentId === holdOwner) {
+                const ownerRead =
+                  holdOwner === environmentId
+                    ? read
+                    : await readNotificationTarget(holdOwner as EnvironmentId);
+                if (!mounted.current || !isNotificationOwner() || stillCurrent() === null)
+                  return false;
+                ownerInUse = ownerRead.ownerInUse ?? null;
+                if (ownerRead.ownerInUse === true) soundElsewhere = false;
+              }
               // The window may have lost focus while the server answered.
               inApp = focusedNow();
             }
             // Out of focus, the serving machine says which one app pops up and plays
             // the sound; the owner machine's app badges, the rest stay quiet.
             if (!inApp) {
-              const read = targetRead ?? (await readNotificationTarget(environmentId));
+              const read =
+                targetRead ??
+                (await readNotificationTarget(environmentId, Date.now(), phase === "recheck"));
               targetRead = read;
               const { ownEnvironmentId } = presence.current;
               // Read after the target, so a map published meanwhile counts.

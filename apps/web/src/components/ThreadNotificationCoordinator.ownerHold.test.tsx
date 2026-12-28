@@ -396,6 +396,78 @@ describe("alerts follow the owner machine while it is in use (1436)", () => {
     ]);
   });
 
+  it("(a) M5 in use: M4's unfocused app, the target, still badges and reads once", async () => {
+    state.primary = "env-2";
+    state.focused = false;
+    state.clientId = "client-m4";
+    state.readsByEnv = { "env-1": policy("client-m4", true) };
+    await block();
+    expect(state.targetReads).toEqual(["env-1"]);
+    expect(state.notification).not.toHaveBeenCalled();
+    expect(state.sound).not.toHaveBeenCalled();
+    expect(vi.mocked(setNotificationBadge)).toHaveBeenLastCalledWith(1);
+    expect(records).toMatchObject([{ outcome: "held-back", why: "owner-in-use-badged" }]);
+  });
+
+  it("(a) M5 in use: a third unfocused app that is not the target has no badge", async () => {
+    state.primary = "env-3";
+    state.focused = false;
+    state.clientId = "client-m1";
+    state.readsByEnv = { "env-1": policy("client-m4", true) };
+    await block();
+    expect(state.notification).not.toHaveBeenCalled();
+    expect(vi.mocked(setNotificationBadge)).not.toHaveBeenCalledWith(1);
+    expect(records).toMatchObject([{ outcome: "held-back", why: "owner-in-use" }]);
+  });
+
+  it("(e) a badged hold still posts once when M5 goes idle", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    state.primary = "env-2";
+    state.focused = false;
+    state.clientId = "client-m4";
+    state.readsByEnv = { "env-1": policy("client-m4", true) };
+    await block();
+    expect(state.notification).not.toHaveBeenCalled();
+    state.readsByEnv = { "env-1": policy("client-m4", false) };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(OWNER_HOLD_RECHECK_MS);
+    });
+    expect(state.notification).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(setNotificationBadge)).toHaveBeenLastCalledWith(1);
+  });
+
+  it("M5 in use and focused but untouched: M5 keeps its sound though M4 is the target", async () => {
+    state.primary = "env-1";
+    state.clientId = "client-m5";
+    state.readsByEnv = { "env-1": policy("client-m4", true) };
+    await block();
+    expect(state.add).toHaveBeenCalledTimes(1);
+    expect(state.sound).toHaveBeenCalledTimes(1);
+    expect(records).toMatchObject([{ outcome: "toast", ownerInUse: true }]);
+  });
+
+  it("M5 focused, untouched and idle: the sound is M4's, as before", async () => {
+    state.primary = "env-1";
+    state.clientId = "client-m5";
+    state.readsByEnv = { "env-1": policy("client-m4", false) };
+    await block();
+    expect(state.add).toHaveBeenCalledTimes(1);
+    expect(state.sound).not.toHaveBeenCalled();
+  });
+
+  it("(c) M4 focused but untouched keeps the sound of the worker it launched, asking its own server", async () => {
+    publishRemoteWorkerLaunchers(
+      "test",
+      new Map([[JSON.stringify(["env-1", "thread-1"]), "env-2"]]),
+    );
+    state.primary = "env-2";
+    state.clientId = "client-m4";
+    state.readsByEnv = { "env-1": policy("client-m5"), "env-2": policy("client-m5", true) };
+    await block();
+    expect(state.targetReads).toEqual(["env-1", "env-2"]);
+    expect(state.sound).toHaveBeenCalledTimes(1);
+  });
+
   it("(a) M5 in use: M5's unfocused app posts and plays its sound though M4 is the target", async () => {
     state.primary = "env-1";
     state.focused = false;

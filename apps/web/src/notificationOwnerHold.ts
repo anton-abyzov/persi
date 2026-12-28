@@ -10,7 +10,13 @@
  */
 import type { EnvironmentId } from "@specweave-studio/contracts";
 
-import { readNotificationTarget, type NotificationTargetRead } from "./notificationTarget";
+import { raisesAttention } from "@specweave-studio/client-runtime/state/projectAttention";
+
+import {
+  isNotificationTarget,
+  readNotificationTarget,
+  type NotificationTargetRead,
+} from "./notificationTarget";
 
 /**
  * A held alert is read again once, after the owner's 120 s in-use window has
@@ -87,4 +93,25 @@ export async function readOwnerHold(input: {
     ? await readNotificationTarget(input.ownerMachineId as EnvironmentId, Date.now(), input.recheck)
     : undefined;
   return { ...ownerHoldsAlert({ ...input, ownerRead }), ownerRead };
+}
+
+/**
+ * Whether an app that holds an alert back still badges it. Holding back hides
+ * the popup and the sound only: an app badges what it counts (1436 AC-11,
+ * 1278 AC-14), so the elected target keeps its badge and a third app has none.
+ * `read` is the serving machine's, which names the target.
+ */
+export function heldAlertBadges(input: {
+  readonly read: NotificationTargetRead | undefined;
+  readonly ownClientId: string;
+  readonly ownEnvironmentId: string | null;
+  readonly ownerMachineId: string;
+  readonly ownerReachable: boolean;
+}): boolean {
+  return raisesAttention({
+    ownEnvironmentId: input.ownEnvironmentId,
+    ownerMachineId: input.ownerMachineId,
+    isTarget: isNotificationTarget(input.read, input.ownClientId),
+    ownerReachable: input.ownerReachable,
+  });
 }

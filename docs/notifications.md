@@ -14,7 +14,7 @@ Browser permission is refreshed when settings regain focus and when supported pe
 
 The alert follows the thread’s owner. For a remote worker, that’s the computer whose coordinator launched it. Otherwise it’s the thread’s own computer.
 
-The owner needs a connected desktop window or web page on that computer. A foreground window counts even if it’s been left open without input. A background window counts when someone used the keyboard or pointer in any app within the last 120 seconds. Locking or suspending the computer overrides both. After Persi’s computer-use tools send input, only a foreground window counts for 120 seconds.
+The owner needs a connected desktop window or web page on that computer. The computer counts as in use when someone used the keyboard or pointer in any app within the last 120 seconds. A window left in front on a computer nobody is at doesn’t count. When the computer can’t report its input time, or Persi’s computer-use tools sent input within the last 120 seconds, only a foreground window someone touched within the last 120 seconds counts. Locking or suspending the computer overrides both.
 
 While the owner is in use, other computers hold back the toast, system alert and sound. They check once more after 122 seconds. If the owner has gone idle and the same run still needs attention, the usual delivery rules apply. They also apply when the owner can’t be reached, takes longer than 1.5 seconds to answer or runs an older version. An alert that names another computer uses its colour on the card.
 

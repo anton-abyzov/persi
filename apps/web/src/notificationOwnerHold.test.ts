@@ -1,14 +1,15 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const reads = vi.hoisted(() => ({ calls: [] as string[], next: undefined as unknown }));
-vi.mock("./notificationTarget", () => ({
+vi.mock("./notificationTarget", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./notificationTarget")>()),
   readNotificationTarget: (environmentId: string) => {
     reads.calls.push(environmentId);
     return Promise.resolve(reads.next);
   },
 }));
 
-import { ownerHoldsAlert, readOwnerHold } from "./notificationOwnerHold";
+import { heldAlertBadges, ownerHoldsAlert, readOwnerHold } from "./notificationOwnerHold";
 import type { NotificationTargetRead } from "./notificationTarget";
 
 const known = (ownerInUse?: boolean): NotificationTargetRead => ({
@@ -64,6 +65,24 @@ describe("ownerHoldsAlert (1436 AC-11, AC-12)", () => {
       why,
       ownerInUse: null,
     });
+  });
+});
+
+describe("heldAlertBadges (1436 AC-11, 1278 AC-14)", () => {
+  const target = (clientId: string | null): NotificationTargetRead => ({
+    status: "known",
+    target: clientId === null ? null : { clientId, reason: "foreground" },
+    ownerAppConnected: true,
+    ownerInUse: true,
+  });
+  const badges = (read: NotificationTargetRead | undefined) =>
+    heldAlertBadges({ ...base, read, ownClientId: "client-m4" });
+
+  it("badges on the elected target and on doubt, never on a third app", () => {
+    expect(badges(target("client-m4"))).toBe(true);
+    expect(badges(target("client-m1"))).toBe(false);
+    expect(badges(target(null))).toBe(true);
+    expect(badges(undefined)).toBe(true);
   });
 });
 

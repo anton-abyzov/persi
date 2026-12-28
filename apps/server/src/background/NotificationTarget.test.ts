@@ -343,11 +343,29 @@ describe("ownerMachineInUse (1436 AC-01, AC-13)", () => {
     assert.strictEqual(inUse([ownApp()], { ...power, idleSeconds: 101 }).inUse, false);
   });
 
-  it("counts a foreground lease even after ten minutes without keyboard or pointer input", () => {
+  it("does not count an app left in front on a machine idle for ten minutes (D-07)", () => {
     const idle = reading({ idleSeconds: 600, idle: "true" });
     const focused = ownApp({ visible: true, focused: true, interactedSecondsAgo: 600 });
-    assert.deepInclude(inUse([focused], idle), { inUse: true, reason: "foreground" });
+    assert.deepInclude(inUse([focused], idle), { inUse: false, reason: "idle" });
+    // Focus alone never outvotes a reading that can be trusted.
+    assert.deepInclude(inUse([ownApp(foreground)], idle), { inUse: false, reason: "idle" });
     assert.strictEqual(inUse([ownApp()], idle).inUse, false);
+  });
+
+  it("falls back to an app touched within 120 s when the report is older than the window", () => {
+    const old = reading({ idleSeconds: 5, updatedAt: DateTime.makeUnsafe(NOW_MS - 121_000) });
+    assert.deepInclude(inUse([ownApp({ ...foreground, interactedSecondsAgo: 30 })], old), {
+      inUse: true,
+      reason: "foreground",
+    });
+    assert.deepInclude(inUse([ownApp({ ...foreground, interactedSecondsAgo: 121 })], old), {
+      inUse: false,
+      reason: "idle",
+    });
+    assert.deepInclude(inUse([ownApp({ interactedSecondsAgo: 30 })], old), {
+      inUse: false,
+      reason: "idle",
+    });
   });
 
   it("is not in use while locked or suspended", () => {
@@ -359,6 +377,16 @@ describe("ownerMachineInUse (1436 AC-01, AC-13)", () => {
       inUse: false,
       reason: "suspended",
     });
+    // The veto comes first, whatever else the reading lacks.
+    const touched = ownApp({ ...foreground, interactedSecondsAgo: 5 });
+    assert.deepInclude(inUse([touched], reading({ locked: "true", idleSeconds: null })), {
+      inUse: false,
+      reason: "locked",
+    });
+    assert.deepInclude(
+      inUse([touched], reading({ suspended: true, lastAgentInputAtMs: NOW_MS - 3_000 })),
+      { inUse: false, reason: "suspended" },
+    );
   });
 
   it("needs a live app on this machine", () => {
@@ -384,17 +412,29 @@ describe("ownerMachineInUse (1436 AC-01, AC-13)", () => {
     assert.deepInclude(inUse([quiet], reading()), { inUse: false, reason: "no-lease" });
   });
 
-  it("uses only foreground leases with stale or missing host power", () => {
+  it("uses only a foreground app touched within 120 s with stale or missing host power", () => {
     const stale = reading({ stale: true, idleSeconds: 5 });
-    assert.deepInclude(inUse([ownApp({ ...foreground, clientKind: "web" })], stale), {
+    const web = { ...foreground, clientKind: "web" } as const;
+    assert.deepInclude(inUse([ownApp({ ...web, interactedSecondsAgo: 60 })], stale), {
       inUse: true,
       reason: "foreground",
     });
     assert.deepInclude(inUse([ownApp()], stale), { inUse: false, reason: "no-reading" });
-    assert.deepInclude(
-      inUse([ownApp({ ...foreground, interactedSecondsAgo: 300 })], reading({ idleSeconds: null })),
-      { inUse: true, reason: "foreground" },
-    );
+    const missing = reading({ idleSeconds: null });
+    assert.deepInclude(inUse([ownApp({ ...foreground, interactedSecondsAgo: 120 })], missing), {
+      inUse: true,
+      reason: "foreground",
+    });
+    assert.deepInclude(inUse([ownApp({ ...foreground, interactedSecondsAgo: 300 })], missing), {
+      inUse: false,
+      reason: "no-reading",
+    });
+    // An app that reported no time counts on its 45 s flag, which cannot stick.
+    assert.deepInclude(inUse([ownApp(foreground)], missing), { inUse: true, reason: "foreground" });
+    assert.deepInclude(inUse([ownApp({ ...foreground, recentlyInteracted: false })], missing), {
+      inUse: false,
+      reason: "no-reading",
+    });
     assert.deepInclude(inUse([ownApp({ interactedSecondsAgo: 10 })], hostPower), {
       inUse: false,
       reason: "no-reading",
@@ -404,9 +444,14 @@ describe("ownerMachineInUse (1436 AC-01, AC-13)", () => {
   it("(f) ignores the idle reading within 120 s of agent-injected input", () => {
     const agent = reading({ idleSeconds: 2, lastAgentInputAtMs: NOW_MS - 3_000 });
     assert.deepInclude(inUse([ownApp()], agent), { inUse: false, reason: "agent-input" });
-    assert.deepInclude(inUse([ownApp(foreground)], agent), {
+    assert.deepInclude(inUse([ownApp({ ...foreground, interactedSecondsAgo: 30 })], agent), {
       inUse: true,
       reason: "foreground",
+    });
+    // An app left in front while the agent drives the machine is nobody.
+    assert.deepInclude(inUse([ownApp({ ...foreground, interactedSecondsAgo: 600 })], agent), {
+      inUse: false,
+      reason: "agent-input",
     });
     const boundary = reading({ idleSeconds: 2, lastAgentInputAtMs: NOW_MS - 120_000 });
     assert.strictEqual(inUse([ownApp()], boundary).inUse, false);

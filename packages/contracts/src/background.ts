@@ -139,10 +139,11 @@ export const BackgroundPolicySnapshot = Schema.Struct({
    */
   notificationTarget: Schema.optionalKey(Schema.NullOr(NotificationTarget)),
   /**
-   * A live local desktop or web app is in front, or the machine has such
-   * an app and keyboard or pointer input at most 120 s old. Agent input
-   * disqualifies only the idle reading. Locked or suspended machines never
-   * count. Absent from older servers.
+   * This machine has a live local desktop or web app and keyboard or pointer
+   * input at most 120 s old. Without a host reading that can be trusted
+   * (stale, missing, or agent input within 120 s) an app in front and touched
+   * within 120 s counts instead. Locked or suspended machines never count.
+   * Absent from older servers.
    */
   ownerInUse: Schema.optionalKey(Schema.Boolean),
 });
