@@ -296,7 +296,7 @@ describe("PendingAskStore (2081)", () => {
 describe("setupAskNotice (2081)", () => {
   it("keeps where to look within the 160 characters a notice has", () => {
     expect(setupAskNotice(DEVICE)).toBe(
-      "Work laptop wants to view this Mac's screen. Open Persi > Settings > Machines > Screen sharing to see what is missing.",
+      "Work laptop wants to view or control this Mac. Open Persi > Settings > Machines > Screen sharing to see what is missing.",
     );
     for (const label of ["x".repeat(500), `${"x".repeat(39)}${"\u{1f5a5}".repeat(9)}`]) {
       const text = setupAskNotice({ ...DEVICE, label });

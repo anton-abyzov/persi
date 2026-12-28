@@ -77,7 +77,7 @@ const nameOf = (device: ScreenShareViewerDevice, max: number): string =>
 
 /** The notification's text. It names the place in words: a click on it may never come. */
 export const setupAskNotice = (device: ScreenShareViewerDevice): string =>
-  `${nameOf(device, ASK_NOTICE_LABEL_MAX)} wants to view this Mac's screen. Open Persi > Settings > Machines > Screen sharing to see what is missing.`;
+  `${nameOf(device, ASK_NOTICE_LABEL_MAX)} wants to view or control this Mac. Open Persi > Settings > Machines > Screen sharing to see what is missing.`;
 
 const parseStored = (text: string | null): StoredAsk | null => {
   if (text === null) return null;
