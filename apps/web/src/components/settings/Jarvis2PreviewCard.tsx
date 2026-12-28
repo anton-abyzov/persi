@@ -271,6 +271,7 @@ export function Jarvis2PreviewCard({
   };
 
   const handleRunTurn = async () => {
+    if (busy) return;
     const text = turnInput.trim();
     if (!text) return;
     setBusy(true);
@@ -681,10 +682,11 @@ export function Jarvis2PreviewCard({
                   size="sm"
                   aria-label="Jarvis 2 command input"
                   placeholder="Open Calculator"
+                  disabled={busy}
                   value={turnInput}
                   onChange={(e) => setTurnInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") void handleRunTurn();
+                    if (e.key === "Enter" && !busy) void handleRunTurn();
                   }}
                 />
                 <Button

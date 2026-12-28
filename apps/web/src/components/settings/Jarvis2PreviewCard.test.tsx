@@ -346,4 +346,54 @@ describe("Jarvis2PreviewCard", () => {
     expect(container.textContent).not.toContain("cancelled_during_startup");
     expect(permissions.mock.calls.length).toBeGreaterThan(permCallsBefore);
   });
+
+  it("ignores Enter in the command input while Start with Mic is pending and surfaces helper crash errors", async () => {
+    let resolveStart: ((val: { readonly ok: false; readonly error: string }) => void) | null = null;
+    const runTurn = vi.fn(async () => ({ ok: true as const, value: {} }));
+    const { bridge } = makeMockBridge(true, {
+      start: () =>
+        new Promise((resolve) => {
+          resolveStart = resolve;
+        }),
+      runTurn,
+    });
+    await act(async () => {
+      root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
+    });
+
+    const input = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Jarvis 2 command input"]',
+    );
+    expect(input).not.toBeNull();
+    const nativeInputSetter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    await act(async () => {
+      nativeInputSetter?.call(input, "Open Notes");
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const startMicBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Start with Mic"),
+    );
+    expect(startMicBtn).toBeDefined();
+
+    // Begin Start with Mic without resolving (simulates open macOS prompt).
+    act(() => {
+      startMicBtn!.click();
+    });
+    expect(input!.disabled).toBe(true);
+
+    await act(async () => {
+      input!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(runTurn).toHaveBeenCalledTimes(0);
+
+    // Helper crash mid-prompt must surface a visible error alert.
+    await act(async () => {
+      resolveStart?.({ ok: false, error: "helper_exited_during_startup" });
+    });
+    expect(container.textContent).toContain("Could not start Jarvis 2: helper_exited_during_startup");
+  });
 });

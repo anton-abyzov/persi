@@ -373,7 +373,7 @@ export async function resolveVoiceStartPermissions(input: {
           permissions: perms,
           detail: "voice_permission_timeout",
           statusMessage:
-            "Timed out waiting for the macOS Microphone/Speech permission prompt; started in text-turn mode. If you allow access later, restart with Mic.",
+            "Timed out waiting for the macOS Microphone/Speech permission prompt; started in text-turn mode. Answering the late prompt later will trigger mouse takeover and stop this session; restart with Mic after allowing.",
         };
       }
       throw err;
@@ -465,6 +465,8 @@ const make = Effect.gen(function* () {
 
   let previewEnabledCached = envEnabled;
   let sessionRunning = false;
+  let startupInFlightToken: number | null = null;
+  let startupHelperExitedToken: number | null = null;
   let activeSessionToken = 0;
   let activeSessionLease: Jarvis2ControlLease | null = null;
   let helperProcess: Jarvis2NativeProcess | null = null;
@@ -950,6 +952,9 @@ const make = Effect.gen(function* () {
 
     proc.onExit((code) => {
       if (helperProcess === proc) {
+        if (startupInFlightToken === sessionToken) {
+          startupHelperExitedToken = sessionToken;
+        }
         void stopSessionAsync(
           `Native helper exited unexpectedly (code=${code ?? "null"}).`,
           { expectedSessionToken: sessionToken },
@@ -1102,6 +1107,12 @@ const make = Effect.gen(function* () {
           }
           const mySessionToken = ++activeSessionToken;
           activeSessionLease = lease;
+          startupInFlightToken = mySessionToken;
+          startupHelperExitedToken = null;
+          const startupAbortError = () =>
+            startupHelperExitedToken === mySessionToken
+              ? "helper_exited_during_startup"
+              : "cancelled_during_startup";
 
           const listenRequested =
             typeof raw === "object" &&
@@ -1123,10 +1134,11 @@ const make = Effect.gen(function* () {
                 if (built.ok) {
                   await stopSessionAsync("Cancelled during startup.");
                 }
-                return { ok: false, error: built.ok ? "cancelled_during_startup" : built.error };
+                return { ok: false, error: built.ok ? startupAbortError() : built.error };
               }
               sessionRunning = true;
               let hudLabel = "Jarvis 2 Preview - Ready";
+              let startListeningAfterMonitor = false;
               if (listenRequested) {
                 if (config.speechInput !== "apple-speech") {
                   emitEvent(
@@ -1157,16 +1169,13 @@ const make = Effect.gen(function* () {
                       await stopSessionAsync("Cancelled during startup.", {
                         expectedSessionToken: mySessionToken,
                       });
+                    } else if (stopInFlight !== null) {
+                      await stopInFlight;
                     }
-                    return { ok: false, error: "cancelled_during_startup" };
+                    return { ok: false, error: startupAbortError() };
                   }
                   if (voicePerm.canListen) {
-                    try {
-                      await voiceCoordinator?.startSession();
-                      hudLabel = "Jarvis 2 Preview - Listening";
-                    } catch {
-                      hudLabel = "Jarvis 2 Preview - Ready (mic unavailable)";
-                    }
+                    startListeningAfterMonitor = true;
                   } else if (voicePerm.statusMessage) {
                     emitEvent("status", voicePerm.statusMessage);
                   }
@@ -1177,22 +1186,52 @@ const make = Effect.gen(function* () {
                   await stopSessionAsync("Cancelled during startup.", {
                     expectedSessionToken: mySessionToken,
                   });
+                } else if (stopInFlight !== null) {
+                  await stopInFlight;
                 }
-                return { ok: false, error: "cancelled_during_startup" };
+                return { ok: false, error: startupAbortError() };
               }
               await helperAdapter?.startTakeoverMonitor?.();
+              if (mySessionToken !== activeSessionToken || !sessionRunning || !previewEnabledCached) {
+                if (mySessionToken === activeSessionToken) {
+                  await stopSessionAsync("Cancelled during startup.", {
+                    expectedSessionToken: mySessionToken,
+                  });
+                } else if (stopInFlight !== null) {
+                  await stopInFlight;
+                }
+                return { ok: false, error: startupAbortError() };
+              }
+              if (startListeningAfterMonitor) {
+                try {
+                  await voiceCoordinator?.startSession();
+                  hudLabel = "Jarvis 2 Preview - Listening";
+                } catch {
+                  hudLabel = "Jarvis 2 Preview - Ready (mic unavailable)";
+                }
+              }
               await helperAdapter?.showHud?.(hudLabel);
+              if (startupInFlightToken === mySessionToken) {
+                startupInFlightToken = null;
+              }
               emitEvent("status", "Jarvis 2 preview active.");
               return { ok: true, value: getStatusSync() };
             } catch (err) {
               if (mySessionToken !== activeSessionToken) {
-                return { ok: false, error: "cancelled_during_startup" };
+                if (stopInFlight !== null) {
+                  await stopInFlight;
+                }
+                return { ok: false, error: startupAbortError() };
               }
               await stopSessionAsync("Failed to start Jarvis 2 preview.", { expectedSessionToken: mySessionToken });
               return {
                 ok: false,
                 error: err instanceof Error ? err.message : "start_failed",
               };
+            } finally {
+              if (startupInFlightToken === mySessionToken) {
+                startupInFlightToken = null;
+              }
             }
           });
         }),
@@ -1224,6 +1263,9 @@ const make = Effect.gen(function* () {
           const { config } = yield* readConfigSnapshot();
           if (!config.previewEnabled && !envEnabled) {
             return { ok: false, error: "jarvis2_preview_disabled" } satisfies DesktopJarvis2Result;
+          }
+          if (startupInFlightToken !== null) {
+            return { ok: false, error: "jarvis2_starting_up" } satisfies DesktopJarvis2Result;
           }
 
           const temporarySession = !sessionRunning;

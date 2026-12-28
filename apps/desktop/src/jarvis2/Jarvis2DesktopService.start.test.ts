@@ -56,7 +56,7 @@ import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopJarvis2 from "./Jarvis2DesktopService.ts";
 import { Jarvis2NativeProcess } from "./Jarvis2NativeProcess.ts";
 
-type FakeHelperMode = "grant" | "hang_auth" | "timeout_auth";
+type FakeHelperMode = "grant" | "hang_auth" | "timeout_auth" | "crash_auth";
 
 interface Harness {
   readonly call: (channel: string, raw?: unknown) => Effect.Effect<DesktopJarvis2Result>;
@@ -96,6 +96,9 @@ rl.on("line", (line) => {
   if (req.op === "request_voice_permissions") {
     if (mode === "hang_auth") {
       return;
+    }
+    if (mode === "crash_auth") {
+      process.exit(1);
     }
     mic = "granted";
     speech = "granted";
@@ -229,9 +232,9 @@ describe("Jarvis2DesktopService start-handler voice authorization lifecycle", ()
         const hudIdx = harness.sentOps.indexOf("show_hud");
 
         expect(reqIdx).toBeGreaterThanOrEqual(0);
-        expect(listenIdx).toBeGreaterThan(reqIdx);
         expect(monitorIdx).toBeGreaterThan(reqIdx);
-        expect(hudIdx).toBeGreaterThan(monitorIdx);
+        expect(listenIdx).toBeGreaterThan(monitorIdx);
+        expect(hudIdx).toBeGreaterThan(listenIdx);
       }),
     ),
   );
@@ -247,7 +250,13 @@ describe("Jarvis2DesktopService start-handler voice authorization lifecycle", ()
           expect(status.running).toBe(true);
           expect(status.listening).toBe(false);
         }
-        expect(emittedEvents.some((e) => e.detail.includes("Timed out waiting"))).toBe(true);
+        expect(
+          emittedEvents.some(
+            (e) =>
+              e.detail.includes("Timed out waiting") &&
+              e.detail.includes("trigger mouse takeover"),
+          ),
+        ).toBe(true);
         expect(harness.sentOps).toContain("start_takeover_monitor");
         expect(harness.sentOps).toContain("show_hud");
       }),
@@ -331,6 +340,48 @@ describe("Jarvis2DesktopService start-handler voice authorization lifecycle", ()
         expect(speechRes.ok).toBe(true);
         expect(badRes).toEqual({ ok: false, error: "invalid_permission_pane" });
         expect(harness.openedPanes).toEqual(["microphone", "speech-recognition"]);
+      }),
+    ),
+  );
+
+  it.effect("refuses JARVIS2_RUN_TURN_CHANNEL with jarvis2_starting_up while voice permission prompt is open", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* bootService("hang_auth");
+        const pendingStartFiber = yield* Effect.forkChild(
+          harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: true }),
+        );
+
+        yield* Deferred.await(harness.onVoicePromptSent);
+        expect(harness.sentOps).not.toContain("start_takeover_monitor");
+
+        const turnRes = yield* harness.call(IpcChannels.JARVIS2_RUN_TURN_CHANNEL, {
+          transcript: "Open Notes",
+        });
+        expect(turnRes).toEqual({ ok: false, error: "jarvis2_starting_up" });
+        expect(harness.sentOps).not.toContain("open_app");
+        expect(harness.sentOps).not.toContain("speak");
+
+        yield* harness.call(IpcChannels.JARVIS2_STOP_CHANNEL);
+        const startRes = yield* Fiber.join(pendingStartFiber);
+        expect(startRes).toEqual({ ok: false, error: "cancelled_during_startup" });
+      }),
+    ),
+  );
+
+  it.effect("returns helper_exited_during_startup (not cancelled_during_startup) when helper crashes mid-prompt", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* bootService("crash_auth");
+        const res = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: true });
+        expect(res).toEqual({ ok: false, error: "helper_exited_during_startup" });
+        expect(
+          emittedEvents.some((e) => e.detail.includes("Native helper exited unexpectedly")),
+        ).toBe(true);
+
+        // Lease is released so a subsequent Start Preview succeeds cleanly.
+        const retryRes = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: false });
+        expect(retryRes.ok).toBe(true);
       }),
     ),
   );
