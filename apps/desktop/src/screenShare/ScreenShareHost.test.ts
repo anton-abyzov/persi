@@ -149,7 +149,16 @@ describe("ScreenShareHost", () => {
     r.sockets[0]!.onMessage?.(JSON.stringify({ t: "attached" }));
     expect(r.texts()).toEqual([
       { t: "hello", proof: "p1" },
-      { t: "status", status: { enabled: true, supported: true, busy: false, answersAsks: true } },
+      {
+        t: "status",
+        status: {
+          enabled: true,
+          supported: true,
+          busy: false,
+          answersAsks: true,
+          arbitrates: true,
+        },
+      },
     ]);
     expect(r.links).toEqual(["attached"]);
     expect(r.host.state).toBe("attached");
@@ -372,6 +381,7 @@ describe("ScreenShareHost", () => {
         busy: false,
         readiness: r.state.readiness,
         answersAsks: true,
+        arbitrates: true,
       },
     });
   });
@@ -428,7 +438,7 @@ describe("ScreenShareHost", () => {
     await r.attached();
     expect(r.texts().at(-1)).toEqual({
       t: "status",
-      status: { enabled: true, supported: true, busy: false },
+      status: { enabled: true, supported: true, busy: false, arbitrates: true },
     });
     r.sockets[0]!.onMessage?.(
       JSON.stringify({ t: "setup_request", device: DEVICE, id: "ask-0001" }),

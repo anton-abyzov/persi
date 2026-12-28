@@ -1184,3 +1184,92 @@ describe("text and the input source (1519 text)", () => {
     expect(long.model.phase.kind).toBe("ended");
   });
 });
+
+describe("busy detail and take-over (2090)", () => {
+  const TOKEN = "takeover_token_0123456789";
+
+  it("carries busy detail and takeOver token from sealed ended states", () => {
+    const ended = run([
+      handshake(true),
+      state({ phase: "ended", reason: "busy", busy: "viewing", takeOver: TOKEN }),
+    ]).model;
+    expect(ended.phase).toEqual({
+      kind: "ended",
+      end: { kind: "reason", reason: "busy", busy: "viewing", takeOver: TOKEN },
+    });
+  });
+
+  it("keeps plain busy honest for older hosts and distinguishes each busy detail", () => {
+    const plain = screenViewerEndWords({ kind: "reason", reason: "busy" });
+    expect(plain.detail).toContain("busy right now");
+    expect(plain.detail).not.toContain("already being viewed");
+
+    const viewingCan = screenViewerEndWords({
+      kind: "reason",
+      reason: "busy",
+      busy: "viewing",
+      takeOver: TOKEN,
+    });
+    expect(viewingCan.title).toContain("already being viewed");
+    expect(viewingCan.detail).toContain("take over");
+
+    const viewingNo = screenViewerEndWords({ kind: "reason", reason: "busy", busy: "viewing" });
+    expect(viewingNo.title).toContain("already being viewed");
+    expect(viewingNo.detail).not.toContain("take over");
+
+    const asking = screenViewerEndWords({ kind: "reason", reason: "busy", busy: "asking" });
+    expect(asking.title).toContain("waiting to view");
+    expect(asking.detail).toContain("waiting for approval");
+
+    const approving = screenViewerEndWords({
+      kind: "reason",
+      reason: "busy",
+      busy: "approving",
+    });
+    expect(approving.title).toContain("Approval in progress");
+    expect(approving.detail).toContain("approving another device");
+
+    const preempted = screenViewerEndWords({
+      kind: "reason",
+      reason: "busy",
+      busy: "preempted",
+      wasLive: true,
+    });
+    expect(preempted.title).toBe("The view has ended");
+    expect(preempted.detail).toContain("Another device took over");
+
+    const preemptedRequest = screenViewerEndWords({
+      kind: "reason",
+      reason: "busy",
+      busy: "preempted",
+      wasLive: false,
+    });
+    expect(preemptedRequest.title).toBe("Request ended");
+    expect(preemptedRequest.detail).toContain("Another device started viewing");
+
+    const future = screenViewerEndWords({ kind: "reason", reason: "busy", busy: "future_reason" });
+    expect(future).toEqual(plain);
+  });
+
+  it("distinguishes preempted pending approval from preempted live view", () => {
+    const waiting = run([
+      handshake(false),
+      state({ phase: "waiting_for_approval" }),
+      state({ phase: "ended", reason: "busy", busy: "preempted" }),
+    ]).model;
+    expect(waiting.phase).toEqual({
+      kind: "ended",
+      end: { kind: "reason", reason: "busy", busy: "preempted", wasLive: false },
+    });
+
+    const liveModel = run([
+      handshake(true),
+      state(LIVE),
+      state({ phase: "ended", reason: "busy", busy: "preempted" }),
+    ]).model;
+    expect(liveModel.phase).toEqual({
+      kind: "ended",
+      end: { kind: "reason", reason: "busy", busy: "preempted", wasLive: true },
+    });
+  });
+});

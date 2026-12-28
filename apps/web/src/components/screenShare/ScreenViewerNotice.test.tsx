@@ -25,7 +25,7 @@ const buttons = (host: Element) =>
 
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
-const view = (model: ScreenViewerModel) =>
+const view = (model: ScreenViewerModel, onTakeOver?: (token: string) => void) =>
   act(() =>
     root.render(
       createElement(ScreenViewerView, {
@@ -38,6 +38,7 @@ const view = (model: ScreenViewerModel) =>
         onEnd: noop,
         onClose: noop,
         onRetry: noop,
+        ...(onTakeOver === undefined ? {} : { onTakeOver }),
         onForgetKey: noop,
       }),
     ),
@@ -151,4 +152,41 @@ it("gives each claim state its exit", () => {
   expect(host.querySelector("[data-screen-elsewhere]")?.getAttribute("data-screen-elsewhere")).toBe(
     "elsewhere",
   );
+});
+
+it("offers Take over instead of View again when the host grants a take-over token (2090)", () => {
+  const token = "takeover_token_0123456789";
+  const takeOver = vi.fn();
+  const handshake: ScreenViewerEvent = {
+    t: "handshake",
+    code: "482913",
+    machineKey: "key",
+    pinned: true,
+  };
+  const busyViewing = (withToken: boolean): ScreenViewerEvent => ({
+    t: "record",
+    type: SCREEN_SHARE_RECORD.state,
+    data: new TextEncoder().encode(
+      JSON.stringify({
+        phase: "ended",
+        reason: "busy",
+        busy: "viewing",
+        ...(withToken ? { takeOver: token } : {}),
+      }),
+    ),
+    now: NOW,
+  });
+  const connecting = play([]);
+  view(connecting, takeOver);
+  host.querySelector<HTMLButtonElement>("header button")?.focus();
+  view(play([handshake, busyViewing(true)]), takeOver);
+  expect(buttons(host)).toEqual(["Take over", "Close"]);
+  // Focus still lands on the notice, never on Take over.
+  expect(document.activeElement).toBe(host.querySelector("[data-screen-message]"));
+  const takeOverButton = host.querySelector<HTMLButtonElement>("[data-screen-take-over]")!;
+  act(() => takeOverButton.click());
+  expect(takeOver).toHaveBeenCalledWith(token);
+  // Without a token, the viewer shows the ordinary View again button.
+  view(play([handshake, busyViewing(false)]), takeOver);
+  expect(buttons(host)).toEqual(["View again", "Close"]);
 });

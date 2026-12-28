@@ -91,6 +91,8 @@ export interface ScreenViewerDeps {
   /** Puts a frame on screen. The frame is confirmed to the machine once this resolves. */
   readonly draw: (header: ScreenShareFrameHeader, jpeg: Uint8Array) => Promise<void>;
   readonly clear: () => void;
+  /** 2090: one-use take-over token from a prior `busy: "viewing"` end. */
+  readonly takeOver?: string;
   /** Tests only: the inbound limit in place of `SCREEN_VIEWER_INBOUND_MAX_BYTES`. */
   readonly inboundMaxBytes?: number;
 }
@@ -637,6 +639,7 @@ export class ScreenViewerSession {
           pinnedMachineKey: this.pin,
           nowEpochSeconds: Math.floor(this.deps.now() / 1000),
           sign: this.key.sign,
+          ...(this.deps.takeOver === undefined ? {} : { takeOver: this.deps.takeOver }),
         });
         this.sealer = makeScreenShareSealer(answer.keys.toTarget, this.sid);
         this.opener = makeScreenShareOpener(answer.keys.toViewer, this.sid);

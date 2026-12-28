@@ -5,6 +5,7 @@ import {
   SCREEN_SHARE_COOLDOWN_WINDOW_MS,
   SCREEN_SHARE_MAX_CONTROL_BYTES,
   SCREEN_SHARE_MAX_VIEWER_RECORD_BYTES,
+  SCREEN_SHARE_RELAY_MAX_CONCURRENT,
   SCREEN_SHARE_RELAY_OPENS,
   SCREEN_SHARE_WIRE,
   type ScreenShareViewerDevice,
@@ -147,10 +148,80 @@ describe("ScreenShareRelay", () => {
     expect(relay.status().busy).toBe(true);
   });
 
-  it("allows one session at a time", () => {
-    const { relay } = ready();
+  it("allows one session at a time for an older host that does not arbitrate", () => {
+    const { relay, hostIn } = ready();
     expect("sid" in relay.openViewer(peer().end, DEVICE, "env")).toBe(true);
-    expect(relay.openViewer(peer().end, DEVICE, "env")).toEqual({ refused: "busy" });
+    expect(
+      relay.openViewer(peer().end, { ...DEVICE, thumbprint: "other", shortId: "8B4C" }, "env"),
+    ).toEqual({ refused: "busy" });
+
+    // Even with zero sessions on the relay, an older host reporting busy refuses immediately.
+    const second = ready();
+    second.hostIn.text(status({ enabled: true, supported: true, busy: true }));
+    expect(second.relay.openViewer(peer().end, DEVICE, "env")).toEqual({ refused: "busy" });
+    hostIn.closed();
+  });
+
+  it("forwards bounded challengers to an arbitrating host while busy and enforces caps", () => {
+    const time = clock();
+    let seq = 0;
+    const { relay, host, hostIn } = ready({
+      after: time.after,
+      now: time.now,
+      newSessionId: () => `${String((seq += 1)).padStart(8, "0")}-4b5a-4978-8695-a4b3c2d1e0f9`,
+    });
+    hostIn.text(status({ enabled: true, supported: true, busy: true, arbitrates: true }));
+
+    const viewerA = peer();
+    const deviceA = { ...DEVICE, thumbprint: "dev-a", shortId: "AAAA" };
+    const openedA = relay.openViewer(viewerA.end, deviceA, "env");
+    if ("refused" in openedA) throw new Error("expected device A to open");
+
+    // Same device cannot open a second handshaking challenger before the first gets a sealed word.
+    expect(relay.openViewer(peer().end, deviceA, "env")).toEqual({ refused: "busy" });
+
+    // Once device A completes handshake and host sends its first sealed word, device A may open a 2nd session.
+    openedA.binary(bytes(SCREEN_SHARE_WIRE.hello, 1));
+    hostIn.binary(encodeScreenShareHostFrame(openedA.sid, bytes(SCREEN_SHARE_WIRE.challenge, 2)));
+    openedA.binary(bytes(SCREEN_SHARE_WIRE.proof, 3));
+    hostIn.binary(encodeScreenShareHostFrame(openedA.sid, bytes(SCREEN_SHARE_WIRE.sealed, 4)));
+
+    const viewerA2 = peer();
+    const openedA2 = relay.openViewer(viewerA2.end, deviceA, "env");
+    if ("refused" in openedA2) throw new Error("expected second session from device A");
+    // A third session from device A is refused (deviceTotal >= 2).
+    expect(relay.openViewer(peer().end, deviceA, "env")).toEqual({ refused: "busy" });
+
+    // Other devices can challenge up to SCREEN_SHARE_RELAY_MAX_CONCURRENT total.
+    const openedOthers: Array<Exclude<ReturnType<typeof relay.openViewer>, { refused: string }>> =
+      [];
+    for (let i = 2; i < SCREEN_SHARE_RELAY_MAX_CONCURRENT; i += 1) {
+      const dev = { ...DEVICE, thumbprint: `dev-${i}`, shortId: `000${i}` };
+      const opened = relay.openViewer(peer().end, dev, "env");
+      if ("refused" in opened) throw new Error(`expected slot ${i} to open`);
+      openedOthers.push(opened);
+    }
+    expect(
+      relay.openViewer(peer().end, { ...DEVICE, thumbprint: "dev-extra", shortId: "FFFF" }, "env"),
+    ).toEqual({ refused: "busy" });
+
+    // Handshake timeout on a challenger closes only that challenger, leaving the incumbent untouched.
+    time.advance(RELAY_HANDSHAKE_MS);
+    expect(viewerA2.closes).toEqual([
+      { code: SCREEN_SHARE_CLOSE_ENDED, reason: "handshake_failed" },
+    ]);
+    expect(viewerA.closes).toEqual([]);
+    expect(host.json().some((m) => m.t === "closed" && m.sid === openedA2.sid)).toBe(true);
+    expect(host.json().some((m) => m.t === "closed" && m.sid === openedA.sid)).toBe(false);
+
+    // Slot freed after timeout allows another challenger.
+    const next = relay.openViewer(
+      peer().end,
+      { ...DEVICE, thumbprint: "dev-extra", shortId: "FFFF" },
+      "env",
+    );
+    expect("sid" in next).toBe(true);
+    for (const other of openedOthers) other.closed();
   });
 
   it("ends the session when a viewer sends what only the machine may send", () => {

@@ -25,6 +25,7 @@ import {
   SCREEN_SHARE_MAX_VIEWER_RECORD_BYTES,
   SCREEN_SHARE_PLATFORM_MAX,
   SCREEN_SHARE_PROMPT_MS,
+  SCREEN_SHARE_RELAY_MAX_CONCURRENT,
   SCREEN_SHARE_RELAY_OPENS,
   SCREEN_SHARE_RELAY_SLACK_MS,
   SCREEN_SHARE_SESSION_MAX_MS,
@@ -162,6 +163,7 @@ const REASON = /^[a-z_]{1,32}$/;
 
 interface Session {
   readonly sid: string;
+  readonly thumbprint: string;
   readonly viewer: ScreenSharePeer;
   /** How many of `VIEWER_ORDER` the viewer has sent. */
   viewerStep: number;
@@ -512,6 +514,7 @@ export class ScreenShareRelay<Standing = unknown> {
             busy: envelope.status.busy,
             ...(readiness === undefined ? {} : { readiness }),
             ...(envelope.status.answersAsks === true ? { answersAsks: true } : {}),
+            ...(envelope.status.arbitrates === true ? { arbitrates: true } : {}),
           };
           // Turned off while a session runs: the app ends it too, this is the belt.
           if (!envelope.status.enabled) this.endAll("turned_off");
@@ -592,11 +595,22 @@ export class ScreenShareRelay<Standing = unknown> {
     if (host === null || host.status === null) return { refused: "no_host" };
     if (!host.status.supported) return { refused: "unsupported" };
     if (!host.status.enabled) return { refused: "off" };
-    if (host.status.busy || this.sessions.size > 0) return { refused: "busy" };
+    if (host.status.arbitrates === true) {
+      if (this.sessions.size >= SCREEN_SHARE_RELAY_MAX_CONCURRENT) return { refused: "busy" };
+      let deviceTotal = 0;
+      let deviceHandshaking = 0;
+      for (const active of this.sessions.values()) {
+        if (active.thumbprint !== device.thumbprint) continue;
+        deviceTotal += 1;
+        if (!active.hostSpoke) deviceHandshaking += 1;
+      }
+      if (deviceHandshaking >= 1 || deviceTotal >= 2) return { refused: "busy" };
+    } else if (host.status.busy || this.sessions.size > 0) return { refused: "busy" };
     if (!this.mayOpen(device.thumbprint)) return { refused: "cooldown" };
     const sid = this.newSessionId();
     const session: Session = {
       sid,
+      thumbprint: device.thumbprint,
       viewer: peer,
       viewerStep: 0,
       challenged: false,
@@ -723,6 +737,6 @@ export class ScreenShareRelay<Standing = unknown> {
   }
 
   private endAll(reason: ScreenShareEndReason): void {
-    for (const sid of [...this.sessions.keys()]) this.end(sid, reason, true);
+    for (const sid of this.sessions.keys()) this.end(sid, reason, true);
   }
 }

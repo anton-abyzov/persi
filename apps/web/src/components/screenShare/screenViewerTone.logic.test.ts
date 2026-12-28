@@ -98,4 +98,48 @@ describe("screen viewer tone", () => {
       })?.label,
     ).toBe("Checking");
   });
+
+  it("treats preempted as a neutral ended state and other busy details as caution (2090)", () => {
+    const busyEnds: ReadonlyArray<ScreenViewerEnd> = [
+      { kind: "reason", reason: "busy" },
+      { kind: "reason", reason: "busy", busy: "viewing" },
+      { kind: "reason", reason: "busy", busy: "viewing", takeOver: "takeover_token_0123456789" },
+      { kind: "reason", reason: "busy", busy: "asking" },
+      { kind: "reason", reason: "busy", busy: "approving" },
+      { kind: "reason", reason: "busy", busy: "preempted", wasLive: false },
+      { kind: "reason", reason: "busy", busy: "preempted", wasLive: true },
+    ];
+    const said = (text: string) => text.toLowerCase().replace(/[^a-z ]/g, "");
+    for (const end of busyEnds) {
+      const words = screenViewerEndWords(end);
+      expect(said(words.detail)).not.toContain(said(words.title));
+    }
+    expect(busyEnds.map(screenViewerEndTone)).toEqual([
+      "caution",
+      "caution",
+      "caution",
+      "caution",
+      "caution",
+      "caution",
+      "neutral",
+    ]);
+    expect(
+      screenViewerHeaderState({
+        kind: "ended",
+        end: { kind: "reason", reason: "busy", busy: "preempted", wasLive: true },
+      }),
+    ).toEqual({ label: "Ended", variant: "outline" });
+    expect(
+      screenViewerHeaderState({
+        kind: "ended",
+        end: { kind: "reason", reason: "busy", busy: "preempted", wasLive: false },
+      }),
+    ).toEqual({ label: "Not shown", variant: "warning" });
+    expect(
+      screenViewerHeaderState({
+        kind: "ended",
+        end: { kind: "reason", reason: "busy", busy: "viewing" },
+      }),
+    ).toEqual({ label: "Not shown", variant: "warning" });
+  });
 });

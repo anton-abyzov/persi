@@ -99,6 +99,14 @@ export const SCREEN_SHARE_MAX_VIEWER_RECORD_BYTES = 64 * 1024;
 export const SCREEN_SHARE_RELAY_SLACK_MS = 5_000;
 /** Sessions one device may open within `SCREEN_SHARE_COOLDOWN_WINDOW_MS` before the server refuses. */
 export const SCREEN_SHARE_RELAY_OPENS = 12;
+/** 2090: total concurrent viewer sessions the relay forwards when the host arbitrates priority. */
+export const SCREEN_SHARE_RELAY_MAX_CONCURRENT = 4;
+/** 2090: how long a single-use takeover token remains valid while the same incumbent stays live. */
+export const SCREEN_SHARE_TAKEOVER_TTL_MS = 60_000;
+/** 2090: opaque single-use takeover token carried in sealed `ended` and signed `proof.to`. */
+export const SCREEN_SHARE_TAKEOVER_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+/** 2090: why a viewing slot was busy or displaced (`ended.busy`). Plain word on the wire. */
+export type ScreenShareBusyDetail = "viewing" | "asking" | "approving" | "preempted";
 /** Wrong first-use codes a viewer may send before the session ends. */
 export const SCREEN_SHARE_CODE_TRIES = 3;
 /** With no frame for this long while live, the viewer says the display may be asleep. */
@@ -951,6 +959,11 @@ export const ScreenShareHostStatus = Schema.Struct({
    * which shows one notification per ask and says nothing back.
    */
   answersAsks: Schema.optionalKey(Schema.Boolean),
+  /**
+   * 2090: this host arbitrates competing viewers itself (proof before preemption). Absent from
+   * older hosts, which keep single-slot relay refusal on `busy`.
+   */
+  arbitrates: Schema.optionalKey(Schema.Boolean),
 });
 export type ScreenShareHostStatus = typeof ScreenShareHostStatus.Type;
 
@@ -1167,6 +1180,12 @@ export const ScreenShareSessionState = Schema.Union([
      * lists in every released viewer, so nothing new may go there.
      */
     block: Schema.optionalKey(ScreenShareWord),
+    /** 2090: explains a `busy` end (`ScreenShareBusyDetail`). Plain word for forward compatibility. */
+    busy: Schema.optionalKey(ScreenShareWord),
+    /** 2090: single-use opaque token offered inside sealed `ended` when this viewer may take over. */
+    takeOver: Schema.optionalKey(
+      Schema.String.check(Schema.isPattern(SCREEN_SHARE_TAKEOVER_TOKEN_PATTERN)),
+    ),
   }),
 ]);
 export type ScreenShareSessionState = typeof ScreenShareSessionState.Type;

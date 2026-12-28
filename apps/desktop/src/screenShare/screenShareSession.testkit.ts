@@ -50,6 +50,7 @@ import { ScreenShareStore, type ScreenShareStoreIo } from "./ScreenShareStore.ts
 export const ENV = "env-target";
 export const SID = "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9";
 export const SID2 = "1f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9";
+export const SID3 = "2f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9";
 export const START = Date.parse("2026-11-25T12:00:00Z");
 export const encoder = new TextEncoder();
 export const decoder = new TextDecoder();
@@ -95,6 +96,8 @@ export function rig(options?: {
   ) => Promise<ScreenControlStart>;
   /** 1884: whether Ask Persi holds the screen, as the main process's gate says. */
   readonly viewerBusy?: () => boolean;
+  readonly admitViewer?: () => (() => void) | null;
+  readonly system?: ScreenShareSessionDeps["system"];
 }) {
   let now = START;
   const timers: Array<{ at: number; run: () => void; live: boolean }> = [];
@@ -125,6 +128,7 @@ export function rig(options?: {
 
   const events: Array<string> = [];
   const sent: Array<Uint8Array> = [];
+  const sentBySid = new Map<string, Array<Uint8Array>>();
   const closes: Array<{ sid: string; reason: string }> = [];
   const prompts: Array<ScreenSharePromptView> = [];
   const banners: Array<ScreenShareBannerView> = [];
@@ -197,6 +201,7 @@ export function rig(options?: {
     heldExit: null as Promise<void> | null,
     onBlocked: null as ((blocked: ScreenShareTypingBlock | null) => void) | null,
     onExit: null as (() => void) | null,
+    onStop: null as (() => void) | null,
     actions: [] as Array<ScreenShareAction>,
     /** The helper's ready line said it runs actions (false: one built before them). */
     helperActions: true,
@@ -226,9 +231,12 @@ export function rig(options?: {
         timer.live = false;
       };
     },
-    send: (_sid, payload) => {
+    send: (sid, payload) => {
       events.push(payload[0] === SCREEN_SHARE_WIRE.sealed ? "sealed" : "handshake");
       sent.push(payload);
+      const bucket = sentBySid.get(sid);
+      if (bucket === undefined) sentBySid.set(sid, [payload]);
+      else bucket.push(payload);
     },
     close: (sid, reason) => {
       events.push(`close:${reason}`);
@@ -284,6 +292,8 @@ export function rig(options?: {
       published.push(sessions.status().busy);
     },
     ...(options?.viewerBusy === undefined ? {} : { viewerBusy: options.viewerBusy }),
+    ...(options?.admitViewer === undefined ? {} : { admitViewer: options.admitViewer }),
+    ...(options?.system === undefined ? {} : { system: options.system }),
     ...(options?.control === undefined
       ? {}
       : {
@@ -386,6 +396,7 @@ export function rig(options?: {
                   },
                   stop: () => {
                     control.stops += 1;
+                    control.onStop?.();
                     const held = control.heldExit;
                     control.heldExit = null;
                     return held ?? Promise.resolve();
@@ -436,6 +447,7 @@ export function rig(options?: {
     state,
     control,
     sent,
+    sentBySid,
     closes,
     prompts,
     banners,
@@ -461,12 +473,15 @@ export async function connect(
     readonly sid?: string;
     /** Whether the machine has this device on record as having typed its code. Default: as `knowsMachine`. */
     readonly onRecord?: boolean;
+    /** 2090: takeover token to embed in the signed proof. */
+    readonly takeOver?: string;
   },
 ) {
   const sid = options?.sid ?? SID;
   const knowsMachine = options?.knowsMachine ?? true;
   if (options?.onRecord ?? knowsMachine) r.store.rememberDevice(device.device.thumbprint);
-  const from = r.sent.length;
+  const bucket = () => (r.sentBySid ? (r.sentBySid.get(sid) ?? []) : r.sent);
+  const from = bucket().length;
   r.sessions.opened(sid, ENV, device.device);
   const start = startScreenShareViewer({ mode: "view", deviceJwk: device.jwk, knowsMachine });
   const wire = (type: number, body: Uint8Array) => new Uint8Array([type, ...body]);
@@ -475,7 +490,7 @@ export async function connect(
     wire(SCREEN_SHARE_WIRE.hello, encoder.encode(JSON.stringify(start.hello))),
   );
   await settle(r);
-  const challenge = r.sent[from];
+  const challenge = bucket()[from];
   if (challenge === undefined) return null;
   const answer = await answerScreenShareChallenge({
     start,
@@ -485,6 +500,7 @@ export async function connect(
     pinnedMachineKey: knowsMachine ? r.store.machineKey.publicKey : undefined,
     nowEpochSeconds: Math.floor(r.now() / 1000),
     sign: device.sign,
+    ...(options?.takeOver === undefined ? {} : { takeOver: options.takeOver }),
   });
   r.sessions.received(
     sid,
@@ -504,8 +520,9 @@ export async function connect(
   /** Opens everything the machine sent since the last call. */
   const drain = async () => {
     await settle(r);
-    for (; read < r.sent.length; read += 1) {
-      const record = await opener.open(r.sent[read]!.subarray(1));
+    const items = bucket();
+    for (; read < items.length; read += 1) {
+      const record = await opener.open(items[read]!.subarray(1));
       if (record.type === SCREEN_SHARE_RECORD.state)
         states.push(JSON.parse(decoder.decode(record.data)) as ScreenShareSessionState);
       else if (record.type === SCREEN_SHARE_RECORD.frame)

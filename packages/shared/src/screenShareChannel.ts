@@ -30,6 +30,8 @@ import { p256 } from "@noble/curves/nist";
 import { hkdf } from "@noble/hashes/hkdf";
 import { sha256 } from "@noble/hashes/sha2";
 
+import { SCREEN_SHARE_TAKEOVER_TOKEN_PATTERN } from "@specweave-studio/contracts";
+
 import { computeDpopJwkThumbprint, type DpopPublicJwk } from "./dpop.ts";
 
 export const SCREEN_SHARE_PROTOCOL = "specwithcode screen share v1";
@@ -78,6 +80,8 @@ export interface ScreenShareSession {
   readonly keys: ScreenShareSessionKeys;
   /** Six digits a person carries from the machine's screen to the viewer on first use. */
   readonly code: string;
+  /** 2090: single-use takeover token signed by the viewer inside its proof, when present. */
+  readonly takeOver?: string;
 }
 
 export type ScreenShareHandshakeFailure =
@@ -376,9 +380,13 @@ export const answerScreenShareChallenge = async (input: {
   /** The key saved for this machine, if any. A different one is refused. */
   readonly pinnedMachineKey: string | undefined;
   readonly nowEpochSeconds: number;
+  /** 2090: single-use takeover token received from this host's sealed busy notice. */
+  readonly takeOver?: string;
   readonly sign: (data: Uint8Array<ArrayBuffer>) => Promise<Uint8Array>;
 }): Promise<ScreenShareViewerAnswer> => {
   const challenge = parseScreenShareChallenge(input.challenge);
+  if (input.takeOver !== undefined && !SCREEN_SHARE_TAKEOVER_TOKEN_PATTERN.test(input.takeOver))
+    throw new ScreenShareHandshakeError("malformed");
   // A viewer that said it knows the machine must hold a key, and the reverse.
   if (input.start.hello.knowsMachine !== (input.pinnedMachineKey !== undefined))
     throw new ScreenShareHandshakeError("malformed");
@@ -422,6 +430,7 @@ export const answerScreenShareChallenge = async (input: {
         th: toBase64Url(transcriptHash),
         iat: Math.floor(input.nowEpochSeconds),
         r: toBase64Url(input.start.reveal),
+        ...(input.takeOver === undefined ? {} : { to: input.takeOver }),
       }),
     ),
   );
@@ -634,12 +643,21 @@ export const acceptScreenShareProof = (input: {
   const reveal = keyBytes(payload.r, 32);
   if (toBase64Url(sha256(reveal)) !== input.start.hello.commit)
     throw new ScreenShareHandshakeError("commit_mismatch");
-  return deriveSession(
-    sharedSecret(input.start.secret, keyBytes(input.start.hello.viewerKey, 32)),
-    keyBytes(input.start.challenge.nonce, 32),
-    input.start.transcriptHash,
-    reveal,
-  );
+  let takeOver: string | undefined;
+  if (payload.to !== undefined) {
+    if (typeof payload.to !== "string" || !SCREEN_SHARE_TAKEOVER_TOKEN_PATTERN.test(payload.to))
+      throw new ScreenShareHandshakeError("malformed");
+    takeOver = payload.to;
+  }
+  return {
+    ...deriveSession(
+      sharedSecret(input.start.secret, keyBytes(input.start.hello.viewerKey, 32)),
+      keyBytes(input.start.challenge.nonce, 32),
+      input.start.transcriptHash,
+      reveal,
+    ),
+    ...(takeOver === undefined ? {} : { takeOver }),
+  };
 };
 
 // ---------------------------------------------------------------------------
