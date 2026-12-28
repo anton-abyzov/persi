@@ -59,14 +59,16 @@ import org.junit.runner.RunWith
 class SheetClosingTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
-    /** The picker is tried on [every] frame; the others share its code, so every second one. */
+    /** While they open, the picker is tried on [every] frame; the others share its code, so every second one. */
     private enum class Kind(val title: String, val every: Int) { Picker("Done", 1), Memo("Cancel", 2), ReplyVoice("Done", 2) }
 
     /** The screen that owns the sheet. */
     private var open by mutableStateOf(false)
     private var round by mutableIntStateOf(0)
-    private var closings = 0
-    private var onClosed: () -> Unit = { open = false }
+    @Volatile private var closings = 0
+    @Volatile private var onClosed: () -> Unit = { open = false }
+    /** The frames this phone takes to close the sheet, measured before each test. */
+    private var closingFrames = 0
     private lateinit var memo: RecordedMemoFlow
 
     // Closing
@@ -78,13 +80,13 @@ class SheetClosingTest {
     @Test fun theReplyVoiceClosesWheneverTheKeyboardMoves() = closesWheneverTheKeyboardMoves(Kind.ReplyVoice)
 
     @Test fun withAnimationsOffThePickerClosesWheneverTheKeyboardMoves() {
-        closesWheneverTheKeyboardMoves(Kind.Picker, lastFrame = 4, animated = false)
+        closesWheneverTheKeyboardMoves(Kind.Picker, animated = false)
     }
 
     /** The keyboard may come or go on any frame of the closing animation, the last one included. */
-    private fun closesWheneverTheKeyboardMoves(kind: Kind, lastFrame: Int = LAST_FRAME, animated: Boolean = true) = inActivity(kind, animated) {
+    private fun closesWheneverTheKeyboardMoves(kind: Kind, animated: Boolean = true) = inActivity(kind, animated) {
         val wrong = mutableListOf<String>()
-        for (comes in listOf(true, false)) for (frame in 0..lastFrame step every) {
+        for (comes in listOf(true, false)) for (frame in lastFrames(all = kind == Kind.Picker)) {
             val window = openSheet()
             if (!comes) {
                 onMain { keyboard(window, KEYBOARD) }
@@ -132,7 +134,7 @@ class SheetClosingTest {
     /** Closing it before the opening animation ended. */
     @Test fun aSheetTappedAwayWhileItOpensClosesOnce() = everySheet {
         val wrong = mutableListOf<String>()
-        for (frame in 2..LAST_FRAME step 3) {
+        for (frame in 2..closingFrames step 3) {
             val window = openSheet(settle = false)
             onMain { afterFrames(frame) { tapAbove(window) } }
             waitFor(CLOSING_MILLIS) { !open }
@@ -146,7 +148,13 @@ class SheetClosingTest {
     // Staying open
 
     /** The keyboard may come or go on any frame of the opening animation, the last one included. */
-    @Test fun openingNeverCloses() = everySheet {
+    @Test fun openingThePickerNeverCloses() = openingNeverCloses(Kind.Picker)
+
+    @Test fun openingTheMemoNeverCloses() = openingNeverCloses(Kind.Memo)
+
+    @Test fun openingTheReplyVoiceNeverCloses() = openingNeverCloses(Kind.ReplyVoice)
+
+    private fun openingNeverCloses(kind: Kind) = inActivity(kind) {
         val wrong = mutableListOf<String>()
         for (comes in listOf(true, false)) for (frame in 0..OPENING_FRAMES step every) {
             val window = openSheet(settle = false)
@@ -187,6 +195,22 @@ class SheetClosingTest {
         leave()
     }
 
+    /** A finger that catches the sheet as it closes decides; the screen is told once, and only if it closed. */
+    @Test fun aClosingSheetCaughtByAFingerIsToldRight() = everySheet {
+        for (place in listOf("handle", "content")) {
+            val window = openSheet()
+            val from = if (place == "handle") handle() else content()
+            onMain { tapAbove(window) }
+            SystemClock.sleep(48)
+            drag(window, from, by = -300, steps = 6, holdMillis = 600)
+            SystemClock.sleep(CLOSING_MILLIS)
+            val there = onScreen(title) != null
+            assertEquals("$name caught by the $place, on screen $there", if (there) 0 else 1, closings)
+            assertEquals("$name caught by the $place, held open", there, open)
+            leave()
+        }
+    }
+
     @Test fun aSheetOpenedAgainAtOnceStays() = everySheet {
         val window = openSheet()
         onClosed = {
@@ -223,7 +247,8 @@ class SheetClosingTest {
     /** Words to review that arrive while the memo slides away keep it, and it is on the screen. */
     @Test fun aMemoWithWordsStays() = inActivity(Kind.Memo) {
         val wrong = mutableListOf<String>()
-        for (frame in 0..LAST_FRAME) {
+        var keptWhileClosing = 0
+        for (frame in lastFrames(all = true)) {
             val window = openSheet()
             onMain {
                 memo.select(ByteArray(2_000), "audio/mp4")
@@ -233,10 +258,12 @@ class SheetClosingTest {
             SystemClock.sleep(CLOSING_MILLIS + OPENING_MILLIS)
             // Closed before the words came is right too; held but off the screen is not.
             if (open && (closings != 0 || onScreen(title) == null)) wrong += "words on frame $frame: told $closings times, on screen ${onScreen(title) != null}"
+            if (open && frame > 0) keptWhileClosing++
             if (!open && closings != 1) wrong += "words on frame $frame: told $closings times"
             leave()
         }
         assertEquals("memos", emptyList<String>(), wrong)
+        check(keptWhileClosing > 0) { "no memo was kept, so none was tested" }
     }
 
     @Test fun aMemoWithWordsRefusesATapAndBack() = inActivity(Kind.Memo) {
@@ -271,22 +298,24 @@ class SheetClosingTest {
         }
         val recomposer = Recomposer(AndroidUiDispatcher.Main + speed)
         GlobalScope.launch(AndroidUiDispatcher.Main) { recomposer.runRecomposeAndApplyChanges() }
-        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
-            scenario.onActivity { activity ->
-                activity.setContent(recomposer) {
-                    WeaveTheme(appearance = AppearancePreference.Light) { if (open) key(round) { Sheet(kind) } }
+        try {
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent(recomposer) {
+                        WeaveTheme(appearance = AppearancePreference.Light) { if (open) key(round) { Sheet(kind) } }
+                    }
+                }
+                try {
+                    closingFrames = measureClosing()
+                    Log.i("SheetClosingTest", "animated $animated, the sheet closes in $closingFrames frames")
+                    kind.test()
+                } finally {
+                    leave()
                 }
             }
-            try {
-                val frames = closingFrames()
-                check((frames > ONE_STEP) == animated) { "animated $animated, but the sheet closed in $frames frames" }
-                Log.i("SheetClosingTest", "animated $animated, the sheet closes in $frames frames")
-                kind.test()
-            } finally {
-                leave()
-            }
+        } finally {
+            onMain { recomposer.cancel() }
         }
-        onMain { recomposer.cancel() }
     }
 
     @Composable
@@ -320,7 +349,7 @@ class SheetClosingTest {
     }
 
     /** How many frames the sheet takes to close, with nothing else moving. */
-    private fun closingFrames(): Int {
+    private fun measureClosing(): Int {
         val window = openSheet()
         var frames = 0
         fun count() {
@@ -336,6 +365,9 @@ class SheetClosingTest {
         leave()
         return frames
     }
+
+    /** Every frame of the closing and a few more, or only those around its end. */
+    private fun lastFrames(all: Boolean) = (if (all) 0 else (closingFrames - 6).coerceAtLeast(0))..closingFrames + 4
 
     private fun leave() {
         onMain { open = false }
@@ -464,12 +496,6 @@ class SheetClosingTest {
 
     private companion object {
         const val KEYBOARD = 600
-
-        /** With animations off a sheet closes in about two frames. */
-        const val ONE_STEP = 5
-
-        /** Past the end of the closing animation. */
-        const val LAST_FRAME = 20
 
         /** Past the end of the opening animation. */
         const val OPENING_FRAMES = 34

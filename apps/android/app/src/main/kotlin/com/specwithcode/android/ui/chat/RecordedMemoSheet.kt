@@ -59,6 +59,7 @@ import com.specwithcode.android.app.voice.MemoTranscriber
 import com.specwithcode.android.app.voice.VoiceMemoRecorder
 import com.specwithcode.android.ui.components.GroupedCard
 import com.specwithcode.android.ui.components.ReportsHidden
+import com.specwithcode.android.ui.components.holdsSheet
 import com.specwithcode.android.ui.components.rememberOnce
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveSize
@@ -193,9 +194,10 @@ fun RecordedMemoSheet(
     val hasMicrophone = com.specwithcode.android.app.voice.rememberHasMicrophone()
 
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || !keepsOpen })
-    val close = rememberOnce(onDismiss)
+    val close = rememberOnce(sheet, onDismiss)
+    val held = remember { mutableStateOf(false) }
     val closeUnlessKept = { if (!keepsOpen) close() }
-    ReportsHidden(sheet, { keepsOpen }, closeUnlessKept)
+    ReportsHidden(sheet, held, { keepsOpen }, closeUnlessKept)
     ModalBottomSheet(
         onDismissRequest = closeUnlessKept,
         sheetState = sheet,
@@ -205,6 +207,7 @@ fun RecordedMemoSheet(
         Column(
             Modifier
                 .fillMaxWidth()
+                .holdsSheet(held)
                 // Dragging puts the keyboard away; a transcript being edited still keeps the sheet open.
                 .hidesKeyboardOnDrag()
                 .verticalScroll(rememberScrollState())

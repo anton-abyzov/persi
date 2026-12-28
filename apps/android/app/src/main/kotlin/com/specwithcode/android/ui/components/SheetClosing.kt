@@ -1,33 +1,43 @@
 package com.specwithcode.android.ui.components
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
  * A sheet's `onDismiss` that tells the screen once per closing. Material reports a second Back
- * again, and [ReportsHidden] may report what Material just did. A screen that keeps the sheet
- * after all can be told again.
+ * again, and [ReportsHidden] may report what Material just did. Once the sheet is open and still
+ * again, because the screen kept it, the screen can be told again.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun rememberOnce(onDismiss: () -> Unit): () -> Unit {
+fun rememberOnce(sheet: SheetState, onDismiss: () -> Unit): () -> Unit {
     val dismiss by rememberUpdatedState(onDismiss)
     var told by remember { mutableStateOf(false) }
     LaunchedEffect(told) {
         if (told) {
-            // Still here: the screen kept the sheet. Longer than [ReportsHidden] takes to ask.
-            delay(2 * REST_MILLIS)
+            // Time for the screen to take the sheet away, which ends this.
+            delay(REST_MILLIS)
+            snapshotFlow { sheet.rest(held = false) }.first { !it.moving && it.isOpen }
             told = false
         }
     }
@@ -51,19 +61,20 @@ fun rememberOnce(onDismiss: () -> Unit): () -> Unit {
  *
  * So this remembers where the last animation was going and finishes it. Pass the sheet's
  * `onDismissRequest`, made with [rememberOnce], as [onHidden]. A sheet the screen keeps, because
- * [keepsOpen] or it was opened again at once, comes back.
+ * [keepsOpen] or it was opened again at once, comes back. While [held], by a finger on the sheet's
+ * content ([holdsSheet]), it waits.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReportsHidden(sheet: SheetState, keepsOpen: () -> Boolean = { false }, onHidden: () -> Unit) {
+fun ReportsHidden(sheet: SheetState, held: State<Boolean>, keepsOpen: () -> Boolean = { false }, onHidden: () -> Unit) {
     val hidden by rememberUpdatedState(onHidden)
     val stays by rememberUpdatedState(keepsOpen)
-    LaunchedEffect(sheet) {
+    LaunchedEffect(sheet, held) {
         val scope = this
         // Where the last animation was going; null once it got there open. Then only a finger
         // moves the sheet, and letting go of it starts an animation again.
         var going: SheetValue? = null
-        snapshotFlow { SheetRest(sheet.isAnimationRunning, sheet.targetValue, sheet.isVisible) }
+        snapshotFlow { sheet.rest(held.value) }
             .collectLatest { rest ->
                 if (rest.moving) {
                     going = rest.target
@@ -71,11 +82,13 @@ fun ReportsHidden(sheet: SheetState, keepsOpen: () -> Boolean = { false }, onHid
                 }
                 if (going != SheetValue.Hidden && rest.isOpen) going = null
                 val goal = going ?: return@collectLatest
+                // Letting go starts an animation, or this again.
+                if (rest.held) return@collectLatest
                 delay(REST_MILLIS)
                 if (goal != SheetValue.Hidden) {
                     scope.launch { sheet.show() }
                 } else if (rest.visible) {
-                    // A finger that caught the sheet as it closed has priority over this.
+                    // A finger on the handle that caught the sheet as it closed has priority.
                     scope.launch { if (stays()) sheet.show() else sheet.hide() }
                 } else {
                     hidden()
@@ -86,10 +99,26 @@ fun ReportsHidden(sheet: SheetState, keepsOpen: () -> Boolean = { false }, onHid
     }
 }
 
+/** Notes in [held] whether a finger is on this part of a sheet. Goes on the sheet's content. */
+fun Modifier.holdsSheet(held: MutableState<Boolean>): Modifier = pointerInput(held) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        held.value = true
+        try {
+            while (awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }) Unit
+        } finally {
+            held.value = false
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
-private data class SheetRest(val moving: Boolean, val target: SheetValue, val visible: Boolean) {
+private data class SheetRest(val moving: Boolean, val target: SheetValue, val visible: Boolean, val held: Boolean) {
     val isOpen: Boolean get() = visible && target != SheetValue.Hidden
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+private fun SheetState.rest(held: Boolean) = SheetRest(isAnimationRunning, targetValue, isVisible, held)
 
 /** Long enough for a layout pass to replace the sheet's positions. */
 private const val REST_MILLIS = 100L

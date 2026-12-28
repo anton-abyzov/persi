@@ -58,6 +58,7 @@ import com.specwithcode.android.app.voice.VoiceCardUi
 import com.specwithcode.android.app.voice.VoiceTalkHost
 import com.specwithcode.android.ui.components.GroupedCard
 import com.specwithcode.android.ui.components.ReportsHidden
+import com.specwithcode.android.ui.components.holdsSheet
 import com.specwithcode.android.ui.components.rememberOnce
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveSize
@@ -284,12 +285,14 @@ fun ReplyVoiceEditorSheet(editor: ReplyVoiceEditor, onDismiss: () -> Unit) {
     }
     fun submit(edit: ReplyVoiceEdit) = scope.launch { editor.submit(edit) }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val close = rememberOnce(onDismiss)
-    ReportsHidden(sheet, onHidden = close)
+    val close = rememberOnce(sheet, onDismiss)
+    val held = remember { mutableStateOf(false) }
+    ReportsHidden(sheet, held, onHidden = close)
     ModalBottomSheet(onDismissRequest = close, sheetState = sheet, containerColor = Weave.colors.canvas, modifier = Modifier.testTag("replyVoice.sheet")) {
         Column(
             Modifier
                 .fillMaxWidth()
+                .holdsSheet(held)
                 .hidesKeyboardOnDrag()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = WeaveSpacing.gutter)
