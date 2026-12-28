@@ -22,6 +22,8 @@ import {
   type Jarvis2SecretSlot,
   type Jarvis2SpeechInputId,
   type Jarvis2SpeedMode,
+  type Jarvis2TalkShortcutPreference,
+  type Jarvis2TalkShortcutSource,
   type Jarvis2TextParserId,
   type Jarvis2VoiceOutputId,
 } from "@specweave-studio/shared/jarvis2/protocol";
@@ -45,6 +47,14 @@ interface Jarvis2ConfigResponse {
   readonly keys: Readonly<Record<Jarvis2SecretSlot, boolean>>;
   readonly consentValid?: boolean;
   readonly recipients?: readonly string[];
+  readonly talkShortcut?: Jarvis2TalkShortcutPreference;
+}
+
+interface Jarvis2TalkShortcutRuntime {
+  readonly accelerator: string | null;
+  readonly source: Jarvis2TalkShortcutSource | null;
+  readonly state: "off" | "active" | "held_by_persi_jarvis" | "in_use";
+  readonly message: string | null;
 }
 
 interface Jarvis2RuntimeStatus {
@@ -54,6 +64,33 @@ interface Jarvis2RuntimeStatus {
   readonly listening: boolean;
   readonly speaking: boolean;
   readonly lockOwner: "none" | "legacy" | "jarvis2";
+  readonly talkShortcut?: Jarvis2TalkShortcutRuntime;
+}
+
+function talkShortcutSourceLabel(source: Jarvis2TalkShortcutSource): string {
+  switch (source) {
+    case "jarvis2":
+      return "Jarvis 2 setting";
+    case "persi-jarvis":
+      return "Kept from Persi Jarvis";
+    case "default":
+      return "Default";
+  }
+}
+
+function talkShortcutStateBadge(
+  state: Jarvis2TalkShortcutRuntime["state"] | undefined,
+): { readonly label: string; readonly variant: "success" | "warning" | "secondary" } {
+  switch (state) {
+    case "active":
+      return { label: "Active", variant: "success" };
+    case "held_by_persi_jarvis":
+      return { label: "Used by Persi Jarvis", variant: "warning" };
+    case "in_use":
+      return { label: "Shortcut in use", variant: "warning" };
+    default:
+      return { label: "Not registered", variant: "secondary" };
+  }
 }
 
 function getJarvis2Bridge(): DesktopJarvis2Bridge | undefined {
@@ -109,6 +146,8 @@ export function Jarvis2PreviewCard({
   const [keys, setKeys] = useState<Readonly<Record<Jarvis2SecretSlot, boolean>> | null>(null);
   const [consentValid, setConsentValid] = useState(true);
   const [recipients, setRecipients] = useState<readonly string[]>([]);
+  const [talkShortcut, setTalkShortcut] = useState<Jarvis2TalkShortcutPreference | null>(null);
+  const [shortcutDraft, setShortcutDraft] = useState("");
   const [status, setStatus] = useState<Jarvis2RuntimeStatus | null>(null);
   const [permissions, setPermissions] = useState<Jarvis2PermissionSnapshot | null>(null);
   const [events, setEvents] = useState<
@@ -137,6 +176,7 @@ export function Jarvis2PreviewCard({
       if (parsed.keys) setKeys(parsed.keys);
       setConsentValid(parsed.consentValid ?? true);
       setRecipients(Array.isArray(parsed.recipients) ? parsed.recipients : []);
+      setTalkShortcut(parsed.talkShortcut ?? null);
     }
     if (statusRes.ok && typeof statusRes.value === "object" && statusRes.value !== null) {
       const parsedStatus = statusRes.value as Jarvis2RuntimeStatus;
@@ -616,6 +656,63 @@ export function Jarvis2PreviewCard({
               <Button size="sm" variant="outline" disabled={busy} onClick={() => void loadAll()}>
                 Refresh
               </Button>
+            }
+          />
+
+          <SettingsRow
+            title="Talk Shortcut"
+            description={
+              talkShortcut
+                ? `${talkShortcut.accelerator} (${talkShortcutSourceLabel(talkShortcut.source)}). Press it anywhere to start or stop listening; the File menu has Talk to Persi Jarvis and Type a request too. Changing it here never changes Persi Jarvis.`
+                : "Press it anywhere to start or stop listening; the File menu has Talk to Persi Jarvis and Type a request too."
+            }
+            status={
+              <span className="inline-flex flex-wrap items-center gap-1.5">
+                <Badge
+                  size="sm"
+                  variant={talkShortcutStateBadge(status?.talkShortcut?.state).variant}
+                >
+                  {talkShortcutStateBadge(status?.talkShortcut?.state).label}
+                </Badge>
+                {status?.talkShortcut?.message ? (
+                  <span className="text-2xs text-muted-foreground">
+                    {status.talkShortcut.message} The File menu and this page still work.
+                  </span>
+                ) : null}
+              </span>
+            }
+            control={
+              <div className="flex items-center gap-1.5">
+                <Input
+                  size="sm"
+                  aria-label="Jarvis 2 talk shortcut"
+                  placeholder={talkShortcut?.accelerator ?? "Control+Alt+H"}
+                  value={shortcutDraft}
+                  onChange={(e) => setShortcutDraft(e.target.value)}
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || shortcutDraft.trim().length === 0}
+                  onClick={() => {
+                    const next = shortcutDraft.trim();
+                    setShortcutDraft("");
+                    void patchConfig({ talkShortcut: next });
+                  }}
+                >
+                  Save
+                </Button>
+                {talkShortcut?.source === "jarvis2" ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => void patchConfig({ talkShortcut: null })}
+                  >
+                    Reset
+                  </Button>
+                ) : null}
+              </div>
             }
           />
 

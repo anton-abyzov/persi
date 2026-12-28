@@ -11,8 +11,13 @@ export interface GlobalShortcutBackend {
   readonly unregister: (accelerator: string) => void;
 }
 
-/** Capture, the quick pop-up, Ask Persi, or one installed page (`page:<install id>`). */
-export type GlobalShortcutOwner = "snap-shot" | "quick-ask" | "live-agent" | `page:${string}`;
+/** Capture, the quick pop-up, Ask Persi, Jarvis 2, or one installed page (`page:<install id>`). */
+export type GlobalShortcutOwner =
+  | "snap-shot"
+  | "quick-ask"
+  | "live-agent"
+  | "jarvis2"
+  | `page:${string}`;
 
 export type GlobalShortcutClaim =
   | { readonly ok: true }
@@ -157,6 +162,7 @@ export function globalShortcutOwnerLabel(owner: GlobalShortcutOwner): string {
   if (owner === "snap-shot") return "Capture";
   if (owner === "quick-ask") return "Quick ask";
   if (owner === "live-agent") return LIVE_AGENT_NAME;
+  if (owner === "jarvis2") return "Jarvis 2";
   return "An installed page";
 }
 
@@ -185,14 +191,20 @@ interface Entry {
   readonly onPress: () => void;
   /** False while a recorder holds the chords, or when the system took the chord back. */
   live: boolean;
+  /** Any other owner that registers this chord takes it; this owner hears it through `onLost`. */
+  readonly yields: boolean;
 }
 
 export interface GlobalShortcutRegistry {
-  /** Takes the chord for this owner. The owner's same chord is replaced, never doubled. */
+  /**
+   * Takes the chord for this owner. The owner's same chord is replaced, never doubled. With
+   * `yields`, the chord never blocks another owner: that owner's registration takes it.
+   */
   readonly register: (
     owner: GlobalShortcutOwner,
     accelerator: string,
     onPress: () => void,
+    options?: { readonly yields?: boolean },
   ) => GlobalShortcutClaim;
   /** Releases one chord of this owner, or all of them. Another owner's chord is left alone. */
   readonly unregister: (owner: GlobalShortcutOwner, accelerator?: string) => void;
@@ -262,14 +274,26 @@ export function makeGlobalShortcutRegistry(
     if (isReservedAccelerator(canonical, platform)) return { ok: false, reason: "reserved" };
     if (usedByMenu(canonical)) return { ok: false, reason: "menu" };
     const held = entries.get(canonical);
-    if (held !== undefined && held.owner !== owner) {
+    if (held !== undefined && held.owner !== owner && !held.yields) {
       return { ok: false, reason: "owned", owner: held.owner };
     }
     return undefined;
   };
 
+  const notifyLost = (lost: ReadonlyArray<Entry>) => {
+    for (const entry of lost) {
+      for (const listener of lostListeners) {
+        try {
+          listener(entry.owner, entry.accelerator);
+        } catch {
+          // One owner's handler never stops another's.
+        }
+      }
+    }
+  };
+
   return {
-    register: (owner, accelerator, onPress) => {
+    register: (owner, accelerator, onPress, registerOptions) => {
       const canonical = canonicalAccelerator(accelerator, platform);
       const refused = refusal(owner, canonical);
       if (refused !== undefined || canonical === null) {
@@ -278,15 +302,28 @@ export function makeGlobalShortcutRegistry(
       const previous = entries.get(canonical);
       if (previous?.live === true) tryUnregister(canonical);
       entries.delete(canonical);
+      // Only a yielding entry of another owner gets here: it hears that it lost the chord.
+      const displaced = previous !== undefined && previous.owner !== owner ? [previous] : [];
       // The entry press goes through the map, so a chord taken back cannot fire a stale owner.
-      const entry: Entry = { owner, accelerator: canonical, onPress, live: false };
+      const entry: Entry = {
+        owner,
+        accelerator: canonical,
+        onPress,
+        live: false,
+        yields: registerOptions?.yields === true,
+      };
       if (suppressed) {
         entries.set(canonical, entry);
+        notifyLost(displaced);
         return { ok: true };
       }
-      if (!tryRegister(canonical, onPress)) return { ok: false, reason: "system" };
+      if (!tryRegister(canonical, onPress)) {
+        notifyLost(displaced);
+        return { ok: false, reason: "system" };
+      }
       entry.live = true;
       entries.set(canonical, entry);
+      notifyLost(displaced);
       return { ok: true };
     },
     unregister: (owner, accelerator) => {
@@ -331,15 +368,7 @@ export function makeGlobalShortcutRegistry(
           }
         }
       }
-      for (const entry of lost) {
-        for (const listener of lostListeners) {
-          try {
-            listener(entry.owner, entry.accelerator);
-          } catch {
-            // One owner's handler never stops another's.
-          }
-        }
-      }
+      notifyLost(lost);
     },
     isRecordingSuppressed: () => suppressed,
     onLost: (listener) => {

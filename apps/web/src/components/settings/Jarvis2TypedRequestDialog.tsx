@@ -1,0 +1,207 @@
+/**
+ * "Type a request to Persi Jarvis" (Jarvis 2): the File menu opens this small panel over the app.
+ *
+ * The text goes through `runTurn`, the same desktop handler the Settings card uses, so it meets
+ * the same turn engine, safety classification, consent and Stop gates. Approval stays a physical
+ * click on the floating HUD: this panel can only cancel a pending action, never approve one.
+ */
+import type { DesktopJarvis2Bridge, DesktopJarvis2Event } from "@specweave-studio/contracts";
+import { useEffect, useState } from "react";
+
+import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+import { Input } from "../ui/input";
+
+export const JARVIS2_TYPE_REQUEST_ACTION = "jarvis2-type-request";
+
+function turnReplyText(value: unknown): string | null {
+  if (typeof value !== "object" || value === null) return null;
+  const reply = (value as { readonly replyText?: unknown }).replyText;
+  return typeof reply === "string" && reply.trim().length > 0 ? reply : null;
+}
+
+function turnErrorText(error: string): string {
+  switch (error) {
+    case "jarvis2_preview_disabled":
+      return "Jarvis 2 is off. Turn it on in Settings > Persi Jarvis first.";
+    case "old_jarvis_running":
+      return "Persi Jarvis is running. Stop it first; only one voice controller runs at once.";
+    case "jarvis2_starting_up":
+      return "Jarvis 2 is still starting. Try again in a moment.";
+    default:
+      return `Jarvis 2 could not run this request: ${error}`;
+  }
+}
+
+export type Jarvis2TypedRequestOutcome =
+  | { readonly kind: "empty" }
+  | { readonly kind: "reply"; readonly text: string }
+  | { readonly kind: "error"; readonly text: string };
+
+/**
+ * Sends one typed request through `runTurn`, the very handler a spoken transcript uses, so the
+ * turn engine and every safety gate see it the same way.
+ */
+export async function runJarvis2TypedRequest(
+  bridge: Pick<DesktopJarvis2Bridge, "runTurn">,
+  text: string,
+): Promise<Jarvis2TypedRequestOutcome> {
+  const request = text.trim();
+  if (!request) return { kind: "empty" };
+  try {
+    const res = await bridge.runTurn(request);
+    if (res.ok) return { kind: "reply", text: turnReplyText(res.value) ?? "Done." };
+    return { kind: "error", text: turnErrorText(res.error) };
+  } catch {
+    return { kind: "error", text: "Jarvis 2 could not run this request." };
+  }
+}
+
+export function Jarvis2TypedRequestDialog({
+  bridge,
+  onClose,
+}: {
+  readonly bridge: DesktopJarvis2Bridge;
+  readonly onClose: () => void;
+}) {
+  const [text, setText] = useState("");
+  const [running, setRunning] = useState(false);
+  const [reply, setReply] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [approval, setApproval] = useState<DesktopJarvis2Event["approval"] | null>(null);
+
+  useEffect(
+    () =>
+      bridge.onEvent((event) => {
+        if (event.kind === "approval_needed" && event.approval) setApproval(event.approval);
+        else if (event.kind === "takeover" || event.kind === "turn_result") setApproval(null);
+      }),
+    [bridge],
+  );
+
+  const submit = async () => {
+    const request = text.trim();
+    if (!request || running) return;
+    setRunning(true);
+    setError(null);
+    setReply(null);
+    try {
+      const outcome = await runJarvis2TypedRequest(bridge, request);
+      if (outcome.kind === "reply") {
+        setText("");
+        setReply(outcome.text);
+      } else if (outcome.kind === "error") {
+        setError(outcome.text);
+      }
+    } finally {
+      setRunning(false);
+      setApproval(null);
+    }
+  };
+
+  const stop = async () => {
+    try {
+      await bridge.stop();
+    } catch {
+      // Stop is best-effort and always clickable.
+    }
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogPopup className="sm:max-w-lg" data-jarvis2-typed-request="">
+        <DialogHeader>
+          <DialogTitle>Type a request to Persi Jarvis</DialogTitle>
+          <DialogDescription>
+            Jarvis 2 runs it on the app in front, with the same safety checks as voice. Moving the
+            mouse or clicking Stop halts it.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="flex flex-col gap-3">
+            <Input
+              aria-label="Request for Persi Jarvis"
+              placeholder="Open Calculator"
+              autoFocus
+              readOnly={running}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void submit();
+              }}
+            />
+            {approval ? (
+              <div role="alert" className="text-xs text-muted-foreground">
+                <div className="font-medium text-foreground">
+                  Physical click required: {approval.summary}
+                </div>
+                <div>
+                  {approval.reason} Approve it on the floating Jarvis 2 panel at the top of the
+                  screen; it cannot be approved here or by voice.
+                </div>
+                <Button
+                  className="mt-2"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void bridge.approveAction(approval.id, false)}
+                >
+                  Cancel Action
+                </Button>
+              </div>
+            ) : null}
+            {reply ? <p className="text-sm text-foreground">{reply}</p> : null}
+            {error ? (
+              <p role="alert" className="text-sm text-destructive-foreground">
+                {error}
+              </p>
+            ) : null}
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          {running ? (
+            <Button type="button" variant="destructive" onClick={() => void stop()}>
+              Stop
+            </Button>
+          ) : (
+            <Button type="button" variant="outline" onClick={() => onClose()}>
+              Close
+            </Button>
+          )}
+          <Button
+            type="button"
+            disabled={running || text.trim().length === 0}
+            onClick={() => void submit()}
+          >
+            {running ? "Working…" : "Run"}
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+/** Opens the panel when the desktop menu asks for it. */
+export function Jarvis2TypedRequestHost({
+  open,
+  onClose,
+}: {
+  readonly open: boolean;
+  readonly onClose: () => void;
+}) {
+  const bridge = typeof window !== "undefined" ? window.desktopBridge?.jarvis2 : undefined;
+  if (!open || !bridge) return null;
+  return <Jarvis2TypedRequestDialog bridge={bridge} onClose={onClose} />;
+}
