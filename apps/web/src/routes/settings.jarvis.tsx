@@ -21,7 +21,9 @@ function SettingsJarvisRoute() {
     <SettingsPageContainer>
       <JarvisSettingsSections
         onThisMac={onThisMac}
-        classic={<LiveAgentSettings onThisMac={onThisMac} />}
+        renderClassic={(alongsideJarvis2) => (
+          <LiveAgentSettings onThisMac={onThisMac} alongsideJarvis2={alongsideJarvis2} />
+        )}
       />
     </SettingsPageContainer>
   );

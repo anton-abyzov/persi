@@ -275,23 +275,23 @@ const GENERIC_INTERPRETERS = new Set([
   "cmd.exe",
 ]);
 
-const WINDOWS_CLI_RUNTIME_BASENAMES = new Set([
-  "node.exe",
-  "bun.exe",
-  "deno.exe",
-  "python.exe",
-  "python3.exe",
-  "git.exe",
-  "bash.exe",
-  "sh.exe",
-  "pwsh.exe",
-  "powershell.exe",
-  "cmd.exe",
-  "codex.exe",
-  "claude.exe",
-  "opencode.exe",
-  "pi.exe",
-]);
+const WINDOWS_GUI_LAUNCHER_BASENAMES = new Set(
+  "javaw.exe pythonw.exe pyw.exe git-gui.exe git-bash.exe gitk.exe mintty.exe wish.exe jconsole.exe javaws.exe policytool.exe".split(
+    " ",
+  ),
+);
+
+const WINDOWS_CLI_RUNTIME_BASENAMES = new Set(
+  "node.exe bun.exe deno.exe python.exe python3.exe py.exe pytest.exe pip.exe pip3.exe uv.exe git.exe bash.exe sh.exe ssh.exe pwsh.exe powershell.exe cmd.exe dotnet.exe java.exe javac.exe jar.exe jshell.exe javadoc.exe jstack.exe jmap.exe jcmd.exe jps.exe keytool.exe go.exe ruby.exe perl.exe php.exe cmake.exe ctest.exe ninja.exe msbuild.exe clang.exe clang++.exe gcc.exe g++.exe rustc.exe cargo.exe gh.exe docker.exe mvn.exe gradle.exe codex.exe claude.exe opencode.exe pi.exe".split(
+    " ",
+  ),
+);
+
+const WINDOWS_CLI_TOOLCHAIN_DIR_PATTERNS: ReadonlyArray<RegExp> = [
+  /^[a-z]:\/program files(?: \(x86\))?\/(?:dotnet|go\/bin|nodejs|powershell)\//u,
+  /^[a-z]:\/program files(?: \(x86\))?\/python[^/]*\/scripts\//u,
+  /^[a-z]:\/users\/[^/]+\/appdata\/local\/programs\/(?:nodejs\/|python\/python[^/]*\/scripts\/)/u,
+];
 
 function splitCommandTokens(command: string): ReadonlyArray<string> {
   const tokens: Array<string> = [];
@@ -382,15 +382,22 @@ export function isInstalledAppCommand(command: string, platform: NodeJS.Platform
     return !executable.includes("/Contents/Developer/");
   }
   if (platform === "win32") {
-    if (WINDOWS_CLI_RUNTIME_BASENAMES.has(commandBasename(executable))) return false;
+    const rawBasename = commandBasename(executable);
+    const basename = rawBasename.includes(".") ? rawBasename : `${rawBasename}.exe`;
     const normalized = executable.replaceAll("\\", "/").toLowerCase();
-    return (
+    const inInstalledAppDir =
       /^[a-z]:\/program files(?: \(x86\))?\//u.test(normalized) ||
       /^[a-z]:\/users\/[^/]+\/appdata\/local\/(?:programs|google|microsoft\/edge|discord|slack|spotify|brave-browser|vivaldi)\//u.test(
         normalized,
       ) ||
-      /^[a-z]:\/users\/[^/]+\/appdata\/local\/[^/]+\/app-[^/]+\//u.test(normalized)
-    );
+      /^[a-z]:\/users\/[^/]+\/appdata\/local\/[^/]+\/app-[^/]+\//u.test(normalized);
+    if (!inInstalledAppDir) return false;
+    if (WINDOWS_GUI_LAUNCHER_BASENAMES.has(basename)) return true;
+    if (WINDOWS_CLI_RUNTIME_BASENAMES.has(basename)) return false;
+    if (WINDOWS_CLI_TOOLCHAIN_DIR_PATTERNS.some((pattern) => pattern.test(normalized))) {
+      return false;
+    }
+    return true;
   }
   return false;
 }

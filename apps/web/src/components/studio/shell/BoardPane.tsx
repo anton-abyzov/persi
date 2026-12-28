@@ -105,8 +105,8 @@ import { useBoardScroll } from "./useBoardScroll";
 
 /** How often an open board asks again; the server re-reads only files that changed. */
 const BOARD_REFRESH_MS = 30_000;
-/** Timer ticks a read may stay pending before it is asked again: 2 minutes. */
-const BOARD_PENDING_TICKS = 4;
+/** How long a read may stay pending before the timer asks again. */
+const BOARD_PENDING_MS = 120_000;
 /**
  * The panel width from which the increment view sits beside the board. Below
  * it the view takes the panel: at min(500px, 45%) for the view, the list
@@ -324,20 +324,19 @@ function BoardCards({
     }, 250);
     return () => window.clearTimeout(timer);
   }, [filter, searched]);
-  const query = useEnvironmentQuery(
-    useMemo(
-      () =>
-        projectWorkspace.board({
-          environmentId,
-          input: {
-            projectId,
-            ...(searched === "" ? {} : { query: searched }),
-            ...(doneLimit === PROJECT_BOARD_DONE_DEFAULT ? {} : { doneLimit }),
-          },
-        }),
-      [doneLimit, environmentId, projectId, searched],
-    ),
+  const boardQuery = useMemo(
+    () =>
+      projectWorkspace.board({
+        environmentId,
+        input: {
+          projectId,
+          ...(searched === "" ? {} : { query: searched }),
+          ...(doneLimit === PROJECT_BOARD_DONE_DEFAULT ? {} : { doneLimit }),
+        },
+      }),
+    [doneLimit, environmentId, projectId, searched],
   );
+  const query = useEnvironmentQuery(boardQuery);
   // A new search or a longer Done column starts a fresh query; keep the last
   // reply on screen until it lands, so the board does not blank.
   const [data, setData] = useState(query.data);
@@ -378,28 +377,26 @@ function BoardCards({
   useEffect(() => {
     if (threadsAnswered) settlePromotions();
   }, [settlePromotions, threadsAnswered]);
-  const pendingTicks = useRef(0);
+  // A refresh interrupts the read that is running and starts it again, so a board slower than the
+  // timer would never land: the timer leaves a pending read alone for BOARD_PENDING_MS. The time
+  // is one read's own: it starts when a read begins, when the search or Done limit asks a new
+  // query (which can stay pending throughout), and when the board asks again itself.
+  const pendingSince = useRef(Date.now());
   const askAgain = query.refresh;
   const refresh = useCallback(() => {
-    pendingTicks.current = 0;
+    pendingSince.current = Date.now();
     askAgain();
   }, [askAgain]);
-  // A refresh interrupts the read that is running and starts it again, so a board slower than the
-  // timer would never land: the timer leaves a pending read alone, up to BOARD_PENDING_TICKS.
-  // The count is one read's own: it starts over when a read lands or a new one is asked for.
   const pending = useRef(query.isPending);
   useEffect(() => {
     pending.current = query.isPending;
-    pendingTicks.current = 0;
-  }, [query.isPending]);
+    pendingSince.current = Date.now();
+  }, [boardQuery, query.isPending]);
   useEffect(() => {
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       settlePromotions();
-      if (pending.current) {
-        pendingTicks.current += 1;
-        if (pendingTicks.current < BOARD_PENDING_TICKS) return;
-      }
+      if (pending.current && Date.now() - pendingSince.current < BOARD_PENDING_MS) return;
       refresh();
     }, BOARD_REFRESH_MS);
     return () => window.clearInterval(timer);

@@ -9,7 +9,10 @@ import {
   type OrchestrationV2ShellSnapshot,
 } from "@specweave-studio/contracts";
 
-import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
+import {
+  createOptimisticThreadLifecycle,
+  type OptimisticThreadLifecycleOptions,
+} from "./threadLifecycle.ts";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -153,6 +156,7 @@ export type {
 export function createThreadEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Crypto.Crypto | R, E>,
   snapshotAtom: (environmentId: EnvironmentId) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
+  options?: OptimisticThreadLifecycleOptions,
 ) {
   const scheduler = createAtomCommandScheduler();
   const concurrency = {
@@ -362,7 +366,12 @@ export function createThreadEnvironmentAtoms<R, E>(
       label: "environment-data:commands:thread:read-opening-request",
       execute: (input: ThreadCommandInput) => readThreadOpeningRequest(input),
       scheduler,
-      concurrency,
+      concurrency: {
+        mode: "serial",
+        // Its own key, so reading a large projection never blocks moveToProject or sends.
+        key: ({ environmentId, input }) =>
+          `opening-request:${JSON.stringify([environmentId, input.threadId])}`,
+      },
     }),
     moveToProject: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:move-to-project",
@@ -455,7 +464,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       concurrency,
     }),
   };
-  const optimistic = createOptimisticThreadLifecycle(snapshotAtom);
+  const optimistic = createOptimisticThreadLifecycle(snapshotAtom, options);
   return {
     ...commands,
     snapshotAtom: optimistic.snapshotAtom,
@@ -546,5 +555,15 @@ export function createThreadEnvironmentAtoms<R, E>(
       ...thread,
       activeOrderKey: input.orderKey,
     })),
+    moveToProject: optimistic.wrap(commands.moveToProject, (thread, input, _now, accepted) =>
+      accepted && input.keepsThread === true
+        ? {
+            ...thread,
+            projectId: input.targetProjectId,
+            listing: input.listing ?? "project",
+            leftProject: null,
+          }
+        : thread,
+    ),
   };
 }

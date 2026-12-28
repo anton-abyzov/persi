@@ -1,3 +1,4 @@
+import { jarvisSettingsPt } from "./jarvisSettings/pt";
 import { shareBundlesPt } from "./shareBundles/pt";
 import type { PhraseCatalog } from "../phrases";
 import { sharedModelSetupPt } from "./sharedModelSetup/pt";
@@ -40,6 +41,7 @@ import { usageAccountsPt } from "./usageAccounts/pt";
 
 /** Brazilian Portuguese Settings titles and labels, "você", as in the message catalog. */
 export const pt: PhraseCatalog = {
+  ...jarvisSettingsPt,
   ...shareBundlesPt,
   ...sharedModelSetupPt,
   ...projectModelsPt,

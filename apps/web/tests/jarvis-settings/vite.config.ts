@@ -24,6 +24,7 @@ const stubs = new Set(
 // Only these files read the stand-ins; anything else they pull in stays real.
 const containers = new Set([
   ...[
+    "Jarvis2PreviewCard.tsx",
     "LiveAgentSettings.tsx",
     "LiveAgentTextWindowRows.tsx",
     "SpeechBackendChoice.tsx",

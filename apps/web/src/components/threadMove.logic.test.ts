@@ -3,8 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   ASSISTANT_TOPIC_STAYS,
+  filterMoveTargets,
   HANDOFF_CONTINUED,
   movedAwayBanner,
+  moveTargetSecondaryLabel,
+  resolveMoveTargetIconProject,
   threadMoveBanner,
   threadMoveBlockedReason,
   threadMoveKeepsThread,
@@ -400,5 +403,158 @@ describe("threadMoveTargetLabels", () => {
     const own = localOnly("specweave-m1", "/Users/b/specweave", m1);
     const labels = threadMoveTargetLabels([own], [sharedHere, own]);
     expect(labels.get(own.id)).toEqual({ title: "specweave", hint: "this machine only" });
+  });
+});
+
+describe("filterMoveTargets", () => {
+  const northstar = ProjectId.make("project-northstar");
+  const logicalShared = {
+    id: "logical-specweave",
+    title: "SpecWeave",
+    members: [
+      { environmentId: here, projectId: specweave },
+      { environmentId: elsewhere, projectId: ProjectId.make("specweave-m3") },
+    ],
+  };
+  const targets = [
+    {
+      environmentId: here,
+      id: specweave,
+      title: "specweave-umb",
+      workspaceRoot: "/Users/a/Projects/specweave-umb",
+      workspaceSettings: { logicalProject: logicalShared },
+    },
+    {
+      environmentId: here,
+      id: easychamp,
+      title: "SpecWeave",
+      workspaceRoot: "/Users/a/Projects/specweave-copy",
+      workspaceSettings: {
+        logicalProject: { members: [{ environmentId: here, projectId: easychamp }] },
+      },
+    },
+    {
+      environmentId: here,
+      id: northstar,
+      title: "Northstar Docs",
+      workspaceRoot: "/Users/a/Projects/northstar-site",
+      workspaceSettings: null,
+    },
+  ];
+  const labels = threadMoveTargetLabels(targets, targets);
+
+  it("returns all targets in order for empty or whitespace queries", () => {
+    expect(filterMoveTargets(targets, labels, "").map((t) => t.id)).toEqual([
+      specweave,
+      easychamp,
+      northstar,
+    ]);
+    expect(filterMoveTargets(targets, labels, "   ").map((t) => t.id)).toEqual([
+      specweave,
+      easychamp,
+      northstar,
+    ]);
+  });
+
+  it("matches display title, disambiguation hint, folder basename, and multi-word tokens", () => {
+    expect(filterMoveTargets(targets, labels, "NORTH").map((t) => t.id)).toEqual([northstar]);
+    expect(filterMoveTargets(targets, labels, "northstar-site").map((t) => t.id)).toEqual([
+      northstar,
+    ]);
+    expect(filterMoveTargets(targets, labels, "specweave shared").map((t) => t.id)).toEqual([
+      specweave,
+    ]);
+    expect(filterMoveTargets(targets, labels, "this machine copy").map((t) => t.id)).toEqual([
+      easychamp,
+    ]);
+    expect(filterMoveTargets(targets, labels, "nonexistent")).toEqual([]);
+  });
+});
+
+describe("moveTargetSecondaryLabel", () => {
+  it("prefers the disambiguation hint when present, otherwise shows differing folder basename", () => {
+    const project = {
+      environmentId: here,
+      id: specweave,
+      title: "SpecWeave",
+      workspaceRoot: "/Users/a/Projects/specweave-umb",
+    };
+    expect(moveTargetSecondaryLabel(project, { title: "SpecWeave", hint: "shared" })).toBe(
+      "shared",
+    );
+    expect(moveTargetSecondaryLabel(project, { title: "SpecWeave", hint: null })).toBe(
+      "specweave-umb",
+    );
+    expect(
+      moveTargetSecondaryLabel(
+        { ...project, workspaceRoot: "/Users/a/Projects/specweave" },
+        { title: "SpecWeave", hint: null },
+      ),
+    ).toBeNull();
+    expect(
+      moveTargetSecondaryLabel(
+        { ...project, workspaceRoot: null },
+        { title: "SpecWeave", hint: null },
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("resolveMoveTargetIconProject", () => {
+  const remoteId = ProjectId.make("specweave-m3");
+  const unrelatedId = ProjectId.make("other-project");
+
+  it("borrows a saved icon from linked sibling checkouts without reading unrelated projects", () => {
+    const localWithoutIcon = {
+      environmentId: here,
+      id: specweave,
+      title: "SpecWeave",
+      workspaceRoot: "/Users/a/Projects/specweave-umb",
+      faviconPath: null,
+      projectIcon: null,
+      workspaceSettings: {
+        logicalProject: {
+          id: "logical-specweave",
+          title: "SpecWeave",
+          members: [
+            { environmentId: here, projectId: specweave },
+            { environmentId: elsewhere, projectId: remoteId },
+          ],
+        },
+      },
+    };
+    const siblingWithIcon = {
+      environmentId: elsewhere,
+      id: remoteId,
+      title: "SpecWeave",
+      workspaceRoot: "/Users/b/Projects/specweave-umb",
+      faviconPath: null,
+      projectIcon: { kind: "lucide" as const, name: "layers", color: "amber" as const },
+      workspaceSettings: localWithoutIcon.workspaceSettings,
+    };
+    const unrelatedWithIcon = {
+      environmentId: here,
+      id: unrelatedId,
+      title: "Other",
+      workspaceRoot: "/Users/a/Projects/other",
+      faviconPath: null,
+      projectIcon: { kind: "emoji" as const, emoji: "🚀" },
+      workspaceSettings: null,
+    };
+
+    const resolved = resolveMoveTargetIconProject(localWithoutIcon, [
+      unrelatedWithIcon,
+      localWithoutIcon,
+      siblingWithIcon,
+    ]);
+    expect(resolved.projectIcon).toEqual({ kind: "lucide", name: "layers", color: "amber" });
+    expect(resolved.title).toBe("SpecWeave");
+
+    // Unlinked project stays without a borrowed icon.
+    const unlinked = { ...localWithoutIcon, workspaceSettings: null };
+    expect(
+      resolveMoveTargetIconProject(unlinked, [unrelatedWithIcon, unlinked, siblingWithIcon])
+        .projectIcon,
+    ).toBeNull();
   });
 });
