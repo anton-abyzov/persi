@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Fake JSONL helper scripts in a temp dir for process lifecycle races.
+// @effect-diagnostics nodeBuiltinImport:off -- Fake JSONL helper scripts in a temp dir for process lifecycle races.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -45,7 +46,29 @@ rl.on("line", (line) => {
   return binPath;
 }
 
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const childPrototype = NodeChildProcess.ChildProcess.prototype;
+const originalChildEmit = childPrototype.emit;
+afterEach(() => {
+  childPrototype.emit = originalChildEmit;
+});
+
+/** Resolves when the next child process emits "close", the last event a child ever sends. */
+function nextChildClose(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    childPrototype.emit = function (
+      this: NodeChildProcess.ChildProcess,
+      event: string | symbol,
+      ...args: unknown[]
+    ): boolean {
+      const handled = originalChildEmit.call(this, event, ...args);
+      if (event === "close") {
+        childPrototype.emit = originalChildEmit;
+        resolve();
+      }
+      return handled;
+    };
+  });
+}
 
 function deferred() {
   let resolve!: () => void;
@@ -59,15 +82,10 @@ describe("Jarvis 2 native helper process races", () => {
   it("tells exit listeners when the helper cannot spawn at all, once", async () => {
     const proc = new Jarvis2NativeProcess(NodePath.join(tempDir(), "missing-helper"));
     const exits: Array<number | null> = [];
-    const exited = new Promise<void>((resolve) => {
-      proc.onExit((code) => {
-        exits.push(code);
-        resolve();
-      });
-    });
+    proc.onExit((code) => exits.push(code));
+    const closed = nextChildClose();
     proc.start();
-    await exited;
-    await sleep(50);
+    await closed;
     expect(exits).toHaveLength(1);
     expect(proc.running).toBe(false);
   });
@@ -122,9 +140,9 @@ describe("Jarvis 2 native helper process races", () => {
     proc.start();
     expect(await proc.send({ id: "s1", op: "speak", text: "hi", voiceName: null })).toMatchObject({ ok: true });
     expect(events).toEqual(["speech_done"]);
-    // The fake helper emits one more speech_done while answering the shutdown request.
+    // The fake helper emits one more speech_done just before it answers the shutdown request, so
+    // readline has delivered it by the time stop() returns.
     await proc.stop();
-    await sleep(50);
     expect(events).toEqual(["speech_done"]);
   });
 

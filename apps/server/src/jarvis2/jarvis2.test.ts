@@ -17,7 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -739,10 +739,7 @@ setInterval(() => {}, 1000);
         () => "resolved",
         (err: Error) => err.message,
       );
-      for (let i = 0; i < 200 && !NodeFS.existsSync(pidPath); i++) {
-        // @effect-diagnostics-next-line globalTimers:off -- Test polling for a child process, outside any Effect runtime.
-        await new Promise((r) => setTimeout(r, 10));
-      }
+      await vi.waitFor(() => expect(NodeFS.existsSync(pidPath)).toBe(true), { timeout: 5_000 });
       const pid = Number(NodeFS.readFileSync(pidPath, "utf8"));
       caller.abort();
       expect(await settled).toBe("aborted");
@@ -755,67 +752,79 @@ setInterval(() => {}, 1000);
         }
       };
       expect(alive()).toBe(true);
-      for (let i = 0; i < 400 && alive(); i++) {
-        // @effect-diagnostics-next-line globalTimers:off -- Test polling for a child process, outside any Effect runtime.
-        await new Promise((r) => setTimeout(r, 10));
-      }
-      expect(alive()).toBe(false);
+      // Codex gets a 1.5 s grace after SIGTERM before the SIGKILL.
+      await vi.waitFor(() => expect(alive()).toBe(false), { timeout: 5_000 });
     } finally {
       NodeFS.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 
-  it("stops a planner call when the HTTP request goes away, and refuses a non-local model address", async () => {
-    const prompt = buildMacSystemPrompt({
-      transcript: "Click Add",
-      activeApp: "Notes",
-      windowTitle: "Draft",
-      axSummary: "",
-      layoutOrientation: null,
-      hasScreenshot: false,
-    });
-    const request = {
-      provider: "local-openai-compatible" as const,
-      model: "qwen2.5vl:7b",
-      speedMode: "balanced" as const,
-      baseUrl: "http://127.0.0.1:11434/v1",
-      hasScreenshot: false,
-      prompt,
-      transcript: "Click Add",
-    };
-    let aborted = false;
-    const hanging: typeof fetch = (_input, init) =>
-      new Promise((_resolve, reject) => {
-        init?.signal?.addEventListener(
-          "abort",
-          () => {
-            aborted = true;
-            reject(new Error("aborted"));
-          },
-          { once: true },
+  effectIt.effect(
+    "stops a planner call when the HTTP request goes away, and refuses a non-local model address",
+    () =>
+      Effect.gen(function* () {
+        const prompt = buildMacSystemPrompt({
+          transcript: "Click Add",
+          activeApp: "Notes",
+          windowTitle: "Draft",
+          axSummary: "",
+          layoutOrientation: null,
+          hasScreenshot: false,
+        });
+        const request = {
+          provider: "local-openai-compatible" as const,
+          model: "qwen2.5vl:7b",
+          speedMode: "balanced" as const,
+          baseUrl: "http://127.0.0.1:11434/v1",
+          hasScreenshot: false,
+          prompt,
+          transcript: "Click Add",
+        };
+        let aborted = false;
+        let markFetchStarted!: () => void;
+        const fetchStarted = new Promise<void>((resolve) => {
+          markFetchStarted = resolve;
+        });
+        const hanging: typeof fetch = (_input, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener(
+              "abort",
+              () => {
+                aborted = true;
+                reject(new Error("aborted"));
+              },
+              { once: true },
+            );
+            markFetchStarted();
+          });
+        const fiber = yield* Effect.forkChild(
+          runJarvis2PlannerEffect((signal) =>
+            createLiveJarvis2Transport({ readSecret: async () => null, fetchImpl: hanging, signal })(
+              request,
+            ),
+          ),
         );
-      });
-    const fiber = Effect.runFork(
-      runJarvis2PlannerEffect((signal) =>
-        createLiveJarvis2Transport({ readSecret: async () => null, fetchImpl: hanging, signal })(request),
-      ),
-    );
-    // @effect-diagnostics-next-line globalTimers:off -- Test polling for a child process, outside any Effect runtime.
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    await Effect.runPromise(Fiber.interrupt(fiber));
-    expect(aborted).toBe(true);
+        yield* Effect.promise(() => fetchStarted);
+        yield* Fiber.interrupt(fiber);
+        expect(aborted).toBe(true);
 
-    const calls: string[] = [];
-    const recording: typeof fetch = async (input) => {
-      calls.push(String(input));
-      return new Response("{}");
-    };
-    const transport = createLiveJarvis2Transport({ readSecret: async () => null, fetchImpl: recording });
-    await expect(
-      transport({ ...request, baseUrl: "https://remote.example.com/v1" }),
-    ).rejects.toThrow(/^local_base_url_not_local:/);
-    expect(calls).toEqual([]);
-  });
+        const calls: string[] = [];
+        const recording: typeof fetch = async (input) => {
+          calls.push(String(input));
+          return new Response("{}");
+        };
+        const transport = createLiveJarvis2Transport({
+          readSecret: async () => null,
+          fetchImpl: recording,
+        });
+        yield* Effect.promise(() =>
+          expect(
+            transport({ ...request, baseUrl: "https://remote.example.com/v1" }),
+          ).rejects.toThrow(/^local_base_url_not_local:/),
+        );
+        expect(calls).toEqual([]);
+      }),
+  );
 
   effectIt.effect("preserves original planner error message through runJarvis2PlannerEffect", () =>
     Effect.gen(function* () {

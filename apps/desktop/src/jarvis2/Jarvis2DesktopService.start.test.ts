@@ -558,14 +558,13 @@ describe("Jarvis2DesktopService IPC trust, helper path and start gates", () => {
         const turnFiber = yield* Effect.forkChild(
           harness.call(IpcChannels.JARVIS2_RUN_TURN_CHANNEL, { transcript: "Open Terminal" }),
         );
-        let approvalId: string | undefined;
-        for (let i = 0; i < 200 && approvalId === undefined; i++) {
-          approvalId = emittedEvents.find((e) => e.kind === "approval_needed")?.approval?.id;
-          if (approvalId === undefined)
-            // @effect-diagnostics-next-line globalTimers:off -- Test polling for a helper event, outside the service runtime.
-            yield* Effect.promise(() => new Promise((r) => setTimeout(r, 10)));
-        }
-        expect(approvalId).toBeDefined();
+        const approvalId = yield* Effect.promise(() =>
+          vi.waitFor(() => {
+            const id = emittedEvents.find((e) => e.kind === "approval_needed")?.approval?.id;
+            expect(id).toBeDefined();
+            return id;
+          }),
+        );
         const approve = yield* harness.call(IpcChannels.JARVIS2_APPROVE_ACTION_CHANNEL, {
           approvalId,
           approved: true,
@@ -648,11 +647,7 @@ describe("Jarvis2DesktopService IPC trust, helper path and start gates", () => {
           for (const listener of listeners) listener();
           const stoppedNotice = () =>
             emittedEvents.some((e) => e.detail.includes("this Mac locked, slept or switched user"));
-          for (let i = 0; i < 200 && !stoppedNotice(); i++) {
-            // @effect-diagnostics-next-line globalTimers:off -- Test polling for a helper event, outside the service runtime.
-            yield* Effect.promise(() => new Promise((r) => setTimeout(r, 10)));
-          }
-          expect(stoppedNotice()).toBe(true);
+          yield* Effect.promise(() => vi.waitFor(() => expect(stoppedNotice()).toBe(true)));
           const status = yield* harness.call(IpcChannels.JARVIS2_STATUS_CHANNEL);
           expect(status).toMatchObject({ ok: true, value: { running: false } });
           expect(harness.sentOps).toContain("stop_takeover_monitor");
@@ -693,15 +688,17 @@ describe("Jarvis2DesktopService IPC trust, helper path and start gates", () => {
         const harness = yield* bootService("grant", { refuseSpeak: true });
         const started = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: false });
         expect(started).toMatchObject({ ok: true });
-        // @effect-diagnostics-next-line globalDateInEffect:off -- Measures wall time for the no-stall check.
-        const t0 = Date.now();
+        // The speech fallback timer is a fake timeout that never fires here, so the turn ends only
+        // if the refused send ends the wait. Real timers come back before the helper shuts down.
+        yield* Effect.acquireRelease(
+          Effect.sync(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })),
+          () => Effect.sync(() => vi.useRealTimers()),
+        );
         const turn = yield* harness.call(IpcChannels.JARVIS2_RUN_TURN_CHANNEL, {
           transcript: "Open Notes",
         });
         expect(turn.ok).toBe(true);
         expect(harness.sentOps).toContain("speak");
-        // @effect-diagnostics-next-line globalDateInEffect:off -- Measures wall time for the no-stall check.
-        expect(Date.now() - t0).toBeLessThan(2_000);
       }),
     ),
   );
