@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <script>
+      // The desktop app sets its bridge before any app module runs (src/env.ts reads it once).
+      window.fixtureViewers = [];
+      window.desktopBridge = {
+        getClientSettings: async () => null,
+        setClientSettings: async () => undefined,
+        screenShare: {
+          openViewer: async (viewer) => {
+            window.fixtureViewers.push(viewer);
+            return "opened";
+          },
+        },
+      };
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/main.tsx"></script>
+  </body>
+</html>
