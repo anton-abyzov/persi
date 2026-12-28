@@ -1371,8 +1371,10 @@ private struct ChatScreen: View {
 
   /// Prepares what a picker handed over, one at a time, so each lands in the strip as it is ready.
   private func addMedia(_ picked: [PickedMedia], failed: Int, leftOut: Int) {
-    if failed > 0 { session.lastError = failed == 1 ? "A photo or video could not be loaded. Try again." : "\(failed) photos or videos could not be loaded. Try again." }
-    if leftOut > 0 { session.lastError = MediaLimits.tooMany }
+    var notes: [String] = []
+    if failed > 0 { notes.append(failed == 1 ? "A photo or video could not be loaded. Try again." : "\(failed) photos or videos could not be loaded. Try again.") }
+    if leftOut > 0 { notes.append(MediaLimits.tooMany) }
+    if !notes.isEmpty { session.lastError = notes.joined(separator: " ") }
     guard !picked.isEmpty else { return }
     let target = target
     router.beginPhotoBatch(for: target)

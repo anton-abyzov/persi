@@ -1,6 +1,7 @@
 import AVKit
 import SwiftUI
 import SWCSync
+import SWCVoice
 import Weave
 
 /// Posters already made, so a video scrolled back into view does not ask its machine again.
@@ -51,6 +52,8 @@ struct MessageVideo: View {
       }
       .frame(width: size.width, height: size.height)
       .clipShape(RoundedRectangle(cornerRadius: WeaveRadius.bubble, style: .continuous))
+      // A poster that fills its tile overflows it; only the tile takes taps.
+      .contentShape(Rectangle())
     }
     .buttonStyle(PressableStyle())
     .disabled(opening)
@@ -97,6 +100,21 @@ private struct VideoPlayerScreen: View {
 
   @Environment(\.dismiss) private var dismiss
   @State private var player: AVPlayer?
+  @State private var ownsAudio = false
+
+  /// Dictation leaves the app's audio set for recording, which plays a video
+  /// silently, and the default follows the silent switch. A live voice
+  /// conversation keeps the audio it has.
+  private static func claimAudio() -> Bool {
+    #if os(iOS)
+    guard !VoiceTalk.shared.isRunning else { return false }
+    let audio = AVAudioSession.sharedInstance()
+    guard (try? audio.setCategory(.playback, mode: .moviePlayback)) != nil else { return false }
+    return (try? audio.setActive(true)) != nil
+    #else
+    return false
+    #endif
+  }
 
   var body: some View {
     ZStack(alignment: .topTrailing) {
@@ -122,9 +140,15 @@ private struct VideoPlayerScreen: View {
     .onAppear {
       let player = AVPlayer(url: url)
       self.player = player
+      ownsAudio = Self.claimAudio()
       player.play()
     }
-    .onDisappear { player?.pause() }
+    .onDisappear {
+      player?.pause()
+      #if os(iOS)
+      if ownsAudio { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+      #endif
+    }
   }
 }
 

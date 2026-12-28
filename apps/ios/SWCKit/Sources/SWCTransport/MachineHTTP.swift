@@ -195,8 +195,9 @@ public struct MachineHTTP: Sendable {
   @discardableResult
   public func uploadSigned(file: URL, sizeBytes: Int, contentType: String, relativeURL: String, at httpBase: URL) async throws -> Data {
     guard relativeURL.hasPrefix("/"), !relativeURL.hasPrefix("//") else { throw TransportError.invalidAddress(relativeURL) }
+    // The size only stretches the whole upload. A link that goes quiet is still given up on after two minutes.
     let timeout = Self.uploadTimeout(bytes: sizeBytes)
-    var request = try makeRequest(httpBase, relativeURL, timeout: timeout)
+    var request = try makeRequest(httpBase, relativeURL, timeout: .seconds(120))
     request.httpMethod = "POST"
     request.setValue(contentType, forHTTPHeaderField: "Content-Type")
     let transport = self.transport

@@ -49,6 +49,7 @@ public enum VideoAttachmentEncoder {
 
   static let unreadable = PhotoAttachmentError(errorDescription: "This video could not be read. Try another one.")
   static let tooLong = PhotoAttachmentError(errorDescription: "This video is too long to send. Trim it and try again.")
+  static let notPrepared = PhotoAttachmentError(errorDescription: "This video could not be prepared. Keep Persi open and try again.")
 
   /// Turns a staged file into a video ready to send, and removes the staged file.
   /// A video the machine would refuse for its size is compressed until it fits.
@@ -68,6 +69,9 @@ public enum VideoAttachmentEncoder {
     }
 
     let file = OutgoingMediaStore.directory.appending(path: "\(stem).mp4")
+    // An export that failed says nothing about the video's length: only one that
+    // was written, or estimated, over the limit moves on to a smaller size.
+    var failed = false
     for preset in presets {
       try Task.checkCancellation()
       guard let export = AVAssetExportSession(asset: asset, presetName: preset) else { continue }
@@ -75,13 +79,17 @@ public enum VideoAttachmentEncoder {
       // An estimate of zero means the system cannot tell; only a known overshoot skips the work.
       if let estimate = try? await export.estimatedOutputFileLengthInBytes, estimate > Int64(maximumBytes) { continue }
       try? FileManager.default.removeItem(at: file)
-      do { try await export.export(to: file, as: .mp4) } catch is CancellationError { throw CancellationError() } catch { continue }
+      do { try await export.export(to: file, as: .mp4) } catch is CancellationError { throw CancellationError() } catch {
+        // Leaving the app interrupts an export, and a full disk stops it; a smaller size would not help.
+        failed = true
+        break
+      }
       if let written = OutgoingMediaStore.size(of: file), written > 0, written <= maximumBytes {
         return OutgoingMedia(id: UUID().uuidString, name: file.lastPathComponent, mimeType: "video/mp4", file: file, sizeBytes: written, preview: preview)
       }
     }
     try? FileManager.default.removeItem(at: file)
-    throw tooLong
+    throw failed ? notPrepared : tooLong
   }
 
   /// A small still from the start of a video, upright.

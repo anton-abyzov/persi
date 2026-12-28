@@ -70,6 +70,8 @@ private struct MessageImage: View {
         .frame(width: size.width, height: size.height)
         .background(Color.weave.sunken)
         .clipShape(RoundedRectangle(cornerRadius: WeaveRadius.bubble, style: .continuous))
+        // A picture that fills its tile overflows it; only the tile takes taps.
+        .contentShape(Rectangle())
     }
       .buttonStyle(PressableStyle())
       .disabled(!canEnlarge)

@@ -222,8 +222,8 @@ public struct PersonalConversationDraft: Equatable, Sendable {
     guard !PersonalDraftReferences.containsLocalReference(text) else {
       throw SyncError.sendBlocked("Your draft points to a local file. Remove the path or attach the photo, then try again.")
     }
-    guard photos.count <= MediaLimits.maximumPerMessage,
-      photos.allSatisfy({ $0.isVideo ? $0.sizeBytes > 0 && $0.sizeBytes <= MediaLimits.maximumVideoBytes : !$0.data.isEmpty && $0.data.count <= PhotoAttachmentEncoder.maximumBytes }),
+    guard photos.count <= MediaLimits.maximumPerMessage else { throw SyncError.sendBlocked(MediaLimits.tooMany) }
+    guard photos.allSatisfy({ $0.isVideo ? $0.sizeBytes > 0 && $0.sizeBytes <= MediaLimits.maximumVideoBytes : !$0.data.isEmpty && $0.data.count <= PhotoAttachmentEncoder.maximumBytes }),
       photos.reduce(0, { $0 + $1.data.count }) <= PhotoAttachmentEncoder.maximumTotalBytes else {
       throw SyncError.sendBlocked("A draft photo or video is missing or too large. Remove it or choose a smaller one and try again.")
     }

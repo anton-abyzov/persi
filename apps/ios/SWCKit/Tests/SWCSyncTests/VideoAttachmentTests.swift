@@ -59,6 +59,8 @@ import Testing
     #expect(!FileManager.default.fileExists(atPath: staged.path))
     #expect(OutgoingMediaStore.localFile(named: video.name) == video.file)
     #expect(video.transcriptAttachment.isVideo && !video.transcriptAttachment.isImage)
+    // A container the system cannot play stays a file, opened outside the app.
+    #expect(!TranscriptAttachment(id: "w", name: "screen.webm", mimeType: "video/webm", isImage: false).isVideo)
   }
 
   @Test func aVideoOverTheLimitIsCompressedToMp4OrRefused() async throws {

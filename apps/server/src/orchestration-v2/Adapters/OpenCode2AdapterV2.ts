@@ -3249,7 +3249,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) => {
       const { attachmentsDir } = serverConfig;
       const files = message.attachments.flatMap((attachment) => {
-        if (!isProviderNativeImageAttachment(attachment)) return [];
+        // An external server may run on another host, where these paths do not
+        // exist; it rejects the whole prompt for a file it cannot read.
+        if (connection.external || !isProviderNativeImageAttachment(attachment)) return [];
         const path = resolveAttachmentPath({ attachmentsDir, attachment });
         return path === null
           ? []

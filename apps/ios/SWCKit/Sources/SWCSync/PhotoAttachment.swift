@@ -11,7 +11,9 @@ public struct TranscriptAttachment: Hashable, Sendable, Identifiable {
   public let mimeType: String
   public let isImage: Bool
   /// A movie the app plays itself, whichever client attached it.
-  public var isVideo: Bool { !isImage && mimeType.lowercased().hasPrefix("video/") }
+  /// Other containers (WebM, Matroska) stay files, which the system opens elsewhere.
+  public var isVideo: Bool { !isImage && Self.playable.contains(mimeType.lowercased()) }
+  static let playable: Set<String> = ["video/mp4", "video/quicktime", "video/x-m4v"]
   /// A small local picture while the message is on its way; the machine serves the rest.
   public let preview: Data?
 
