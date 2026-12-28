@@ -391,7 +391,7 @@ class MachineHttp(
                 teamRules?.takeIf { it.isNotEmpty() } ?: "Open Persi on the computer and type this code: $code",
             )
         }
-        // Team rules said no: the credential is fine, so this is never "pair again".
+        // Team rules said no: the credential is fine, so this is never "connect again".
         if (!teamRules.isNullOrEmpty()) return TransportException.TeamRules(teamRules)
         val reason = field("reason")
         // Every 401 on an authenticated call means the credential is gone (missing, invalid, or

@@ -25,6 +25,8 @@ struct HostFileViewer: View {
 
   @Environment(AppModel.self) private var model
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.markdownImageLoader) private var imageLoader
+  @State private var exporter = PictureExporter()
   @State private var state: LoadState = .loading
   @State private var attempt = 0
   @State private var linked: HostFileRoute?
@@ -45,6 +47,8 @@ struct HostFileViewer: View {
       Divider()
       content
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Messages show under the header, clear of its buttons.
+        .pictureExport(exporter)
     }
     .background(Color.weave.canvas)
     .accessibilityElement(children: .contain)
@@ -54,6 +58,17 @@ struct HostFileViewer: View {
       HostFileViewer(file: file, target: target, onOpenThread: onOpenThread)
         .presentationSizing(.page)
     }
+    // This viewer covers the chat, so pictures here save and share from here.
+    .environment(\.markdownImageLoader, imageLoader?.with(
+      save: { image in exporter.run(.save, image: image, engine: model.engine, target: target) },
+      share: { image in exporter.run(.share, image: image, engine: model.engine, target: target) }
+    ))
+  }
+
+  /// A picture can be saved or shared once it is on screen.
+  private var isPicture: Bool {
+    guard case .web = state else { return false }
+    return HostFileLink.kind(of: file.path) == .image
   }
 
   private var header: some View {
@@ -73,6 +88,11 @@ struct HostFileViewer: View {
           .truncationMode(.head)
       }
       Spacer(minLength: 0)
+      if isPicture {
+        PictureActionButtons(exporter: exporter, canSave: PictureExport.canSaveToPhotos(name: file.name), identifierPrefix: "hostFile") { action in
+          exporter.run(action, hostPath: file.path, engine: model.engine, target: target)
+        }
+      }
       Button { WeaveClipboard.copyAnnounced(file.path) } label: {
         Image(systemName: "doc.on.doc")
           .frame(width: WeaveSize.minTap, height: WeaveSize.minTap)
@@ -268,6 +288,9 @@ private struct HostFileWebView: UIViewRepresentable {
     let view = WKWebView(frame: .zero, configuration: configuration)
     view.navigationDelegate = context.coordinator
     view.allowsBackForwardNavigationGestures = false
+    // WebKit's own touch-and-hold menu would share the signed address of a
+    // picture instead of the picture; the header's Save and Share replace it.
+    view.allowsLinkPreview = false
     view.isOpaque = false
     view.backgroundColor = .clear
     // The viewer runs the page to the bottom edge; it scrolls under the home bar.

@@ -185,7 +185,7 @@ internal object ChatConnection {
         connect: Boolean,
         now: Instant = Instant.now(),
     ): OfflineTranscript {
-        machine ?: return OfflineTranscript.Placeholder("Machine unavailable", "Choose a machine or pair again.", ConnectionAction.Machines, connectionOptions = false)
+        machine ?: return OfflineTranscript.Placeholder("Machine unavailable", "Choose a machine or connect again.", ConnectionAction.Machines, connectionOptions = false)
         val code = machine.deviceApprovalCode
         if (code != null && !machine.isDisconnected) {
             return OfflineTranscript.Approval(machine, code, waitingMachines.filter { it.id != machine.id && it.deviceApprovalCode != null }, reachable)

@@ -117,6 +117,11 @@ const CONFIGS = new Map([
   ],
 ]);
 export const useServerConfigs = () => CONFIGS;
+/** This window is connected to it: a machine it is not connected to is not read. */
+const ENVIRONMENTS = {
+  environments: [{ environmentId: "machine-other", connection: { phase: "connected" } }],
+};
+export const useEnvironments = () => ENVIRONMENTS;
 export const readStoredBrowserDpopKey = () => {
   throw new Error("Read only with a desktop bridge, which the card scenes have none of.");
 };

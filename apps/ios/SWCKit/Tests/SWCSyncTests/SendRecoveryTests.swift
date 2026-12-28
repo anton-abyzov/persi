@@ -122,7 +122,7 @@ import SWCWire
     var isFinished = false
   }
 
-  func send(_ h: Harness, _ text: String = "Hello", images: [OutgoingImage] = [], modelSelection: ModelSelection? = nil, to target: ChatTarget? = nil, losingAnswer: Bool = false) -> Outcome {
+  func send(_ h: Harness, _ text: String = "Hello", images: [OutgoingMedia] = [], modelSelection: ModelSelection? = nil, to target: ChatTarget? = nil, losingAnswer: Bool = false) -> Outcome {
     if losingAnswer { h.machine.loseAnswer(to: call(for: target)) }
     let outcome = Outcome()
     let target = target ?? h.project
@@ -384,7 +384,7 @@ import SWCWire
   }
 
   /// The message reached the machine, which has not answered yet.
-  func unanswered(_ h: Harness, _ text: String = "Hello", images: [OutgoingImage] = [], to target: ChatTarget? = nil) async throws -> Outcome {
+  func unanswered(_ h: Harness, _ text: String = "Hello", images: [OutgoingMedia] = [], to target: ChatTarget? = nil) async throws -> Outcome {
     h.machine.loseAnswer(to: call(for: target))
     let count = messages(h, to: target).count
     let outcome = send(h, text, images: images, to: target)
@@ -402,7 +402,7 @@ import SWCWire
   func lostAt(_ h: Harness) -> ContinuousClock.Instant? { h.engine.unconfirmedSends[h.project]?.first?.at }
 
   /// The message reached the machine; the connection went before the answer came.
-  func loseAnswer(_ h: Harness, _ text: String = "Hello", images: [OutgoingImage] = [], to target: ChatTarget? = nil) async throws -> Outcome {
+  func loseAnswer(_ h: Harness, _ text: String = "Hello", images: [OutgoingMedia] = [], to target: ChatTarget? = nil) async throws -> Outcome {
     let outcome = try await unanswered(h, text, images: images, to: target)
     try await drop(h, .down)
     return outcome
@@ -470,7 +470,7 @@ import SWCWire
   }
 
   /// A message that may have been sent, with the machine back.
-  func unconfirmed(_ h: Harness, _ text: String = "Hello", images: [OutgoingImage] = [], to target: ChatTarget? = nil) async throws {
+  func unconfirmed(_ h: Harness, _ text: String = "Hello", images: [OutgoingMedia] = [], to target: ChatTarget? = nil) async throws {
     let outcome = try await loseAnswer(h, text, images: images, to: target)
     await waitOut(h, outcome)
     #expect(outcome.error as? SendFailure == .mayHaveBeenSent)

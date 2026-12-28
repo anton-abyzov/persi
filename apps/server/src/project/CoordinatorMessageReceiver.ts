@@ -1,12 +1,10 @@
 import type {
   CoordinatorMessageReceiptRequest,
   CoordinatorMessageReceiptResponse,
-} from "../handoff/coordinatorMessageWire.ts";
-import { readReportPage } from "../mcp/toolkits/coordinatorMessage/reportRead.ts";
-import type {
   CoordinatorMessageReadRequest,
   CoordinatorMessageReadResponse,
 } from "../handoff/coordinatorMessageWire.ts";
+import { readReportPage } from "../mcp/toolkits/coordinatorMessage/reportRead.ts";
 /**
  * The receiving side of coordinator messages (`coordinator-message`): another
  * machine's coordinator in the same linked project tells this machine's
@@ -63,6 +61,8 @@ import {
   MessageId,
   type OrchestratorMcpFailure,
   type Project,
+  type OrchestrationV2ThreadProjection,
+  RunId,
   ThreadId,
   orchestrationV2RunStartMessageId,
 } from "@specweave-studio/contracts";
@@ -295,14 +295,9 @@ const toCurrentMembers = <R extends Pick<CoordinatorMessageRecord, "userStep" | 
 
 /** Whether the thread stopped at a usage limit that still holds; the orchestrator would queue a send. */
 const limitStopHolds = (
-  projection: {
-    readonly runs: ReadonlyArray<unknown>;
-    readonly turnItems?: ReadonlyArray<unknown>;
-  },
+  { runs, turnItems: items }: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
   now: number,
 ) => {
-  const runs = projection.runs as Parameters<typeof usageLimitBlockedRun>[0];
-  const items = (projection.turnItems ?? []) as Parameters<typeof usageLimitBlockedRun>[1];
   const run = usageLimitBlockedRun(runs, items, null);
   if (run === null) return false;
   const resetMs = Date.parse(latestRootProviderFailure(run, items)?.resetAt ?? "");
@@ -913,7 +908,10 @@ export const make = Effect.gen(function* () {
       )
         return "held" as const;
       const projection = yield* threads
-        .getThreadProjection(shell.id)
+        .getThreadRecords(shell.id, ["runs", "turnItems"], {
+          turnItemTypes: ["error"],
+          turnItemStatuses: ["failed"],
+        })
         .pipe(Effect.orElseSucceed(() => undefined));
       if (projection === undefined) return "busy" as const;
       if (projection.runs.some((candidate) => !TERMINAL_RUN.has(candidate.status)))
@@ -985,7 +983,7 @@ export const make = Effect.gen(function* () {
       );
       for (const threadId of new Set(pending.map((record) => record.wakePending!.threadId))) {
         const projection = yield* threads
-          .getThreadProjection(ThreadId.make(threadId))
+          .getThreadRecords(ThreadId.make(threadId), ["runs"])
           .pipe(Effect.orElseSucceed(() => undefined));
         if (projection === undefined) continue;
         const rows = pending.filter((record) => record.wakePending!.threadId === threadId);
@@ -1040,7 +1038,11 @@ export const make = Effect.gen(function* () {
           patch: (row: CoordinatorMessageRecord) => CoordinatorMessageRecord,
         ) => (row.startedRun?.runId === started.runId ? patch(row) : row);
         const projection = yield* threads
-          .getThreadProjection(ThreadId.make(started.threadId))
+          .getThreadRecords(
+            ThreadId.make(started.threadId),
+            ["runs", "providerTurns", "attempts"],
+            { runIds: [RunId.make(started.runId)] },
+          )
           .pipe(Effect.orElseSucceed(() => undefined));
         const run = projection?.runs.find((candidate) => candidate.id === started.runId);
         if (projection === undefined || run === undefined) {

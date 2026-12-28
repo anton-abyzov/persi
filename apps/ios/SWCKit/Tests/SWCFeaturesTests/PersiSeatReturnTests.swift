@@ -212,7 +212,7 @@ struct PersiSeatReturnTests {
     let fleet = try chosen(seats)
     let router = fleet.router, model = fleet.model
     try publish(fleet, seats: seats, offline: [alpha])
-    router.attachmentDrafts[.aide(bravo)] = [OutgoingImage(id: "shot", name: "shot.jpg", data: Data([1]), preview: Data([1]))]
+    router.attachmentDrafts[.aide(bravo)] = [OutgoingMedia(id: "shot", name: "shot.jpg", data: Data([1]), preview: Data([1]))]
     try publish(fleet, seats: seats)
     #expect(router.root == .aide(bravo))
     router.attachmentDrafts[.aide(bravo)] = nil

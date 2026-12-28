@@ -71,7 +71,7 @@ public struct MachineDevices: Hashable, Sendable {
   public static let disabledMessage = "Device support is off on this computer. Turn it on in Persi on the computer."
   public static var notAllowedMessage: String { notAllowedMessage(on: .current) }
   public static func notAllowedMessage(on kind: DeviceKind) -> String {
-    "This pairing can't see devices. Pair the \(kind.generic) again to allow it."
+    "This connection can't see devices. Connect the \(kind.generic) again to allow it."
   }
   public static let unsupportedMessage = "Persi on this computer doesn't share devices yet. Update it on the computer."
 

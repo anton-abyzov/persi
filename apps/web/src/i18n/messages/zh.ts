@@ -106,13 +106,14 @@ export const zh: Messages = {
   "wizard.connect.noComputers": "尚未关联任何电脑。",
   "wizard.connect.runThis":
     "在每台要连接的电脑上运行此命令。这样无需 Tailscale 或端口转发，你的其他设备即可访问这台电脑。",
+  "wizard.connect.olderCommand": "那台电脑上没有 {persi} 命令？请改用 {legacy}。",
   "wizard.connect.keepRunning": "请保持 Persi 运行，并在上方选择要设置的电脑。",
 
-  "wizard.pairing.failed": "配对失败。",
-  "wizard.pairing.label": "配对链接",
-  "wizard.pairing.need": "需要配对链接？",
-  "wizard.pairing.pairing": "正在配对...",
-  "wizard.pairing.pair": "配对",
+  "wizard.pairing.failed": "连接失败。",
+  "wizard.pairing.label": "连接链接",
+  "wizard.pairing.need": "需要连接链接？",
+  "wizard.pairing.pairing": "正在连接...",
+  "wizard.pairing.pair": "连接",
   "wizard.pairing.runThis": "在存放代码的电脑上运行此命令。",
   "wizard.pairing.startFirst":
     "请先启动 Persi，或运行 {serve}。添加 {tailscale} 即可使用你的 tailnet。",

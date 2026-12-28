@@ -44,7 +44,7 @@ extension LiveEngine {
 
   /// The model does not count: the composer forgets a choice by itself, and the
   /// machine does not compare it when it gets a command again.
-  func claimUnconfirmed(_ target: ChatTarget, words: String, images: [OutgoingImage]) -> UnconfirmedClaim {
+  func claimUnconfirmed(_ target: ChatTarget, words: String, images: [OutgoingMedia]) -> UnconfirmedClaim {
     pruneUnconfirmed(target)
     let entries = unconfirmedSends[target] ?? []
     let photos = images.map(\.id)

@@ -32,22 +32,22 @@ sealed class PairingLinkException(message: String) : Exception(message) {
     enum class HostSource { DIRECT_HOST, HOSTED_PAIRING_HOST }
 
     /** Nothing was entered or scanned. */
-    class Empty : PairingLinkException("Scan or paste a pairing link.")
+    class Empty : PairingLinkException("Scan a QR code or paste a connection link.")
 
     /** A host is needed for manual pairing. */
     class MissingHost : PairingLinkException("Enter the computer's address.")
 
     /** The link is not a URL, or uses a scheme other than http, https, ws or wss. */
-    class InvalidLink(val scheme: String?) : PairingLinkException("That pairing link is not valid.")
+    class InvalidLink(val scheme: String?) : PairingLinkException("That connection link is not valid.")
 
     /** The machine address is not a usable URL. */
     class InvalidHost(val source: HostSource, val scheme: String?) : PairingLinkException("That computer address is not valid.")
 
     /** A link without a token. */
-    class MissingToken(val host: String) : PairingLinkException("That pairing link is missing its code.")
+    class MissingToken(val host: String) : PairingLinkException("That connection link is missing its code.")
 
     /** A manual host without a code. */
-    class MissingCode(val host: String) : PairingLinkException("Enter a pairing code.")
+    class MissingCode(val host: String) : PairingLinkException("Enter the connection code.")
 }
 
 object PairingLink {

@@ -1,7 +1,7 @@
 import XCTest
 
 /// A build with no Connect settings still offers sign-in: the screen the owner's Duo
-/// showed had only "Pair a machine". Needs network, since it starts a real Google flow.
+/// showed had only the QR code. Needs network, since it starts a real Google flow.
 @MainActor
 final class ConnectSignInUITests: XCTestCase {
   func testAnUnconfiguredBuildOffersGoogleSignIn() throws {
@@ -12,11 +12,13 @@ final class ConnectSignInUITests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["-SWCAppearance", "light"]
     app.launch()
+    let start = app.buttons["setup.start"]
+    XCTAssertTrue(start.waitForExistence(timeout: 30), "No welcome screen")
+    start.tap()
     let google = app.buttons["Continue with Google"]
-    XCTAssertTrue(google.waitForExistence(timeout: 30), "No sign-in on the first screen")
+    XCTAssertTrue(google.waitForExistence(timeout: 30), "No sign-in in the guide")
     XCTAssertFalse(app.buttons["Sign in with Apple"].exists, "This build has no Sign in with Apple entitlement")
-    XCTAssertFalse(app.buttons["Pair a machine"].exists, "Pairing must not be the only way in")
-    XCTAssertTrue(app.buttons["Pair with a link or QR code"].exists)
+    XCTAssertTrue(app.buttons["connect.scan"].exists)
     capture("welcome-offers-google")
 
     google.tap()

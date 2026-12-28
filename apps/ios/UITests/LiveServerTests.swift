@@ -1,7 +1,7 @@
 import XCTest
 
 /// End-to-end checks against a real Persi server. Skipped unless
-/// `SWC_LIVE_LINK` holds a fresh pairing link, for example:
+/// `SWC_LIVE_LINK` holds a fresh connection link, for example:
 ///
 ///     TEST_RUNNER_SWC_LIVE_LINK='http://127.0.0.1:8431/#token=…' xcodebuild test \
 ///       -only-testing:SpecWithCodeUITests/LiveServerTests
@@ -31,7 +31,7 @@ final class LiveServerTests: XCTestCase {
   func testPairAndControlLiveServer() throws {
     let env = ProcessInfo.processInfo.environment
     guard let link = env["SWC_LIVE_LINK"], !link.isEmpty else {
-      throw XCTSkip("Set SWC_LIVE_LINK to a pairing link to run live tests.")
+      throw XCTSkip("Set SWC_LIVE_LINK to a connection link to run live tests.")
     }
     if env["SWC_LIVE_RECONNECT"] == "1" { throw XCTSkip("Reconnect run only.") }
     let stamp = String(Int(Date().timeIntervalSince1970) % 100_000)
@@ -39,17 +39,7 @@ final class LiveServerTests: XCTestCase {
     try SWCUITestCase.requireModalDrawer(in: app)
 
     step("Pair from the welcome screen") {
-      let pair = app.buttons["Pair a machine"]
-      XCTAssertTrue(pair.waitForExistence(timeout: 20), "Welcome screen did not appear")
-      capture("welcome")
-      pair.tap()
-      let field = app.textFields["Pairing link"]
-      XCTAssertTrue(field.waitForExistence(timeout: 5))
-      field.tap()
-      field.typeText(link)
-      capture("pair-link-entered")
-      app.buttons["Connect"].tap()
-      XCTAssertTrue(field.waitForNonExistence(timeout: 30), "Pairing did not finish: \(errorText())")
+      connectFromWelcome(app, link: link)
       capture("paired")
     }
 
@@ -226,7 +216,7 @@ final class LiveServerTests: XCTestCase {
       app.buttons["Thread actions"].tap()
       XCTAssertTrue(app.buttons["Unpin"].waitForExistence(timeout: 10), "Pin state lost after reconnect")
       dismissMenu()
-      XCTAssertFalse(app.buttons["Pair a machine"].exists, "Asked to pair again")
+      XCTAssertFalse(app.buttons["setup.start"].exists, "Asked to connect again")
       sleep(2)
       capture("reconnect-thread-online")
     }
@@ -241,15 +231,7 @@ final class LiveServerTests: XCTestCase {
     try SWCUITestCase.requireModalDrawer(in: app)
 
     step("Pair from the welcome screen") {
-      let pair = app.buttons["Pair a machine"]
-      XCTAssertTrue(pair.waitForExistence(timeout: 20), "Welcome screen did not appear")
-      pair.tap()
-      let field = app.textFields["Pairing link"]
-      XCTAssertTrue(field.waitForExistence(timeout: 5))
-      field.tap()
-      field.typeText(link)
-      app.buttons["Connect"].tap()
-      XCTAssertTrue(field.waitForNonExistence(timeout: 30), "Pairing did not finish: \(errorText())")
+      connectFromWelcome(app, link: link)
     }
 
     step("The machine lists its open device") {

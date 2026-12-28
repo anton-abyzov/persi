@@ -6,6 +6,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  ChatAttachmentId,
+  ChatFileAttachment,
+  ChatImageAttachment,
   CheckpointId,
   EnvironmentId,
   MessageId,
@@ -426,6 +429,72 @@ describe("OpenCode2 adapter", () => {
       );
       assert.equal((yield* Fiber.join(terminal))?.status, "completed");
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("sends images as native files on a turn and a steer, and a video only as text", () =>
+    Effect.gen(function* () {
+      const files = [{ uri: "<any>", name: "diagram.png" }];
+      const steerId = "msg_recorded_image_steer";
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, text: "<any>", files }),
+        promptAccepted,
+        event("session.execution.started", { sessionID: SESSION }),
+        out("session.prompt", {
+          sessionID: SESSION,
+          id: steerId,
+          text: "<any>",
+          files,
+          delivery: "steer",
+        }),
+        replyData("session.prompt", {
+          id: steerId,
+          sessionID: SESSION,
+          time: { created: 1790656601500 },
+          type: "user",
+          payload: { text: "hi" },
+          delivery: "steer",
+        }),
+        event("session.inbox.delivered", { sessionID: SESSION, inboxID: steerId }),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]);
+      const input = turnInput(thread);
+      const message = {
+        ...input.message,
+        attachments: [
+          ChatImageAttachment.make({
+            id: ChatAttachmentId.make("file-image"),
+            type: "image",
+            name: "diagram.png",
+            mimeType: "image/png",
+            sizeBytes: 456,
+          }),
+          ChatFileAttachment.make({
+            id: ChatAttachmentId.make("file-video"),
+            type: "file",
+            name: "clip.mov",
+            mimeType: "video/quicktime",
+            sizeBytes: 789,
+          }),
+        ],
+      };
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn({ ...input, message });
+      yield* runtime.steerTurn({
+        threadId,
+        runId: input.runId,
+        providerThread: thread,
+        providerTurnId: ids.derive.providerTurn({
+          driver: OPENCODE_PROVIDER,
+          nativeTurnId: `${SESSION}:attempt:attempt:opencode2-adapter`,
+        }),
+        message: {
+          ...message,
+          messageId: MessageId.make("message:opencode2-adapter:steer"),
+        },
+      });
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(IdAllocator.layer)),
   );
 
   it.effect("writes the chosen response style into the session's instructions", () =>

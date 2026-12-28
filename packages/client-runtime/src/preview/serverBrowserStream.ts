@@ -500,7 +500,7 @@ const decodeHostSetup = (reason: string): PreviewHostSetupNotice => {
       return { need, command: value.command };
     }
   } catch {}
-  return { need: "sandbox", command: "sudo specweave-studio browser setup" };
+  return { need: "sandbox", command: "sudo persi browser setup" };
 };
 
 /** What a viewer tells the person; `command` is shown beside it, ready to copy. */

@@ -57,9 +57,9 @@ extension TransportError: LocalizedError {
     case .closed:
       "The connection to the computer closed."
     case .needsRepair:
-      "This computer no longer accepts the app's sign-in. Pair it again."
+      "This computer no longer accepts the app's sign-in. Connect it again."
     case .pairingCodeRejected:
-      "That pairing code expired or was already used. Create a new one on your computer."
+      "That QR code or link expired or was already used. Show a new one on your computer."
     case let .appTooOld(descriptor):
       "\(descriptor.label) runs a newer Persi. Update the app to connect."
     case let .serverTooOld(descriptor):

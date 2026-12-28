@@ -823,7 +823,7 @@ internal class SessionHub(private val engine: LiveEngine) {
         val name = engine.displayName(entry)
         if (!entry.record.enabled) return "Turn on the connection to $name to send messages."
         return when (entry.status.state) {
-            MachineConnection.State.NEEDS_REPAIR -> "Pair $name again to send messages."
+            MachineConnection.State.NEEDS_REPAIR -> "Connect to $name again to send messages."
             MachineConnection.State.UNSUPPORTED -> "Update Persi to send messages to $name."
             else -> null
         }
@@ -1293,7 +1293,7 @@ internal class SessionHub(private val engine: LiveEngine) {
                 throw e
             } catch (e: Exception) {
                 if (LiveEngine.isAuthFailure(e)) {
-                    // A revoked pairing leaves the socket open; checking moves it to "Pair again".
+                    // A revoked pairing leaves the socket open; checking moves it to "Connect again".
                     engine.scope.launch { engine.machines[environmentId]?.let { entry -> engine.verifyAfterFailure(entry, e) } }
                 }
                 val transient = e is TransportException.Closed || e is TransportException.TimedOut ||
@@ -1401,7 +1401,7 @@ private const val RETAINED_THREAD_LIMIT = 8
 internal const val DELETED_REASON = "This thread was deleted."
 
 /** Why a pairing without `orchestration:operate` cannot send, in the iPhone's words. */
-internal const val COMPOSER_READ_ONLY_REASON = "This computer was paired without permission to make changes. Pair it again to send messages."
+internal const val COMPOSER_READ_ONLY_REASON = "This computer was connected without permission to make changes. Connect it again to send messages."
 
 /** A thread whose own messages match a search, as its machine reports it. */
 data class ThreadContentMatch(

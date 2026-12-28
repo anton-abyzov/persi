@@ -53,8 +53,8 @@ final class OfflineRecoveryUITests: SWCUITestCase {
     waitForGone(disconnect, "Disconnect must pause the connection")
     scrollTo(app.buttons["machine.pair-again"])
     tap(app.buttons["machine.pair-again"])
-    waitForHittable(field("Pairing link"))
-    attachScreenshot("Pair again reachable while disconnected")
+    waitForHittable(field("Connection link"))
+    attachScreenshot("Connect again reachable while disconnected")
   }
 
   func testDisconnectAndReconnectPreserveDraft() throws {

@@ -59,7 +59,7 @@ data class MachineDevices(
         val loading = MachineDevices(DeviceSupport.Loading)
 
         const val DISABLED_MESSAGE = "Device support is off on this computer. Turn it on in Persi on the computer."
-        const val NOT_ALLOWED_MESSAGE = "This pairing can't see devices. Pair the phone again to allow it."
+        const val NOT_ALLOWED_MESSAGE = "This phone's connection can't see devices. Connect the phone again to allow it."
         const val UNSUPPORTED_MESSAGE = "Persi on this computer doesn't share devices yet. Update it on the computer."
 
         /** The sessions in a `subscribeDeviceState` value, one per device. */

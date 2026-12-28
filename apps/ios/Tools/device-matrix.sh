@@ -8,11 +8,11 @@
 #
 # usage: Tools/device-matrix.sh [out-dir]   (run from apps/ios after a build)
 #   DEVICES  newline-separated device type names; the first match of each wins
-#   APP      the built SpecWithCode.app for the simulator
+#   APP      the built Persi.app for the simulator
 set -euo pipefail
 
 OUT=${1:-build/device-matrix}
-APP=${APP:-build/DerivedData/Build/Products/Debug-iphonesimulator/SpecWithCode.app}
+APP=${APP:-build/DerivedData/Build/Products/Debug-iphonesimulator/Persi.app}
 BUNDLE=com.specwithcode.ios.dev
 DEVICES=${DEVICES:-"iPhone SE (3rd generation)
 iPhone 16e

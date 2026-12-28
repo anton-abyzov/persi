@@ -329,7 +329,7 @@ export function CloudLinkRow({
         title="Persi remote access"
         description={
           lock?.message ??
-          "To change these settings, pair this connection with both View Connect and Manage Connect permissions."
+          "To change these settings, connect again with both View Connect and Manage Connect permissions."
         }
         status={lock ? <TeamRulesLabel>{lock.setBy}</TeamRulesLabel> : undefined}
       />

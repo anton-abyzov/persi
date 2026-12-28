@@ -14,6 +14,8 @@ public nonisolated enum FixtureArtifacts {
   static let pictureName = "release-flow.svg"
   static let boardName = "release-plan.excalidraw"
   static let notesName = "notes.md"
+  /// A raster picture embedded in a reply, as a generated image would be.
+  static let photoName = "sample-picture.png"
 
   static var rows: [TranscriptRow.Kind] {
     [
@@ -84,18 +86,26 @@ public nonisolated enum FixtureArtifacts {
       - Whiteboard: [\(boardName)](\(hostFolder)/\(boardName))
       - Notes: `\(hostFolder)/\(notesName)`
       """, streaming: false),
+      .user(text: "Make a picture like this one for the release notes.", attachments: [
+        TranscriptAttachment(id: "fixture-cover", name: "cover.png", mimeType: "image/png", isImage: true, preview: binaryFiles[photoName]),
+      ]),
+      .assistant(markdown: """
+      Here is the picture:
+
+      ![Sample picture](\(hostFolder)/\(photoName))
+      """, streaming: false),
     ]
   }
 
   /// The local copy of a file a reply names, written on first use.
   static func localURL(for hostPath: String) -> URL? {
     let name = (hostPath as NSString).lastPathComponent
-    guard let body = files[name] else { return nil }
+    guard let body = files[name].map({ Data($0.utf8) }) ?? binaryFiles[name] else { return nil }
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("swc-fixture-artifacts", isDirectory: true)
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let url = folder.appendingPathComponent(name)
     do {
-      try Data(body.utf8).write(to: url, options: .atomic)
+      try body.write(to: url, options: .atomic)
     } catch {
       return nil
     }
@@ -109,6 +119,24 @@ public nonisolated enum FixtureArtifacts {
     pictureName: picture,
     boardName: board,
     notesName: notes,
+  ]
+
+  /// Files that are not text. The picture is a 320x200 PNG of colour bands.
+  static let binaryFiles: [String: Data] = [
+    photoName: Data(base64Encoded: [
+      "iVBORw0KGgoAAAANSUhEUgAAAUAAAADICAIAAAAWZq/8AAAD5ElEQVR42u3TMQ2AQBBFwVNDgQsaeoKQk4ICfOAIBfTY2J+d5El4M75ni27Zz+jW+4runUd0",
+      "6f8PgAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIAB",
+      "BhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIAB",
+      "BhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEuARgAADoDSP8fYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYY",
+      "YIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYY",
+      "YIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYY",
+      "YIABBhhggAEGGGCAAQYYYIBrAAYAgM4A0v8HGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCA",
+      "AQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCA",
+      "AQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGOAagAEAoDOA9P8BBhhggAEG",
+      "GGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEG",
+      "GGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEG",
+      "GGCAAQYYYIABBhhggAEGGGCAAQYYYIABBhhggAEGGGCAAQYYYIABBrhEPyHAFb9v0vDpAAAAAElFTkSuQmCC",
+    ].joined()) ?? Data(),
   ]
 
   static let report = """

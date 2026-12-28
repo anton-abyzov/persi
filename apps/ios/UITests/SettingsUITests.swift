@@ -29,11 +29,11 @@ final class SettingsUITests: SWCUITestCase {
     XCTAssertTrue(app.staticTexts["Office Mac"].exists)
     attachScreenshot("Machine detail")
     tap(hittableButton("Back"))
-    waitForHittable(button("Pair a machine"))
+    waitForHittable(button("Add another computer"))
 
-    tap(button("Pair a machine"))
-    waitForHittable(button("Connect"), "Pair a machine should open pairing")
-    XCTAssertTrue(field("Pairing link").exists)
+    tap(button("Add another computer"))
+    waitForHittable(button("Connect"), "The row should open the connect screen")
+    XCTAssertTrue(field("Connection link").exists)
     attachScreenshot("Pairing from settings")
     tap(hittableButton("Back"))
     waitForHittable(button("Light appearance"))
@@ -85,7 +85,7 @@ final class SettingsUITests: SWCUITestCase {
     // The drawer under the sheet lists the same machine, so take the one on top.
     tap(hittableButton(NSPredicate(format: "label CONTAINS %@", "Turned off by team rules")))
     XCTAssertTrue(element(containing: "turn off phones").waitForExistence(timeout: timeout), "A refusal should read in the machine's words")
-    XCTAssertTrue(element(containing: "Your pairing stays").exists)
+    XCTAssertTrue(element(containing: "This phone keeps the connection").exists)
     attachScreenshot("Team rules, refused machine")
   }
 

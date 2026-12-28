@@ -36,7 +36,7 @@ export function PhoneConnectSettings({
   pairRow,
 }: {
   readonly setup?: MachineSetup | undefined;
-  /** The quiet row for pairing over the person's own network, drawn last in the card. */
+  /** The quiet row for connecting with a QR code, drawn last in the card. */
   readonly pairRow?: ReactNode;
 }) {
   const environmentId = usePrimaryEnvironmentId();

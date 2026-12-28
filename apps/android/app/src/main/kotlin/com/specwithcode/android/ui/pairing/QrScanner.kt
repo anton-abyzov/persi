@@ -98,7 +98,7 @@ private fun QrScanner(onCode: (String) -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                "Persi needs the camera to scan the pairing code. You can also paste the link or type the code instead.",
+                "Persi needs the camera to scan the QR code. You can also paste the connection link or type its code instead.",
                 color = Color.White,
                 textAlign = TextAlign.Center,
             )

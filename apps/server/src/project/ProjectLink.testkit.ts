@@ -308,7 +308,7 @@ export function machine(environment: string) {
           }),
         ),
         Layer.succeed(ProjectionStore.ProjectionStoreV2, {
-          getThreadProjection: (threadId: ThreadId) =>
+          getThreadRecords: (threadId: ThreadId) =>
             Effect.succeed({
               runs: (runs.get(threadId) ?? []).map((run) => ({
                 id: run.id,

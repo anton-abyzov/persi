@@ -2,7 +2,7 @@ import SwiftUI
 import SWCSync
 import Weave
 
-/// Every paired machine, plus pairing a new one.
+/// Every computer this phone is connected to, and the way to add one.
 struct MachinesView: View {
   @Environment(AppModel.self) private var model
   @Environment(StackNavigator.self) private var nav
@@ -13,20 +13,20 @@ struct MachinesView: View {
         if model.machines.isEmpty {
           EmptyState(
             systemName: "laptopcomputer",
-            title: "No machines yet",
+            title: "No computers yet",
             message: model.connect == nil
-              ? "Open Persi on your computer and pair this \(DeviceKind.current.generic)."
+              ? "Open Persi on your computer and connect this \(DeviceKind.current.generic) with its QR code."
               : model.connect?.user == nil
-                ? "Sign in to Persi in Settings with the same account as on your computer, and it appears here. Or pair it with a link or QR code."
-                : "Turn on Persi remote access on your computer with this account, and it appears here. Or pair it with a link or QR code.",
-            actionTitle: model.connect == nil ? "Pair a machine" : "Pair with a link or QR code"
+                ? "Sign in to Persi in Settings with the same account as on your computer, and it appears here. Or connect it with a QR code."
+                : "Turn on Persi remote access on your computer with this account, and it appears here. Or connect it with a QR code.",
+            actionTitle: "Scan QR code"
           ) {
             nav.push(.pair)
           }
           .frame(maxWidth: .infinity)
           .padding(.top, WeaveSpacing.s8)
         } else {
-          GroupedCard(separatorInset: 56) {
+          GroupedCard(label: ComputerWords.summary(of: model.machines), separatorInset: 56) {
             ForEach(model.machines) { machine in
               WeaveRow(machine.displayName, subtitle: [machine.statusLabel, machine.platform].compactMap { $0 }.joined(separator: " · "), showsChevron: true, action: { nav.push(.machine(machine.id)) }) {
                 MachineBadge(status: machine.displayStatus, size: 18)
@@ -36,7 +36,7 @@ struct MachinesView: View {
                 EmptyView()
               }
             }
-            WeaveRow(model.connect == nil ? "Pair a machine" : "Add a device or machine", symbol: "plus", showsChevron: true) { nav.push(model.connect == nil ? .pair : .addDevice) }
+            WeaveRow(ComputerWords.addTitle(hasComputers: true), symbol: "plus", showsChevron: true) { nav.push(model.connect == nil ? .pair : .addDevice) }
           }
         }
       }
@@ -79,7 +79,7 @@ struct MachineDetailView: View {
       if let machine {
         details(machine)
       } else {
-        EmptyState(systemName: "laptopcomputer", title: "Machine removed", message: "This \(DeviceKind.current.generic) is no longer paired with it.")
+        EmptyState(systemName: "laptopcomputer", title: "Computer removed", message: "This \(DeviceKind.current.generic) is no longer connected to it.")
           .frame(maxWidth: .infinity)
           .padding(.top, WeaveSpacing.s8)
       }
@@ -101,7 +101,7 @@ struct MachineDetailView: View {
       }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("This \(DeviceKind.current.generic) forgets the machine and its pairing. Persi keeps running on it, and you can pair again later.")
+      Text("This \(DeviceKind.current.generic) forgets the computer and its connection. Persi keeps running on it, and you can connect again later.")
     }
   }
 
@@ -155,7 +155,7 @@ struct MachineDetailView: View {
         WeaveRow("Preferred connection", trailingText: "Persi")
       }
       if machine.hasDirectPairing {
-        WeaveRow("Pairing expires", trailingText: Self.expiry(machine.tokenDaysLeft).capitalizedFirst)
+        WeaveRow("Direct connection expires", trailingText: Self.expiry(machine.tokenDaysLeft).capitalizedFirst)
       }
     }
   }
@@ -171,11 +171,11 @@ struct MachineDetailView: View {
           .disabled(changingConnection)
       } else {
         WeaveRow("Reconnect", symbol: "arrow.clockwise") { model.engine.reconnect(machineId: machine.id) }
-        WeaveRow("Disconnect", subtitle: "Pause on this \(DeviceKind.current.generic). Keep pairing and drafts.", symbol: "pause.circle") { setEnabled(false, machine.id) }
+        WeaveRow("Disconnect", subtitle: "Pause on this \(DeviceKind.current.generic). Keep the connection and drafts.", symbol: "pause.circle") { setEnabled(false, machine.id) }
           .disabled(changingConnection)
           .accessibilityIdentifier("machine.disconnect")
       }
-      WeaveRow(machine.hasDirectPairing ? "Pair again" : "Pair with a link or QR code", subtitle: "Fallback over local Wi-Fi or Tailscale", symbol: "qrcode", showsChevron: true) { nav.push(.repair(machine.id)) }
+      WeaveRow(machine.hasDirectPairing ? "Connect again" : "Connect with a QR code", subtitle: "Direct, over the same Wi-Fi or Tailscale", symbol: "qrcode", showsChevron: true) { nav.push(.repair(machine.id)) }
         .accessibilityIdentifier("machine.pair-again")
       WeaveRow("Choose another machine", symbol: "laptopcomputer", showsChevron: true) { nav.push(.machines) }
     }
@@ -252,11 +252,11 @@ struct MachineDetailView: View {
     } else if machine.status == .needsRepair, !machine.hasDirectPairing, machine.viaConnect {
       Banner("Persi couldn't open a connection to \(machine.displayName). Make sure Connect is on in its Settings > Machines.", title: "Can't reach \(machine.displayName)", kind: .fail)
     } else if machine.status == .needsRepair {
-      Banner("The pairing for \(machine.displayName) has expired. Pair again to keep using it from this \(DeviceKind.current.generic).", title: "Pair again", kind: .fail, actionTitle: "Pair again") { nav.push(.repair(machine.id)) }
+      Banner("The direct connection to \(machine.displayName) has expired. Connect again to keep using it from this \(DeviceKind.current.generic).", title: "Connect again", kind: .fail, actionTitle: "Connect again") { nav.push(.repair(machine.id)) }
     } else if machine.status == .unsupported {
       Banner("Update Persi on \(machine.displayName) to use it from this \(DeviceKind.current.generic).", title: "Update needed", kind: .warn)
     } else if let days = machine.tokenDaysLeft, days < Self.expiryWarningDays {
-      Banner("The pairing for \(machine.displayName) expires \(Self.expiry(days)). Pair again to keep using it from this \(DeviceKind.current.generic).", title: "Pair again soon", kind: .warn, actionTitle: "Pair again") { nav.push(.repair(machine.id)) }
+      Banner("The direct connection to \(machine.displayName) expires \(Self.expiry(days)). Connect again to keep using it from this \(DeviceKind.current.generic).", title: "Connect again soon", kind: .warn, actionTitle: "Connect again") { nav.push(.repair(machine.id)) }
     } else if machine.isStale {
       Banner("Catching up with \(machine.displayName). Its projects and threads may be a little behind for a moment.", kind: .info)
     }

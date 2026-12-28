@@ -52,7 +52,7 @@ extension SyncError: LocalizedError {
   public var errorDescription: String? {
     switch self {
     case .unknownMachine:
-      "That computer is no longer paired."
+      "That computer is no longer connected."
     case let .machineOffline(label):
       "\(label.isEmpty ? "That computer" : label) is offline. Try again when it reconnects."
     case let .machineDisconnected(label):

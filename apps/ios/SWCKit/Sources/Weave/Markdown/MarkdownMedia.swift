@@ -54,6 +54,15 @@ public nonisolated enum MarkdownMedia {
     return hostImagePath(target, decode: true).map(MarkdownImageSource.host)
   }
 
+  /// Whether Photos can hold this picture. A web address with no extension may still be one.
+  static func savesToPhotos(_ source: MarkdownImageSource) -> Bool {
+    let ext: String = switch source {
+    case let .web(url): url.pathExtension.lowercased()
+    case let .host(path): (path as NSString).pathExtension.lowercased()
+    }
+    return ext != "svg"
+  }
+
   /// An absolute path on the machine to a picture the image view can draw.
   static func hostImagePath(_ written: String, decode: Bool) -> String? {
     guard let path = HostFileLink.hostPath(written, decode: decode), HostFileLink.kind(of: path) == .image,
@@ -188,11 +197,31 @@ public nonisolated struct MarkdownImageLoader: Sendable {
   public let open: @MainActor @Sendable (_ path: String) -> Void
   /// Changes with the connection, so a picture that failed loads after a reconnect.
   public let connection: String
+  /// Saves the picture to Photos, full size. Nil where a picture cannot be saved.
+  public let save: (@MainActor @Sendable (MarkdownImageSource) -> Void)?
+  /// Hands the picture itself to the share sheet.
+  public let share: (@MainActor @Sendable (MarkdownImageSource) -> Void)?
 
-  public init(connection: String, url: @escaping @MainActor @Sendable (String, Bool) async -> URL?, open: @escaping @MainActor @Sendable (String) -> Void) {
+  public init(
+    connection: String,
+    url: @escaping @MainActor @Sendable (String, Bool) async -> URL?,
+    open: @escaping @MainActor @Sendable (String) -> Void,
+    save: (@MainActor @Sendable (MarkdownImageSource) -> Void)? = nil,
+    share: (@MainActor @Sendable (MarkdownImageSource) -> Void)? = nil
+  ) {
     self.connection = connection
     self.url = url
     self.open = open
+    self.save = save
+    self.share = share
+  }
+
+  /// The same loader with another screen's Save and Share, for a viewer shown over the chat.
+  public func with(
+    save: @escaping @MainActor @Sendable (MarkdownImageSource) -> Void,
+    share: @escaping @MainActor @Sendable (MarkdownImageSource) -> Void
+  ) -> MarkdownImageLoader {
+    MarkdownImageLoader(connection: connection, url: url, open: open, save: save, share: share)
   }
 }
 
@@ -234,6 +263,7 @@ struct MarkdownImageView: View {
           .accessibilityLabel(alt.isEmpty ? "Image" : "Image, \(alt)")
           .accessibilityHint(failed ? "" : "Opens the image")
           .accessibilityIdentifier(isFallback ? "markdown.mediaFallback" : "markdown.image")
+          .contextMenu { if !failed, url != nil { actions } }
         if !alt.isEmpty, !isFallback {
           Text(alt)
             .weaveFont(.caption)
@@ -267,6 +297,16 @@ struct MarkdownImageView: View {
       .frame(maxWidth: 520, maxHeight: maxHeight, alignment: .leading)
     } else {
       placeholder.overlay { ProgressView() }
+    }
+  }
+
+  /// Touch and hold: the picture itself, full size, to Photos or to another app.
+  @ViewBuilder private var actions: some View {
+    if let save = loader?.save, MarkdownMedia.savesToPhotos(source) {
+      Button("Save to Photos", systemImage: "square.and.arrow.down") { save(source) }
+    }
+    if let share = loader?.share {
+      Button("Share…", systemImage: "square.and.arrow.up") { share(source) }
     }
   }
 

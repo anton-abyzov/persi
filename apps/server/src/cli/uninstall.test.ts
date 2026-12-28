@@ -13,7 +13,7 @@ import {
   HostProcessWorkingDirectory,
 } from "@specweave-studio/shared/hostProcess";
 
-import { findOwnedLauncher, spawnWindowsRuntimeRemoval } from "./uninstall.ts";
+import { findOwnedLauncher, formatUninstalled, spawnWindowsRuntimeRemoval } from "./uninstall.ts";
 import { resolveLaunchedAs } from "./update.ts";
 
 it.layer(NodeServices.layer)("specweave-studio uninstall launcher", (it) => {
@@ -79,6 +79,24 @@ it.layer(NodeServices.layer)("specweave-studio uninstall launcher", (it) => {
         );
       }).pipe(Effect.scoped, Effect.provideService(HostProcessPlatform, "linux")),
   );
+});
+
+it("says the npm package is still installed after removing the service", () => {
+  const runtime = "/home/a/.specwithcode/runtime";
+  const done = "Persi is uninstalled. Thanks for trying it.";
+  const text = formatUninstalled("/usr/lib/node_modules/persi/bin.mjs", runtime);
+  assert.include(text, "npm uninstall -g persi");
+  assert.notInclude(text, "is uninstalled");
+  assert.include(
+    formatUninstalled("/usr/lib/node_modules/specwithcode/bin.mjs", undefined),
+    "npm uninstall -g specwithcode",
+  );
+  // A downloaded version went with the runtime folder, and the executable has no script.
+  assert.equal(
+    formatUninstalled(`${runtime}/versions/1.0.0/node_modules/specweave-studio/bin.mjs`, runtime),
+    done,
+  );
+  assert.equal(formatUninstalled("", runtime), done);
 });
 
 it("removes the Windows runtime from a System32 shell, the folder passed as data", () => {

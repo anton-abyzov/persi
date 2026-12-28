@@ -54,7 +54,7 @@ public enum MachineStatus: String, Sendable, Codable {
     case .connecting: "Connecting"
     case .connected: "Online"
     case .reconnecting: "Reconnecting"
-    case .needsRepair: "Pair again"
+    case .needsRepair: "Connect again"
     case .unsupported: "Update needed"
     }
   }
@@ -746,7 +746,7 @@ public protocol AppEngine: AnyObject {
   func setActive(_ active: Bool)
 
   func pair(link: String) async throws -> MachineSummary
-  /// "Pair again" on a known machine: a link to another machine fails before
+  /// "Connect again" on a known machine: a link to another machine fails before
   /// its one-time code is spent.
   func pair(link: String, expectedEnvironmentId: String?) async throws -> MachineSummary
   func removeMachine(id: String)
@@ -763,9 +763,9 @@ public protocol AppEngine: AnyObject {
   /// Loads an open conversation again after `loadError`.
   func reload(_ session: ChatSession)
   func loadEarlier(_ session: ChatSession) async
-  func send(_ text: String, images: [OutgoingImage], to target: ChatTarget) async throws
+  func send(_ text: String, images: [OutgoingMedia], to target: ChatTarget) async throws
   /// Sends with the model and options for this message, as the desktop's composer does.
-  func send(_ text: String, images: [OutgoingImage], modelSelection: ModelSelection?, to target: ChatTarget) async throws
+  func send(_ text: String, images: [OutgoingMedia], modelSelection: ModelSelection?, to target: ChatTarget) async throws
   /// Sends one utterance under the caller's own id: the same id again, after
   /// an answer that never arrived, runs once on the machine.
   func send(_ text: String, utterance id: String, to target: ChatTarget) async throws
@@ -856,7 +856,7 @@ extension AppEngine {
     try await send(text, images: [], to: target)
   }
 
-  public func send(_ text: String, images: [OutgoingImage], modelSelection: ModelSelection?, to target: ChatTarget) async throws {
+  public func send(_ text: String, images: [OutgoingMedia], modelSelection: ModelSelection?, to target: ChatTarget) async throws {
     try await send(text, images: images, to: target)
   }
 

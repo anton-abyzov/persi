@@ -52,7 +52,7 @@ struct OrchestratorSwitcher: View {
         }
         ForEach(missing, id: \.self) { id in
           let machine = model.machine(id)
-          Button(machine?.displayName ?? "Unpaired machine · \(id.prefix(6))") {
+          Button(machine?.displayName ?? "Unknown computer · \(id.prefix(6))") {
             navigate(.connection(id))
           }
           .disabled(machine == nil)

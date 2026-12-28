@@ -1,7 +1,7 @@
 import XCTest
 
 /// Pictures in replies, against a real server. Skipped unless `SWC_LIVE_LINK`
-/// holds a fresh pairing link. The server needs a project `SWC_LIVE_PROJECT`
+/// holds a fresh connection link. The server needs a project `SWC_LIVE_PROJECT`
 /// with a thread `SWC_LIVE_THREAD` holding an attached image, a reply that
 /// embeds an absolute path, one that embeds a web address and one that only
 /// names a picture by path; its coordinator needs an embedded picture too.
@@ -22,22 +22,13 @@ final class LiveInlineMediaTests: XCTestCase {
 
   func testPicturesShowInAThreadAndTheCoordinator() throws {
     guard let link = env["SWC_LIVE_LINK"], !link.isEmpty else {
-      throw XCTSkip("Set SWC_LIVE_LINK to a pairing link to run live tests.")
+      throw XCTSkip("Set SWC_LIVE_LINK to a connection link to run live tests.")
     }
     let threadName = env["SWC_LIVE_THREAD"] ?? "Inline media check"
     let projectName = env["SWC_LIVE_PROJECT"] ?? "Inline media"
     app.launch()
 
-    let pair = app.buttons["Pair with a link or QR code"].firstMatch
-    let pairMachine = app.buttons["Pair a machine"].firstMatch
-    XCTAssertTrue(pair.waitForExistence(timeout: 20) || pairMachine.exists, "Welcome screen did not appear")
-    (pair.exists ? pair : pairMachine).tap()
-    let field = app.textFields["Pairing link"]
-    XCTAssertTrue(field.waitForExistence(timeout: 5))
-    field.tap()
-    field.typeText(link)
-    app.buttons["Connect"].tap()
-    XCTAssertTrue(field.waitForNonExistence(timeout: 30), "Pairing did not finish: \(visibleText())")
+    connectFromWelcome(app, link: link)
 
     openDrawer()
     let thread = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", threadName)).firstMatch

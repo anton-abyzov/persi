@@ -241,7 +241,7 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
  */
 const fetchWindowsLinuxChecksums = Effect.fn("cloud.pinned_runtime.fetch_windows_linux_checksums")(
   function* (httpClient: HttpClient.HttpClient, url: string) {
-    const step = "downloading the specweave-studio Windows and Linux release checksums";
+    const step = "downloading the Persi Windows and Linux release checksums";
     return yield* httpClient.execute(HttpClientRequest.get(url)).pipe(
       Effect.flatMap((response) =>
         response.status === 404
@@ -274,7 +274,7 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
   const platformKey = cliArchivePlatformKey(input.platform, input.arch);
   if (platformKey === undefined) {
     return yield* new PinnedRuntimeInstallError({
-      step: `selecting a specweave-studio release archive for ${input.platform}-${input.arch}`,
+      step: `selecting a Persi release archive for ${input.platform}-${input.arch}`,
     });
   }
   const httpClient = input.httpClient;
@@ -286,7 +286,7 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
       yield* fetchReleaseAsset(
         httpClient,
         `${baseUrl}/${CLI_RELEASE_CHECKSUMS_FILE}`,
-        "downloading the specweave-studio release checksums",
+        "downloading the Persi release checksums",
       ),
     ),
   );
@@ -304,7 +304,7 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
   const choice = chooseCliArchive(checksums, input.version, platformKey);
   if (choice === undefined) {
     return yield* new PinnedRuntimeInstallError({
-      step: `finding a ${platformKey} archive in the specweave-studio ${input.version} release checksums`,
+      step: `finding a ${platformKey} archive in the Persi ${input.version} release checksums`,
     });
   }
   const { fileName, layout } = choice;
@@ -312,7 +312,7 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
   const archive = yield* fetchReleaseAsset(
     httpClient,
     `${baseUrl}/${fileName}`,
-    "downloading the specweave-studio release archive",
+    "downloading the Persi release archive",
     input.onProgress,
   );
   input.onProgress?.({ stage: "verify" });
@@ -320,13 +320,13 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
     try: () => crypto.subtle.digest("SHA-256", archive),
     catch: (cause) =>
       new PinnedRuntimeInstallError({
-        step: "verifying the specweave-studio release archive",
+        step: "verifying the Persi release archive",
         cause,
       }),
   });
   if (Hex.encode(new Uint8Array(digest)) !== expected) {
     return yield* new PinnedRuntimeInstallError({
-      step: "verifying the specweave-studio release archive checksum",
+      step: "verifying the Persi release archive checksum",
     });
   }
 
@@ -335,13 +335,13 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
     Effect.mapError(
       (cause) =>
         new PinnedRuntimeInstallError({
-          step: "writing the specweave-studio release archive",
+          step: "writing the Persi release archive",
           cause,
         }),
     ),
   );
   input.onProgress?.({ stage: "extract" });
-  const extractStep = "extracting the specweave-studio release archive";
+  const extractStep = "extracting the Persi release archive";
   // A single-executable archive wraps everything in one directory named after
   // its stem; strip it so the executable lands at <versionDir>/specweave-studio.
   // A Node bundle already has its files at the root.
@@ -381,8 +381,7 @@ const writeNodeBundleLauncher = (input: PinnedRuntimeInstallInput, stagingDir: s
   return input.fs.writeFileString(entryPath, nodeBundleLauncherScript(process.execPath)).pipe(
     Effect.andThen(input.fs.chmod(entryPath, 0o755)),
     Effect.mapError(
-      (cause) =>
-        new PinnedRuntimeInstallError({ step: "writing the specweave-studio launcher", cause }),
+      (cause) => new PinnedRuntimeInstallError({ step: "writing the Persi launcher", cause }),
     ),
   );
 };
@@ -398,7 +397,7 @@ const installFromLocalBundle = Effect.fn("cloud.pinned_runtime.install_local_bun
   stagingDir: string,
 ) {
   const { fs, path } = input;
-  const step = "copying the installed specweave-studio package";
+  const step = "copying the installed Persi package";
   input.onProgress?.({ stage: "extract" });
   const entries = yield* fs
     .readDirectory(sourceDir)
@@ -447,7 +446,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
     (yield* resolvesWithin(fs, input.path, input.localBundleDir, paths.versionDir))
   ) {
     return yield* new PinnedRuntimeInstallError({
-      step: `copying the installed specweave-studio package (the source ${input.localBundleDir} is the incomplete pinned runtime itself)`,
+      step: `copying the installed Persi package (the source ${input.localBundleDir} is the incomplete pinned runtime itself)`,
     });
   }
   if (versionDirExists) {

@@ -390,7 +390,7 @@ const make = Effect.gen(function* () {
   const followProjects = (shared: ReadonlyArray<ModProject>) =>
     Effect.gen(function* () {
       const key = projectsKey(shared);
-      const before = yield* Ref.getAndSet(followedProjects, key);
+      const before = yield* Ref.get(followedProjects);
       yield* watcher.sync(
         shared.map((project) => ({
           path: projectModsPath(project.workspaceRoot),
@@ -401,7 +401,16 @@ const make = Effect.gen(function* () {
       // listing that lands before the project's event must not swallow it.
       // The first listing has nothing to compare with, and most changes to a
       // project change nothing a mod's listing shows.
-      if (before !== null && before !== key) yield* watcher.notify;
+      //
+      // Noting the projects and telling the windows are one step that cannot
+      // be cut short. A caller that is interrupted before it (a client that
+      // went away) leaves the old note, so the next caller sees the change
+      // and tells them; it never leaves the change noted and untold.
+      yield* Effect.uninterruptible(
+        Ref.set(followedProjects, key).pipe(
+          Effect.andThen(before !== null && before !== key ? watcher.notify : Effect.void),
+        ),
+      );
     });
   /**
    * The projects as they are now, followed. Reading them, noting them and

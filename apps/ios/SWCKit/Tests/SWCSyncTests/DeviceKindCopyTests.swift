@@ -43,9 +43,10 @@ import SWCWatchCore
       let phone = state.recoveryMessage(on: .phone)
       let tablet = state.recoveryMessage(on: .tablet)
       #expect(state.recoveryMessage == state.recoveryMessage(on: .current))
-      let quoted = tablet.replacingOccurrences(of: "Your phones", with: "").replacingOccurrences(of: "Pair a phone", with: "")
+      let labels = ["Your phones", "Pair a phone", "A phone"]
+      let quoted = labels.reduce(tablet) { $0.replacingOccurrences(of: $1, with: "") }
       #expect(!quoted.localizedCaseInsensitiveContains("phone"), "\(tablet)")
-      for label in ["Your phones", "Pair a phone"] { #expect(phone.contains(label) == tablet.contains(label)) }
+      for label in labels { #expect(phone.contains(label) == tablet.contains(label)) }
     }
     #expect(paused.recoveryTitle(on: .phone) == "Disconnected on this phone")
     #expect(paused.recoveryTitle(on: .tablet) == "Disconnected on this iPad")
@@ -56,8 +57,8 @@ import SWCWatchCore
     #expect(ConnectError.deviceRemovedMessage(on: .tablet) == "This iPad was removed from your account. Sign in again to reconnect.")
     #expect(LinkedProjectResolver.switchedOffCoordinatorLabel(machine: "Office Mac", on: .phone) == "Office Mac is switched off on this phone. Turn it on to check its coordinator.")
     #expect(LinkedProjectResolver.switchedOffCoordinatorLabel(machine: "Office Mac", on: .tablet) == "Office Mac is switched off on this iPad. Turn it on to check its coordinator.")
-    #expect(MachineDevices.notAllowedMessage(on: .phone) == "This pairing can't see devices. Pair the phone again to allow it.")
-    #expect(MachineDevices.notAllowedMessage(on: .tablet) == "This pairing can't see devices. Pair the iPad again to allow it.")
+    #expect(MachineDevices.notAllowedMessage(on: .phone) == "This connection can't see devices. Connect the phone again to allow it.")
+    #expect(MachineDevices.notAllowedMessage(on: .tablet) == "This connection can't see devices. Connect the iPad again to allow it.")
     #expect(MachineReplyStyles.updateNeededReason(on: .phone) == "Update Persi on this computer to change replies from the phone.")
     #expect(MachineReplyStyles.updateNeededReason(on: .tablet) == "Update Persi on this computer to change replies from the iPad.")
   }

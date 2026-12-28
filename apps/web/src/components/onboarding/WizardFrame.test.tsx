@@ -178,7 +178,7 @@ function Frame({ onPrimary, disabled = false }: { onPrimary: () => void; disable
           <a href="#docs">Docs</a>
           <textarea aria-label="Notes" />
           <form onSubmit={(event) => event.preventDefault()}>
-            <input aria-label="Pairing link" />
+            <input aria-label="Connection link" />
           </form>
           <div className="xterm">
             <input aria-label="Terminal" />
@@ -217,7 +217,7 @@ it("leaves Enter to a terminal, a form, a button, a link and a text area", async
   await act(async () => root.render(<Frame onPrimary={onPrimary} />));
   await enter(field("Terminal"));
   await enter(field("Terminal drawer"));
-  await enter(field("Pairing link"));
+  await enter(field("Connection link"));
   await enter(field("Notes"));
   await enter(button("Check again")!);
   await enter(container.querySelector("a")!);

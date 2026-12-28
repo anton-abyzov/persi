@@ -105,7 +105,7 @@ object ThreadLinkResolver {
     fun message(resolution: Resolution): String? = when (resolution) {
         is Resolution.Found -> null
         Resolution.Deleted -> "This thread was deleted."
-        Resolution.UnpairedMachine -> "This thread belongs to a machine that is not paired with this phone."
+        Resolution.UnpairedMachine -> "This thread belongs to a computer that is not connected to this phone."
         Resolution.StillLoading -> "This thread may be on a machine that has not loaded yet. Try again once that machine connects."
         Resolution.Missing ->
             "This thread is not available on this machine. It may have been deleted. Otherwise open its project and refresh the connection, or open the link on its original machine."
