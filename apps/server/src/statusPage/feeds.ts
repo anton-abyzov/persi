@@ -3,11 +3,14 @@
  * Public provider status feeds, read in the background by the status monitor.
  *
  * Claude, OpenAI, GitHub and Tailscale publish Atlassian Statuspage JSON;
- * Google publishes a Cloud incidents list and xAI an RSS feed. Parsers are
+ * Google publishes a Cloud incidents list and xAI an RSS feed. Persi's own
+ * public page publishes a versioned `status.json`. Parsers are
  * pure and tolerant: anything they cannot read becomes "unknown", never a
  * thrown error.
  */
 import {
+  STATUS_LEVEL_LABELS,
+  STATUS_LEVELS,
   rollupStatusLevels,
   type StatusComponent,
   type StatusIncident,
@@ -23,6 +26,8 @@ export interface FeedReading {
   readonly detail: string;
   readonly components: ReadonlyArray<StatusComponent>;
   readonly incidents: ReadonlyArray<StatusIncident>;
+  /** After this moment the reading no longer speaks for the service. */
+  readonly staleAtMs?: number;
 }
 
 export const unavailableFeed = (detail: string): FeedReading => ({
@@ -348,5 +353,93 @@ export function parseXaiStatusRss(
     detail: open.length > 0 ? open[0]!.title : "No open incidents.",
     components: [],
     incidents,
+  };
+}
+
+const PERSI_STATUS_UNREADABLE = "Could not read Persi status";
+
+/** The services the Status page shows from Persi's public page, in this order. */
+const PERSI_SERVICES = [
+  { id: "connect", name: "Connect relay" },
+  { id: "signin", name: "Sign-in" },
+  { id: "updates", name: "Update feeds" },
+] as const;
+
+/**
+ * "pending" (a release file not attached yet) counts as up. The wire contract
+ * has no such level, so its detail starts with this text, which the page turns
+ * into the label.
+ */
+const PENDING_RELEASE = "Pending release";
+
+const persiLevel = (value: unknown): StatusLevel =>
+  value === "pending"
+    ? "operational"
+    : (STATUS_LEVELS.find((level) => level === value) ?? "unknown");
+const persiDetail = (level: unknown, detail: string | null) =>
+  level !== "pending"
+    ? detail
+    : detail === null || detail.startsWith(PENDING_RELEASE)
+      ? (detail ?? PENDING_RELEASE)
+      : `${PENDING_RELEASE}: ${detail}`;
+
+/**
+ * Reads Persi's public `status.json` (schema 2). Unknown fields are ignored and
+ * unknown levels read as "unknown". The caller drops the reading once
+ * `staleAtMs` has passed, so a cached one cannot stay green.
+ */
+export function parsePersiStatus(raw: string | null): FeedReading {
+  const unreadable = unavailableFeed(PERSI_STATUS_UNREADABLE);
+  if (raw === null) return unreadable;
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return unreadable;
+  }
+  if (!record(json) || !Array.isArray(json.services)) return unreadable;
+  const generatedAt = iso(json.generatedAt);
+  const staleAfter = json.staleAfterSeconds;
+  if (generatedAt === null || typeof staleAfter !== "number") return unreadable;
+  const services = json.services.filter(record);
+  const components = PERSI_SERVICES.map(({ id, name }): StatusComponent => {
+    const service = services.find((entry) => entry.id === id);
+    return {
+      id: `persi:${id}`,
+      name,
+      level: persiLevel(service?.level),
+      detail: service
+        ? persiDetail(service.level, text(service.detail)?.slice(0, 240) ?? null)
+        : "Not in the public status file.",
+    };
+  });
+  // The file's own level also covers Persi services without a row here.
+  const level = rollupStatusLevels([
+    persiLevel(json.level),
+    ...components.map((entry) => entry.level).filter((entry) => entry !== "unknown"),
+  ]);
+  const affected = services.flatMap((service) => {
+    const serviceLevel = persiLevel(service.level);
+    const name = text(service.name);
+    return service.group !== "persi" ||
+      name === null ||
+      serviceLevel === "operational" ||
+      serviceLevel === "unknown"
+      ? []
+      : [`${name}: ${STATUS_LEVEL_LABELS[serviceLevel]}`];
+  });
+  return {
+    level,
+    detail:
+      level === "operational"
+        ? persiDetail(json.level, "All public checks passing.")!
+        : level === "unknown"
+          ? "The public page has no current result."
+          : affected.length > 0
+            ? affected.join(" · ").slice(0, 240)
+            : "See the public page for details.",
+    components,
+    incidents: [],
+    staleAtMs: Date.parse(generatedAt) + staleAfter * 1000,
   };
 }

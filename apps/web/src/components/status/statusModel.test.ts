@@ -9,6 +9,7 @@ import {
   desktopUpdaterComponent,
   groupPastIncidents,
   groupStatusServices,
+  persiServicesView,
   statusHeadline,
   withLocalComponents,
 } from "./statusModel";
@@ -66,6 +67,74 @@ describe("status model", () => {
       ["app", "operational", 0],
       ["dependencies", "unknown", 1],
     ]);
+  });
+
+  const persi = (
+    overrides: Partial<StatusService> = {},
+    updates: Partial<StatusService["components"][number]> = {},
+  ) =>
+    service({
+      id: "persi-services",
+      group: "dependencies",
+      name: "Persi services",
+      detail: "All public checks passing.",
+      components: [
+        { id: "persi:connect", name: "Connect relay", level: "operational", detail: "Checked" },
+        { id: "persi:signin", name: "Sign-in", level: "operational", detail: "Checked" },
+        {
+          id: "persi:updates",
+          name: "Update feeds",
+          level: "operational",
+          detail: "Checked",
+          ...updates,
+        },
+      ],
+      ...overrides,
+    });
+  const labels = (entry: StatusService) =>
+    persiServicesView([service({}), entry])!.rows.map((row) => [row.name, row.label]);
+
+  it("lists Persi's public services under the overall state, outside the groups", () => {
+    expect(labels(persi())).toEqual([
+      ["Overall", "Operational"],
+      ["Connect relay", "Operational"],
+      ["Sign-in", "Operational"],
+      ["Update feeds", "Operational"],
+    ]);
+    expect(groupStatusServices([service({}), persi()]).map((group) => group.id)).toEqual(["app"]);
+    expect(persiServicesView([service({})])).toBeNull();
+  });
+
+  it("names a failing and an unchecked Persi service in the public page's words", () => {
+    expect(labels(persi({ level: "major_outage" }, { level: "major_outage" }))).toEqual([
+      ["Overall", "Outage"],
+      ["Connect relay", "Operational"],
+      ["Sign-in", "Operational"],
+      ["Update feeds", "Outage"],
+    ]);
+    expect(labels(persi({}, { level: "unknown" })).at(-1)).toEqual(["Update feeds", "Not checked"]);
+    expect(statusHeadline([service({}), persi({ level: "major_outage" })])).toMatchObject({
+      title: "This machine is operational",
+      description: "Persi services report issues.",
+    });
+  });
+
+  it("shows a pending release as up with its own label", () => {
+    const row = (detail: string) => persiServicesView([persi({}, { detail })])!.rows.at(-1);
+    expect(row("Pending release: Windows files are not attached yet")).toMatchObject({
+      level: "operational",
+      label: "Pending release",
+      detail: "Windows files are not attached yet",
+    });
+    expect(row("Pending release")).toMatchObject({ label: "Pending release", detail: null });
+  });
+
+  it("shows only the reason, and no rows, when the public page is unreadable or out of date", () => {
+    for (const detail of ["Could not read Persi status", "Persi status is out of date"]) {
+      expect(
+        persiServicesView([persi({ level: "unknown", detail, components: [] })]),
+      ).toEqual({ rows: [], message: detail });
+    }
   });
 
   it("folds the desktop updater into Updates", () => {
