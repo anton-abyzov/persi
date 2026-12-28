@@ -176,6 +176,23 @@ const PERSI_LEVEL_LABELS: Record<StatusLevel, string> = {
   unknown: "Not checked",
 };
 
+/**
+ * Drops Persi's public status once its data has expired. The host does the same,
+ * but this page keeps its last snapshot when the host stops answering.
+ */
+export function expirePersiServices(
+  services: ReadonlyArray<StatusService>,
+  now: number,
+): ReadonlyArray<StatusService> {
+  return services.map((service) =>
+    service.id === PERSI_SERVICES_ID &&
+    service.staleAt !== undefined &&
+    now > Date.parse(service.staleAt)
+      ? { ...service, level: "unknown", detail: "Persi status is out of date", components: [] }
+      : service,
+  );
+}
+
 export interface PersiServiceRow {
   readonly id: string;
   readonly name: string;

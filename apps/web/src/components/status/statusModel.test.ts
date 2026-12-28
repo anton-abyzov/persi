@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   desktopUpdaterComponent,
+  expirePersiServices,
   groupPastIncidents,
   groupStatusServices,
   persiServicesView,
@@ -136,6 +137,21 @@ describe("status model", () => {
         message: detail,
       });
     }
+  });
+
+  it("drops a kept snapshot's Persi status once its data has expired", () => {
+    const staleAt = "2026-10-16T18:30:00.000Z";
+    const kept = [service({}), persi({ level: "degraded", staleAt })];
+    expect(expirePersiServices(kept, Date.parse(staleAt))).toEqual(kept);
+    const expired = expirePersiServices(kept, Date.parse(staleAt) + 1);
+    expect(expired[0]).toEqual(kept[0]);
+    expect(persiServicesView(expired)).toEqual({
+      rows: [],
+      message: "Persi status is out of date",
+    });
+    expect(statusHeadline(expired).title).toBe("All systems operational");
+    // An older host sends no expiry.
+    expect(expirePersiServices([persi()], Date.parse(staleAt))).toEqual([persi()]);
   });
 
   it("folds the desktop updater into Updates", () => {

@@ -591,7 +591,7 @@ describe("Persi services", () => {
   it("takes on a failing service's level and names it", () => {
     expect(persi(persiFile({ overall: "major_outage", connect: "major_outage" }))).toMatchObject({
       level: "major_outage",
-      detail: "Connect relay: Major outage",
+      detail: "Connect relay: Outage",
     });
     // A row never looks worse than the overall state above it.
     expect(persi(persiFile({ connect: "degraded" })).level).toBe("degraded");
@@ -611,7 +611,10 @@ describe("Persi services", () => {
   it("stops trusting a cached reading once it is out of date", () => {
     const raw = persiFile();
     const staleAt = NOW - 10 * 60_000 + 2700 * 1000;
-    expect(persi(raw, staleAt).level).toBe("operational");
+    expect(persi(raw, staleAt)).toMatchObject({
+      level: "operational",
+      staleAt: new Date(staleAt).toISOString(),
+    });
     expect(persi(raw, staleAt + 1)).toMatchObject({
       level: "unknown",
       detail: "Persi status is out of date",
@@ -627,6 +630,7 @@ describe("Persi services", () => {
       persiFile({}, { services: null }),
       persiFile({}, { generatedAt: "soon" }),
       persiFile({}, { staleAfterSeconds: undefined }),
+      persiFile({}, { staleAfterSeconds: 1e300 }),
     ]) {
       expect(persi(raw)).toMatchObject({
         level: "unknown",
@@ -646,6 +650,23 @@ describe("Persi services", () => {
     ]);
     const empty = persi(persiFile({}, { services: [null, "x", { id: 4 }] }));
     expect(empty.components.map((entry) => entry.level)).toEqual(["unknown", "unknown", "unknown"]);
+    // The file calls itself operational, but nothing in it backs that up.
+    expect(empty).toMatchObject({
+      level: "unknown",
+      detail: "Connect relay: Not checked · Sign-in: Not checked · Update feeds: Not checked",
+    });
+  });
+
+  it("names an unchecked Persi service that has no row", () => {
+    const file = JSON.parse(persiFile({ overall: "unknown" })) as { services: Array<unknown> };
+    file.services.push({ id: "linux", name: "Linux install", group: "persi", level: "unknown" });
+    const service = persi(JSON.stringify(file));
+    expect(service).toMatchObject({ level: "unknown", detail: "Linux install: Not checked" });
+    expect(service.components.map((entry) => entry.level)).toEqual([
+      "operational",
+      "operational",
+      "operational",
+    ]);
   });
 
   it("asks with a plain GET that says nothing about this machine, and survives a failure", async () => {

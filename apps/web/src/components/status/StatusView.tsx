@@ -24,6 +24,7 @@ import { RefreshIcon } from "../ui/refresh-icon";
 import {
   PERSI_STATUS_PAGE_URL,
   STATUS_LEVEL_STYLES,
+  expirePersiServices,
   formatAge,
   formatClock,
   formatShortDate,
@@ -559,7 +560,10 @@ export function StatusView({
   error: string | null;
   onRefresh: (() => void) | null;
 }) {
-  const services = snapshot?.services ?? [];
+  const services = useMemo(
+    () => expirePersiServices(snapshot?.services ?? [], now),
+    [snapshot, now],
+  );
   const headline = useMemo(() => statusHeadline(services), [services]);
   const groups = useMemo(() => groupStatusServices(services), [services]);
   const persiServices = useMemo(() => persiServicesView(services), [services]);

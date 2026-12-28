@@ -372,6 +372,13 @@ const PERSI_SERVICES = [
  */
 const PENDING_RELEASE = "Pending release";
 
+/** The words Persi's public page and its section in the app use. */
+const PERSI_LEVEL_LABELS: Record<StatusLevel, string> = {
+  ...STATUS_LEVEL_LABELS,
+  major_outage: "Outage",
+  unknown: "Not checked",
+};
+
 const persiLevel = (value: unknown): StatusLevel =>
   value === "pending"
     ? "operational"
@@ -401,6 +408,8 @@ export function parsePersiStatus(raw: string | null): FeedReading {
   const generatedAt = iso(json.generatedAt);
   const staleAfter = json.staleAfterSeconds;
   if (generatedAt === null || typeof staleAfter !== "number") return unreadable;
+  const staleAtMs = Date.parse(generatedAt) + staleAfter * 1000;
+  if (Number.isNaN(new Date(staleAtMs).getTime())) return unreadable;
   const services = json.services.filter(record);
   const components = PERSI_SERVICES.map(({ id, name }): StatusComponent => {
     const service = services.find((entry) => entry.id === id);
@@ -413,33 +422,35 @@ export function parsePersiStatus(raw: string | null): FeedReading {
         : "Not in the public status file.",
     };
   });
-  // The file's own level also covers Persi services without a row here.
+  // The file's own level also covers Persi services without a row here. A row that
+  // is unknown or missing counts too, so the overall state never vouches for it.
   const level = rollupStatusLevels([
     persiLevel(json.level),
-    ...components.map((entry) => entry.level).filter((entry) => entry !== "unknown"),
+    ...components.map((entry) => entry.level),
   ]);
-  const affected = services.flatMap((service) => {
-    const serviceLevel = persiLevel(service.level);
-    const name = text(service.name);
-    return service.group !== "persi" ||
-      name === null ||
-      serviceLevel === "operational" ||
-      serviceLevel === "unknown"
-      ? []
-      : [`${name}: ${STATUS_LEVEL_LABELS[serviceLevel]}`];
-  });
+  const shown = new Set<unknown>(PERSI_SERVICES.map(({ id }) => id));
+  const affected = [
+    ...components,
+    ...services.flatMap((service) => {
+      const name = text(service.name);
+      return service.group !== "persi" || shown.has(service.id) || name === null
+        ? []
+        : [{ name, level: persiLevel(service.level) }];
+    }),
+  ]
+    .filter((entry) => entry.level !== "operational")
+    .toSorted((a, b) => STATUS_LEVELS.indexOf(a.level) - STATUS_LEVELS.indexOf(b.level))
+    .map((entry) => `${entry.name}: ${PERSI_LEVEL_LABELS[entry.level]}`);
   return {
     level,
     detail:
       level === "operational"
         ? persiDetail(json.level, "All public checks passing.")!
-        : level === "unknown"
-          ? "The public page has no current result."
-          : affected.length > 0
-            ? affected.join(" · ").slice(0, 240)
-            : "See the public page for details.",
+        : affected.length > 0
+          ? affected.join(" · ").slice(0, 240)
+          : "See the public page for details.",
     components,
     incidents: [],
-    staleAtMs: Date.parse(generatedAt) + staleAfter * 1000,
+    staleAtMs,
   };
 }

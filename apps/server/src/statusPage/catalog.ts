@@ -13,6 +13,7 @@ import {
 import type { StudioFleetSnapshot } from "@specweave-studio/contracts/studioFleet";
 import { isTailnetHost } from "@specweave-studio/shared/hostClassification";
 import { isSafeguardRefusalMessage } from "@specweave-studio/shared/orchestrationV2ThreadError";
+import * as DateTime from "effect/DateTime";
 
 import type { FeedReading } from "./feeds.ts";
 
@@ -251,6 +252,8 @@ export interface BuiltService {
   readonly tracksIncidents: boolean;
   /** Offline so long it no longer counts; its open incident is closed. */
   readonly dormant?: boolean;
+  /** When the source's data expires, for clients that keep an old snapshot. */
+  readonly staleAt?: string;
 }
 
 export const OBSERVED_WINDOW_MS = 60 * 60 * 1000;
@@ -752,6 +755,9 @@ function persiServices(feed: FeedReading | undefined, now: number): BuiltService
     dependents: ["Phone and browser access", "Sign-in", "App updates"],
     components: feed === undefined || stale ? [] : feed.components,
     tracksIncidents: false,
+    ...(feed?.staleAtMs === undefined
+      ? {}
+      : { staleAt: DateTime.formatIso(DateTime.makeUnsafe(feed.staleAtMs)) }),
   };
 }
 
