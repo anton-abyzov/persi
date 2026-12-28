@@ -697,6 +697,11 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
   const family = Atom.family((key: string) => {
     const target = parseEnvironmentRpcKey<Input>(key);
     const idleTtlMs = options.idleTtlMs ?? 5 * 60_000;
+    // Connected runs started and settled (answered or failed). A run interrupted by anything,
+    // a closing session among them, never settles, so `started > settled` says the last request
+    // was cut off before it answered.
+    let started = 0;
+    let settled = 0;
     const queryAtom = runtime
       .atom<
         A,
@@ -718,23 +723,37 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
             // request's failure: wait for the replacement session, which
             // re-runs this query, instead of settling to a raw socket error.
             return Option.isSome(session)
-              ? runInEnvironment(
-                  target.environmentId,
-                  waitWhenSessionGone(
-                    recoverInterruptedRequest(
-                      options.execute(target.input),
-                      target.environmentId,
-                      session.value,
+              ? Effect.suspend(() => {
+                  started += 1;
+                  return runInEnvironment(
+                    target.environmentId,
+                    waitWhenSessionGone(
+                      recoverInterruptedRequest(
+                        options.execute(target.input),
+                        target.environmentId,
+                        session.value,
+                      ),
                     ),
-                  ),
-                ).pipe(Effect.catchIf(isRpcTransportError, () => Effect.never))
+                  ).pipe(
+                    Effect.catchIf(isRpcTransportError, () => Effect.never),
+                    Effect.onExit((exit) =>
+                      Effect.sync(() => {
+                        if (!Exit.hasInterrupts(exit)) settled = started;
+                      }),
+                    ),
+                  );
+                })
               : Effect.never;
           case "connecting":
           case "backoff":
             // A retry can take minutes. A query with an answer keeps showing it while it
             // waits; one with nothing to show reports the failure the retry is recovering
             // from, so its reader stops loading, and re-runs when the connection settles.
+            // A request the closing session cut off is not failed by it: while the next
+            // session is being opened it waits for that session's answer. Only a reconnect
+            // that failed too (backoff) is reported.
             return connectionState.lastFailure !== null &&
+              !(connectionState.phase === "connecting" && started > settled) &&
               Option.isNone(
                 Option.flatMap(get.self<AsyncResult.AsyncResult<A, unknown>>(), AsyncResult.value),
               )

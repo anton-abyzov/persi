@@ -504,6 +504,62 @@ describe("environment query lifecycle", () => {
     ),
   );
 
+  it.effect(
+    "waits through the reconnect when a failed probe closes the session under its first read",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          let executions = 0;
+          const execute = Effect.suspend(() => {
+            executions += 1;
+            return executions > 1 ? Effect.succeed("recovered") : Effect.interrupt;
+          });
+          const harness = yield* makeEnvironmentQueryHarness(execute);
+          const registry = AtomRegistry.make();
+          const observed: Array<AsyncResult.AsyncResult<string, unknown>> = [];
+          const unsubscribe = registry.subscribe(harness.atom, (result) => observed.push(result), {
+            immediate: true,
+          });
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              unsubscribe();
+              registry.dispose();
+            }),
+          );
+          for (let index = 0; index < 10; index += 1) yield* Effect.yieldNow;
+          expect(executions).toBe(1);
+
+          // What the supervisor does when a health probe times out: the session goes, and the
+          // immediate reconnect is published with the probe's failure.
+          yield* SubscriptionRef.set(harness.supervisorSession, Option.none());
+          yield* SubscriptionRef.set(
+            harness.supervisorState,
+            queryConnectionState({
+              phase: "connecting",
+              stage: "opening",
+              lastFailure: OFFLINE_QUERY_FAILURE,
+            }),
+          );
+          for (let index = 0; index < 10; index += 1) yield* Effect.yieldNow;
+          expect(observed.some(AsyncResult.isFailure)).toBe(false);
+          expect(registry.get(harness.atom).waiting).toBe(true);
+
+          yield* SubscriptionRef.set(
+            harness.supervisorSession,
+            Option.some({} as RpcSession.RpcSession),
+          );
+          yield* SubscriptionRef.set(
+            harness.supervisorState,
+            queryConnectionState({ generation: 2 }),
+          );
+          expect(
+            yield* AtomRegistry.getResult(registry, harness.atom, { suspendOnWaiting: true }),
+          ).toBe("recovered");
+          expect(observed.some(AsyncResult.isFailure)).toBe(false);
+        }),
+      ),
+  );
+
   it.effect("waits for the next session when a closing one interrupts its requests", () =>
     Effect.scoped(
       Effect.gen(function* () {
