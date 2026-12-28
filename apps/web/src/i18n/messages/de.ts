@@ -124,6 +124,8 @@ export const de: Messages = {
   "wizard.connect.noComputers": "Noch keine Computer verknüpft.",
   "wizard.connect.runThis":
     "Führe das auf jedem Computer aus, den du verbinden willst. Dann ist er von deinen anderen Geräten erreichbar, ohne Tailscale oder Portweiterleitung.",
+  "wizard.connect.olderCommand":
+    "Kein Befehl {persi} auf diesem Computer? Verwende stattdessen {legacy}.",
   "wizard.connect.keepRunning":
     "Lass Persi laufen. Wähle oben die Computer aus, die du einrichten willst.",
 

@@ -124,6 +124,7 @@ export const en = {
   "wizard.connect.noComputers": "No computers linked yet.",
   "wizard.connect.runThis":
     "Run this on each computer you want to connect. It makes the computer reachable from your other devices, with no Tailscale or port forwarding.",
+  "wizard.connect.olderCommand": "No {persi} command on that computer? Use {legacy} instead.",
   "wizard.connect.keepRunning":
     "Keep Persi running. Select the computers you want to set up above.",
 

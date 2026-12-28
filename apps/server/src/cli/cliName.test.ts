@@ -29,6 +29,9 @@ describe("invokedCliName", () => {
       "persi",
     );
     expect(invokedCliName({ env, argv1: "/usr/lib/node_modules/persi/bin.mjs" })).toBe("persi");
+    expect(invokedCliName({ argv1: "C:\\npm\\node_modules\\specwithcode\\bin.mjs" })).toBe(
+      "specwithcode",
+    );
     expect(invokedCliName({ env, argv1: "/usr/local/bin/specwithcode" })).toBe("specwithcode");
     expect(invokedCliName({ env: "persi", argv1: "/usr/local/bin/specweave-studio" })).toBe(
       "specweave-studio",

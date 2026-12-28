@@ -52,9 +52,23 @@ describe("installedCliName", () => {
     "finds an npm link beside the running Node.js when the service's PATH is short",
     () => {
       const entry = put("node/lib/node_modules/persi/bin.mjs", "// cli\n");
+      put("node/lib/node_modules/persi/package.json", '{"name":"persi"}');
       NodeFS.mkdirSync(NodePath.join(root, "node/bin"), { recursive: true });
       NodeFS.symlinkSync(entry, NodePath.join(root, "node/bin/persi"));
       expect(find("empty")).toBe("persi");
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "skips an npm command called persi that another package installed",
+    () => {
+      const entry = put("lib/node_modules/unrelated/bin.mjs", "// other\n");
+      put("lib/node_modules/unrelated/package.json", '{"name":"unrelated"}');
+      put("bin/specwithcode", LAUNCHER);
+      NodeFS.symlinkSync(entry, NodePath.join(root, "bin/persi"));
+      expect(find("bin")).toBe("specwithcode");
+      NodeFS.rmSync(NodePath.join(root, "lib/node_modules/unrelated/package.json"));
+      expect(find("bin")).toBe("specwithcode");
     },
   );
 

@@ -41,7 +41,7 @@ No install has all three on every platform, so text never hard-codes a name:
 
 - **CLI output** uses the name the person ran: `currentCliName()` in `apps/server/src/cli/cliName.ts`. An npm command is a link named after itself, so its own path wins over a `STUDIO_CLI_NAME` inherited from an outer shell. The other launchers start `bin.mjs` and set the variable.
 - **A running server, and the agents it starts,** use the name the server was started with. A background service always runs a launcher called `specweave-studio`, so there the server looks for a command that is really installed (`packages/shared/src/installedCli.ts`), `persi` first.
-- **The desktop app** does the same lookup with `localCliName()`. Web pages, which cannot look, say `persi`.
+- **The desktop app** does the same lookup with `localCliName()`. Web pages, which cannot look, say `persi`; onboarding adds that an older install uses `specwithcode`.
 - **A command for another machine** goes through `crossMachineCliName`.
 
 `apps/server/src/cli/cliNameText.test.ts` fails when text hard-codes `specweave-studio <command>`.

@@ -115,6 +115,7 @@ export const ko: Messages = {
   "wizard.connect.noComputers": "아직 연결된 컴퓨터가 없습니다.",
   "wizard.connect.runThis":
     "연결할 각 컴퓨터에서 이 명령을 실행하세요. Tailscale이나 포트 포워딩 없이 다른 기기에서 해당 컴퓨터에 접속할 수 있습니다.",
+  "wizard.connect.olderCommand": "해당 컴퓨터에 {persi} 명령이 없으면 대신 {legacy}를 사용하세요.",
   "wizard.connect.keepRunning": "Persi를 계속 실행해 두고, 위에서 설정할 컴퓨터를 선택하세요.",
 
   "wizard.pairing.failed": "페어링하지 못했습니다.",

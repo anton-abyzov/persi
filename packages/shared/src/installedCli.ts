@@ -10,6 +10,16 @@ const PREFERRED_NAMES: ReadonlyArray<StudioCliName> = ["persi", "specwithcode", 
 /** Launchers are a few lines; anything larger under one of our names is another program. */
 const MAX_LAUNCHER_BYTES = 64 * 1024;
 
+/** Our npm packages; `bin.mjs` alone is a name any package can use. */
+const NPM_PACKAGES: ReadonlyArray<unknown> = ["persi", "specwithcode", "specweave-studio"];
+
+const isOurPackage = (directory: string): boolean => {
+  const manifest = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(directory, "package.json"), "utf8"),
+  ) as { readonly name?: unknown } | null;
+  return NPM_PACKAGES.includes(manifest?.name);
+};
+
 /**
  * Whether `file` runs our CLI. Another program can own the name `persi`, and the installers
  * leave it alone, so a name on PATH is not enough.
@@ -19,8 +29,10 @@ const runsOurCli = (file: string): boolean => {
     const real = NodeFS.realpathSync(file);
     const info = NodeFS.statSync(real);
     if (!info.isFile()) return false;
-    // An npm bin links to bin.mjs; an older install links to the release executable.
-    if (/^(?:bin\.mjs|specweave-studio(?:\.exe)?)$/i.test(NodePath.basename(real))) return true;
+    const base = NodePath.basename(real).toLowerCase();
+    // An npm bin links to its package's bin.mjs; an older install links to the release executable.
+    if (base === "bin.mjs") return isOurPackage(NodePath.dirname(real));
+    if (base === "specweave-studio" || base === "specweave-studio.exe") return true;
     if (info.size > MAX_LAUNCHER_BYTES) return false;
     return /STUDIO_CLI_NAME|specweave-studio/.test(NodeFS.readFileSync(real, "utf8"));
   } catch {

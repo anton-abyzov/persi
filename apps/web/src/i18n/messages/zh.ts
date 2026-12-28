@@ -106,6 +106,7 @@ export const zh: Messages = {
   "wizard.connect.noComputers": "尚未关联任何电脑。",
   "wizard.connect.runThis":
     "在每台要连接的电脑上运行此命令。这样无需 Tailscale 或端口转发，你的其他设备即可访问这台电脑。",
+  "wizard.connect.olderCommand": "那台电脑上没有 {persi} 命令？请改用 {legacy}。",
   "wizard.connect.keepRunning": "请保持 Persi 运行，并在上方选择要设置的电脑。",
 
   "wizard.pairing.failed": "配对失败。",

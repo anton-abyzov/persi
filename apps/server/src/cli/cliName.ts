@@ -18,8 +18,12 @@ const nameFromEntry = (entry: string | undefined): StudioCliName | undefined => 
     .pop()
     ?.replace(/\.(?:[cm]?js|exe|cmd)$/i, "");
   if (isStudioCliName(base)) return base;
-  // `node <prefix>/node_modules/persi/bin.mjs`: the package ships only this command.
-  return /[\\/]node_modules[\\/]persi[\\/]bin\.mjs$/.test(entry ?? "") ? "persi" : undefined;
+  // `node <prefix>/node_modules/<package>/bin.mjs`, also how an npm shim on Windows starts it:
+  // the typed name is lost, and each package ships a command with its own name.
+  const npmPackage = /[\\/]node_modules[\\/](persi|specwithcode)[\\/]bin\.mjs$/.exec(
+    entry ?? "",
+  )?.[1];
+  return isStudioCliName(npmPackage) ? npmPackage : undefined;
 };
 
 /**

@@ -270,6 +270,7 @@ function ConnectAccountOption({
             </div>
             <p className="text-sm text-muted-foreground">{t("wizard.connect.runThis")}</p>
             <CommandBlock command="persi connect" className="mt-3" />
+            <OlderCommandHint />
             <p className="mt-3 text-xs text-muted-foreground">{t("wizard.connect.keepRunning")}</p>
           </div>
         </CollapsiblePanel>
@@ -293,6 +294,19 @@ function ConnectAccountOption({
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** The other computer may have the npm package `specwithcode`, which adds no `persi` command. */
+function OlderCommandHint() {
+  const t = useT();
+  return (
+    <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+      {renderRich(t("wizard.connect.olderCommand"), {
+        persi: <code className="font-mono">persi</code>,
+        legacy: <code className="font-mono">specwithcode</code>,
+      })}
+    </p>
   );
 }
 
@@ -400,6 +414,7 @@ function PairingForm({
           <CollapsiblePanel>
             <p className="pt-3 text-sm text-muted-foreground">{t("wizard.pairing.runThis")}</p>
             <CommandBlock command="persi pair" className="mt-2" />
+            <OlderCommandHint />
             <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
               {renderRich(t("wizard.pairing.startFirst"), {
                 serve: <code className="font-mono">persi serve</code>,
