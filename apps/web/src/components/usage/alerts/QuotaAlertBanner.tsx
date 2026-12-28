@@ -70,6 +70,7 @@ const LEDGER_REFRESH_MS = 5 * MINUTE;
 const ANNOUNCEMENT_NEWS_MS = 48 * 60 * MINUTE;
 /** The banner shows this many subscriptions, one card each, and counts the rest. */
 const SHOWN = 3;
+const DISMISS_HINT = "Hide until this subscription changes";
 const LIMITS_VIEW_KEY = "specwithcode:usage-limits-view";
 
 /**
@@ -478,6 +479,19 @@ export function QuotaAlertBanner({
         const subject = quotaAlertSubject({ machines: [] }, labelOf(lead), identityOf?.(lead));
         const boostHere =
           boostable !== undefined && group.alerts.includes(boostable) ? boostable : undefined;
+        const boostHint =
+          boostHere === undefined
+            ? undefined
+            : `New worker threads start on ${quotaAlertSubject(
+                { machines: [] },
+                labelOf(boostHere),
+                identityOf?.(boostHere),
+              )} until ${untilLabel(
+                boostHere.kind === "expectedReset"
+                  ? (boostHere.expectedUntil ?? boostHere.periodEnd)
+                  : (boostHere.windowResetsAt ?? boostHere.periodEnd),
+                now,
+              )}. Open threads and the coordinator keep their model.`;
         return (
           <section
             key={group.key}
@@ -516,11 +530,12 @@ export function QuotaAlertBanner({
                   </li>
                 ))}
               </ul>
-              <AlertTip label="Hide until this subscription changes">
+              <AlertTip label={DISMISS_HINT}>
                 <button
                   type="button"
                   className="-m-1.5 shrink-0 rounded-sm p-1.5 text-muted-foreground outline-none hover:bg-warning/16 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                   aria-label={`Hide ${subject} until it changes`}
+                  aria-description={DISMISS_HINT}
                   data-quota-alert-dismiss=""
                   // This subscription's lines only. Each comes back with its next period, a
                   // moved reset or a new kind of line, so nothing is hidden for good.
@@ -543,21 +558,11 @@ export function QuotaAlertBanner({
             ) : (
               <div className="flex flex-wrap gap-x-3 gap-y-1 pl-5.5">
                 {boostHere !== undefined ? (
-                  <AlertTip
-                    label={`New worker threads start on ${quotaAlertSubject(
-                      { machines: [] },
-                      labelOf(boostHere),
-                      identityOf?.(boostHere),
-                    )} until ${untilLabel(
-                      boostHere.kind === "expectedReset"
-                        ? (boostHere.expectedUntil ?? boostHere.periodEnd)
-                        : (boostHere.windowResetsAt ?? boostHere.periodEnd),
-                      now,
-                    )}. Open threads and the coordinator keep their model.`}
-                  >
+                  <AlertTip label={boostHint}>
                     <button
                       type="button"
                       className={LINK}
+                      aria-description={boostHint}
                       data-quota-boost-start=""
                       onClick={() => setPicking(quotaAlertId(boostHere))}
                     >

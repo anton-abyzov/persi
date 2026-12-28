@@ -97,6 +97,7 @@ export function MachineColorButton({
       </Tooltip>
     );
   }
+  const changeHint = tx("Change color");
   const pick = (color: MachineColorId) => {
     setOpen(false);
     if (color === identity.color) return;
@@ -132,6 +133,7 @@ export function MachineColorButton({
                   type="button"
                   {...machineColorProps(identity)}
                   data-machine-color-button=""
+                  aria-description={changeHint}
                   aria-label={tx("Change the color of {name}, now {color}", {
                     name: identity.name,
                     color: colorName,
@@ -147,7 +149,7 @@ export function MachineColorButton({
         >
           {icon}
         </TooltipTrigger>
-        <TooltipPopup>{tx("Change color")}</TooltipPopup>
+        <TooltipPopup>{changeHint}</TooltipPopup>
       </Tooltip>
       <PopoverPopup side="bottom" align="start" width="sm" padding="compact">
         <PopoverTitle>{tx("Color of {name}", { name: identity.name })}</PopoverTitle>

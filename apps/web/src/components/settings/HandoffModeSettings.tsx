@@ -129,6 +129,7 @@ export function HandoffModeSettingsView(props: HandoffModeSettingsViewProps) {
                   variant="outline"
                   disabled={props.pending}
                   onClick={() => props.onProjectMode(override.id, null)}
+                  aria-description={override.workspaceRoot ?? undefined}
                   aria-label={`Use the default for ${override.title ?? "the removed project"}`}
                 >
                   {tx("Use default")}

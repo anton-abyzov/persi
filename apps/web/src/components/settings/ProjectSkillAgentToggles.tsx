@@ -35,12 +35,14 @@ export function ProjectSkillAgentToggle({ presence }: { presence: ProjectSkillPr
     : allowed
       ? null
       : "Needs permission to change this agent's settings here.";
+  const fileHint = presence.switchFile ? `Switch kept in ${presence.switchFile}` : null;
   const control = (
     <Switch
       size="sm"
       checked={presence.enabled}
       disabled={!allowed || controls.pending !== null}
       aria-label={label}
+      aria-description={reason ? undefined : (fileHint ?? undefined)}
       data-testid="skill-agent-switch"
       data-driver={presence.driver}
       onCheckedChange={() => {
@@ -48,7 +50,6 @@ export function ProjectSkillAgentToggle({ presence }: { presence: ProjectSkillPr
       }}
     />
   );
-  const fileHint = presence.switchFile ? `Switch kept in ${presence.switchFile}` : null;
   return (
     <span className="ms-auto flex items-center gap-1.5">
       {liveness ? (

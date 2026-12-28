@@ -138,7 +138,13 @@ function ProjectRow({ project, onNavigate }: { project: SheetProject; onNavigate
   if (project.folders.length === 1) {
     return (
       <li>
-        <Link to="/settings/projects" search={first.search} onClick={onNavigate} className={ROW}>
+        <Link
+          to="/settings/projects"
+          aria-description={first.path ?? undefined}
+          search={first.search}
+          onClick={onNavigate}
+          className={ROW}
+        >
           {icon}
           <span className="flex min-w-0 flex-col">
             {name}
@@ -179,6 +185,7 @@ function ProjectRow({ project, onNavigate }: { project: SheetProject; onNavigate
             <li key={folder.key}>
               <Link
                 to="/settings/projects"
+                aria-description={folder.path ?? undefined}
                 search={folder.search}
                 onClick={onNavigate}
                 className={ROW}
