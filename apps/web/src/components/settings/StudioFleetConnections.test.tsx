@@ -78,6 +78,7 @@ vi.mock("../../studio/fleet", () => ({
     failed: false,
     refresh: vi.fn(),
   }),
+  readStudioFleetSnapshot: () => runtime.snapshot,
 }));
 vi.mock("../../cloud/accountSwitcherSiblings", () => ({
   useSameComputerAccounts: () => new Map(),
@@ -1129,6 +1130,19 @@ describe("the access level on a composed card's outgoing line", () => {
     // The next read of the list is what counts, even when the level changed there meanwhile.
     runtime.snapshot = withGrant({ ...dated, access: "approval-required" });
     expect(read().line!.view).toMatchObject({ level: "approval-required", confirm: "extend" });
+  });
+
+  it("shows the answer when the list was read again while it was awaited", async () => {
+    const answer = { ...dated, access: "full-access" as const };
+    let finish!: (result: unknown) => void;
+    runtime.allowWorkers.mockReturnValue(new Promise((done) => (finish = done)));
+    read().line!.onPick("full-access");
+    read().line!.onConfirm();
+    runtime.snapshot = withGrant(dated);
+    expect(read().line!.busy).toBe(true);
+    finish({ id: "m1", workers: answer });
+    await vi.waitFor(() => expect(read().line!.busy).toBe(false));
+    expect(read().line!.workers).toEqual(answer);
   });
 
   it("extends at the level in force", async () => {

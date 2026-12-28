@@ -321,6 +321,9 @@ export function useStudioFleet(environmentId: EnvironmentId) {
     refresh: () => appAtomRegistry.refresh(fleetAtom(environmentId)),
   };
 }
+/** The fleet list as last read, for an answer that arrives after the render that asked. */
+export const readStudioFleetSnapshot = (environmentId: EnvironmentId) =>
+  Option.getOrNull(AsyncResult.value(appAtomRegistry.get(fleetAtom(environmentId))));
 /** The message of a bad-request failure, which the server words for the user. */
 /**
  * The error the server declared for this request. The request layer passes on

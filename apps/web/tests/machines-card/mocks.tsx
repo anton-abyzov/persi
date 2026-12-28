@@ -413,6 +413,8 @@ export const useMachineWorkGrants = () => ({
   refresh,
 });
 
+export const readStudioFleetSnapshot = () => fleet.read();
+
 const answered = () => new Promise((done) => setTimeout(done, 100));
 const setWorkers = (id: string, workers: StudioFleetWorkers) => {
   const now = fleet.read();

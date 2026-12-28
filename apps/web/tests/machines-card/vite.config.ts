@@ -49,6 +49,7 @@ const standIns: Readonly<Record<string, StandIn>> = {
   "studio/fleet": data(
     "allowStudioFleetWorkers",
     "changeMachineWorkGrant",
+    "readStudioFleetSnapshot",
     "removeStudioFleetMachine",
     "stopStudioFleetWorkers",
     "useMachineWorkGrants",

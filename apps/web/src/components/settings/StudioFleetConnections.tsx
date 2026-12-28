@@ -19,6 +19,7 @@ import {
   addStudioFleetMachine,
   allowStudioFleetWorkers,
   pairStudioFleet,
+  readStudioFleetSnapshot,
   removeStudioFleetMachine,
   stopStudioFleetWorkers,
   useFleetRemoveSupported,
@@ -331,7 +332,13 @@ export function StudioFleetConnections({
           ...(draft.pairingCode.trim() ? { pairingCode: draft.pairingCode.trim() } : {}),
         });
         fail(fleetWorkersAllowFailure(allowed.workers, machine.label, txNow));
-        if (onLine) setAnswered({ before: rawSnapshot, id: machine.id, workers: allowed.workers });
+        // The list may have been read again since the press: the answer replaces what it says now.
+        if (onLine)
+          setAnswered({
+            before: readStudioFleetSnapshot(environmentId),
+            id: machine.id,
+            workers: allowed.workers,
+          });
       }
       // A pasted code is single-use: never keep it once sent. A first Allow that was refused
       // keeps its level: without it the step would go back to Full access.
