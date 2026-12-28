@@ -27,12 +27,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { writeFileStringAtomically } from "../atomicWrite.ts";
 import * as ServerConfig from "../config.ts";
 import {
   ProviderProcessEntrySchema,
   blockedMatchesThread,
+  childStartedAfterParent,
   computeProtectedPids,
   computeServerDescendants,
   isSystemProtectedCommand,
@@ -44,6 +46,7 @@ import {
   type MatchedTargets,
   type ObservedProcess,
   type PosixSignalTarget,
+  type ProcessEnvTags,
   type ProviderProcessEntry,
   type ProviderProcessLedgerHost,
   type RecordedProcess,
@@ -96,11 +99,16 @@ export interface TrackedProviderProcessInput {
 }
 
 export interface TrackedProviderProcessHandle {
-  /** Persists newly observed descendant PIDs and process groups when changed. */
+  /** Persists currently live descendant PIDs and process groups when changed, pruning exited ones. */
   readonly updateDescendants: (
     descendantPids: ReadonlyArray<number>,
     groups: ReadonlyArray<number>,
   ) => Effect.Effect<void>;
+  /**
+   * Samples the OS process table directly to discover/prune live descendants of the tracked
+   * root (used on platforms without POSIX supervisor sampling, such as Windows).
+   */
+  readonly refreshDescendants: Effect.Effect<void>;
   /**
    * Confirms the tracked process tree has exited and removes its ledger file.
    * If any tracked process still cannot be confirmed exited, keeps the ledger
@@ -155,6 +163,7 @@ const emptyRecoveryResult: ReapRecoveryResult = {
 
 const noopHandle: TrackedProviderProcessHandle = {
   updateDescendants: () => Effect.void,
+  refreshDescendants: Effect.void,
   forgetIfStopped: Effect.void,
 };
 
@@ -169,6 +178,25 @@ export const ProviderProcessLedger = Context.Reference<ProviderProcessLedgerShap
   "specweave-studio/process/ProviderProcessLedger",
   { defaultValue: () => noopLedger },
 );
+
+type BlockedLedgerRecord =
+  | {
+      readonly kind: "entry";
+      readonly entry: ProviderProcessEntry;
+      readonly filePath: string | null;
+      readonly fromClose: boolean;
+      blocked: BlockedProviderProcess;
+    }
+  | {
+      readonly kind: "unreadable-dir" | "unreadable-file";
+      readonly filePath: string;
+      blocked: BlockedProviderProcess;
+    }
+  | {
+      readonly kind: "unobserved-pid";
+      readonly pid: number;
+      blocked: BlockedProviderProcess;
+    };
 
 export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
   readonly stateDir: string;
@@ -193,14 +221,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
   let cachedOwner: ObservedProcess | undefined;
   let entrySeq = 0;
 
-  const blockedByEntryId = new Map<
-    string,
-    {
-      readonly entry: ProviderProcessEntry;
-      readonly filePath: string | null;
-      blocked: BlockedProviderProcess;
-    }
-  >();
+  const blockedByEntryId = new Map<string, BlockedLedgerRecord>();
 
   const observeSingle = (pid: number): Effect.Effect<ObservedProcess | undefined> => {
     if (host.observePid !== undefined) return host.observePid(pid);
@@ -216,6 +237,30 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
       }
       return cachedOwner;
     });
+
+  const isOwnerLive = (
+    entry: ProviderProcessEntry,
+    byPid: ReadonlyMap<number, ObservedProcess>,
+    currentOwner: ObservedProcess | undefined,
+  ): "self" | "peer" | "dead" => {
+    if (
+      entry.owner.pid === host.serverPid &&
+      currentOwner !== undefined &&
+      entry.owner.startTime === currentOwner.startTime
+    ) {
+      return "self";
+    }
+    const liveOwner = byPid.get(entry.owner.pid);
+    if (
+      liveOwner !== undefined &&
+      !liveOwner.zombie &&
+      entry.owner.startTime.length > 0 &&
+      liveOwner.startTime === entry.owner.startTime
+    ) {
+      return "peer";
+    }
+    return "dead";
+  };
 
   const entryFilePath = (id: string) => path.join(directory, `${id}.json`);
 
@@ -292,12 +337,37 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
       }
     });
 
+  const persistBlockedCandidate = (
+    candidate: {
+      readonly entry: ProviderProcessEntry;
+      readonly filePath: string | null;
+      readonly fromClose?: boolean;
+    },
+    record: BlockedProviderProcess,
+  ): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      let persistedPath = candidate.filePath;
+      if (persistedPath === null) {
+        const ok = yield* writeEntry(candidate.entry);
+        if (ok) persistedPath = entryFilePath(candidate.entry.id);
+      }
+      blockedByEntryId.set(candidate.entry.id, {
+        kind: "entry",
+        entry: candidate.entry,
+        filePath: persistedPath,
+        fromClose: candidate.fromClose === true,
+        blocked: record,
+      });
+    });
+
   const reapEntrySet = (
     candidates: ReadonlyArray<{
       readonly entry: ProviderProcessEntry;
       readonly filePath: string | null;
+      readonly fromClose?: boolean;
     }>,
     initialTable: ReadonlyArray<ObservedProcess>,
+    initialEnvMap?: ReadonlyMap<number, ProcessEnvTags>,
   ): Effect.Effect<{
     readonly clearedCount: number;
     readonly stoppedPids: ReadonlyArray<number>;
@@ -312,7 +382,11 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         rememberedByEntryId.set(candidate.entry.id, new Map());
       }
 
-      const evaluateTable = (table: ReadonlyArray<ObservedProcess>) => {
+      const evaluateTable = (
+        table: ReadonlyArray<ObservedProcess>,
+        envMap: ReadonlyMap<number, ProcessEnvTags> | undefined,
+        remember: boolean,
+      ) => {
         const protectedPids = computeProtectedPids(table, host.serverPid);
         const serverPgid = table.find((row) => row.pid === host.serverPid)?.pgid ?? null;
         const active: Array<{
@@ -331,9 +405,12 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
             myUid: host.uid,
             protectedPids,
             extraMatched: remembered,
+            ...(envMap !== undefined ? { envMap } : {}),
           });
-          for (const proc of matched.processes.values()) {
-            remembered.set(proc.pid, toRecordedProcess(proc));
+          if (remember) {
+            for (const proc of matched.processes.values()) {
+              remembered.set(proc.pid, toRecordedProcess(proc));
+            }
           }
           if (matched.processes.size > 0) {
             active.push({ ...candidate, matched });
@@ -342,21 +419,36 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         return active;
       };
 
+      let envMap = initialEnvMap;
+      if (
+        envMap === undefined &&
+        host.platform !== "win32" &&
+        host.readProcessEnvironment !== undefined &&
+        evaluateTable(initialTable, undefined, false).length > 0
+      ) {
+        envMap = yield* host.readProcessEnvironment(initialTable);
+      }
+
       const pollUntilGone = (budgetMs: number) =>
         Effect.gen(function* () {
+          const startMs = yield* currentTimeMs();
+          const deadlineMs = startMs + budgetMs;
           const maxPolls = Math.max(1, Math.ceil(budgetMs / pollIntervalMs));
           let latestTable: ReadonlyArray<ObservedProcess> | undefined;
           let latestActive: ReturnType<typeof evaluateTable> | undefined;
           for (let attempt = 0; attempt < maxPolls; attempt += 1) {
             yield* sleep(Duration.millis(pollIntervalMs));
             latestTable = yield* host.readProcesses;
-            latestActive = latestTable !== undefined ? evaluateTable(latestTable) : undefined;
+            latestActive =
+              latestTable !== undefined ? evaluateTable(latestTable, envMap, true) : undefined;
             if (latestActive !== undefined && latestActive.length === 0) break;
+            const nowMs = yield* currentTimeMs();
+            if (nowMs >= deadlineMs) break;
           }
           return { table: latestTable, active: latestActive };
         });
 
-      const initialActive = evaluateTable(initialTable);
+      const initialActive = evaluateTable(initialTable, envMap, true);
       if (initialActive.length === 0) {
         for (const candidate of candidates) {
           if (candidate.filePath !== null) yield* removeFileQuietly(candidate.filePath);
@@ -379,8 +471,9 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
       let finalTable = afterGrace.table;
       let finalActive = afterGrace.active;
 
-      if (finalActive === undefined || finalActive.length > 0) {
-        yield* stopTargetBatch(finalActive ?? initialActive, "SIGKILL", stoppedPids);
+      // Never send SIGKILL to stale PIDs if the post-grace OS table read failed.
+      if (finalActive !== undefined && finalActive.length > 0) {
+        yield* stopTargetBatch(finalActive, "SIGKILL", stoppedPids);
         const afterKill = yield* pollUntilGone(confirmMs);
         finalTable = afterKill.table;
         finalActive = afterKill.active;
@@ -407,11 +500,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
             reason: `Could not verify exit of prior provider process(es) ${survivingPids.join(", ")}: OS process table unavailable.`,
           };
           blocked.push(record);
-          blockedByEntryId.set(candidate.entry.id, {
-            entry: candidate.entry,
-            filePath: candidate.filePath,
-            blocked: record,
-          });
+          yield* persistBlockedCandidate(candidate, record);
         }
         return {
           clearedCount,
@@ -444,11 +533,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
             reason: `Prior provider process(es) ${survivingPids.join(", ")} did not exit after stop escalation.`,
           };
           blocked.push(record);
-          blockedByEntryId.set(candidate.entry.id, {
-            entry: candidate.entry,
-            filePath: candidate.filePath,
-            blocked: record,
-          });
+          yield* persistBlockedCandidate(candidate, record);
         }
       }
 
@@ -494,140 +579,371 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
       ) {
         return noopHandle;
       }
-      const owner = yield* getCurrentOwner();
-      if (owner === undefined) return noopHandle;
-      const root = yield* observeSingle(trackInput.pid);
-      if (root === undefined || root.zombie || root.startTime.length === 0) return noopHandle;
 
-      entrySeq += 1;
-      const entryId = `${trackInput.pid}-${entrySeq}-${globalThis.crypto.randomUUID().slice(0, 8)}`;
-      const ownsRootGroup =
-        host.platform !== "win32" &&
-        root.pgid !== null &&
-        root.pgid === root.pid &&
-        (owner.pgid === null || root.pgid !== owner.pgid);
-
-      let currentEntry: ProviderProcessEntry = {
-        version: 1,
-        id: entryId,
-        stateDir: realStateDir,
-        ...(host.ownerId !== undefined ? { ownerId: host.ownerId } : {}),
-        owner: { pid: owner.pid, startTime: owner.startTime },
-        root: toRecordedProcess(root),
-        ownsRootGroup,
-        groups: [],
-        descendants: [],
-        ...(trackInput.threadId !== undefined ? { threadId: trackInput.threadId } : {}),
-        shared: trackInput.shared === true,
-        ...(trackInput.providerInstanceId !== undefined
-          ? { providerInstanceId: trackInput.providerInstanceId }
-          : {}),
-        recordedAtMs: yield* currentTimeMs(),
-      };
-
-      const written = yield* writeEntry(currentEntry);
-      if (!written) return noopHandle;
-
+      const opLock = yield* Semaphore.make(1);
       const recordedDescendants = new Map<number, RecordedProcess>();
+      let currentEntry: ProviderProcessEntry | undefined;
+      let persisted = false;
+      let dirty = false;
       let recordedGroupsKey = "";
       let forgotten = false;
+
+      const buildEntry = (
+        owner: ObservedProcess,
+        root: ObservedProcess,
+      ): Effect.Effect<ProviderProcessEntry> =>
+        Effect.gen(function* () {
+          entrySeq += 1;
+          const recordedAtMs = yield* currentTimeMs();
+          const entryId = `${trackInput.pid}-${host.serverPid}-${entrySeq}-${recordedAtMs}`;
+          const ownsRootGroup =
+            host.platform !== "win32" &&
+            root.pgid !== null &&
+            root.pgid === root.pid &&
+            (owner.pgid === null || root.pgid !== owner.pgid);
+          return {
+            version: 1,
+            id: entryId,
+            stateDir: realStateDir,
+            ...(host.ownerId !== undefined ? { ownerId: host.ownerId } : {}),
+            owner: { pid: owner.pid, startTime: owner.startTime },
+            root: toRecordedProcess(root),
+            ownsRootGroup,
+            groups: [],
+            descendants: [],
+            ...(trackInput.threadId !== undefined ? { threadId: trackInput.threadId } : {}),
+            shared: trackInput.shared === true,
+            ...(trackInput.providerInstanceId !== undefined
+              ? { providerInstanceId: trackInput.providerInstanceId }
+              : {}),
+            recordedAtMs,
+          };
+        });
+
+      const ensureInitializedFromSingle = (): Effect.Effect<boolean> =>
+        Effect.gen(function* () {
+          if (currentEntry !== undefined) return true;
+          const owner = yield* getCurrentOwner();
+          if (owner === undefined) return false;
+          const root = yield* observeSingle(trackInput.pid);
+          if (root === undefined || root.zombie || root.startTime.length === 0) return false;
+          currentEntry = yield* buildEntry(owner, root);
+          dirty = true;
+          return true;
+        });
+
+      const persistCurrent = (nextGroupsKey: string, nextEntry: ProviderProcessEntry) =>
+        Effect.gen(function* () {
+          const ok = yield* writeEntry(nextEntry);
+          if (ok) {
+            currentEntry = nextEntry;
+            persisted = true;
+            dirty = false;
+            recordedGroupsKey = nextGroupsKey;
+          } else {
+            dirty = true;
+            yield* Effect.logWarning(
+              "Failed to write provider process ledger entry; will retry on next sample",
+              { pid: trackInput.pid, entryId: nextEntry.id, threadId: trackInput.threadId },
+            );
+          }
+          return ok;
+        });
+
+      // Initial synchronous-attempt observation & persist. Failures log and keep a live handle
+      // so subsequent samples retry persistence instead of silently dropping tracking.
+      const initialized = yield* ensureInitializedFromSingle();
+      if (initialized && currentEntry !== undefined) {
+        yield* persistCurrent("", currentEntry);
+      } else {
+        yield* Effect.logWarning(
+          "Could not observe spawned provider process for ledger; will retry on next sample",
+          { pid: trackInput.pid, threadId: trackInput.threadId },
+        );
+      }
 
       const updateDescendants = (
         descendantPids: ReadonlyArray<number>,
         groups: ReadonlyArray<number>,
       ): Effect.Effect<void> =>
+        opLock.withPermits(1)(
+          Effect.gen(function* () {
+            if (forgotten) return;
+            if (currentEntry === undefined) {
+              const ready = yield* ensureInitializedFromSingle();
+              if (!ready || currentEntry === undefined) return;
+            }
+            const cleanGroups = [...new Set(groups.filter((g) => Number.isSafeInteger(g) && g > 1))]
+              .sort((a, b) => a - b)
+              .slice(0, MAX_PERSISTED_GROUPS);
+            const nextGroupsKey = cleanGroups.join(",");
+            const livePidSet = new Set(
+              descendantPids.filter(
+                (pid) =>
+                  Number.isSafeInteger(pid) &&
+                  pid > 1 &&
+                  pid !== currentEntry!.root.pid &&
+                  pid !== host.serverPid,
+              ),
+            );
+
+            let changed = !persisted || dirty || nextGroupsKey !== recordedGroupsKey;
+
+            // Prune exited descendants so long-running sessions never exhaust the cap.
+            for (const existingPid of recordedDescendants.keys()) {
+              if (!livePidSet.has(existingPid)) {
+                recordedDescendants.delete(existingPid);
+                changed = true;
+              }
+            }
+
+            for (const pid of livePidSet) {
+              if (recordedDescendants.has(pid)) continue;
+              if (recordedDescendants.size >= MAX_PERSISTED_DESCENDANTS) break;
+              const observed = yield* observeSingle(pid);
+              if (observed === undefined || observed.zombie || observed.startTime.length === 0) {
+                continue;
+              }
+              if (
+                host.platform !== "win32" &&
+                host.uid !== null &&
+                observed.uid !== null &&
+                observed.uid !== host.uid
+              ) {
+                continue;
+              }
+              recordedDescendants.set(pid, toRecordedProcess(observed));
+              changed = true;
+            }
+
+            if (!changed || forgotten) return;
+            const nextEntry: ProviderProcessEntry = {
+              ...currentEntry,
+              groups: cleanGroups,
+              descendants: [...recordedDescendants.values()],
+            };
+            yield* persistCurrent(nextGroupsKey, nextEntry);
+          }),
+        );
+
+      const refreshDescendants: Effect.Effect<void> = opLock.withPermits(1)(
         Effect.gen(function* () {
           if (forgotten) return;
-          const cleanGroups = [...new Set(groups.filter((g) => Number.isSafeInteger(g) && g > 1))]
-            .sort((a, b) => a - b)
-            .slice(0, MAX_PERSISTED_GROUPS);
-          const nextGroupsKey = cleanGroups.join(",");
-          const newPids = descendantPids.filter(
-            (pid) =>
-              Number.isSafeInteger(pid) &&
-              pid > 1 &&
-              pid !== currentEntry.root.pid &&
-              pid !== host.serverPid &&
-              !recordedDescendants.has(pid),
-          );
-          if (newPids.length === 0 && nextGroupsKey === recordedGroupsKey) return;
-
-          let changed = nextGroupsKey !== recordedGroupsKey;
-          for (const pid of newPids) {
-            if (recordedDescendants.size >= MAX_PERSISTED_DESCENDANTS) break;
-            const observed = yield* observeSingle(pid);
-            if (observed === undefined || observed.zombie || observed.startTime.length === 0) {
-              continue;
-            }
+          const table = yield* host.readProcesses;
+          if (table === undefined) return;
+          const byPid = new Map(table.map((row) => [row.pid, row]));
+          const liveOwner = byPid.get(host.serverPid);
+          if (liveOwner !== undefined && liveOwner.startTime.length > 0) {
+            cachedOwner = liveOwner;
+          }
+          if (currentEntry === undefined) {
+            const owner = cachedOwner ?? liveOwner;
+            const root = byPid.get(trackInput.pid);
             if (
-              host.platform !== "win32" &&
-              host.uid !== null &&
-              observed.uid !== null &&
-              observed.uid !== host.uid
+              owner === undefined ||
+              root === undefined ||
+              root.zombie ||
+              root.startTime.length === 0
             ) {
-              continue;
+              return;
             }
-            recordedDescendants.set(pid, toRecordedProcess(observed));
+            currentEntry = yield* buildEntry(owner, root);
+            dirty = true;
+          }
+
+          const protectedPids = computeProtectedPids(table, host.serverPid);
+          const childrenByPpid = new Map<number, Array<ObservedProcess>>();
+          for (const row of table) {
+            if (row.pid === row.ppid) continue;
+            const list = childrenByPpid.get(row.ppid);
+            if (list === undefined) childrenByPpid.set(row.ppid, [row]);
+            else list.push(row);
+          }
+
+          let nextRoot = currentEntry.root;
+          let changed = !persisted || dirty;
+          const queue: Array<ObservedProcess> = [];
+          const liveDescendantMap = new Map<number, RecordedProcess>();
+
+          const liveRoot = byPid.get(currentEntry.root.pid);
+          if (matchesRecordedProcess(currentEntry.root, liveRoot, host.platform, host.uid)) {
+            if (liveRoot!.command !== currentEntry.root.command) {
+              nextRoot = toRecordedProcess(liveRoot!);
+              changed = true;
+            }
+            queue.push(liveRoot!);
+          }
+
+          for (const rec of recordedDescendants.values()) {
+            const live = byPid.get(rec.pid);
+            if (matchesRecordedProcess(rec, live, host.platform, host.uid)) {
+              liveDescendantMap.set(live!.pid, toRecordedProcess(live!));
+              queue.push(live!);
+            }
+          }
+
+          while (queue.length > 0 && liveDescendantMap.size < MAX_PERSISTED_DESCENDANTS) {
+            const parent = queue.shift()!;
+            for (const child of childrenByPpid.get(parent.pid) ?? []) {
+              if (
+                child.zombie ||
+                child.pid <= 1 ||
+                child.pid === currentEntry.root.pid ||
+                protectedPids.has(child.pid) ||
+                liveDescendantMap.has(child.pid)
+              ) {
+                continue;
+              }
+              if (
+                host.platform !== "win32" &&
+                host.uid !== null &&
+                child.uid !== null &&
+                child.uid !== host.uid
+              ) {
+                continue;
+              }
+              if (isSystemProtectedCommand(child.command, host.platform)) continue;
+              if (!childStartedAfterParent(parent, child, host.platform)) continue;
+              liveDescendantMap.set(child.pid, toRecordedProcess(child));
+              queue.push(child);
+              if (liveDescendantMap.size >= MAX_PERSISTED_DESCENDANTS) break;
+            }
+          }
+
+          if (liveDescendantMap.size !== recordedDescendants.size) {
             changed = true;
+          } else {
+            for (const [pid, nextRec] of liveDescendantMap) {
+              const prev = recordedDescendants.get(pid);
+              if (
+                prev === undefined ||
+                prev.startTime !== nextRec.startTime ||
+                prev.command !== nextRec.command
+              ) {
+                changed = true;
+                break;
+              }
+            }
           }
 
           if (!changed || forgotten) return;
-          recordedGroupsKey = nextGroupsKey;
-          currentEntry = {
+          recordedDescendants.clear();
+          for (const [pid, rec] of liveDescendantMap) {
+            recordedDescendants.set(pid, rec);
+          }
+          const nextEntry: ProviderProcessEntry = {
             ...currentEntry,
-            groups: cleanGroups,
+            root: nextRoot,
             descendants: [...recordedDescendants.values()],
           };
-          yield* writeEntry(currentEntry);
-        });
+          yield* persistCurrent(recordedGroupsKey, nextEntry);
+        }),
+      );
 
-      const forgetIfStopped: Effect.Effect<void> = Effect.gen(function* () {
-        if (forgotten) return;
-        forgotten = true;
+      const forgetIfStopped: Effect.Effect<void> = opLock.withPermits(1)(
+        Effect.gen(function* () {
+          if (forgotten) return;
+          forgotten = true;
 
-        const toCheck: Array<RecordedProcess> = [currentEntry.root, ...currentEntry.descendants];
-        const stillAlive: Array<number> = [];
-        for (const recorded of toCheck) {
-          const observed = yield* observeSingle(recorded.pid);
-          if (matchesRecordedProcess(recorded, observed, host.platform, host.uid)) {
-            stillAlive.push(recorded.pid);
+          const table = yield* host.readProcesses;
+          if (currentEntry === undefined) {
+            if (table === undefined) {
+              entrySeq += 1;
+              const entryId = `unobserved-${trackInput.pid}-${host.serverPid}-${entrySeq}`;
+              const record: BlockedProviderProcess = {
+                entryId,
+                rootPid: trackInput.pid,
+                survivingPids: [trackInput.pid],
+                ...(trackInput.threadId !== undefined ? { threadId: trackInput.threadId } : {}),
+                shared: trackInput.shared === true,
+                ...(trackInput.providerInstanceId !== undefined
+                  ? { providerInstanceId: trackInput.providerInstanceId }
+                  : {}),
+                reason: `Could not verify exit of provider process ${trackInput.pid} after session close: OS process table unreadable.`,
+              };
+              blockedByEntryId.set(entryId, {
+                kind: "unobserved-pid",
+                pid: trackInput.pid,
+                blocked: record,
+              });
+              yield* Effect.logWarning(
+                "Could not verify provider exit after session close because OS process table was unreadable",
+                { pid: trackInput.pid, threadId: trackInput.threadId },
+              );
+            }
+            return;
           }
-        }
 
-        if (stillAlive.length === 0) {
-          yield* removeFileQuietly(entryFilePath(currentEntry.id));
-          blockedByEntryId.delete(currentEntry.id);
-          return;
-        }
+          if (table === undefined) {
+            let persistedPath: string | null = persisted ? entryFilePath(currentEntry.id) : null;
+            if (!persisted) {
+              const ok = yield* writeEntry(currentEntry);
+              if (ok) {
+                persisted = true;
+                persistedPath = entryFilePath(currentEntry.id);
+              }
+            }
+            const candidatePids = [
+              currentEntry.root.pid,
+              ...currentEntry.descendants.map((d) => d.pid),
+            ];
+            const record: BlockedProviderProcess = {
+              entryId: currentEntry.id,
+              rootPid: currentEntry.root.pid,
+              survivingPids: candidatePids,
+              ...(currentEntry.threadId !== undefined ? { threadId: currentEntry.threadId } : {}),
+              shared: currentEntry.shared,
+              ...(currentEntry.providerInstanceId !== undefined
+                ? { providerInstanceId: currentEntry.providerInstanceId }
+                : {}),
+              reason: `Could not verify exit of provider process(es) ${candidatePids.join(", ")} after session close: OS process table unreadable.`,
+            };
+            blockedByEntryId.set(currentEntry.id, {
+              kind: "entry",
+              entry: currentEntry,
+              filePath: persistedPath,
+              fromClose: true,
+              blocked: record,
+            });
+            yield* Effect.logWarning(
+              "Keeping provider process ledger entry because OS process table was unreadable at close",
+              { entryId: currentEntry.id, pids: candidatePids, threadId: currentEntry.threadId },
+            );
+            return;
+          }
 
-        const table = yield* host.readProcesses;
-        if (table === undefined) {
-          const record: BlockedProviderProcess = {
-            entryId: currentEntry.id,
-            rootPid: currentEntry.root.pid,
-            survivingPids: stillAlive,
-            ...(currentEntry.threadId !== undefined ? { threadId: currentEntry.threadId } : {}),
-            shared: currentEntry.shared,
-            ...(currentEntry.providerInstanceId !== undefined
-              ? { providerInstanceId: currentEntry.providerInstanceId }
-              : {}),
-            reason: `Provider process(es) ${stillAlive.join(", ")} still running after session close and OS process table could not be verified.`,
-          };
-          blockedByEntryId.set(currentEntry.id, {
+          const protectedPids = computeProtectedPids(table, host.serverPid);
+          const serverPgid = table.find((row) => row.pid === host.serverPid)?.pgid ?? null;
+          const matched = resolveLiveTargetsForEntry({
             entry: currentEntry,
-            filePath: entryFilePath(currentEntry.id),
-            blocked: record,
+            table,
+            platform: host.platform,
+            serverPid: host.serverPid,
+            serverPgid,
+            myUid: host.uid,
+            protectedPids,
           });
-          return;
-        }
 
-        yield* reapEntrySet(
-          [{ entry: currentEntry, filePath: entryFilePath(currentEntry.id) }],
-          table,
-        );
-      });
+          if (matched.processes.size === 0) {
+            if (persisted) yield* removeFileQuietly(entryFilePath(currentEntry.id));
+            blockedByEntryId.delete(currentEntry.id);
+            return;
+          }
 
-      return { updateDescendants, forgetIfStopped };
+          yield* reapEntrySet(
+            [
+              {
+                entry: currentEntry,
+                filePath: persisted ? entryFilePath(currentEntry.id) : null,
+                fromClose: true,
+              },
+            ],
+            table,
+          );
+        }),
+      );
+
+      return { updateDescendants, refreshDescendants, forgetIfStopped };
     });
 
   const reapBeforeRecovery = (reapInput: {
@@ -635,14 +951,65 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
   }): Effect.Effect<ReapRecoveryResult> =>
     Effect.gen(function* () {
       const recoveringThreadSet = new Set(reapInput.recoveringThreadIds);
-      const fileNames = yield* fs
-        .readDirectory(directory)
-        .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
-      const entryFiles = fileNames
-        .filter((name) => ENTRY_FILE_PATTERN.test(name))
-        .map((name) => path.join(directory, name));
+      const unreadableBlocked: Array<BlockedProviderProcess> = [];
 
-      if (entryFiles.length === 0 && recoveringThreadSet.size === 0) {
+      const dirExists = yield* fs.exists(directory).pipe(Effect.orElseSucceed(() => undefined));
+      let entryFiles: Array<string> = [];
+      if (dirExists === undefined) {
+        const record: BlockedProviderProcess = {
+          entryId: "unreadable-ledger-directory",
+          rootPid: 0,
+          survivingPids: [],
+          shared: true,
+          reason: `Cannot inspect provider process ledger directory ${directory}; withholding recovery until readable.`,
+        };
+        unreadableBlocked.push(record);
+        blockedByEntryId.set(record.entryId, {
+          kind: "unreadable-dir",
+          filePath: directory,
+          blocked: record,
+        });
+        yield* Effect.logWarning(
+          "Provider process ledger directory could not be inspected; blocking recovery",
+          { directory },
+        );
+      } else if (dirExists) {
+        const fileNames = yield* fs
+          .readDirectory(directory)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (fileNames === undefined) {
+          const record: BlockedProviderProcess = {
+            entryId: "unreadable-ledger-directory",
+            rootPid: 0,
+            survivingPids: [],
+            shared: true,
+            reason: `Cannot read provider process ledger directory ${directory}; withholding recovery until readable.`,
+          };
+          unreadableBlocked.push(record);
+          blockedByEntryId.set(record.entryId, {
+            kind: "unreadable-dir",
+            filePath: directory,
+            blocked: record,
+          });
+          yield* Effect.logWarning(
+            "Provider process ledger directory could not be read; blocking recovery",
+            { directory },
+          );
+        } else {
+          blockedByEntryId.delete("unreadable-ledger-directory");
+          entryFiles = fileNames
+            .filter((name) => ENTRY_FILE_PATTERN.test(name))
+            .map((name) => path.join(directory, name));
+        }
+      } else {
+        blockedByEntryId.delete("unreadable-ledger-directory");
+      }
+
+      if (
+        entryFiles.length === 0 &&
+        unreadableBlocked.length === 0 &&
+        recoveringThreadSet.size === 0
+      ) {
         return emptyRecoveryResult;
       }
 
@@ -651,11 +1018,47 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         readonly filePath: string;
       }> = [];
       for (const filePath of entryFiles) {
+        const fileName = path.basename(filePath);
         const raw = yield* fs.readFileString(filePath).pipe(Effect.orElseSucceed(() => undefined));
-        if (raw === undefined) continue;
+        if (raw === undefined) {
+          const record: BlockedProviderProcess = {
+            entryId: `unreadable-file:${fileName}`,
+            rootPid: 0,
+            survivingPids: [],
+            shared: true,
+            reason: `Cannot read provider process ledger file ${fileName}; keeping file and withholding recovery.`,
+          };
+          unreadableBlocked.push(record);
+          blockedByEntryId.set(record.entryId, {
+            kind: "unreadable-file",
+            filePath,
+            blocked: record,
+          });
+          yield* Effect.logWarning(
+            "Provider process ledger file could not be read; keeping file and blocking recovery",
+            { filePath },
+          );
+          continue;
+        }
         const decoded = decodeEntry(raw);
         if (Option.isNone(decoded)) {
-          yield* removeFileQuietly(filePath);
+          const record: BlockedProviderProcess = {
+            entryId: `undecodable-file:${fileName}`,
+            rootPid: 0,
+            survivingPids: [],
+            shared: true,
+            reason: `Cannot decode provider process ledger file ${fileName} (corrupt or newer schema version); keeping file and withholding recovery.`,
+          };
+          unreadableBlocked.push(record);
+          blockedByEntryId.set(record.entryId, {
+            kind: "unreadable-file",
+            filePath,
+            blocked: record,
+          });
+          yield* Effect.logWarning(
+            "Provider process ledger file could not be decoded; keeping file and blocking recovery",
+            { filePath },
+          );
           continue;
         }
         const entry = decoded.value;
@@ -666,14 +1069,20 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         decodedEntries.push({ entry, filePath });
       }
 
-      if (decodedEntries.length === 0 && recoveringThreadSet.size === 0) {
+      if (
+        decodedEntries.length === 0 &&
+        unreadableBlocked.length === 0 &&
+        recoveringThreadSet.size === 0
+      ) {
         return emptyRecoveryResult;
       }
 
       const table = yield* host.readProcesses;
       if (table === undefined) {
-        if (decodedEntries.length === 0) return emptyRecoveryResult;
-        const blocked: Array<BlockedProviderProcess> = [];
+        if (decodedEntries.length === 0 && unreadableBlocked.length === 0) {
+          return emptyRecoveryResult;
+        }
+        const blocked: Array<BlockedProviderProcess> = [...unreadableBlocked];
         for (const item of decodedEntries) {
           const record: BlockedProviderProcess = {
             entryId: item.entry.id,
@@ -688,8 +1097,10 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
           };
           blocked.push(record);
           blockedByEntryId.set(item.entry.id, {
+            kind: "entry",
             entry: item.entry,
             filePath: item.filePath,
+            fromClose: false,
             blocked: record,
           });
         }
@@ -698,7 +1109,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
           { blockedCount: blocked.length },
         );
         return buildRecoveryResult({
-          inspectedEntries: decodedEntries.length,
+          inspectedEntries: decodedEntries.length + unreadableBlocked.length,
           clearedEntries: 0,
           skippedLiveOwnerEntries: 0,
           stoppedPids: [],
@@ -721,21 +1132,12 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
       }> = [];
 
       for (const item of decodedEntries) {
-        const { entry } = item;
-        if (
-          entry.owner.pid === host.serverPid &&
-          currentOwner !== undefined &&
-          entry.owner.startTime === currentOwner.startTime
-        ) {
+        const ownerState = isOwnerLive(item.entry, byPid, currentOwner);
+        if (ownerState === "self") {
           skippedLiveOwnerEntries += 1;
           continue;
         }
-        const liveOwner = byPid.get(entry.owner.pid);
-        if (
-          liveOwner !== undefined &&
-          !liveOwner.zombie &&
-          liveOwner.startTime === entry.owner.startTime
-        ) {
+        if (ownerState === "peer") {
           skippedLiveOwnerEntries += 1;
           hasLivePeerOwner = true;
           continue;
@@ -743,113 +1145,120 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         deadOwnerEntries.push(item);
       }
 
-      const envCandidates: Array<{
-        readonly entry: ProviderProcessEntry;
-        readonly filePath: null;
-      }> = [];
-      if (
+      const shouldScanEnv =
         host.platform !== "win32" &&
         !hasLivePeerOwner &&
         recoveringThreadSet.size > 0 &&
         host.ownerId !== undefined &&
-        host.readProcessEnvironment !== undefined
-      ) {
-        const envMap = yield* host.readProcessEnvironment(table);
-        if (envMap !== undefined) {
-          const protectedPids = computeProtectedPids(table, host.serverPid);
-          const serverDescendants = computeServerDescendants(table, host.serverPid);
-          const serverPgid = currentOwner?.pgid ?? null;
+        host.readProcessEnvironment !== undefined;
 
-          const alreadyCoveredPids = new Set<number>();
-          for (const candidate of deadOwnerEntries) {
-            const matched = resolveLiveTargetsForEntry({
-              entry: candidate.entry,
-              table,
-              platform: host.platform,
-              serverPid: host.serverPid,
-              serverPgid,
-              myUid: host.uid,
-              protectedPids,
-            });
-            for (const pid of matched.processes.keys()) alreadyCoveredPids.add(pid);
-          }
+      const envMap =
+        host.platform !== "win32" &&
+        host.readProcessEnvironment !== undefined &&
+        (shouldScanEnv || deadOwnerEntries.length > 0)
+          ? yield* host.readProcessEnvironment(table)
+          : undefined;
 
-          for (const proc of table) {
-            if (
-              proc.zombie ||
-              proc.pid <= 1 ||
-              protectedPids.has(proc.pid) ||
-              serverDescendants.has(proc.pid) ||
-              alreadyCoveredPids.has(proc.pid)
-            ) {
-              continue;
-            }
-            if (host.uid !== null && proc.uid !== null && proc.uid !== host.uid) continue;
-            if (isSystemProtectedCommand(proc.command, host.platform)) continue;
-            const tags = envMap.get(proc.pid);
-            if (
-              tags === undefined ||
-              tags.keep === true ||
-              tags.ownerId !== host.ownerId ||
-              tags.threadId === undefined ||
-              !recoveringThreadSet.has(tags.threadId)
-            ) {
-              continue;
-            }
-            envCandidates.push({
-              filePath: null,
-              entry: {
-                version: 1,
-                id: `env-orphan-${proc.pid}-${proc.startTime.replace(/[^A-Za-z0-9]/gu, "")}`,
-                stateDir: realStateDir,
-                ownerId: host.ownerId,
-                owner: { pid: 0, startTime: "" },
-                root: toRecordedProcess(proc),
-                ownsRootGroup:
-                  proc.pgid !== null &&
-                  proc.pgid === proc.pid &&
-                  (serverPgid === null || proc.pgid !== serverPgid),
-                groups: [],
-                descendants: [],
-                threadId: tags.threadId,
-                shared: false,
-                recordedAtMs: yield* currentTimeMs(),
-              },
-            });
+      const envCandidates: Array<{
+        readonly entry: ProviderProcessEntry;
+        readonly filePath: null;
+      }> = [];
+      if (shouldScanEnv && envMap !== undefined) {
+        const protectedPids = computeProtectedPids(table, host.serverPid);
+        const serverDescendants = computeServerDescendants(table, host.serverPid);
+        const serverPgid = currentOwner?.pgid ?? null;
+
+        const alreadyCoveredPids = new Set<number>();
+        for (const candidate of deadOwnerEntries) {
+          const matched = resolveLiveTargetsForEntry({
+            entry: candidate.entry,
+            table,
+            platform: host.platform,
+            serverPid: host.serverPid,
+            serverPgid,
+            myUid: host.uid,
+            protectedPids,
+            envMap,
+          });
+          for (const pid of matched.processes.keys()) alreadyCoveredPids.add(pid);
+        }
+
+        for (const proc of table) {
+          if (
+            proc.zombie ||
+            proc.pid <= 1 ||
+            protectedPids.has(proc.pid) ||
+            serverDescendants.has(proc.pid) ||
+            alreadyCoveredPids.has(proc.pid)
+          ) {
+            continue;
           }
+          if (host.uid !== null && proc.uid !== null && proc.uid !== host.uid) continue;
+          if (isSystemProtectedCommand(proc.command, host.platform)) continue;
+          const tags = envMap.get(proc.pid);
+          if (
+            tags === undefined ||
+            tags.keep === true ||
+            tags.ownerId !== host.ownerId ||
+            tags.threadId === undefined ||
+            !recoveringThreadSet.has(tags.threadId)
+          ) {
+            continue;
+          }
+          envCandidates.push({
+            filePath: null,
+            entry: {
+              version: 1,
+              id: `env-orphan-${proc.pid}-${proc.startTime.replace(/[^A-Za-z0-9]/gu, "")}`,
+              stateDir: realStateDir,
+              ownerId: host.ownerId!,
+              owner: { pid: 0, startTime: "" },
+              root: toRecordedProcess(proc),
+              ownsRootGroup:
+                proc.pgid !== null &&
+                proc.pgid === proc.pid &&
+                (serverPgid === null || proc.pgid !== serverPgid),
+              groups: [],
+              descendants: [],
+              threadId: tags.threadId,
+              shared: false,
+              recordedAtMs: yield* currentTimeMs(),
+            },
+          });
         }
       }
 
       const allToReap = [...deadOwnerEntries, ...envCandidates];
       if (allToReap.length === 0) {
         return buildRecoveryResult({
-          inspectedEntries: decodedEntries.length,
+          inspectedEntries: decodedEntries.length + unreadableBlocked.length,
           clearedEntries: 0,
           skippedLiveOwnerEntries,
           stoppedPids: [],
           stoppedThreadIds: [],
-          blocked: [],
+          blocked: unreadableBlocked,
         });
       }
 
-      const outcome = yield* reapEntrySet(allToReap, table);
-      if (outcome.stoppedPids.length > 0 || outcome.blocked.length > 0) {
+      const outcome = yield* reapEntrySet(allToReap, table, envMap);
+      const allBlocked = [...unreadableBlocked, ...outcome.blocked];
+      if (outcome.stoppedPids.length > 0 || allBlocked.length > 0) {
         yield* Effect.logInfo("Completed startup provider process ledger recovery", {
-          inspectedEntries: decodedEntries.length,
+          inspectedEntries: decodedEntries.length + unreadableBlocked.length,
           envOrphans: envCandidates.length,
           clearedEntries: outcome.clearedCount,
           stoppedPids: outcome.stoppedPids,
-          blockedCount: outcome.blocked.length,
+          blockedCount: allBlocked.length,
         });
       }
 
       return buildRecoveryResult({
-        inspectedEntries: decodedEntries.length + envCandidates.length,
+        inspectedEntries: decodedEntries.length + unreadableBlocked.length + envCandidates.length,
         clearedEntries: outcome.clearedCount,
         skippedLiveOwnerEntries,
         stoppedPids: outcome.stoppedPids,
         stoppedThreadIds: outcome.stoppedThreadIds,
-        blocked: outcome.blocked,
+        blocked: allBlocked,
       });
     });
 
@@ -859,33 +1268,108 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
   }): Effect.Effect<ThreadClearanceResult> =>
     Effect.gen(function* () {
       if (blockedByEntryId.size === 0) return { cleared: true } as const;
-      const matching = [...blockedByEntryId.values()].filter((item) =>
+      const matching = [...blockedByEntryId.entries()].filter(([, item]) =>
         blockedMatchesThread(item.blocked, check.threadId, check.providerInstanceId),
       );
       if (matching.length === 0) return { cleared: true } as const;
 
       const table = yield* host.readProcesses;
       if (table === undefined) {
-        const survivingPids = [...new Set(matching.flatMap((item) => item.blocked.survivingPids))];
+        const survivingPids = [
+          ...new Set(matching.flatMap(([, item]) => item.blocked.survivingPids)),
+        ];
         return {
           cleared: false,
           reason:
-            matching[0]?.blocked.reason ??
+            matching[0]?.[1].blocked.reason ??
             `Prior provider process(es) ${survivingPids.join(", ")} could not be confirmed exited.`,
           survivingPids,
         } as const;
       }
 
-      const outcome = yield* reapEntrySet(
-        matching.map((item) => ({ entry: item.entry, filePath: item.filePath })),
-        table,
-      );
-      if (outcome.blocked.length === 0) return { cleared: true } as const;
+      const currentOwner = table.find((row) => row.pid === host.serverPid);
+      if (currentOwner !== undefined && currentOwner.startTime.length > 0) {
+        cachedOwner = currentOwner;
+      }
+      const byPid = new Map(table.map((row) => [row.pid, row]));
 
-      const survivingPids = [...new Set(outcome.blocked.flatMap((item) => item.survivingPids))];
+      const deadToReap: Array<{
+        readonly entry: ProviderProcessEntry;
+        readonly filePath: string | null;
+        readonly fromClose: boolean;
+      }> = [];
+      const stillBlocked: Array<BlockedProviderProcess> = [];
+
+      for (const [entryId, item] of matching) {
+        if (item.kind === "unreadable-dir") {
+          const exists = yield* fs
+            .exists(item.filePath)
+            .pipe(Effect.orElseSucceed(() => undefined));
+          if (exists === false) {
+            blockedByEntryId.delete(entryId);
+          } else if (exists === true) {
+            const names = yield* fs
+              .readDirectory(item.filePath)
+              .pipe(Effect.orElseSucceed(() => undefined));
+            if (names !== undefined && !names.some((name) => ENTRY_FILE_PATTERN.test(name))) {
+              blockedByEntryId.delete(entryId);
+            } else {
+              stillBlocked.push(item.blocked);
+            }
+          } else {
+            stillBlocked.push(item.blocked);
+          }
+          continue;
+        }
+        if (item.kind === "unreadable-file") {
+          const exists = yield* fs
+            .exists(item.filePath)
+            .pipe(Effect.orElseSucceed(() => undefined));
+          if (exists === false) {
+            blockedByEntryId.delete(entryId);
+          } else {
+            stillBlocked.push(item.blocked);
+          }
+          continue;
+        }
+        if (item.kind === "unobserved-pid") {
+          const live = byPid.get(item.pid);
+          if (live === undefined || live.zombie) {
+            blockedByEntryId.delete(entryId);
+          } else {
+            stillBlocked.push(item.blocked);
+          }
+          continue;
+        }
+        // Re-check owner liveness for startup-blocked entries so an unreadable
+        // startup never lets a later session open kill a live peer's provider.
+        // Entries blocked by `forgetIfStopped` (fromClose=true) belong to an
+        // already-closed session of this server and must still be reaped.
+        if (!item.fromClose) {
+          const ownerState = isOwnerLive(item.entry, byPid, currentOwner);
+          if (ownerState !== "dead") {
+            blockedByEntryId.delete(entryId);
+            continue;
+          }
+        }
+        deadToReap.push({
+          entry: item.entry,
+          filePath: item.filePath,
+          fromClose: item.fromClose,
+        });
+      }
+
+      if (deadToReap.length > 0) {
+        const outcome = yield* reapEntrySet(deadToReap, table);
+        stillBlocked.push(...outcome.blocked);
+      }
+
+      if (stillBlocked.length === 0) return { cleared: true } as const;
+
+      const survivingPids = [...new Set(stillBlocked.flatMap((item) => item.survivingPids))];
       return {
         cleared: false,
-        reason: outcome.blocked.map((item) => item.reason).join(" "),
+        reason: stillBlocked.map((item) => item.reason).join(" "),
         survivingPids,
       } as const;
     });

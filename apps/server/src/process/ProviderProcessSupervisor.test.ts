@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -182,6 +183,9 @@ it.effect(
                     `update:${input.pid}:pids=${[...pids].sort((a, b) => a - b).join(",")}:groups=${[...groups].sort((a, b) => a - b).join(",")}`,
                   );
                 }),
+              refreshDescendants: Effect.sync(() => {
+                events.push(`refresh:${input.pid}`);
+              }),
               forgetIfStopped: Effect.sync(() => {
                 events.push(`forget:${input.pid}`);
               }),
@@ -219,9 +223,9 @@ it.effect(
       posix.state.table = [...host];
       yield* closeRuntime(posixScope);
 
-      // Windows path (recordingOnly): still tracks and forgets on close.
+      // Windows path (recordingOnly): tracks, samples descendants via refreshDescendants, and forgets on close.
       const win = makeFakeHost("win32");
-      const winSupervisor = yield* make(win.fake);
+      const winSupervisor = yield* make(win.fake, { sampleInterval: "1 second" });
       const winScope = yield* Scope.make();
       const superviseWin = yield* winSupervisor.reserve.pipe(
         Effect.provideService(Scope.Scope, winScope),
@@ -232,13 +236,66 @@ it.effect(
         shared: true,
         providerInstanceId: "codex-main",
       });
+      yield* TestClock.adjust("1 second");
       yield* Scope.close(winScope, Exit.void);
 
       assert.include(events, "track:200:t-1:claude-default:false");
       assert.isTrue(events.some((e) => e.startsWith("update:200:pids=200,201:groups=200,201")));
       assert.include(events, "forget:200");
       assert.include(events, "track:300:t-win:codex-main:true");
+      assert.include(events, "refresh:300");
       assert.include(events, "forget:300");
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "registers cleanup finalizer before durable ledger tracking finishes so an interrupt still reaps",
+  () =>
+    Effect.gen(function* () {
+      const trackStarted = yield* Deferred.make<void>();
+      const gate = yield* Deferred.make<void>();
+      const hangingLedger: ProviderProcessLedger.ProviderProcessLedgerShape = {
+        track: () =>
+          Deferred.succeed(trackStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(gate)),
+            Effect.as({
+              updateDescendants: () => Effect.void,
+              refreshDescendants: Effect.void,
+              forgetIfStopped: Effect.void,
+            }),
+          ),
+        reapBeforeRecovery: () =>
+          Effect.succeed({
+            inspectedEntries: 0,
+            clearedEntries: 0,
+            skippedLiveOwnerEntries: 0,
+            stoppedPids: [],
+            stoppedThreadIds: [],
+            blocked: [],
+            isBlocked: () => false,
+            blockedReasonFor: () => undefined,
+          }),
+        isThreadBlocked: () => false,
+        ensureClearedForThread: () => Effect.succeed({ cleared: true }),
+      };
+
+      const { state, fake } = makeFakeHost("darwin");
+      state.table.push(row(200, 100, 200), row(201, 200, 200));
+      const supervisor = yield* make(fake, { sampleInterval: "1 second", grace: "1 second" });
+      const runtimeScope = yield* Scope.make();
+      const supervise = yield* supervisor.reserve.pipe(
+        Effect.provideService(Scope.Scope, runtimeScope),
+        Effect.provideService(ProviderProcessLedger.ProviderProcessLedger, hangingLedger),
+      );
+
+      const fiber = yield* supervise(200, { threadId: "t-interrupt" }).pipe(Effect.forkChild);
+      yield* Deferred.await(trackStarted);
+      yield* Fiber.interrupt(fiber);
+
+      // Closing the scope must still reap the runtime's descendants even though track was interrupted.
+      yield* closeRuntime(runtimeScope);
+      assert.deepEqual(state.signals, [["pid 201", "SIGTERM"]]);
+      assert.deepEqual(state.table, [...host, row(200, 100, 200)]);
     }).pipe(Effect.scoped),
 );
 

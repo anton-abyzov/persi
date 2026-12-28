@@ -138,34 +138,79 @@ const trackDurableLedger = (
       : {}),
   });
 
-/** Other platforms (e.g. Windows): no POSIX priority/group sampling, but owner and durable ledger are recorded. */
-const recordingOnly = (serverPid: number): ProviderProcessSupervisorShape => ({
-  reserve: Effect.gen(function* () {
-    const reservation = yield* Scope.fork(yield* Scope.Scope);
-    const owners = yield* ProcessOwners.ProcessOwnerRegistry;
-    const processLedger = yield* ProviderProcessLedger.ProviderProcessLedger;
-    return (pid: number | undefined, owner?: ProviderProcessOwner) =>
-      Effect.gen(function* () {
-        if (pid === undefined || !Number.isSafeInteger(pid) || pid <= 1 || pid === serverPid) {
-          return;
-        }
-        yield* recordOwner(reservation, owners, pid, owner);
-        const tracked = yield* trackDurableLedger(processLedger, pid, owner);
-        yield* Scope.addFinalizer(reservation, tracked.forgetIfStopped);
-      });
-  }),
-});
+/**
+ * Other platforms (e.g. Windows): no POSIX priority/group signaling, but owner and durable
+ * ledger are recorded and descendants are sampled at a low rate so crash recovery can stop
+ * tool processes even if the provider root exits when the server dies.
+ */
+const makeRecordingOnly = (
+  serverPid: number,
+  options: ProviderProcessSupervisorOptions,
+): Effect.Effect<ProviderProcessSupervisorShape, never, Scope.Scope> =>
+  Effect.gen(function* () {
+    const activeEntries = new Set<{
+      tracked: ProviderProcessLedger.TrackedProviderProcessHandle | undefined;
+      closed: boolean;
+    }>();
+
+    const sampleAll = Effect.gen(function* () {
+      if (activeEntries.size === 0) return;
+      for (const entry of activeEntries) {
+        if (entry.closed || entry.tracked === undefined) continue;
+        yield* entry.tracked.refreshDescendants;
+      }
+    });
+    yield* sampleAll.pipe(
+      Effect.andThen(Effect.sleep(options.sampleInterval ?? "10 seconds")),
+      Effect.forever,
+      Effect.forkScoped,
+    );
+
+    return ProviderProcessSupervisor.of({
+      reserve: Effect.gen(function* () {
+        const reservation = yield* Scope.fork(yield* Scope.Scope);
+        const owners = yield* ProcessOwners.ProcessOwnerRegistry;
+        const processLedger = yield* ProviderProcessLedger.ProviderProcessLedger;
+        return (pid: number | undefined, owner?: ProviderProcessOwner) =>
+          Effect.gen(function* () {
+            if (pid === undefined || !Number.isSafeInteger(pid) || pid <= 1 || pid === serverPid) {
+              return;
+            }
+            yield* recordOwner(reservation, owners, pid, owner);
+            const entry: {
+              tracked: ProviderProcessLedger.TrackedProviderProcessHandle | undefined;
+              closed: boolean;
+            } = { tracked: undefined, closed: false };
+            activeEntries.add(entry);
+            yield* Scope.addFinalizer(
+              reservation,
+              Effect.suspend(() => {
+                entry.closed = true;
+                activeEntries.delete(entry);
+                return entry.tracked?.forgetIfStopped ?? Effect.void;
+              }),
+            );
+            const tracked = yield* trackDurableLedger(processLedger, pid, owner);
+            entry.tracked = tracked;
+            if (entry.closed) {
+              yield* tracked.forgetIfStopped;
+            }
+          });
+      }),
+    });
+  });
 
 export const make = Effect.fn("ProviderProcessSupervisor.make")(function* (
   host: ProviderProcessHost,
   options: ProviderProcessSupervisorOptions = {},
 ) {
   if (host.platform !== "darwin" && host.platform !== "linux") {
-    return recordingOnly(host.serverPid);
+    return yield* makeRecordingOnly(host.serverPid, options);
   }
   const activeEntries = new Set<{
     readonly ledger: DescendantLedger;
-    readonly tracked: ProviderProcessLedger.TrackedProviderProcessHandle;
+    tracked: ProviderProcessLedger.TrackedProviderProcessHandle | undefined;
+    closed: boolean;
   }>();
   const lower = (pid: number) => {
     try {
@@ -203,14 +248,15 @@ export const make = Effect.fn("ProviderProcessSupervisor.make")(function* (
     if (activeEntries.size === 0) return;
     const sample = yield* readSample;
     if (sample === undefined) return;
+    const livePidsInTable = new Set(sample.table.map((row) => row.pid));
+    const livePgidsInTable = new Set(sample.table.map((row) => row.pgid));
     for (const entry of activeEntries) {
+      if (entry.closed) continue;
       observe(entry.ledger, sample);
-      if (entry.ledger.processes.size > 1 || entry.ledger.groups.size > 0) {
-        yield* entry.tracked.updateDescendants(
-          [...entry.ledger.processes.keys()],
-          [...entry.ledger.groups],
-        );
-      }
+      if (entry.tracked === undefined) continue;
+      const livePids = [...entry.ledger.processes.keys()].filter((pid) => livePidsInTable.has(pid));
+      const liveGroups = [...entry.ledger.groups].filter((pgid) => livePgidsInTable.has(pgid));
+      yield* entry.tracked.updateDescendants(livePids, liveGroups);
     }
   });
   yield* sampleAll.pipe(
@@ -260,17 +306,30 @@ export const make = Effect.fn("ProviderProcessSupervisor.make")(function* (
           }
           lower(pid);
           yield* recordOwner(reservation, owners, pid, owner);
-          const tracked = yield* trackDurableLedger(processLedger, pid, owner);
           const ledger = makeDescendantLedger(pid);
-          const entry = { ledger, tracked };
+          const entry: {
+            readonly ledger: DescendantLedger;
+            tracked: ProviderProcessLedger.TrackedProviderProcessHandle | undefined;
+            closed: boolean;
+          } = { ledger, tracked: undefined, closed: false };
           activeEntries.add(entry);
+          // Register cleanup BEFORE awaiting durable ledger observation/write so an interrupt
+          // during track still reaps the runtime's descendants.
           yield* Scope.addFinalizer(
             reservation,
-            reap(ledger).pipe(
-              Effect.andThen(tracked.forgetIfStopped),
-              Effect.ensuring(Effect.sync(() => activeEntries.delete(entry))),
-            ),
+            Effect.suspend(() => {
+              entry.closed = true;
+              activeEntries.delete(entry);
+              return reap(ledger).pipe(
+                Effect.andThen(Effect.suspend(() => entry.tracked?.forgetIfStopped ?? Effect.void)),
+              );
+            }),
           );
+          const tracked = yield* trackDurableLedger(processLedger, pid, owner);
+          entry.tracked = tracked;
+          if (entry.closed) {
+            yield* tracked.forgetIfStopped;
+          }
         });
     }),
   });

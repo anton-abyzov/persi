@@ -96,9 +96,9 @@ export interface ProviderProcessLedgerHost {
   readonly ownerId: string | undefined;
   /** Full OS process table, or undefined when it cannot be read reliably. */
   readonly readProcesses: Effect.Effect<ReadonlyArray<ObservedProcess> | undefined>;
-  /** Optional single-pid fast path used during `track` and `forgetIfStopped`. */
+  /** Optional single-pid fast path used during `track` and `updateDescendants`. */
   readonly observePid?: (pid: number) => Effect.Effect<ObservedProcess | undefined>;
-  /** Optional POSIX environment reader used as secondary orphan discovery during startup recovery. */
+  /** Optional POSIX environment reader used as secondary orphan discovery and keep-flag checks. */
   readonly readProcessEnvironment?: (
     processes: ReadonlyArray<ObservedProcess>,
   ) => Effect.Effect<ReadonlyMap<number, ProcessEnvTags> | undefined>;
@@ -130,7 +130,7 @@ export interface MatchedTargets {
 // ---------------------------------------------------------------------------
 
 const DARWIN_PS_LINE =
-  /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s?(.*)$/u;
+  /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(.*)$/u;
 
 export function parseDarwinProcessTable(output: string): ReadonlyArray<ObservedProcess> {
   const rows: Array<ObservedProcess> = [];
@@ -144,7 +144,7 @@ export function parseDarwinProcessTable(output: string): ReadonlyArray<ObservedP
       uid: Number(match[4]),
       zombie: match[5]!.startsWith("Z"),
       startTime: match[6]!.replace(/\s+/gu, " "),
-      command: (match[7] ?? "").trimEnd(),
+      command: (match[7] ?? "").trim(),
     });
   }
   return rows;
@@ -207,14 +207,15 @@ export function parseDarwinPsEnvironments(
   const rowsByPid = new Map<number, string>();
   for (const line of stdout.split("\n")) {
     const match = /^\s*(\d+)\s+(.*)$/.exec(line);
-    if (match !== null) rowsByPid.set(Number(match[1]), match[2]!);
+    if (match !== null) rowsByPid.set(Number(match[1]), match[2]!.trim());
   }
   const result = new Map<number, ProcessEnvTags>();
   for (const proc of processes) {
-    if (!proc.command) continue;
+    const cmd = proc.command.trim();
+    if (!cmd) continue;
     const row = rowsByPid.get(proc.pid);
-    if (row === undefined || !row.startsWith(`${proc.command} `)) continue;
-    const tags = parseEnvTokens(row.slice(proc.command.length + 1).split(/\s+/));
+    if (row === undefined || !row.startsWith(`${cmd} `)) continue;
+    const tags = parseEnvTokens(row.slice(cmd.length + 1).split(/\s+/));
     if (tags !== undefined) result.set(proc.pid, tags);
   }
   return result;
@@ -307,10 +308,9 @@ function commandBasename(token: string): string {
 }
 
 /**
- * Checks whether a live process's command line is consistent with a recorded one.
- * Allows processes that rewrite `process.title` (e.g., `node /path/to/claude` -> `claude`)
- * while rejecting unrelated binaries or different scripts under the same interpreter
- * during same-second PID reuse.
+ * Compares two command strings heuristically. Not used to discard processes in
+ * `matchesRecordedProcess`, because script launchers (`env node`, `/bin/sh`)
+ * `exec()` in place while keeping the same `(pid, startTime, uid)`.
  */
 export function commandsCompatible(recordedCommand: string, liveCommand: string): boolean {
   const recorded = recordedCommand.trim();
@@ -325,15 +325,12 @@ export function commandsCompatible(recordedCommand: string, liveCommand: string)
 
   if (recordedBase.length > 0 && recordedBase === liveBase) {
     if (!GENERIC_INTERPRETERS.has(recordedBase)) return true;
-    // Generic interpreter (e.g. `node a.js` vs `node b.js`): require matching script/second token.
     const recordedArg = recordedTokens[1]?.toLowerCase() ?? "";
     const liveArg = liveTokens[1]?.toLowerCase() ?? "";
     if (recordedArg.length === 0 || liveArg.length === 0) return true;
     return recordedArg === liveArg || commandBasename(recordedArg) === commandBasename(liveArg);
   }
 
-  // Allow `process.title` changes where the live command is a short single token
-  // naming a binary or script present in the recorded argv (e.g. `claude`).
   if (
     liveTokens.length === 1 &&
     liveBase.length >= 3 &&
@@ -344,11 +341,26 @@ export function commandsCompatible(recordedCommand: string, liveCommand: string)
   return false;
 }
 
+/**
+ * Excludes OS system daemons and installed GUI apps (e.g. Chrome, another
+ * Persi.app instance) matching `resourceTelemetry/LeftoverProcesses.ts`.
+ */
 export function isSystemProtectedCommand(command: string, platform: NodeJS.Platform): boolean {
   const trimmed = command.trim();
-  return platform === "darwin" && trimmed.startsWith("/System/");
+  if (platform !== "darwin") return false;
+  return (
+    trimmed.startsWith("/System/") ||
+    trimmed.startsWith("/Applications/") ||
+    /^\/Users\/[^/]+\/Applications\//u.test(trimmed)
+  );
 }
 
+/**
+ * Matches a live OS process against a recorded identity by `(pid, startTime, uid)`.
+ * Like `ownedProcessTree.ts`, a process that `exec()`s in place (e.g. `/usr/bin/env node`
+ * -> `node`, `/bin/sh` -> `node`, or `process.title = "pi"`) keeps the same pid, start
+ * time, and uid and is still the same process.
+ */
 export function matchesRecordedProcess(
   recorded: RecordedProcess,
   live: ObservedProcess | undefined,
@@ -362,8 +374,7 @@ export function matchesRecordedProcess(
     if (recorded.uid !== undefined && live.uid !== null && live.uid !== recorded.uid) return false;
     if (myUid !== null && live.uid !== null && live.uid !== myUid) return false;
   }
-  if (isSystemProtectedCommand(live.command, platform)) return false;
-  return commandsCompatible(recorded.command, live.command);
+  return !isSystemProtectedCommand(live.command, platform);
 }
 
 export function computeProtectedPids(
@@ -407,7 +418,7 @@ export function computeServerDescendants(
   return descendants;
 }
 
-function childStartedAfterParent(
+export function childStartedAfterParent(
   parent: ObservedProcess,
   child: ObservedProcess,
   platform: NodeJS.Platform,
@@ -453,8 +464,9 @@ export function resolveLiveTargetsForEntry(input: {
   readonly myUid: number | null;
   readonly protectedPids: ReadonlySet<number>;
   readonly extraMatched?: ReadonlyMap<number, RecordedProcess>;
+  readonly envMap?: ReadonlyMap<number, ProcessEnvTags>;
 }): MatchedTargets {
-  const { entry, table, platform, serverPid, serverPgid, myUid, protectedPids } = input;
+  const { entry, table, platform, serverPid, serverPgid, myUid, protectedPids, envMap } = input;
   const byPid = new Map<number, ObservedProcess>();
   const childrenByPpid = new Map<number, Array<ObservedProcess>>();
   const membersByPgid = new Map<number, Array<ObservedProcess>>();
@@ -473,10 +485,31 @@ export function resolveLiveTargetsForEntry(input: {
     }
   }
 
+  // Any process marked PERSI_KEEP_PROCESS=1 and its entire live subtree are excluded.
+  const keptPids = new Set<number>();
+  if (envMap !== undefined) {
+    const keptQueue: Array<number> = [];
+    for (const [pid, tags] of envMap) {
+      if (tags.keep === true && !keptPids.has(pid)) {
+        keptPids.add(pid);
+        keptQueue.push(pid);
+      }
+    }
+    while (keptQueue.length > 0) {
+      const parentPid = keptQueue.pop()!;
+      for (const child of childrenByPpid.get(parentPid) ?? []) {
+        if (!keptPids.has(child.pid)) {
+          keptPids.add(child.pid);
+          keptQueue.push(child.pid);
+        }
+      }
+    }
+  }
+
   const matched = new Map<number, ObservedProcess>();
   const queue: Array<ObservedProcess> = [];
   const admit = (row: ObservedProcess) => {
-    if (row.zombie || row.pid <= 1 || protectedPids.has(row.pid)) return;
+    if (row.zombie || row.pid <= 1 || protectedPids.has(row.pid) || keptPids.has(row.pid)) return;
     if (platform !== "win32" && myUid !== null && row.uid !== null && row.uid !== myUid) return;
     if (isSystemProtectedCommand(row.command, platform)) return;
     if (matched.has(row.pid)) return;
@@ -500,7 +533,7 @@ export function resolveLiveTargetsForEntry(input: {
     while (queue.length > 0) {
       const parent = queue.shift()!;
       for (const child of childrenByPpid.get(parent.pid) ?? []) {
-        if (child.zombie || matched.has(child.pid)) continue;
+        if (child.zombie || matched.has(child.pid) || keptPids.has(child.pid)) continue;
         if (!childStartedAfterParent(parent, child, platform)) continue;
         admit(child);
       }
@@ -523,7 +556,12 @@ export function resolveLiveTargetsForEntry(input: {
         continue;
       }
       if (!members.some((member) => matched.has(member.pid))) continue;
-      eligibleGroups.add(pgid);
+      const hasKeptOrProtectedMember = members.some(
+        (member) => keptPids.has(member.pid) || isSystemProtectedCommand(member.command, platform),
+      );
+      if (!hasKeptOrProtectedMember) {
+        eligibleGroups.add(pgid);
+      }
       for (const member of members) admit(member);
     }
     walkChildren();

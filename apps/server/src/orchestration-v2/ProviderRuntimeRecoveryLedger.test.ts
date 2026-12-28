@@ -158,7 +158,11 @@ it.effect(
 
     const ledgerMock: ProviderProcessLedger.ProviderProcessLedgerShape = {
       track: () =>
-        Effect.succeed({ updateDescendants: () => Effect.void, forgetIfStopped: Effect.void }),
+        Effect.succeed({
+          updateDescendants: () => Effect.void,
+          refreshDescendants: Effect.void,
+          forgetIfStopped: Effect.void,
+        }),
       reapBeforeRecovery: (input) =>
         Effect.sync(() => {
           order.push(`reap:${input.recoveringThreadIds.join(",")}`);
@@ -247,7 +251,11 @@ it.effect(
     const mcpLayer = makeMcpRegistryLayer();
     const ledgerMock: ProviderProcessLedger.ProviderProcessLedgerShape = {
       track: () =>
-        Effect.succeed({ updateDescendants: () => Effect.void, forgetIfStopped: Effect.void }),
+        Effect.succeed({
+          updateDescendants: () => Effect.void,
+          refreshDescendants: Effect.void,
+          forgetIfStopped: Effect.void,
+        }),
       reapBeforeRecovery: () =>
         Effect.succeed({
           inspectedEntries: 1,
@@ -339,6 +347,7 @@ it.effect(
             track: () =>
               Effect.succeed({
                 updateDescendants: () => Effect.void,
+                refreshDescendants: Effect.void,
                 forgetIfStopped: Effect.void,
               }),
             reapBeforeRecovery: reapSpy,
@@ -437,7 +446,11 @@ it.effect(
 
     const ledgerMock: ProviderProcessLedger.ProviderProcessLedgerShape = {
       track: () =>
-        Effect.succeed({ updateDescendants: () => Effect.void, forgetIfStopped: Effect.void }),
+        Effect.succeed({
+          updateDescendants: () => Effect.void,
+          refreshDescendants: Effect.void,
+          forgetIfStopped: Effect.void,
+        }),
       reapBeforeRecovery: () =>
         Effect.succeed({
           inspectedEntries: 3,
@@ -600,7 +613,11 @@ it.effect(
 
     const ledgerMock: ProviderProcessLedger.ProviderProcessLedgerShape = {
       track: () =>
-        Effect.succeed({ updateDescendants: () => Effect.void, forgetIfStopped: Effect.void }),
+        Effect.succeed({
+          updateDescendants: () => Effect.void,
+          refreshDescendants: Effect.void,
+          forgetIfStopped: Effect.void,
+        }),
       reapBeforeRecovery: () =>
         Effect.succeed({
           inspectedEntries: 0,
@@ -723,6 +740,93 @@ const killQuietly = (pid: number): void => {
     // ignore
   }
 };
+
+it.effect(
+  "preserves MCP bearer tokens on a clean update restart when no dead-owner process or live runtime survived",
+  () => {
+    const cleanThreadId = ThreadId.make("thread-clean-update-restart");
+    const baseProjection = makeRunningProjection({ threadId: cleanThreadId });
+    const cleanProjection: ProjectionStore.ProjectionRuntimeRecoveryState = {
+      ...baseProjection,
+      runs: baseProjection.runs.map((run) => ({ ...run, status: "interrupted" as const })),
+      providerSessions: baseProjection.providerSessions.map((session) => ({
+        ...session,
+        status: "stopped" as const,
+      })),
+    };
+    const mcpLayer = makeMcpRegistryLayer();
+    const ledgerMock: ProviderProcessLedger.ProviderProcessLedgerShape = {
+      track: () =>
+        Effect.succeed({
+          updateDescendants: () => Effect.void,
+          refreshDescendants: Effect.void,
+          forgetIfStopped: Effect.void,
+        }),
+      reapBeforeRecovery: () =>
+        Effect.succeed({
+          inspectedEntries: 0,
+          clearedEntries: 0,
+          skippedLiveOwnerEntries: 0,
+          stoppedPids: [],
+          stoppedThreadIds: [],
+          blocked: [],
+          isBlocked: () => false,
+          blockedReasonFor: () => undefined,
+        }),
+      isThreadBlocked: () => false,
+      ensureClearedForThread: () => Effect.succeed({ cleared: true }),
+    };
+
+    const layer = Layer.mergeAll(
+      mcpLayer,
+      ProviderRuntimeRecovery.layer.pipe(
+        Layer.provide(ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true })),
+        Layer.provide(Layer.succeed(ProviderProcessLedger.ProviderProcessLedger, ledgerMock)),
+        Layer.provide(mcpLayer),
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getRecoveryThreadIds: () => Effect.succeed([cleanThreadId]),
+              getRuntimeRecoveryProjection: () => Effect.succeed(cleanProjection),
+            }),
+            Layer.mock(EventSink.EventSinkV2)({
+              commitCommand: () =>
+                Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never),
+            }),
+            IdAllocator.layer,
+            Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
+              runRecoveryOnce: Effect.succeed(false),
+            }),
+            Layer.mock(EffectOutbox.EffectOutboxV2)({
+              listByCommandId: () => Effect.succeed([]),
+              cancelUnsettled: () => Effect.succeed([]),
+              signalCancellations: () => Effect.void,
+              reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
+            }),
+          ),
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const mcpRegistry = yield* McpSessionRegistry.McpSessionRegistry;
+      const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+
+      const existingToken = extractBearerToken(
+        yield* mcpRegistry.issue({
+          threadId: cleanThreadId,
+          providerInstanceId: CLAUDE_INSTANCE,
+        }),
+      );
+      assert.isDefined(yield* mcpRegistry.resolve(existingToken));
+
+      yield* recovery.reconcile("startup");
+
+      // Clean shutdown/update restart with no surviving process must NOT rotate the thread's MCP token.
+      assert.isDefined(yield* mcpRegistry.resolve(existingToken));
+    }).pipe(Effect.provide(layer));
+  },
+);
 
 if (isPosix) {
   it.live(

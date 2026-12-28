@@ -646,22 +646,26 @@ export const make = Effect.gen(function* () {
           ),
         );
       // Confirm surviving provider processes from a dead prior server exited before
-      // reconciling or resuming any thread, and retire crashed threads' MCP tokens.
+      // reconciling or resuming any thread. Retire MCP tokens only for threads with
+      // dead-owner survivors/blocks or abruptly cut live runtime state so clean update
+      // restarts keep existing MCP sessions valid.
       const reapResult =
         trigger === "startup"
           ? yield* processLedger.reapBeforeRecovery({ recoveringThreadIds: threadIds })
           : undefined;
-      if (trigger === "startup") {
-        const threadsToInvalidate = new Set<ThreadId>(threadIds);
-        for (const stoppedThreadId of reapResult?.stoppedThreadIds ?? []) {
-          threadsToInvalidate.add(ThreadId.make(stoppedThreadId));
+      const invalidatedThreadIds = new Set<string>();
+      if (trigger === "startup" && reapResult !== undefined) {
+        const survivorThreadIds = new Set<ThreadId>();
+        for (const stoppedThreadId of reapResult.stoppedThreadIds) {
+          survivorThreadIds.add(ThreadId.make(stoppedThreadId));
         }
-        for (const blocked of reapResult?.blocked ?? []) {
+        for (const blocked of reapResult.blocked) {
           if (blocked.threadId !== undefined) {
-            threadsToInvalidate.add(ThreadId.make(blocked.threadId));
+            survivorThreadIds.add(ThreadId.make(blocked.threadId));
           }
         }
-        for (const threadId of threadsToInvalidate) {
+        for (const threadId of survivorThreadIds) {
+          invalidatedThreadIds.add(threadId);
           yield* invalidateThreadMcpCredentials(threadId);
         }
       }
@@ -684,6 +688,19 @@ export const make = Effect.gen(function* () {
         );
         const providerInstanceId = recoveryProviderInstanceId(projection);
         const blockedReason = reapResult?.blockedReasonFor(threadId, providerInstanceId);
+        const hadUncleanRuntime =
+          nonterminalRuns(projection).length > 0 ||
+          projection.providerSessions.some(
+            (candidate) => candidate.status !== "stopped" && candidate.status !== "error",
+          );
+        if (
+          trigger === "startup" &&
+          (hadUncleanRuntime || blockedReason !== undefined) &&
+          !invalidatedThreadIds.has(threadId)
+        ) {
+          invalidatedThreadIds.add(threadId);
+          yield* invalidateThreadMcpCredentials(threadId);
+        }
         if (blockedReason !== undefined) {
           yield* Effect.logWarning(
             "Withholding thread auto-resume until prior provider process exit is confirmed",

@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from "@effect/vitest";
 import * as ProviderProcessLedger from "./ProviderProcessLedger.ts";
 import {
   commandsCompatible,
+  isSystemProtectedCommand,
   parseDarwinProcessTable,
   parseDarwinPsEnvironments,
   parseLinuxProcStat,
@@ -140,11 +141,12 @@ const makeSimulatedHost = (input: {
 };
 
 describe("ProviderProcessLedger parsing & identity helpers", () => {
-  it("parses macOS ps output with spaces and detects zombies", () => {
+  it("parses real macOS padded ps lstart output and detects zombies", () => {
+    // Real macOS `ps -ww -o pid=,ppid=,pgid=,uid=,stat=,lstart=,args=` pads lstart with extra spaces.
     const output = [
-      "  100     1   100   501 S    Sun Dec 27 23:01:02 2026 /usr/local/bin/node /app/server.mjs",
-      "  200   100   200   501 Z    Sun Dec 27 23:01:05 2026 (claude)",
-      "  300     1   300   501 SN   Sun Dec 27 23:01:09 2026 /opt/homebrew/bin/codex app-server --listen stdio://",
+      "  100     1   100   501 S    Sun Dec 27 23:01:02 2026    /usr/local/bin/node /app/server.mjs",
+      "  200   100   200   501 Z    Sun Dec 27 23:01:05 2026    (claude)",
+      "  300     1   300   501 SN   Sun Dec 27 23:01:09 2026    /opt/homebrew/bin/codex app-server --listen stdio://",
     ].join("\n");
     const rows = parseDarwinProcessTable(output);
     expect(rows).toEqual([
@@ -194,22 +196,34 @@ describe("ProviderProcessLedger parsing & identity helpers", () => {
     });
   });
 
-  it("parses macOS ps -E and Linux /proc environ tags safely", () => {
-    const processes: ObservedProcess[] = [
-      {
-        pid: 555,
-        ppid: 1,
-        pgid: 555,
-        uid: 501,
-        zombie: false,
-        startTime: "Sun Dec 27 23:01:02 2026",
-        command: "/usr/bin/node /tmp/worker.mjs",
-      },
-    ];
+  it("parses macOS ps -E from padded ps table rows and Linux /proc environ tags safely", () => {
+    const paddedPs =
+      "  555     1   555   501 S    Sun Dec 27 23:01:02 2026    /usr/bin/node /tmp/worker.mjs\n";
+    const processes = parseDarwinProcessTable(paddedPs);
     const psE =
       "  555 /usr/bin/node /tmp/worker.mjs SPECWEAVE_STUDIO_PROCESS_OWNER=owner-1 SPECWEAVE_STUDIO_THREAD_ID=thread-9\n";
     const darwinTags = parseDarwinPsEnvironments(psE, processes);
     expect(darwinTags.get(555)).toEqual({ ownerId: "owner-1", threadId: "thread-9" });
+
+    expect(
+      isSystemProtectedCommand("/System/Library/CoreServices/Finder.app/Finder", "darwin"),
+    ).toBe(true);
+    expect(
+      isSystemProtectedCommand(
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "darwin",
+      ),
+    ).toBe(true);
+    expect(isSystemProtectedCommand("/Applications/Persi.app/Contents/MacOS/Persi", "darwin")).toBe(
+      true,
+    );
+    expect(
+      isSystemProtectedCommand(
+        "/Users/anton/Applications/Custom.app/Contents/MacOS/Custom",
+        "darwin",
+      ),
+    ).toBe(true);
+    expect(isSystemProtectedCommand("/opt/homebrew/bin/claude --stdio", "darwin")).toBe(false);
 
     const linuxTags = parseProcEnvironString(
       "PATH=/usr/bin\0SPECWEAVE_STUDIO_PROCESS_OWNER=owner-2\0SPECWEAVE_STUDIO_THREAD_ID=thread-3\0PERSI_KEEP_PROCESS=1\0",
@@ -411,15 +425,15 @@ describe("ProviderProcessLedger simulated crash recovery", () => {
               startTime: "Sun Dec 27 23:08:50 2026",
               command: "/usr/local/bin/node /app/provider.mjs",
             },
-            // Same PID + same startTime (same second), but different script under node!
+            // Same PID + same startTime, but different UID (must NEVER be signalled).
             {
               pid: 301,
               ppid: 1,
               pgid: 301,
-              uid: 501,
+              uid: 502,
               zombie: false,
               startTime: "Sun Dec 27 22:05:01 2026",
-              command: "/usr/local/bin/node /Users/anton/unrelated.mjs",
+              command: "/usr/local/bin/node /app/tool.mjs",
             },
           ],
         });
@@ -442,6 +456,144 @@ describe("ProviderProcessLedger simulated crash recovery", () => {
         NodeFS.rmSync(stateDir, { recursive: true, force: true });
       }
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "still matches and stops a provider that exec()d in place (env node -> node, sh -> pi) while excluding /Applications/",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir();
+        try {
+          const realStateDir = NodeFS.realpathSync(stateDir);
+          const start = "Sun Dec 27 23:05:00 2026";
+          writeRawEntry(realStateDir, {
+            version: 1,
+            id: "310-1-exec-codex",
+            stateDir: realStateDir,
+            owner: { pid: 100, startTime: "Sun Dec 27 23:00:00 2026" },
+            root: {
+              pid: 310,
+              startTime: start,
+              pgid: 310,
+              command: "/usr/bin/env node /opt/homebrew/bin/codex app-server",
+              uid: 501,
+            },
+            ownsRootGroup: true,
+            groups: [],
+            descendants: [
+              {
+                pid: 311,
+                startTime: start,
+                pgid: 311,
+                command: "/bin/sh /usr/local/bin/pi --mode rpc",
+                uid: 501,
+              },
+            ],
+            threadId: "thread-exec",
+            shared: false,
+            recordedAtMs: 1_000,
+          });
+
+          const envMap = new Map<number, ProcessEnvTags>([
+            [
+              320,
+              {
+                ownerId: "owner-test-instance",
+                threadId: "thread-exec",
+              },
+            ],
+            [
+              321,
+              {
+                ownerId: "owner-test-instance",
+                threadId: "thread-exec",
+              },
+            ],
+          ]);
+
+          const sim = makeSimulatedHost({
+            serverPid: 900,
+            envMap,
+            initialTable: [
+              {
+                pid: 900,
+                ppid: 1,
+                pgid: 900,
+                uid: 501,
+                zombie: false,
+                startTime: "Sun Dec 27 23:09:00 2026",
+                command: "node server.mjs",
+              },
+              // Same (pid, startTime, uid) after exec() replaced /usr/bin/env with node.
+              {
+                pid: 310,
+                ppid: 1,
+                pgid: 310,
+                uid: 501,
+                zombie: false,
+                startTime: start,
+                command: "node /opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+              },
+              // Same (pid, startTime, uid) after exec() and process.title = "pi" (<3 chars).
+              {
+                pid: 311,
+                ppid: 1,
+                pgid: 311,
+                uid: 501,
+                zombie: false,
+                startTime: start,
+                command: "pi",
+              },
+              // Installed GUI apps carrying inherited thread env must NEVER be targeted.
+              {
+                pid: 320,
+                ppid: 1,
+                pgid: 320,
+                uid: 501,
+                zombie: false,
+                startTime: start,
+                command: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+              },
+              {
+                pid: 321,
+                ppid: 1,
+                pgid: 321,
+                uid: 501,
+                zombie: false,
+                startTime: start,
+                command: "/Applications/Persi.app/Contents/MacOS/Persi",
+              },
+            ],
+            onSignal: (target, _signal, table) => {
+              for (let i = table.length - 1; i >= 0; i -= 1) {
+                const row = table[i]!;
+                if (
+                  (target.kind === "group" && row.pgid === target.pgid) ||
+                  (target.kind === "process" && row.pid === target.pid)
+                ) {
+                  table.splice(i, 1);
+                }
+              }
+            },
+          });
+
+          const ledger = yield* ProviderProcessLedger.make({
+            stateDir: realStateDir,
+            host: sim.host,
+            options: { graceMs: 100, confirmMs: 100, pollIntervalMs: 50 },
+          });
+          const result = yield* ledger.reapBeforeRecovery({
+            recoveringThreadIds: ["thread-exec"],
+          });
+
+          expect(result.clearedEntries).toBe(1);
+          expect(result.blocked).toEqual([]);
+          expect([...result.stoppedPids].sort((a, b) => a - b)).toEqual([310, 311]);
+          expect(sim.getTable().map((row) => row.pid)).toEqual([900, 320, 321]);
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect(
@@ -895,6 +1047,11 @@ describe("ProviderProcessLedger simulated crash recovery", () => {
   );
 });
 
+const buildExecLauncherScript = (execPath: string, readyFile: string): string =>
+  `sleep 0.25; exec ${JSON.stringify(execPath)} -e ${JSON.stringify(
+    `require("node:fs").writeFileSync(${JSON.stringify(readyFile)}, String(process.pid)); setInterval(() => {}, 1000);`,
+  )}`;
+
 const hostPlatform = HostProcessPlatform.defaultValue();
 const livePosixDescribe =
   hostPlatform === "darwin" || hostPlatform === "linux" ? describe : describe.skip;
@@ -1043,6 +1200,81 @@ livePosixDescribe("ProviderProcessLedger live synthetic parent-loss reproduction
           expect(NodeFS.statSync(grandchildHeartbeat).size).toBeGreaterThan(gSizeBefore);
         } finally {
           for (const pid of trackedPids) killBestEffort(pid);
+          NodeFS.rmSync(scratchDir, { recursive: true, force: true });
+        }
+      }).pipe(
+        Effect.provide(
+          Layer.merge(NodeServices.layer, Layer.succeed(HostProcessPlatform, hostPlatform)),
+        ),
+      ),
+  );
+
+  it.live(
+    "matches and stops a real launcher that exec()s into another binary (/bin/sh -> node) after parent death",
+    () =>
+      Effect.gen(function* () {
+        const scratchDir = makeTempDir();
+        const stateDir = NodePath.join(scratchDir, "state");
+        NodeFS.mkdirSync(stateDir, { recursive: true });
+        const realStateDir = NodeFS.realpathSync(stateDir);
+        const readyFile = NodePath.join(scratchDir, "exec-ready.txt");
+        const trackedPids = new Set<number>();
+
+        try {
+          // Spawn a /bin/sh launcher that sleeps briefly so `track` records `/bin/sh ...`,
+          // then exec()s in place into `node`, keeping the exact same PID and startTime.
+          const oldServer = NodeChildProcess.spawn(
+            process.execPath,
+            ["-e", "setInterval(() => {}, 1000);"],
+            { stdio: "ignore" },
+          );
+          expect(oldServer.pid).toBeDefined();
+          trackedPids.add(oldServer.pid!);
+
+          const execScript = buildExecLauncherScript(process.execPath, readyFile);
+          const launcher = NodeChildProcess.spawn("/bin/sh", ["-c", execScript], {
+            detached: true,
+            stdio: "ignore",
+          });
+          expect(launcher.pid).toBeDefined();
+          trackedPids.add(launcher.pid!);
+
+          const realHost = yield* ProviderProcessLedger.makeDefaultHost;
+          const oldServerLedger = yield* ProviderProcessLedger.make({
+            stateDir: realStateDir,
+            host: { ...realHost, serverPid: oldServer.pid! },
+          });
+          yield* oldServerLedger.track({
+            pid: launcher.pid!,
+            threadId: "thread-live-exec",
+          });
+          expect(listEntryFiles(realStateDir)).toHaveLength(1);
+
+          // Wait until `/bin/sh` has exec()d into `node` (same PID, new command line).
+          yield* Effect.promise(() => waitForCondition(() => NodeFS.existsSync(readyFile), 5_000));
+          expect(Number(NodeFS.readFileSync(readyFile, "utf8").trim())).toBe(launcher.pid);
+
+          // Abruptly kill old server and verify recovery still matches & kills the exec'd node process.
+          process.kill(oldServer.pid!, "SIGKILL");
+          yield* Effect.promise(() => waitForCondition(() => !isPidAlive(oldServer.pid!), 3_000));
+          expect(isPidAlive(launcher.pid!)).toBe(true);
+
+          const newServerLedger = yield* ProviderProcessLedger.make({
+            stateDir: realStateDir,
+            host: realHost,
+            options: { graceMs: 300, confirmMs: 1_500, pollIntervalMs: 50 },
+          });
+          const result = yield* newServerLedger.reapBeforeRecovery({
+            recoveringThreadIds: ["thread-live-exec"],
+          });
+
+          expect(result.clearedEntries).toBe(1);
+          expect(result.blocked).toEqual([]);
+          expect(result.stoppedPids).toContain(launcher.pid!);
+          expect(isPidAlive(launcher.pid!)).toBe(false);
+          expect(listEntryFiles(realStateDir)).toEqual([]);
+        } finally {
+          for (const pid of trackedPids) killPidQuietly(pid);
           NodeFS.rmSync(scratchDir, { recursive: true, force: true });
         }
       }).pipe(
