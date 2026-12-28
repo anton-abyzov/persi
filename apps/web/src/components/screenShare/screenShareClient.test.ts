@@ -56,6 +56,7 @@ async function rig(options?: {
   readonly deviceKey?: boolean;
   readonly inboundMaxBytes?: number;
   readonly announce?: () => Promise<unknown>;
+  readonly takeOver?: string;
 }) {
   const device = await makeDeviceKey();
   const machineKey = newScreenShareMachineKey();
@@ -128,6 +129,7 @@ async function rig(options?: {
       drawn.push(header.seq);
     },
     clear: () => void order.push("clear"),
+    ...(options?.takeOver === undefined ? {} : { takeOver: options.takeOver }),
     ...(options?.inboundMaxBytes === undefined ? {} : { inboundMaxBytes: options.inboundMaxBytes }),
   });
   session.start();
@@ -203,6 +205,7 @@ async function rig(options?: {
     };
     return {
       code: accepted.code,
+      takeOver: accepted.takeOver,
       knowsMachine: start.hello.knowsMachine,
       say: (type: number, value: unknown) => say(type, encoder.encode(JSON.stringify(value))),
       arrive: (type: number, value: unknown) => arrive(type, encoder.encode(JSON.stringify(value))),
@@ -898,5 +901,16 @@ describe("lock-screen requests over the sealed viewer channel", () => {
     await r.session.idle();
     expect(done).toHaveBeenCalledWith("unsent");
     expect(await r.machine.heard()).toEqual([]);
+  });
+
+  it("signs an optional take-over token into the handshake proof (2090)", async () => {
+    const token = "takeover_token_0123456789";
+    const withToken = await rig({ pin: "own", takeOver: token });
+    const mWith = await withToken.machine();
+    expect(mWith?.takeOver).toBe(token);
+
+    const withoutToken = await rig({ pin: "own" });
+    const mWithout = await withoutToken.machine();
+    expect(mWithout?.takeOver).toBeUndefined();
   });
 });

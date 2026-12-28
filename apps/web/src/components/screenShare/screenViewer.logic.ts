@@ -91,6 +91,10 @@ export type ScreenViewerEnd =
       readonly why?: "locked_no_grant";
       /** 2018: what the machine lacks (`ScreenShareHostBlock`), which explains `reason`. */
       readonly block?: string;
+      /** 2090: why the slot was busy (`ScreenShareBusyDetail`: `viewing`, `asking`, `approving`, `preempted`). */
+      readonly busy?: string;
+      /** 2090: one-use token allowing this device to take over a live view. */
+      readonly takeOver?: string;
     }
   /** The machine answered with another key than the one saved on this device. */
   | { readonly kind: "machine_key_changed" }
@@ -546,6 +550,8 @@ function onState(
         reason: state.reason,
         ...(state.why ? { why: state.why } : {}),
         ...(state.block === undefined ? {} : { block: state.block }),
+        ...(state.busy === undefined ? {} : { busy: state.busy }),
+        ...(state.takeOver === undefined ? {} : { takeOver: state.takeOver }),
       });
     case "waiting_for_approval":
       return phase.kind === "connecting"
@@ -1120,7 +1126,7 @@ export const screenViewerTimeLeft = (endsAt: number, now: number): string => {
 
 const REASON_WORDS: Readonly<Record<ScreenShareEndReason, string>> = {
   off: "Screen sharing is off on {machine}. It can only be turned on at that machine, in Persi under Settings > Machines.",
-  busy: "{machine} is already being viewed, or someone there is being asked. Try again in a moment.",
+  busy: "{machine} is busy right now. Try again in a moment.",
   cooldown: "{machine} was asked too often from this device. Wait 10 minutes, then try again.",
   unsupported:
     "{machine} cannot show its screen yet. Screen sharing needs the Persi app on a Mac or a Linux computer.",
@@ -1151,6 +1157,39 @@ const REASON_WORDS: Readonly<Record<ScreenShareEndReason, string>> = {
 };
 
 /** Why the view is over, in words. `{machine}` stands for the machine's name. */
+const busyEndWords = (
+  busy: string,
+  canTakeOver: boolean,
+): { readonly title: string; readonly detail: string } | null => {
+  switch (busy) {
+    case "preempted":
+      return {
+        title: "The view has ended",
+        detail: "Another device took over viewing {machine}.",
+      };
+    case "viewing":
+      return {
+        title: "{machine} is already being viewed",
+        detail: canTakeOver
+          ? "Another device is viewing {machine}. You can take over to view it here instead."
+          : "Another device is currently viewing {machine}. Try again in a moment.",
+      };
+    case "asking":
+      return {
+        title: "Someone else is waiting to view {machine}",
+        detail: "Another device is waiting for approval at {machine}. Try again in a moment.",
+      };
+    case "approving":
+      return {
+        title: "Approval in progress at {machine}",
+        detail:
+          "Someone at {machine} is currently approving another device. Try again in a moment.",
+      };
+    default:
+      return null;
+  }
+};
+
 export const screenViewerEndWords = (
   end: ScreenViewerEnd,
   /** 2018: the machine's system; a Mac when it is not told. */
@@ -1158,6 +1197,10 @@ export const screenViewerEndWords = (
 ): { readonly title: string; readonly detail: string } => {
   switch (end.kind) {
     case "reason":
+      if (end.reason === "busy" && end.busy !== undefined) {
+        const specific = busyEndWords(end.busy, end.takeOver !== undefined);
+        if (specific !== null) return specific;
+      }
       return {
         title:
           end.reason === "viewer_ended"

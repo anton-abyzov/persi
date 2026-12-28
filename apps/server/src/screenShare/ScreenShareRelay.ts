@@ -737,6 +737,6 @@ export class ScreenShareRelay<Standing = unknown> {
   }
 
   private endAll(reason: ScreenShareEndReason): void {
-    for (const sid of [...this.sessions.keys()]) this.end(sid, reason, true);
+    for (const sid of this.sessions.keys()) this.end(sid, reason, true);
   }
 }

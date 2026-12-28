@@ -183,16 +183,20 @@ function useViewClaim(
 function ScreenViewerSessionRun({
   environmentId,
   machine,
+  takeOver,
   onClose,
   onRetry,
+  onTakeOver,
   receiptRef,
   finishRef,
   token,
 }: {
   environmentId: EnvironmentId;
   machine: string;
+  takeOver?: string;
   onClose: () => void;
   onRetry: () => void;
+  onTakeOver: (token: string) => void;
   receiptRef: ReceiptRef;
   finishRef: FinishRef;
   token: string;
@@ -273,6 +277,7 @@ function ScreenViewerSessionRun({
         stats.header = header;
       },
       clear: () => clearScreenFrame(canvasRef.current),
+      ...(takeOver === undefined ? {} : { takeOver }),
     });
     sessionRef.current = session;
     session.start();
@@ -288,7 +293,7 @@ function ScreenViewerSessionRun({
       sessionRef.current = null;
       session.dispose();
     };
-  }, [environmentId, measure]);
+  }, [environmentId, measure, takeOver]);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), atLock ? 1_000 : 15_000);
@@ -547,6 +552,7 @@ function ScreenViewerSessionRun({
       }}
       onClose={onClose}
       onRetry={onRetry}
+      onTakeOver={onTakeOver}
       onForgetKey={() => {
         browserMachineKeyPins.forget(environmentId);
         onRetry();
@@ -559,8 +565,10 @@ function ScreenViewerSessionRun({
 function ScreenViewerClaimed(props: {
   environmentId: EnvironmentId;
   machine: string;
+  takeOver?: string;
   onClose: () => void;
   onRetry: () => void;
+  onTakeOver: (token: string) => void;
 }) {
   const receiptRef: ReceiptRef = useRef(null);
   const finishRef: FinishRef = useRef(null);
@@ -596,14 +604,16 @@ export function ScreenViewerRun({
   machine: string;
   onClose: () => void;
 }) {
-  const [attempt, setAttempt] = useState(0);
+  const [attempt, setAttempt] = useState<{ count: number; takeOver?: string }>({ count: 0 });
   return (
     <ScreenViewerClaimed
-      key={attempt}
+      key={attempt.count}
       environmentId={environmentId}
       machine={machine}
+      {...(attempt.takeOver === undefined ? {} : { takeOver: attempt.takeOver })}
       onClose={onClose}
-      onRetry={() => setAttempt((value) => value + 1)}
+      onRetry={() => setAttempt((prev) => ({ count: prev.count + 1 }))}
+      onTakeOver={(token) => setAttempt((prev) => ({ count: prev.count + 1, takeOver: token }))}
     />
   );
 }

@@ -1161,7 +1161,7 @@ export class ScreenShareSessions {
   }
 
   private endChallengers(reason: ScreenShareEndReason, notify = true): void {
-    for (const challenger of [...this.challengers.values()]) {
+    for (const challenger of this.challengers.values()) {
       this.endChallenger(challenger, reason, undefined, notify);
     }
     if (this.promoting !== null) {

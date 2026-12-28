@@ -201,6 +201,7 @@ export function rig(options?: {
     heldExit: null as Promise<void> | null,
     onBlocked: null as ((blocked: ScreenShareTypingBlock | null) => void) | null,
     onExit: null as (() => void) | null,
+    onStop: null as (() => void) | null,
     actions: [] as Array<ScreenShareAction>,
     /** The helper's ready line said it runs actions (false: one built before them). */
     helperActions: true,
@@ -395,6 +396,7 @@ export function rig(options?: {
                   },
                   stop: () => {
                     control.stops += 1;
+                    control.onStop?.();
                     const held = control.heldExit;
                     control.heldExit = null;
                     return held ?? Promise.resolve();

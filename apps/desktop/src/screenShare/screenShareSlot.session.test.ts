@@ -38,12 +38,21 @@ function grantControl(r: Rig, d: Device) {
   });
 }
 
-async function waitUntil(pred: () => boolean) {
-  for (let i = 0; i < 200; i += 1) {
-    if (pred()) return;
-    await new Promise((r) => setTimeout(r, 1));
-  }
-  throw new Error("timed out waiting for condition");
+function nextStop(r: Rig): Promise<void> {
+  const gate = deferred();
+  r.control.onStop = () => {
+    r.control.onStop = null;
+    gate.resolve();
+  };
+  return gate.promise;
+}
+
+function requireTakeOver(
+  state: { readonly phase: string; readonly takeOver?: string } | undefined,
+): string {
+  expect(state?.phase).toBe("ended");
+  expect(state?.takeOver).toBeDefined();
+  return state!.takeOver!;
 }
 
 function deferred<T = void>() {
@@ -217,8 +226,7 @@ describe("screen share slot priority and takeover (2090)", () => {
 
     // 1. Obtain a takeover token for chalA against s1
     const offer = (await connect(r, chalA, { sid: SID2 }))!;
-    const tokenA = offer.states[0]?.phase === "ended" ? offer.states[0].takeOver : undefined;
-    expect(tokenA).toBeDefined();
+    const tokenA = requireTakeOver(offer.states[0]);
 
     // 2. Wrong device (chalB) cannot use chalA's token
     const crossDevice = (await connect(r, chalB, { sid: SID3, takeOver: tokenA }))!;
@@ -231,9 +239,7 @@ describe("screen share slot priority and takeover (2090)", () => {
     await s1.tell(SCREEN_SHARE_RECORD.frameReceived, { seq: 0 });
     const expired = (await connect(r, chalA, { sid: SID2, takeOver: tokenA }))!;
     expect(expired.states[0]?.phase).toBe("ended");
-    const freshToken =
-      expired.states[0]?.phase === "ended" ? expired.states[0].takeOver : undefined;
-    expect(freshToken).toBeDefined();
+    const freshToken = requireTakeOver(expired.states[0]);
     expect(freshToken).not.toBe(tokenA);
 
     // 4. Happy path: chalA uses freshToken and takes over cleanly
@@ -254,9 +260,7 @@ describe("screen share slot priority and takeover (2090)", () => {
 
     // 6. Wrong incumbent: token issued against `taken` becomes invalid once `taken` ends and `inc2` connects
     const offerForB = (await connect(r, chalB, { sid: SID2 }))!;
-    const tokenForTaken =
-      offerForB.states[0]?.phase === "ended" ? offerForB.states[0].takeOver : undefined;
-    expect(tokenForTaken).toBeDefined();
+    const tokenForTaken = requireTakeOver(offerForB.states[0]);
 
     r.sessions.closed(taken.sid);
     await settle(r);
@@ -275,7 +279,7 @@ describe("screen share slot priority and takeover (2090)", () => {
         : undefined;
     expect(revokedToken).toBeDefined();
     r.sessions.removeGrant(chalB.device.thumbprint);
-    const afterRevoke = (await connect(r, chalB, { sid: SID3, takeOver: revokedToken }))!;
+    const afterRevoke = (await connect(r, chalB, { sid: SID3, takeOver: revokedToken! }))!;
     expect(afterRevoke.states).toEqual([{ phase: "ended", reason: "busy", busy: "viewing" }]);
   });
 
@@ -354,16 +358,16 @@ describe("screen share slot priority and takeover (2090)", () => {
 
     // Get takeover token for chal
     const offer = (await connect(r, chal, { sid: SID2 }))!;
-    const token = offer.states[0]?.phase === "ended" ? offer.states[0].takeOver : undefined;
-    expect(token).toBeDefined();
+    const token = requireTakeOver(offer.states[0]);
 
     // Hold helper exit while takeover runs
     const exitGate = deferred();
     r.control.heldExit = exitGate.promise;
 
     // Start takeover and wait until incumbent helper stop is called and suspended on exitGate
+    const stopped = nextStop(r);
     const takeoverPromise = connect(r, chal, { sid: SID3, takeOver: token });
-    await waitUntil(() => r.control.stops === 1);
+    await stopped;
 
     // Update fence must be refused while promotion is in flight
     expect(r.sessions.fenceForUpdate()).toBeNull();
@@ -393,14 +397,14 @@ describe("screen share slot priority and takeover (2090)", () => {
     await s1.tell(SCREEN_SHARE_RECORD.controlRequest, {});
 
     const offer = (await connect(r, chal, { sid: SID2 }))!;
-    const token = offer.states[0]?.phase === "ended" ? offer.states[0].takeOver : undefined;
-    expect(token).toBeDefined();
+    const token = requireTakeOver(offer.states[0]);
 
     const exitGate = deferred();
     r.control.heldExit = exitGate.promise;
 
+    const stopped = nextStop(r);
     const takeoverPromise = connect(r, chal, { sid: SID3, takeOver: token });
-    await waitUntil(() => r.control.stops === 1);
+    await stopped;
 
     // Revoke challenger's grant while incumbent helper is still exiting
     r.sessions.removeGrant(chal.device.thumbprint);
@@ -436,12 +440,13 @@ describe("screen share slot priority and takeover (2090)", () => {
       const s1 = (await connect(r, inc, { sid: SID }))!;
       await s1.tell(SCREEN_SHARE_RECORD.controlRequest, {});
       const offer = (await connect(r, chal, { sid: SID2 }))!;
-      const token = offer.states[0]?.phase === "ended" ? offer.states[0].takeOver : undefined;
+      const token = requireTakeOver(offer.states[0]);
 
       const exitGate = deferred();
       r.control.heldExit = exitGate.promise;
+      const stopped = nextStop(r);
       const takeoverPromise = connect(r, chal, { sid: SID3, takeOver: token });
-      await waitUntil(() => r.control.stops === 1);
+      await stopped;
 
       jarvisActive = true;
       exitGate.resolve();
@@ -459,6 +464,7 @@ describe("screen share slot priority and takeover (2090)", () => {
           features: [],
           front: () => front,
           noDisplay: () => false,
+          openedRemotely: () => false,
           bannerWaitMs: () => 2_000,
         },
       });
@@ -468,7 +474,7 @@ describe("screen share slot priority and takeover (2090)", () => {
           ...d,
           device: {
             ...d.device,
-            shortId: deviceShortIdOfThumbprint(d.device.thumbprint),
+            shortId: deviceShortIdOfThumbprint(d.device.thumbprint) ?? d.device.shortId,
           },
         };
       };

@@ -237,6 +237,8 @@ export interface ScreenViewerViewProps {
   onUnlock?: (record: Uint8Array) => void;
   onClose: () => void;
   onRetry: () => void;
+  /** 2090: retries the view with the host's one-use take-over token. */
+  onTakeOver?: (token: string) => void;
   /** Forgets the key saved for this machine, then views again. */
   onForgetKey: () => void;
 }
@@ -274,6 +276,7 @@ export function ScreenViewerView({
   onUnlock,
   onClose,
   onRetry,
+  onTakeOver,
   onForgetKey,
 }: ScreenViewerViewProps) {
   const tx = useTx();
@@ -677,7 +680,14 @@ export function ScreenViewerView({
                           {tx("Forget saved key and view again")}
                         </Button>
                       ) : null}
-                      {screenViewerCanRetry(end) ? (
+                      {end.kind === "reason" &&
+                      end.reason === "busy" &&
+                      end.takeOver !== undefined &&
+                      onTakeOver !== undefined ? (
+                        <Button onClick={() => onTakeOver(end.takeOver!)} data-screen-take-over="">
+                          {tx("Take over")}
+                        </Button>
+                      ) : screenViewerCanRetry(end) ? (
                         <Button onClick={onRetry}>{tx("View again")}</Button>
                       ) : null}
                       <Button variant="outline" onClick={onClose}>
