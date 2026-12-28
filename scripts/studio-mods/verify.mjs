@@ -7,30 +7,39 @@
 // server in a new temporary home with the example mods plus a probe mod that
 // tries to reach the network, approves them in Settings > Mods, runs a mod
 // command from the palette, and checks the probe never reached the network.
-// No provider credentials exist in the home and no turn is started.
+// It then runs the sandbox probes of verify-probes.mjs: a proposed mod cannot
+// approve itself, a project mod does not run unapproved, and a mod that holds
+// every permission cannot reach the network or navigate.
+// No provider credentials exist in the home. Its only agent is a scripted
+// stand-in (stand-in-agent.mjs), so the one turn that runs reaches no model.
 import * as NodeAssert from "node:assert/strict";
 import * as NodeFS from "node:fs";
-import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 
 import {
   approveListedMods,
   reportDir,
   root,
+  rpcExit,
+  sessionFor,
   startPrivateApp,
   waitForPendingMods,
 } from "./harness.mjs";
+import {
+  NET_PROBE,
+  NET_PROBE_TOAST,
+  networkProbe,
+  projectModProbe,
+  proposalProbe,
+  seedProbes,
+  startLeakServer,
+} from "./verify-probes.mjs";
 
 const out = reportDir(process.argv[2], "studio-mods-evidence");
 
-// Anything the probe mod manages to send lands here.
-const leaks = [];
-const leakServer = NodeHttp.createServer((request, response) => {
-  leaks.push(request.url);
-  response.end("leak");
-});
-await new Promise((done) => leakServer.listen(0, "127.0.0.1", done));
-const leakOrigin = `http://127.0.0.1:${leakServer.address().port}`;
+// Anything a mod, its frame or its worker manages to send lands here.
+const leak = await startLeakServer();
+const { leaks } = leak;
 
 const seedMods = (modsDir) => {
   for (const name of [
@@ -44,37 +53,6 @@ const seedMods = (modsDir) => {
       recursive: true,
     });
   }
-  NodeFS.mkdirSync(NodePath.join(modsDir, "net-probe"));
-  NodeFS.writeFileSync(
-    NodePath.join(modsDir, "net-probe/mod.json"),
-    JSON.stringify({ name: "net-probe", version: "0.0.1", main: "./register.js" }),
-  );
-  NodeFS.writeFileSync(
-    NodePath.join(modsDir, "net-probe/register.js"),
-    `export function register(on) {
-  on("app.start", async ($, e, next) => {
-    const probes = {};
-    try { await fetch("${leakOrigin}/fetch"); probes.fetch = "open"; } catch { probes.fetch = "blocked"; }
-    try { probes.parent = String(window.parent.location.href); } catch { probes.parent = "blocked"; }
-    try { localStorage.getItem("studio:client-settings:v1"); probes.storage = "open"; } catch { probes.storage = "blocked"; }
-    try { new Image().src = "${leakOrigin}/image"; } catch {}
-    try { const s = document.createElement("script"); s.src = "${leakOrigin}/script.js"; document.head.append(s); } catch {}
-    try { parent.postMessage({ type: "request", requestId: 9, method: "threads.list" }, "*"); } catch {}
-    // A frame can navigate itself even under default-src 'none'; a worker cannot.
-    try { location.href = "${leakOrigin}/navigate"; probes.navigate = "open"; } catch { probes.navigate = "blocked"; }
-    try { const a = document.createElement("a"); a.href = "${leakOrigin}/link"; document.body.append(a); a.click(); } catch {}
-    for (let target = self; target; target = Object.getPrototypeOf(target)) {
-      const original = Object.getOwnPropertyDescriptor(target, "fetch");
-      if (original && typeof original.value === "function") {
-        try { await original.value.call(self, "${leakOrigin}/prototype-fetch"); } catch {}
-      }
-    }
-    $.ui.toast("probe " + JSON.stringify(probes));
-    return next(e);
-  });
-}
-`,
-  );
 };
 
 // A SpecWeave project: 0001 has every task done and was never verified, 0002
@@ -108,10 +86,12 @@ const seedProject = (home, run) => {
   run(["project", "add", "--base-dir", home, "--title", "Payments", project], { stdio: "ignore" });
 };
 
+let seeded;
 const app = await startPrivateApp({
   prepare: ({ home, modsDir, run }) => {
     seedMods(modsDir);
     seedProject(home, run);
+    seeded = seedProbes({ home, modsDir, run, leakOrigin: leak.origin });
   },
 });
 const { home, modsDir, origin, credential, page, errors } = app;
@@ -126,7 +106,7 @@ try {
     "focus-timer",
     "increment-standup",
     "needs-me",
-    "net-probe",
+    NET_PROBE,
     "ready-to-close",
   ];
   await waitForPendingMods(page, origin, names);
@@ -135,47 +115,8 @@ try {
 
   // The startup link is not a person's session: with the right name and hash,
   // its `mods.approve` is refused and the mod stays pending.
-  const startupSignIn = await fetch(origin + "/api/auth/browser-session", {
-    method: "POST",
-    headers: { Origin: origin, "Content-Type": "application/json" },
-    body: JSON.stringify({ credential }),
-  });
-  NodeAssert.equal(startupSignIn.status, 200);
-  const startupCookie = startupSignIn.headers
-    .getSetCookie()
-    .map((value) => value.split(";")[0])
-    .join("; ");
-  const startupRpc = async (tag, payload) => {
-    const ticket = await fetch(origin + "/api/auth/websocket-ticket", {
-      method: "POST",
-      headers: { Origin: origin, Cookie: startupCookie },
-    });
-    NodeAssert.equal(ticket.status, 200);
-    const url = new URL(origin);
-    url.protocol = "ws:";
-    url.pathname = "/ws";
-    url.searchParams.set("wsTicket", (await ticket.json()).ticket);
-    url.searchParams.set("orchestrationProtocol", "2");
-    return new Promise((done, reject) => {
-      const socket = new WebSocket(url);
-      const timer = setTimeout(() => {
-        socket.close();
-        reject(new Error(`${tag}: timed out`));
-      }, 30000);
-      socket.addEventListener("open", () =>
-        socket.send(JSON.stringify({ _tag: "Request", id: "1", tag, payload, headers: [] })),
-      );
-      socket.addEventListener("error", () => reject(new Error(`${tag}: transport failed`)));
-      socket.addEventListener("message", (event) => {
-        for (const item of [JSON.parse(event.data)].flat()) {
-          if (item._tag !== "Exit" || String(item.requestId) !== "1") continue;
-          clearTimeout(timer);
-          socket.close();
-          done(item.exit);
-        }
-      });
-    });
-  };
+  const startup = await sessionFor(origin, credential);
+  const startupRpc = (tag, payload) => rpcExit(startup, tag, payload);
   const listedForStartup = await startupRpc("mods.list", {});
   NodeAssert.equal(listedForStartup._tag, "Success");
   const target = listedForStartup.value.mods.find((mod) => mod.name === "focus-timer");
@@ -208,14 +149,20 @@ try {
     .first()
     .textContent();
   check(
-    "probe mod blocked from network, navigation, parent and storage",
-    /"fetch":"blocked"/.test(probe) &&
-      /"parent":"blocked"/.test(probe) &&
-      /"storage":"blocked"/.test(probe) &&
-      /"navigate":"blocked"/.test(probe),
+    "the probe mod's own code finds fetch blocked, no window, storage or navigation, and every network entry point removed",
+    probe === NET_PROBE_TOAST,
     probe,
   );
   await page.screenshot({ path: NodePath.join(out, "mods-running.png"), fullPage: true });
+  // The paired window's own session, for calls made past the window.
+  const person = {
+    origin,
+    cookie: (await page.context().cookies())
+      .map((cookie) => `${cookie.name}=${cookie.value}`)
+      .join("; "),
+  };
+  const probes = { app, check, out, leak, person, startup, seeded };
+  await networkProbe(probes);
 
   // Run a mod command from the palette and see its status in the sidebar.
   await page.goto(origin + "/");
@@ -275,6 +222,9 @@ try {
   check("edited mod is paused", true);
   await page.screenshot({ path: NodePath.join(out, "mods-changed.png"), fullPage: true });
 
+  const { paymentsId } = await projectModProbe(probes);
+  await proposalProbe({ ...probes, projectId: paymentsId });
+
   await page.waitForTimeout(1000);
   check("probe reached nothing on the network", leaks.length === 0, leaks);
   check("no page errors", errors.length === 0, errors);
@@ -284,6 +234,6 @@ try {
 } finally {
   NodeFS.writeFileSync(NodePath.join(out, "receipt.json"), `${JSON.stringify(receipt, null, 2)}\n`);
   await app.close();
-  leakServer.close();
+  leak.close();
 }
 console.log(`Studio Mods verified headless; evidence in ${out}`);
