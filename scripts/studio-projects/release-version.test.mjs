@@ -109,7 +109,7 @@ test("standalone verification checks emitted CLI version and file digests, witho
       bin: { "specweave-studio": "./bin.mjs", specwithcode: "./bin.mjs", persi: "./bin.mjs" },
     }),
     "bin.mjs":
-      "console.log(process.argv.includes('--version') ? 'specweave-studio v0.2.0' : 'specweave-studio start');\n",
+      "console.log(process.argv.includes('--version') ? 'persi v0.2.0' : 'persi start');\n",
     LICENSE: "MIT fixture",
     "UPSTREAM.md": "provenance fixture",
     "third-party-licenses.json": "{}",
@@ -137,7 +137,7 @@ test("standalone verification checks emitted CLI version and file digests, witho
     writeFileSync(join(temp, "studio-manifest.json"), JSON.stringify(manifest));
     const success = verify();
     assert.equal(success.status, 0, success.stderr);
-    assert.equal(JSON.parse(success.stdout).version, "specweave-studio v0.2.0");
+    assert.equal(JSON.parse(success.stdout).version, "persi v0.2.0");
     // A bundle built for a platform must name its resource monitor.
     writeFileSync(
       join(temp, "studio-manifest.json"),
