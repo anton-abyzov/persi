@@ -423,7 +423,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                       className={
                         result.kind === "section"
                           ? cn("h-auto min-h-8 items-center", index > 0 && "mt-2")
-                          : "h-auto min-h-7 items-center ps-7"
+                          : "h-auto min-h-7 items-center"
                       }
                       onMouseMove={() => setActiveResultIndex(index)}
                       onClick={() => handleSearchResultClick(result)}
@@ -436,7 +436,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                           </span>
                         </>
                       ) : (
-                        <span className="min-w-0 flex-1 truncate text-sm text-sidebar-foreground">
+                        <span className="ms-5 min-w-0 flex-1 truncate text-sm text-sidebar-foreground">
                           {tx(result.row.title)}
                         </span>
                       )}

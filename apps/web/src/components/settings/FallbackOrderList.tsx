@@ -1,3 +1,4 @@
+import { Tip } from "../studio/shell/Tip";
 import type { ModelSelection, ServerProvider } from "@specweave-studio/contracts";
 import type { ReviewerStepStatus } from "@specweave-studio/shared/adversarialReview";
 import { MODEL_FAMILY_LABELS, type ModelFamily } from "@specweave-studio/shared/fallbackOptions";
@@ -246,22 +247,23 @@ export function ModelOrderList(props: {
               </span>
               {editable && at >= 0 ? (
                 <span className="flex shrink-0 items-center">
-                  <span
-                    role="button"
-                    tabIndex={-1}
-                    aria-hidden
-                    draggable
-                    title={rowLabel}
-                    data-drag-handle={rowLabel}
-                    className="flex size-5 cursor-grab items-center justify-center text-icon-muted active:cursor-grabbing"
-                    onDragStart={(event) => {
-                      event.dataTransfer.effectAllowed = "move";
-                      setDragIndex(at);
-                    }}
-                    onDragEnd={() => setDragIndex(null)}
-                  >
-                    <GripVerticalIcon className="size-3.5" />
-                  </span>
+                  <Tip label={rowLabel}>
+                    <span
+                      role="button"
+                      tabIndex={-1}
+                      aria-hidden
+                      draggable
+                      data-drag-handle={rowLabel}
+                      className="flex size-5 cursor-grab items-center justify-center text-icon-muted active:cursor-grabbing"
+                      onDragStart={(event) => {
+                        event.dataTransfer.effectAllowed = "move";
+                        setDragIndex(at);
+                      }}
+                      onDragEnd={() => setDragIndex(null)}
+                    >
+                      <GripVerticalIcon className="size-3.5" />
+                    </span>
+                  </Tip>
                   <Button
                     size="icon-xs"
                     variant="ghost"

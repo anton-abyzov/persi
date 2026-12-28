@@ -1,3 +1,4 @@
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useTx } from "../../i18n";
 import {
   type AwayBringBack,
@@ -113,14 +114,16 @@ export function HandoffModeSettingsView(props: HandoffModeSettingsViewProps) {
           <ul className="mt-2 flex flex-col gap-1.5" aria-label={tx("Projects set differently")}>
             {overrides.map((override) => (
               <li key={override.id} className="flex items-center justify-between gap-3 text-sm">
-                <span
-                  className="min-w-0 truncate text-muted-foreground"
-                  title={override.workspaceRoot ?? undefined}
-                >
-                  {override.title ?? tx("A removed project")}
-                  {override.archived ? " (archived)" : ""}:{" "}
-                  {override.mode === "on" ? "On" : tx("Off")}
-                </span>
+                <Tooltip disabled={!override.workspaceRoot}>
+                  <TooltipTrigger
+                    render={<span className="min-w-0 truncate text-muted-foreground" />}
+                  >
+                    {override.title ?? tx("A removed project")}
+                    {override.archived ? " (archived)" : ""}:{" "}
+                    {override.mode === "on" ? "On" : tx("Off")}
+                  </TooltipTrigger>
+                  <TooltipPopup variant="code">{override.workspaceRoot}</TooltipPopup>
+                </Tooltip>
                 <Button
                   size="xs"
                   variant="outline"

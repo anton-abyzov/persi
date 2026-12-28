@@ -37,7 +37,7 @@ function Keycaps({ shortcut }: { shortcut: string }) {
       />
     );
   return (
-    <div className="flex w-full items-center justify-center gap-[2.5%] px-5">
+    <div className="flex w-full items-center justify-center gap-2 sm:gap-3 px-5">
       {shortcut.split("+").map((part, i) => (
         <div
           key={part + i}
@@ -74,7 +74,7 @@ export function HandsArtwork({ shortcut }: { shortcut: string }) {
       }}
     >
       <svg
-        className="absolute inset-0 -z-10 size-full"
+        className="absolute inset-0 -z-10 size-full text-white"
         viewBox="0 0 560 320"
         preserveAspectRatio="xMidYMid slice"
         fill="none"
@@ -85,7 +85,7 @@ export function HandsArtwork({ shortcut }: { shortcut: string }) {
             cx={(i * 179) % 563}
             cy={(i * i * 17) % 239}
             r={i % 4 === 0 ? 1 : 0.65}
-            fill="white"
+            fill="currentColor"
             opacity={0.17 + (i % 5) / 10}
           />
         ))}
@@ -95,14 +95,14 @@ export function HandsArtwork({ shortcut }: { shortcut: string }) {
           rx="404"
           ry="194"
           transform="rotate(-20 284 325)"
-          stroke="white"
+          stroke="currentColor"
           strokeOpacity=".28"
         />
-        <path d="M-20 320Q310 140 600 263V340H-20Z" fill="#f9d7ff" opacity=".12" />
-        <path d="M-20 241C124 323 318 343 580 207V340H-20Z" fill="white" opacity=".14" />
+        <path d="M-20 320Q310 140 600 263V340H-20Z" className="fill-fuchsia-200" opacity=".12" />
+        <path d="M-20 241C124 323 318 343 580 207V340H-20Z" fill="currentColor" opacity=".14" />
         <path
           d="M462 78l1.7 6.3L470 86l-6.3 1.7L462 94l-1.7-6.3L454 86l6.3-1.7zM77 101l1.2 4.8L83 107l-4.8 1.2L77 113l-1.2-4.8L71 107l4.8-1.2z"
-          fill="white"
+          fill="currentColor"
           opacity=".85"
         />
       </svg>

@@ -21,6 +21,7 @@ import {
 } from "../../studio/machineNickname";
 import { useRenameMachine } from "../../studio/useRenameMachine";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 
 const TILE_SIZE = {
@@ -71,15 +72,29 @@ export function MachineColorButton({
     className,
   );
   if (lock !== null) {
+    const label =
+      `${tx("{name} wears {color}", { name: identity.name, color: colorName })}. ${renameMachineLockText(lock) ?? ""}`.trim();
     return (
-      <span
-        {...machineColorProps(identity)}
-        data-machine-color-button=""
-        className={tileClass}
-        title={`${tx("{name} wears {color}", { name: identity.name, color: colorName })}. ${renameMachineLockText(lock) ?? ""}`.trim()}
-      >
-        {icon}
-      </span>
+      <Tooltip>
+        <TooltipTrigger
+          tabIndex={0}
+          render={
+            <span
+              {...machineColorProps(identity)}
+              data-machine-color-button=""
+              role="img"
+              aria-label={label}
+              className={cn(
+                tileClass,
+                "outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+              )}
+            />
+          }
+        >
+          {icon}
+        </TooltipTrigger>
+        <TooltipPopup>{label}</TooltipPopup>
+      </Tooltip>
     );
   }
   const pick = (color: MachineColorId) => {
@@ -108,30 +123,34 @@ export function MachineColorButton({
   };
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        render={
-          <button
-            type="button"
-            {...machineColorProps(identity)}
-            data-machine-color-button=""
-            aria-label={tx("Change the color of {name}, now {color}", {
-              name: identity.name,
-              color: colorName,
-            })}
-            title={tx("Change color")}
-            className={cn(
-              tileClass,
-              "cursor-pointer outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
-            )}
-          />
-        }
-      >
-        {icon}
-      </PopoverTrigger>
+      <Tooltip disabled={open}>
+        <TooltipTrigger
+          render={
+            <PopoverTrigger
+              render={
+                <button
+                  type="button"
+                  {...machineColorProps(identity)}
+                  data-machine-color-button=""
+                  aria-label={tx("Change the color of {name}, now {color}", {
+                    name: identity.name,
+                    color: colorName,
+                  })}
+                  className={cn(
+                    tileClass,
+                    "cursor-pointer outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+                  )}
+                />
+              }
+            />
+          }
+        >
+          {icon}
+        </TooltipTrigger>
+        <TooltipPopup>{tx("Change color")}</TooltipPopup>
+      </Tooltip>
       <PopoverPopup side="bottom" align="start" width="sm" padding="compact">
-        <PopoverTitle className="text-xs font-medium">
-          {tx("Color of {name}", { name: identity.name })}
-        </PopoverTitle>
+        <PopoverTitle>{tx("Color of {name}", { name: identity.name })}</PopoverTitle>
         <div
           role="listbox"
           aria-label={tx("Color of {name}", { name: identity.name })}
@@ -146,47 +165,53 @@ export function MachineColorButton({
             );
             const label = tx(MACHINE_COLOR_LABELS[color]);
             const worn = others.map((wearer) => wearer.short).join(" ");
+            const names = others.map((wearer) => wearer.name).join(", ");
             return (
-              <button
-                key={color}
-                ref={(element) => {
-                  choices.current[index] = element;
-                }}
-                type="button"
-                role="option"
-                aria-selected={identity.color === color}
-                tabIndex={index === current ? 0 : -1}
-                aria-label={
-                  others.length > 0
-                    ? tx("{color}, also on {names}", {
-                        color: label,
-                        names: others.map((wearer) => wearer.name).join(", "),
-                      })
-                    : label
-                }
-                data-machine-color-choice={color}
-                className="flex min-w-0 cursor-pointer flex-col items-center gap-1 rounded-md px-0.5 py-1 outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={() => pick(color)}
-              >
-                <span
-                  aria-hidden
-                  data-machine-color={color}
-                  className={cn(
-                    "machine-swatch size-6 rounded-full",
-                    identity.color === color && "machine-swatch-on",
-                  )}
+              <Tooltip key={color} disabled={!names}>
+                <TooltipTrigger
+                  render={
+                    <button
+                      ref={(element) => {
+                        choices.current[index] = element;
+                      }}
+                      type="button"
+                      role="option"
+                      aria-selected={identity.color === color}
+                      tabIndex={index === current ? 0 : -1}
+                      aria-label={
+                        others.length > 0
+                          ? tx("{color}, also on {names}", {
+                              color: label,
+                              names,
+                            })
+                          : label
+                      }
+                      data-machine-color-choice={color}
+                      className="flex min-w-0 cursor-pointer flex-col items-center gap-1 rounded-md px-0.5 py-1 outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={() => pick(color)}
+                    >
+                      <span
+                        aria-hidden
+                        data-machine-color={color}
+                        className={cn(
+                          "machine-swatch size-6 rounded-full",
+                          identity.color === color && "machine-swatch-on",
+                        )}
+                      />
+                      <span aria-hidden className="text-2xs text-muted-foreground">
+                        {label}
+                      </span>
+                      <span
+                        aria-hidden
+                        className="h-3.5 max-w-full truncate text-2xs font-semibold text-foreground/80"
+                      >
+                        {worn}
+                      </span>
+                    </button>
+                  }
                 />
-                <span aria-hidden className="text-2xs text-muted-foreground">
-                  {label}
-                </span>
-                <span
-                  aria-hidden
-                  className="h-3.5 max-w-full truncate text-2xs font-semibold text-foreground/80"
-                  title={others.map((wearer) => wearer.name).join(", ") || undefined}
-                >
-                  {worn}
-                </span>
-              </button>
+                <TooltipPopup>{names}</TooltipPopup>
+              </Tooltip>
             );
           })}
         </div>

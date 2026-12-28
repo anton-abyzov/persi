@@ -1,3 +1,4 @@
+import { Tip } from "../studio/shell/Tip";
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
 import {
@@ -116,15 +117,17 @@ function LaneList(props: {
             <span className="w-4 text-right text-xs text-muted-foreground tabular-nums">
               {index + 1}
             </span>
-            <span className="min-w-0 flex-1 truncate" title={label}>
-              {label}
-              {unavailable ? (
-                <span className="ml-2 text-xs text-muted-foreground">({unavailable})</span>
-              ) : null}
-              {newerName ? (
-                <span className="ml-2 text-xs text-muted-foreground">(uses {newerName})</span>
-              ) : null}
-            </span>
+            <Tip label={label}>
+              <span className="min-w-0 flex-1 truncate">
+                {label}
+                {unavailable ? (
+                  <span className="ml-2 text-xs text-muted-foreground">({unavailable})</span>
+                ) : null}
+                {newerName ? (
+                  <span className="ml-2 text-xs text-muted-foreground">(uses {newerName})</span>
+                ) : null}
+              </span>
+            </Tip>
             <Button
               size="icon-xs"
               variant="ghost"
@@ -267,7 +270,6 @@ export function ModelLanesSettings({ part }: { readonly part?: "quota" | "learne
                   <Button
                     size="xs"
                     variant="outline"
-                    className="gap-1.5"
                     onClick={() => seedFavoritesIntoLane("routine")}
                   >
                     <SparklesIcon className="size-3" />
@@ -330,7 +332,6 @@ export function ModelLanesSettings({ part }: { readonly part?: "quota" | "learne
                   <Button
                     size="xs"
                     variant="outline"
-                    className="gap-1.5"
                     onClick={() => seedFavoritesIntoLane("complex")}
                   >
                     <SparklesIcon className="size-3" />

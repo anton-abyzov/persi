@@ -1,3 +1,4 @@
+import { Tip } from "../studio/shell/Tip";
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
 /** One agent's switches in the sheet's "Discovered by" list: the skill, and the plugin it ships in. */
@@ -47,18 +48,24 @@ export function ProjectSkillAgentToggle({ presence }: { presence: ProjectSkillPr
       }}
     />
   );
+  const fileHint = presence.switchFile ? `Switch kept in ${presence.switchFile}` : null;
   return (
-    <span
-      className="ms-auto flex items-center gap-1.5"
-      title={presence.switchFile ? `Switch kept in ${presence.switchFile}` : undefined}
-    >
+    <span className="ms-auto flex items-center gap-1.5">
       {liveness ? (
         <span className="text-2xs text-muted-foreground" data-testid="skill-liveness">
           {LIVENESS_LABELS[liveness]}
         </span>
       ) : null}
       {busy ? <Spinner className="size-3" /> : null}
-      <SkillControlReason reason={reason}>{control}</SkillControlReason>
+      {reason ? (
+        <SkillControlReason reason={fileHint ? `${reason} ${fileHint}` : reason}>
+          {control}
+        </SkillControlReason>
+      ) : fileHint ? (
+        <Tip label={fileHint}>{control}</Tip>
+      ) : (
+        control
+      )}
     </span>
   );
 }

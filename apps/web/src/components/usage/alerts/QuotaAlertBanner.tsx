@@ -518,18 +518,19 @@ export function QuotaAlertBanner({
                   </li>
                 ))}
               </ul>
-              <button
-                type="button"
-                className="-m-1.5 shrink-0 rounded-sm p-1.5 text-muted-foreground outline-none hover:bg-warning/16 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                aria-label={`Hide ${subject} until it changes`}
-                title="Hide until this subscription changes"
-                data-quota-alert-dismiss=""
-                // This subscription's lines only. Each comes back with its next period, a
-                // moved reset or a new kind of line, so nothing is hidden for good.
-                onClick={() => onDismiss(group.alerts)}
-              >
-                <XIcon className="size-3.5" aria-hidden />
-              </button>
+              <Tip label="Hide until this subscription changes">
+                <button
+                  type="button"
+                  className="-m-1.5 shrink-0 rounded-sm p-1.5 text-muted-foreground outline-none hover:bg-warning/16 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  aria-label={`Hide ${subject} until it changes`}
+                  data-quota-alert-dismiss=""
+                  // This subscription's lines only. Each comes back with its next period, a
+                  // moved reset or a new kind of line, so nothing is hidden for good.
+                  onClick={() => onDismiss(group.alerts)}
+                >
+                  <XIcon className="size-3.5" aria-hidden />
+                </button>
+              </Tip>
             </div>
             {boostHere !== undefined && picking === quotaAlertId(boostHere) ? (
               <BoostProjects
@@ -544,11 +545,8 @@ export function QuotaAlertBanner({
             ) : (
               <div className="flex flex-wrap gap-x-3 gap-y-1 pl-5.5">
                 {boostHere !== undefined ? (
-                  <button
-                    type="button"
-                    className={LINK}
-                    data-quota-boost-start=""
-                    title={`New worker threads start on ${quotaAlertSubject(
+                  <Tip
+                    label={`New worker threads start on ${quotaAlertSubject(
                       { machines: [] },
                       labelOf(boostHere),
                       identityOf?.(boostHere),
@@ -558,10 +556,16 @@ export function QuotaAlertBanner({
                         : (boostHere.windowResetsAt ?? boostHere.periodEnd),
                       now,
                     )}. Open threads and the coordinator keep their model.`}
-                    onClick={() => setPicking(quotaAlertId(boostHere))}
                   >
-                    Use it for new worker threads until it resets
-                  </button>
+                    <button
+                      type="button"
+                      className={LINK}
+                      data-quota-boost-start=""
+                      onClick={() => setPicking(quotaAlertId(boostHere))}
+                    >
+                      Use it for new worker threads until it resets
+                    </button>
+                  </Tip>
                 ) : null}
                 <button type="button" className={LINK} onClick={onOpen}>
                   See subscriptions

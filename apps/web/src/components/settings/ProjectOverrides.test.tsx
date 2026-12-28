@@ -269,7 +269,10 @@ describe("ProjectOverrides", () => {
     );
     const clear = button("Use app setting");
     expect(clear.disabled).toBe(true);
-    expect(clear.parentElement?.title).toBe(
+    const group = clear.closest<HTMLElement>('[role="group"]')!;
+    expect(group.tabIndex).toBe(0);
+    expect(group.hasAttribute("title")).toBe(false);
+    expect(group.getAttribute("aria-label")).toBe(
       "Ministorm is offline. Connect to change this setting there.",
     );
   });

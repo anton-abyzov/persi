@@ -234,8 +234,8 @@ export function AcpRegistrySearchStep({
             className="size-4 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-180 motion-reduce:transition-none"
           />
         </CollapsibleTrigger>
-        <CollapsiblePanel className="-mx-1 px-1">
-          <div className="grid grid-cols-1 gap-3 pt-3">
+        <CollapsiblePanel className="-mx-1">
+          <div className="grid grid-cols-1 gap-3 px-1 pt-3">
             <form className="flex flex-wrap items-center gap-2" onSubmit={handleSearch}>
               <InputGroup className="min-w-40 flex-1">
                 <InputGroupAddon>

@@ -1,3 +1,4 @@
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useTx } from "../../i18n";
 import {
   AuthSettingsWriteScope,
@@ -12,7 +13,7 @@ import {
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
 } from "@specweave-studio/contracts";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { useEnvironmentsWithScope } from "../../state/session";
@@ -39,6 +40,35 @@ import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { formatSettingValueFor } from "./settingValueLabels";
 import { useNamedEnvironments } from "./useNamedEnvironments";
 import { useRunScopedPlan, type ScopedPlanFeedback } from "./useScopedSettings";
+
+function OverrideActions({
+  reason,
+  children,
+}: {
+  reason: string | undefined;
+  children: ReactNode;
+}) {
+  const layout = "flex flex-wrap items-center gap-2";
+  if (!reason) return <div className={layout}>{children}</div>;
+  // Disabled controls cannot receive focus. Keep their explanation reachable on the group.
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        tabIndex={0}
+        render={
+          <div
+            role="group"
+            aria-label={reason}
+            className="flex flex-wrap items-center gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipPopup>{reason}</TooltipPopup>
+    </Tooltip>
+  );
+}
 
 /** The Select value for a stored null, such as "Last selected" for the merge method. */
 const NULL_OPTION = "__null";
@@ -363,7 +393,7 @@ export function ProjectOverrides({
                         </span>
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2" title={reason}>
+                    <OverrideActions reason={reason}>
                       {options ? (
                         <Select
                           value={optionValue(line.rawValue)}
@@ -424,7 +454,7 @@ export function ProjectOverrides({
                       >
                         {tx("Use app setting")}
                       </Button>
-                    </div>
+                    </OverrideActions>
                   </li>
                 );
               })}
