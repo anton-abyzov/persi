@@ -11,9 +11,11 @@ struct QRScanner: UIViewControllerRepresentable {
   /// The device has a camera that can scan.
   static var isSupported: Bool { DataScannerViewController.isSupported }
 
-  /// Whether the person allows the camera, asking them the first time.
+  /// Whether the camera can scan now, asking the person for it the first
+  /// time. Screen Time and device rules can block it after a yes.
   static func requestAccess() async -> Bool {
-    await AVCaptureDevice.requestAccess(for: .video)
+    guard await AVCaptureDevice.requestAccess(for: .video) else { return false }
+    return DataScannerViewController.isAvailable
   }
 
   func makeUIViewController(context: Context) -> DataScannerViewController {

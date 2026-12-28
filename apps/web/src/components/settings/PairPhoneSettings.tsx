@@ -16,7 +16,6 @@ import {
   useEffect,
   useRef,
   useSyncExternalStore,
-  useEffectEvent,
 } from "react";
 
 import {
@@ -164,6 +163,17 @@ export const PairPhoneSettings = memo(function PairPhoneSettings({
     setError(null);
     setNow(Date.now());
   };
+
+  // Rules that arrive while the dialog is open close it for good: lifting them later must not
+  // open it again without a press.
+  const locked = teamRulesLock !== null;
+  useEffect(() => {
+    if (!locked) return;
+    openNow.current = false;
+    setOpen(false);
+    setCreated(null);
+    setError(null);
+  }, [locked]);
 
   const phoneScopes = useMemo(
     () => AuthStandardClientScopes.filter((scope) => delegatableScopes.includes(scope)),

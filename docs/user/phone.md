@@ -29,9 +29,10 @@ To look around first, tap **Explore with sample data**. It shows made-up compute
 
 One iPhone works with several computers. The app guides you through the first one.
 
-1. **Get Persi on a computer.** On the iPhone, tap **Connect your computers**. If Persi is not on a
-   computer yet, tap **Persi isn't on my computer yet** and send yourself the link. On the computer,
-   open [persi.dev/download](https://persi.dev/download/), install Persi and open it.
+1. **Get Persi on a computer.** If Persi is already on a computer, tap **Connect your computers** on the
+   iPhone and go to step 2. If not, tap **Persi isn't on my computer yet** and send yourself the
+   link. On the computer, open [persi.dev/download](https://persi.dev/download/), install Persi and
+   open it.
 2. **Connect.** Pick one way:
    - **Sign in** with the same Persi account as on the computer. This brings every computer signed
      in to that account, and it works from anywhere. **Persi remote access** must be on for each

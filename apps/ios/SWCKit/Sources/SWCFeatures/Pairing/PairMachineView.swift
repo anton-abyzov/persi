@@ -189,13 +189,14 @@ struct QRConnectForm: View {
     guard !value.isEmpty, !connecting else { return }
     connecting = true
     error = nil
-    router.setup.connecting(hasComputers: !model.machines.isEmpty)
+    let startedGuide = router.setup.connecting(hasComputers: !model.machines.isEmpty)
     Task {
       do {
         let machine = try await model.engine.pair(link: value, expectedEnvironmentId: expectedMachineId)
         router.toast = WeaveToastMessage("Connected to \(machine.displayName)", kind: .pass)
         nav.leaveConnecting()
       } catch {
+        if startedGuide { router.setup.finish() }
         self.error = error.localizedDescription
       }
       connecting = false

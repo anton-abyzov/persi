@@ -52,9 +52,13 @@ final class SetupGuide {
   }
 
   /// Connecting from outside the guide, such as a link, still ends on the
-  /// list when this is the phone's first computer.
-  func connecting(hasComputers: Bool) {
-    if !hasComputers, chosen == nil { chosen = .connect }
+  /// list when this is the phone's first computer. True when that started the
+  /// guide, so a connection that fails can end it again.
+  @discardableResult
+  func connecting(hasComputers: Bool) -> Bool {
+    guard !hasComputers, chosen == nil else { return false }
+    chosen = .connect
+    return true
   }
 
   func back() {

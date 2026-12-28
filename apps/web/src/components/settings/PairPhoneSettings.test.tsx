@@ -123,6 +123,17 @@ it("makes no code under a team rule, nor when the rule is lifted later", async (
   expect(mint).not.toHaveBeenCalled();
 });
 
+it("stays closed after a team rule that arrived while it was open is lifted", async () => {
+  await show();
+  await press();
+  expect(dialog().open).toBe(true);
+  await show({ teamRulesLock: lock });
+  expect(dialog().open).toBe(false);
+  await show();
+  expect(dialog()).toMatchObject({ open: false, code: null });
+  expect(mint).toHaveBeenCalledTimes(1);
+});
+
 it("makes no code in a window without the access to", async () => {
   await show({ canCreateLinks: false });
   await press();

@@ -78,8 +78,7 @@ private struct AppScreens: View {
     // screens below it start under it.
     VStack(spacing: 0) {
       if sampleData.isActive { SampleDataBar(onExit: sampleData.exit) }
-      // The guide's list of computers shows each approval code itself.
-      if !router.setup.isRunning { ApprovalCodesBlock(placement: .screen) }
+      if !router.setupShowsCodes(in: model) { ApprovalCodesBlock(placement: .screen) }
       WaitingDeviceLinks()
       screens
     }

@@ -842,6 +842,12 @@ final class AppRouter {
     setup.isShown(hasComputers: !model.machines.isEmpty, isLoading: model.isLoading)
   }
 
+  /// The guide's list of computers shows each approval code itself, unless
+  /// another screen, such as a thread from a link, covers it.
+  func setupShowsCodes(in model: AppModel) -> Bool {
+    showsSetup(in: model) && main.path.isEmpty
+  }
+
   func handle(_ link: DeepLink) {
     dropPendingRestore()
     sheet = nil

@@ -4164,8 +4164,9 @@ export function ConnectionsSettings({
               folded={isPhoneConnectShown()}
               loaded={
                 primaryServerConfig !== null &&
-                currentSessionScopes !== null &&
-                accessWriteState !== "unknown" &&
+                (primarySessionState.error !== null ||
+                  (primarySessionState.data !== null &&
+                    (!primarySessionState.data.authenticated || accessWriteState !== "unknown"))) &&
                 (!canManageLocalBackend ||
                   desktopBridge === undefined ||
                   desktopNetworkAccess.data !== null ||

@@ -29,10 +29,24 @@ struct SetupGuideTests {
 
   @Test func aLinkFromOutsideStartsTheGuideOnlyForTheFirstComputer() {
     let guide = SetupGuide()
-    guide.connecting(hasComputers: true)
+    #expect(!guide.connecting(hasComputers: true))
     #expect(!guide.isRunning)
-    guide.connecting(hasComputers: false)
+    #expect(guide.connecting(hasComputers: false))
+    // A guide that already runs is not this connection's to end.
+    #expect(!guide.connecting(hasComputers: false))
     #expect(guide.step(hasComputers: true) == .computers)
+  }
+
+  @Test func approvalCodesStayOnScreenWhenAnotherScreenCoversTheGuide() throws {
+    let model = AppModel(engine: FixtureEngine(scenario: .fleet))
+    let router = AppRouter()
+    #expect(!router.setupShowsCodes(in: model))
+    router.setup.go(to: .connect)
+    #expect(router.setupShowsCodes(in: model))
+    let project = try #require(model.projects.first)
+    let thread = try #require(model.threads(in: project.ref).first)
+    router.handle(.thread(thread.ref))
+    #expect(!router.setupShowsCodes(in: model))
   }
 
   @Test func backGoesToTheStepThePersonCameFrom() {

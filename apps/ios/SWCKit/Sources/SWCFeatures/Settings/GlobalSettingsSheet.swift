@@ -64,7 +64,7 @@ private struct GlobalSettingsRoot: View {
   private var machinesWithRules: [MachineSummary] { model.machines.filter { $0.teamRules != nil } }
 
   private var machines: some View {
-    GroupedCard(label: "Machines", separatorInset: 56) {
+    GroupedCard(label: model.machines.isEmpty ? "Machines" : ComputerWords.summary(of: model.machines), separatorInset: 56) {
       ForEach(model.machines) { machine in
         WeaveRow(machine.displayName, subtitle: machine.statusLabel, showsChevron: true, action: { nav.push(.machine(machine.id)) }) {
           MachineBadge(status: machine.displayStatus, size: 18)
