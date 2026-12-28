@@ -8,6 +8,9 @@
  * the proof, or another program takes the link over, that is shown at this
  * machine (`onLink`) and tried again later, never in a tight loop.
  */
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- one random id in a plain class, outside any Effect.
+import * as NodeCrypto from "node:crypto";
+
 import {
   decodeScreenShareHostFrame,
   encodeScreenShareHostFrame,
@@ -341,7 +344,7 @@ export class ScreenShareHost {
         typeof message.id === "string" && SCREEN_SHARE_ASK_ID_PATTERN.test(message.id)
           ? message.id
           : null;
-      const state = this.deps.onSetupRequest?.(device, named ?? crypto.randomUUID());
+      const state = this.deps.onSetupRequest?.(device, named ?? NodeCrypto.randomUUID());
       if (named !== null && state !== undefined) this.ackSetup(named, state);
       return;
     }
