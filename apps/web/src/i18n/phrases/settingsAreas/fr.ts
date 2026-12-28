@@ -30,6 +30,9 @@ export const settingsAreasFr: PhraseCatalog = {
   "Not on this machine": "Absent de cette machine",
   "{percent}% used": "{percent} % utilisé",
   "Open full usage": "Ouvrir toute l’utilisation",
+  "Reconnect {machine} to see its usage.": "Reconnectez {machine} pour voir son utilisation.",
+  "Connect an environment to see its usage.":
+    "Connectez un environnement pour voir son utilisation.",
   "{name} is now number {position}": "{name} est maintenant en position {position}",
   "Move to top": "Placer en haut",
   "Move {name}": "Déplacer {name}",

@@ -30,6 +30,8 @@ export const settingsAreasZh: PhraseCatalog = {
   "Not on this machine": "此机器上没有",
   "{percent}% used": "已用 {percent}%",
   "Open full usage": "打开完整用量",
+  "Reconnect {machine} to see its usage.": "重新连接 {machine} 以查看其用量。",
+  "Connect an environment to see its usage.": "连接一个环境以查看其用量。",
   "{name} is now number {position}": "{name} 现在是第 {position} 位",
   "Move to top": "移到顶部",
   "Move {name}": "移动 {name}",

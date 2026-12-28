@@ -30,6 +30,9 @@ export const settingsAreasRu: PhraseCatalog = {
   "Not on this machine": "Нет на этой машине",
   "{percent}% used": "Использовано {percent}%",
   "Open full usage": "Открыть всё использование",
+  "Reconnect {machine} to see its usage.": "Переподключите {machine}, чтобы увидеть использование.",
+  "Connect an environment to see its usage.":
+    "Подключите окружение, чтобы увидеть его использование.",
   "{name} is now number {position}": "{name} теперь номер {position}",
   "Move to top": "Переместить в начало",
   "Move {name}": "Переместить {name}",
