@@ -4,8 +4,8 @@
 // playwright-core; STUDIO_CHROMIUM_EXECUTABLE picks a browser binary.
 // Shoots a toast for M5 (teal) and for M4 (violet) as another machine's window shows
 // them, a plain one for the window's own machine and a right-to-left one, light and
-// dark (1436 AC-08 to AC-10), and measures every machine colour's 3px leading edge
-// against the canvas, which needs 3:1. The 1px border, the composer's edge tone, is reported.
+// dark (1436 AC-08 to AC-10). Both the 3px leading edge and the 1px border
+// must reach 3:1 against the canvas. Text must retain the plain card's contrast.
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import http from "node:http";
@@ -60,8 +60,9 @@ function luminance([r, g, b]) {
 }
 const contrast = (a, b) => {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100;
+  return (hi + 0.05) / (lo + 0.05);
 };
+const rounded = (value) => Number(value.toFixed(3));
 
 const errors = [];
 const results = { shots: [], colors: [] };
@@ -80,19 +81,32 @@ for (const theme of ["light", "dark"]) {
       const machine = getComputedStyle(probe).color;
       probe.remove();
       // Whatever space Chrome computes a colour in (oklch, color-mix), painted to sRGB bytes.
-      const bytes = (css) => {
+      const bytes = (...layers) => {
         const context = Object.assign(document.createElement("canvas"), {
           width: 1,
           height: 1,
         }).getContext("2d");
-        context.fillStyle = css;
-        context.fillRect(0, 0, 1, 1);
+        for (const css of layers) {
+          context.fillStyle = css;
+          context.fillRect(0, 0, 1, 1);
+        }
         return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
       };
       const canvas = getComputedStyle(document.body).backgroundColor;
+      const card = [canvas, cs.backgroundColor];
+      const text = {};
+      for (const part of ["title", "description", "action"]) {
+        const element = toast.querySelector(`[data-slot="toast-${part}"]`);
+        const style = getComputedStyle(element);
+        const background = [...card, style.backgroundColor];
+        text[part] = { fg: bytes(...background, style.color), bg: bytes(...background) };
+      }
       return {
         machineRgb: bytes(machine),
-        borderRgb: bytes(cs.borderTopColor),
+        borderRgb: bytes(...card, cs.borderTopColor),
+        borderWidth: cs.borderTopWidth,
+        cardRgb: bytes(...card),
+        text,
         canvasRgb: bytes(canvas),
         machineColor: toast.getAttribute("data-machine-color"),
         machineToast: toast.hasAttribute("data-machine-toast"),
@@ -125,6 +139,9 @@ for (const theme of ["light", "dark"]) {
         failures.push(`${theme} ${name}: leading edge missing (${style.boxShadow})`);
     }
   }
+  const plain = results.shots.find(
+    (shot) => shot.theme === theme && shot.name === "own-machine",
+  ).style;
   for (const color of COLORS) {
     await page.goto(`${origin}/?theme=${theme}&machine=${color}&name=M5`);
     await page.locator('[data-slot="toast-title"]').waitFor();
@@ -132,17 +149,30 @@ for (const theme of ["light", "dark"]) {
     const style = await read();
     const edge = contrast(style.machineRgb, style.canvasRgb);
     const border = contrast(style.borderRgb, style.canvasRgb);
+    const text = {};
+    for (const [part, { fg, bg }] of Object.entries(style.text)) {
+      const ratio = contrast(fg, bg);
+      const reference = plain.text[part];
+      if (ratio < contrast(reference.fg, reference.bg))
+        failures.push(`${theme} ${color}: ${part} lost contrast relative to the plain card`);
+      text[part] = rounded(ratio);
+    }
     results.colors.push({
       theme,
       color,
-      edge,
-      border,
+      edge: rounded(edge),
+      border: rounded(border),
+      borderOnCard: rounded(contrast(style.borderRgb, style.cardRgb)),
+      text,
       machine: style.machine,
       borderColor: style.border,
       canvas: style.canvas,
     });
     if (edge < 3) failures.push(`${theme} ${color}: leading edge ${edge}:1 against the canvas`);
-    // The 1px border is the composer's softer edge tone (AC-08): reported, not gated.
+    if (style.borderWidth !== "1px" || border < 3)
+      failures.push(
+        `${theme} ${color}: ${style.borderWidth} border ${border}:1 against the canvas`,
+      );
   }
   await page.close();
 }
@@ -160,7 +190,7 @@ for (const row of results.colors)
   );
 console.log(`results: ${path.join(output, "machine-toast-results.json")}`);
 if (errors.length) console.error(errors.join("\n"));
-if (failures.length) {
+if (errors.length || failures.length) {
   console.error(failures.join("\n"));
   process.exit(1);
 }

@@ -139,10 +139,10 @@ export const BackgroundPolicySnapshot = Schema.Struct({
    */
   notificationTarget: Schema.optionalKey(Schema.NullOr(NotificationTarget)),
   /**
-   * Whether a person is using this server's own machine now: keyboard or
-   * pointer input in the last 120 s, or, without a usable idle reading, a
-   * foreground app on it. Other machines hold a thread's alert back while its
-   * owner machine is in use. Absent from older servers.
+   * A live local desktop or web app is in front, or the machine has such
+   * an app and keyboard or pointer input at most 120 s old. Agent input
+   * disqualifies only the idle reading. Locked or suspended machines never
+   * count. Absent from older servers.
    */
   ownerInUse: Schema.optionalKey(Schema.Boolean),
 });

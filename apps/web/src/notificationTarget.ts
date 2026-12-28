@@ -181,9 +181,10 @@ function store(environmentId: EnvironmentId, read: NotificationTargetRead, atMs:
 export function readNotificationTarget(
   environmentId: EnvironmentId,
   nowMs: number = Date.now(),
+  refresh = false,
 ): Promise<NotificationTargetRead> {
   const cached = reads.get(environmentId);
-  if (cached && nowMs - cached.atMs < NOTIFICATION_TARGET_CACHE_MS)
+  if (!refresh && cached && nowMs - cached.atMs < NOTIFICATION_TARGET_CACHE_MS)
     return Promise.resolve(cached.read);
   const pending = inFlight.get(environmentId);
   if (pending) return pending;

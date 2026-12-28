@@ -77,13 +77,14 @@ export async function readOwnerHold(input: {
   readonly ownEnvironmentId: string | null;
   readonly ownerMachineId: string;
   readonly ownerReachable: boolean;
+  readonly recheck?: boolean;
 }): Promise<OwnerHold & { readonly ownerRead: NotificationTargetRead | undefined }> {
   const needsRead =
     input.ownerReachable &&
     input.ownEnvironmentId !== null &&
     input.ownEnvironmentId !== input.ownerMachineId;
   const ownerRead = needsRead
-    ? await readNotificationTarget(input.ownerMachineId as EnvironmentId)
+    ? await readNotificationTarget(input.ownerMachineId as EnvironmentId, Date.now(), input.recheck)
     : undefined;
   return { ...ownerHoldsAlert({ ...input, ownerRead }), ownerRead };
 }

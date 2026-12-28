@@ -154,10 +154,11 @@ function mockThreadShell() {
 }
 
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => ({
-    status: state.live ? "live" : "disconnected",
-    snapshot: Option.some({ threads: state.present ? [mockThreadShell()] : [] }),
-  }),
+  useAtomValue: (_atom: unknown, read: (shell: unknown) => unknown) =>
+    read({
+      status: state.live ? "live" : "disconnected",
+      snapshot: Option.some({ threads: state.present ? [mockThreadShell()] : [] }),
+    }),
 }));
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => state.navigate,
@@ -170,6 +171,7 @@ vi.mock("@tanstack/react-router", () => ({
     }),
 }));
 vi.mock("./settings/useSettingsProjectGroups", () => ({
+  readSettingsProjectGroups: () => state.groups,
   useSettingsProjectGroups: () => state.groups,
 }));
 vi.mock("../state/entities", () => ({
@@ -214,6 +216,7 @@ vi.mock("../studio/machineIdentity", () => ({
 vi.mock("../state/environments", () => ({
   useEnvironmentIds: () => state.environmentIds,
   usePrimaryEnvironmentId: () => state.primary,
+  useMachinePlaces: () => [],
   useUnreachableEnvironmentIds: () => new Set<string>(),
   useEnvironment: () =>
     state.environmentLabel === undefined ? null : { label: state.environmentLabel },
@@ -370,8 +373,10 @@ describe("alerts follow the owner machine while it is in use (1436)", () => {
     await render();
   }
 
-  it("(a) M5 in use: M4's focused window shows nothing", async () => {
+  it.each([true, false])("(a) M5 in use: M4 stays quiet with focus=%s", async (focused) => {
     state.primary = "env-2";
+    state.focused = focused;
+    state.clientId = "client-m4";
     state.readsByEnv = { "env-1": policy("client-m4", true) };
     await block();
     expect(state.targetReads).toEqual(["env-1"]);
@@ -382,8 +387,9 @@ describe("alerts follow the owner machine while it is in use (1436)", () => {
       {
         machine: "env-2",
         ownerMachine: "env-1",
-        focused: true,
+        focused,
         ownerInUse: true,
+        targetClientId: "client-m4",
         outcome: "held-back",
         phase: "first",
       },
@@ -399,7 +405,13 @@ describe("alerts follow the owner machine while it is in use (1436)", () => {
     expect(state.notification).toHaveBeenCalledTimes(1);
     expect(state.sound).toHaveBeenCalledTimes(1);
     expect(records).toMatchObject([
-      { machine: "env-1", outcome: "system", targetClientId: "client-m4", focused: false },
+      {
+        machine: "env-1",
+        outcome: "system",
+        targetClientId: "client-m4",
+        focused: false,
+        ownerInUse: true,
+      },
     ]);
   });
 
@@ -507,19 +519,24 @@ describe("alerts follow the owner machine while it is in use (1436)", () => {
     ]);
   });
 
-  it("(e) shows nothing after the hold when the question was answered meanwhile", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    state.primary = "env-2";
-    state.readsByEnv = { "env-1": policy("client-m4", true) };
-    await block();
-    state.input = false;
-    await render();
-    state.readsByEnv = { "env-1": policy("client-m4", false) };
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(OWNER_HOLD_RECHECK_MS);
-    });
-    expect(state.add).not.toHaveBeenCalled();
-  });
+  it.each(["answered", "new-run", "fenced"])(
+    "(e) cancels a held question after %s",
+    async (change) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      state.primary = "env-2";
+      state.readsByEnv = { "env-1": policy("client-m4", true) };
+      await block();
+      if (change === "answered") state.input = false;
+      if (change === "new-run") state.runId = "run-2";
+      if (change === "fenced") state.executionState = "fenced";
+      await render();
+      state.readsByEnv = { "env-1": policy("client-m4", false) };
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(OWNER_HOLD_RECHECK_MS);
+      });
+      expect(state.add).not.toHaveBeenCalled();
+    },
+  );
 
   it("(e) stays held when M5 is still in use at the re-check", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

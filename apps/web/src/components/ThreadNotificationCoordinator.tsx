@@ -84,7 +84,6 @@ import {
   isNotificationTarget,
   ownerMachineReachable,
   readNotificationTarget,
-  type NotificationTargetRead,
 } from "../notificationTarget";
 import { OWNER_HOLD_RECHECK_MS, readOwnerHold } from "../notificationOwnerHold";
 import {
@@ -730,9 +729,11 @@ function EnvironmentNotifications({
           ]);
           // Held back already: its re-check decides.
           if (holds.current.has(eventKey)) return;
+          const recheckAt = Date.now() + OWNER_HOLD_RECHECK_MS;
           const deliver = async (phase: "first" | "recheck"): Promise<boolean> => {
             // Web Locks may wait behind a native delivery. Never send using stale preferences or requests.
             if (!mounted.current || !isNotificationOwner()) return false;
+            if (phase === "first" && holds.current.has(eventKey)) return false;
             const { mode, inAppNotificationsEnabled, inputNeededAlertsEnabled } = latest.current;
             // The thread as it is now, or null once the alert no longer applies.
             // Checked again after the target read: the person may answer meanwhile.
@@ -744,6 +745,8 @@ function EnvironmentNotifications({
                 !currentRaw ||
                 currentRaw.archivedAt !== null ||
                 currentRaw.deletedAt != null ||
+                (phase === "recheck" && currentRaw.latestRunId !== rawThread.latestRunId) ||
+                isProviderNativeSubagentThread(currentRaw) ||
                 isStaleExecutionCopy(currentRaw, environmentId)
               )
                 return null;
@@ -762,6 +765,11 @@ function EnvironmentNotifications({
               // The lead may have taken the question over since it was seen.
               const currentCoordinatorThreadId =
                 coordinatorIds.current.get(currentThread.projectId) ?? null;
+              if (
+                kind !== "action" &&
+                reportsToParentAgent(currentThread, currentCoordinatorThreadId)
+              )
+                return null;
               if (
                 action &&
                 !projectActionIsCurrent(
@@ -920,13 +928,12 @@ function EnvironmentNotifications({
               ownEnvironmentId: presence.current.ownEnvironmentId,
               ownerMachineId: holdOwner,
               ownerReachable: ownerReachableNow(holdOwner),
+              recheck: phase === "recheck",
             });
-            if (
-              hold.ownerRead !== undefined &&
-              (!mounted.current || !isNotificationOwner() || stillCurrent() === null)
-            )
-              return false;
-            let targetRead: NotificationTargetRead | undefined;
+            if (!mounted.current || !isNotificationOwner() || stillCurrent() === null) return false;
+            // Reuse a serving owner's answer for both the decision and the trace.
+            let targetRead = holdOwner === environmentId ? hold.ownerRead : undefined;
+            let ownerInUse = hold.ownerInUse;
             const record = (outcome: NotificationDeliveryOutcome, why: string) =>
               recordNotificationDelivery({
                 machine: presence.current.ownEnvironmentId,
@@ -942,7 +949,7 @@ function EnvironmentNotifications({
                   targetRead?.status === "known" ? (targetRead.target?.clientId ?? null) : null,
                 targetReason:
                   targetRead?.status === "known" ? (targetRead.target?.reason ?? null) : null,
-                ownerInUse: hold.ownerInUse,
+                ownerInUse,
                 holdWhy: hold.why,
                 phase,
                 outcome,
@@ -953,11 +960,14 @@ function EnvironmentNotifications({
               if (phase === "recheck") return true;
               holds.current.set(
                 eventKey,
-                setTimeout(() => {
-                  holds.current.delete(eventKey);
-                  if (!mounted.current) return;
-                  void deliverNotificationOnce(eventKey, () => deliver("recheck"));
-                }, OWNER_HOLD_RECHECK_MS),
+                setTimeout(
+                  () => {
+                    holds.current.delete(eventKey);
+                    if (!mounted.current) return;
+                    void deliverNotificationOnce(eventKey, () => deliver("recheck"));
+                  },
+                  Math.max(0, recheckAt - Date.now()),
+                ),
               );
               return false;
             }
@@ -970,10 +980,11 @@ function EnvironmentNotifications({
             // use never asks, and with no answer the sound plays, as before.
             let soundElsewhere = false;
             if (inApp && hasNotificationSound(mode) && soundChanged && !interactedRecentlyHere()) {
-              const read = await readNotificationTarget(environmentId);
+              const read = targetRead ?? (await readNotificationTarget(environmentId));
               if (!mounted.current || !isNotificationOwner() || stillCurrent() === null)
                 return false;
               targetRead = read;
+              if (holdOwner === environmentId) ownerInUse = read.ownerInUse ?? null;
               soundElsewhere = isNotificationTarget(read, backgroundActivityClientId()) === false;
               // The window may have lost focus while the server answered.
               inApp = focusedNow();
@@ -981,7 +992,7 @@ function EnvironmentNotifications({
             // Out of focus, the serving machine says which one app pops up and plays
             // the sound; the owner machine's app badges, the rest stay quiet.
             if (!inApp) {
-              const read = await readNotificationTarget(environmentId);
+              const read = targetRead ?? (await readNotificationTarget(environmentId));
               targetRead = read;
               const { ownEnvironmentId } = presence.current;
               // Read after the target, so a map published meanwhile counts.
@@ -994,6 +1005,7 @@ function EnvironmentNotifications({
                   : ownerMachineId === environmentId
                     ? read
                     : await readNotificationTarget(ownerMachineId as EnvironmentId);
+              if (ownerRead !== undefined) ownerInUse = ownerRead.ownerInUse ?? null;
               const delivery = decideNotificationDelivery({
                 read,
                 ownClientId: backgroundActivityClientId(),
@@ -1025,7 +1037,10 @@ function EnvironmentNotifications({
             // This device takes alerts only from projects on this machine (1701): read after
             // every wait, so a change made meanwhile counts. The badge above keeps its rules.
             // Handled, never retried: a quiet question asks the serving machine only once.
-            if (!projectAlertsAllowedHere(environmentId, thread.projectId)) return true;
+            if (!projectAlertsAllowedHere(environmentId, thread.projectId)) {
+              record("none", "project-scope");
+              return true;
+            }
             if (hasNotificationSound(mode) && soundChanged && !soundElsewhere) {
               void playNotificationSound(kind === "completion" ? "completion" : "input", () =>
                 hasNotificationSound(getClientSettings().notificationMode),

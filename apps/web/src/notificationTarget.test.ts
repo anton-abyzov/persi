@@ -158,6 +158,16 @@ describe("readNotificationTarget", () => {
     });
   });
 
+  it("refreshes the owner decision even when another alert just populated the cache", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(snapshot({ notificationTarget: null, ownerInUse: true }))
+      .mockResolvedValueOnce(snapshot({ notificationTarget: null, ownerInUse: false }));
+    __setNotificationTargetFetcherForTests(fetcher);
+    expect((await readNotificationTarget(SERVING)).ownerInUse).toBe(true);
+    expect((await readNotificationTarget(SERVING, Date.now(), true)).ownerInUse).toBe(false);
+  });
+
   it("reads a failure as unknown", async () => {
     __setNotificationTargetFetcherForTests(() => Promise.reject(new Error("offline")));
     expect(await readNotificationTarget(SERVING)).toEqual({

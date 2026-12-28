@@ -280,13 +280,9 @@ export interface OwnerInUse {
 /**
  * Whether a person is using this server's own machine now (1436 AC-01, AC-13).
  * Only a live desktop or web app on this machine counts, so a server nobody
- * opens is never in use. A locked or suspended machine is not in use. A fresh
- * idle reading decides alone: input at most 120 s old, taken as idleSeconds
- * plus the report's age so an old report only looks more idle. A window left
- * in front on an unattended machine therefore never holds alerts back.
- * Without a usable reading (a headless server, a stale one), or within 120 s
- * of input this machine's own computer-use tools injected, only an app in the
- * foreground that a person touched in the last 120 s counts.
+ * opens is never in use. A lock or suspension vetoes both signals. A live
+ * foreground lease counts even when the host has been idle for a long time.
+ * Otherwise require recent host input, discounting stale and agent readings.
  */
 export function ownerMachineInUse(input: {
   readonly leases: Iterable<ClientActivityLease>;
@@ -300,7 +296,7 @@ export function ownerMachineInUse(input: {
       ? []
       : [...input.leases].filter(
           (lease) =>
-            !isPhoneLease(lease) &&
+            (lease.clientKind === "desktop-renderer" || lease.clientKind === "web") &&
             lease.hostEnvironmentId === input.selfEnvironmentId &&
             isLeaseActive(lease, input.now) &&
             nowMs - DateTime.toEpochMillis(lease.updatedAt) <= NOTIFICATION_TARGET_STALE_MS,
@@ -314,6 +310,8 @@ export function ownerMachineInUse(input: {
   if (own.length === 0) return { inUse: false, reason: "no-lease", inputAgeMs: reading };
   if (power.suspended) return { inUse: false, reason: "suspended", inputAgeMs: reading };
   if (power.locked === "true") return { inUse: false, reason: "locked", inputAgeMs: reading };
+  if (own.some((lease) => isForegroundLease(lease, input.now)))
+    return { inUse: true, reason: "foreground", inputAgeMs: reading };
   const agentInput =
     power.lastAgentInputAtMs !== undefined &&
     nowMs - power.lastAgentInputAtMs <= OWNER_IN_USE_WINDOW_MS;
@@ -321,15 +319,7 @@ export function ownerMachineInUse(input: {
     return reading <= OWNER_IN_USE_WINDOW_MS
       ? { inUse: true, reason: "input", inputAgeMs: reading }
       : { inUse: false, reason: "idle", inputAgeMs: reading };
-  const touched = own.some(
-    (lease) =>
-      isForegroundLease(lease, input.now) &&
-      lease.lastInteractionAt !== undefined &&
-      nowMs - DateTime.toEpochMillis(lease.lastInteractionAt) <= OWNER_IN_USE_WINDOW_MS,
-  );
-  return touched
-    ? { inUse: true, reason: "foreground", inputAgeMs: reading }
-    : { inUse: false, reason: agentInput ? "agent-input" : "no-reading", inputAgeMs: reading };
+  return { inUse: false, reason: agentInput ? "agent-input" : "no-reading", inputAgeMs: reading };
 }
 
 /** The record of each change of target or ownerInUse (1436 AC-05). */

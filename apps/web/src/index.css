@@ -2743,7 +2743,8 @@ video.artifact-viewer-media {
    message box of a chat there does: tinted border, 3px leading edge and the
    faint halo, over the toast's own elevation (1436 AC-08). */
 [data-machine-toast][data-machine-color] {
-  border-color: var(--machine-edge);
+  /* Deepen the composer's edge against the canvas in either theme (1436 AC-10). */
+  border-color: color-mix(in srgb, var(--machine-edge) 82%, var(--foreground));
   box-shadow:
     inset 3px 0 0 var(--machine),
     0 0 0 3px color-mix(in srgb, var(--machine) 11%, transparent),
