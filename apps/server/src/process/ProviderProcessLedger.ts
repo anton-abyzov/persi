@@ -114,6 +114,7 @@ export interface ReapRecoveryResult {
   readonly clearedEntries: number;
   readonly skippedLiveOwnerEntries: number;
   readonly stoppedPids: ReadonlyArray<number>;
+  readonly stoppedThreadIds: ReadonlyArray<string>;
   readonly blocked: ReadonlyArray<BlockedProviderProcess>;
   readonly isBlocked: (threadId: string, providerInstanceId?: string) => boolean;
   readonly blockedReasonFor: (threadId: string, providerInstanceId?: string) => string | undefined;
@@ -146,6 +147,7 @@ const emptyRecoveryResult: ReapRecoveryResult = {
   clearedEntries: 0,
   skippedLiveOwnerEntries: 0,
   stoppedPids: [],
+  stoppedThreadIds: [],
   blocked: [],
   isBlocked: () => false,
   blockedReasonFor: () => undefined,
@@ -296,10 +298,12 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
   ): Effect.Effect<{
     readonly clearedCount: number;
     readonly stoppedPids: ReadonlyArray<number>;
+    readonly stoppedThreadIds: ReadonlyArray<string>;
     readonly blocked: ReadonlyArray<BlockedProviderProcess>;
   }> =>
     Effect.gen(function* () {
       const stoppedPids = new Set<number>();
+      const stoppedThreadIds = new Set<string>();
       const rememberedByEntryId = new Map<string, Map<number, RecordedProcess>>();
       for (const candidate of candidates) {
         rememberedByEntryId.set(candidate.entry.id, new Map());
@@ -355,9 +359,17 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
           if (candidate.filePath !== null) yield* removeFileQuietly(candidate.filePath);
           blockedByEntryId.delete(candidate.entry.id);
         }
-        return { clearedCount: candidates.length, stoppedPids: [], blocked: [] };
+        return {
+          clearedCount: candidates.length,
+          stoppedPids: [],
+          stoppedThreadIds: [],
+          blocked: [],
+        };
       }
 
+      for (const item of initialActive) {
+        if (item.entry.threadId !== undefined) stoppedThreadIds.add(item.entry.threadId);
+      }
       yield* stopTargetBatch(initialActive, "SIGTERM", stoppedPids);
       const afterGrace = yield* pollUntilGone(graceMs);
 
@@ -398,7 +410,12 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
             blocked: record,
           });
         }
-        return { clearedCount, stoppedPids: [...stoppedPids], blocked };
+        return {
+          clearedCount,
+          stoppedPids: [...stoppedPids],
+          stoppedThreadIds: [...stoppedThreadIds],
+          blocked,
+        };
       }
 
       const stillActiveById = new Map(finalActive.map((item) => [item.entry.id, item] as const));
@@ -432,7 +449,12 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         }
       }
 
-      return { clearedCount, stoppedPids: [...stoppedPids], blocked };
+      return {
+        clearedCount,
+        stoppedPids: [...stoppedPids],
+        stoppedThreadIds: [...stoppedThreadIds],
+        blocked,
+      };
     });
 
   const buildRecoveryResult = (result: {
@@ -440,6 +462,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
     readonly clearedEntries: number;
     readonly skippedLiveOwnerEntries: number;
     readonly stoppedPids: ReadonlyArray<number>;
+    readonly stoppedThreadIds: ReadonlyArray<string>;
     readonly blocked: ReadonlyArray<BlockedProviderProcess>;
   }): ReapRecoveryResult => ({
     ...result,
@@ -676,6 +699,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
           clearedEntries: 0,
           skippedLiveOwnerEntries: 0,
           stoppedPids: [],
+          stoppedThreadIds: [],
           blocked,
         });
       }
@@ -800,6 +824,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
           clearedEntries: 0,
           skippedLiveOwnerEntries,
           stoppedPids: [],
+          stoppedThreadIds: [],
           blocked: [],
         });
       }
@@ -820,6 +845,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         clearedEntries: outcome.clearedCount,
         skippedLiveOwnerEntries,
         stoppedPids: outcome.stoppedPids,
+        stoppedThreadIds: outcome.stoppedThreadIds,
         blocked: outcome.blocked,
       });
     });
