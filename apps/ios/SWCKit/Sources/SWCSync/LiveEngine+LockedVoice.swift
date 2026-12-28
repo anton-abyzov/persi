@@ -13,13 +13,14 @@ extension LiveEngine {
   /// Mints or keeps the voice login for `environmentId`. Call only unlocked.
   /// False when the machine refused (its owner's switch is off, or this
   /// phone was removed) or cannot be reached; a refusal drops any saved login.
+  /// A relay or network that failed on the way refused nothing and keeps it.
   @discardableResult
   public func prepareLockedVoice(_ environmentId: String) async -> Bool {
     guard let connect else { return false }
     do {
       _ = try await connect.voice.credential(for: environmentId, renewBefore: Self.lockedVoiceRenewal)
       return true
-    } catch let error as ConnectError where !error.isOffline {
+    } catch let error as ConnectError where !error.isOffline && !error.isTemporary {
       try? connect.voice.forget(environmentId)
       return false
     } catch TransportError.pairingCodeRejected, TransportError.needsRepair {

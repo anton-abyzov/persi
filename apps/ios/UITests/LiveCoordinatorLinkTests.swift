@@ -26,6 +26,7 @@ final class LiveCoordinatorLinkTests: XCTestCase {
       throw XCTSkip("Set SWC_LIVE_COORDINATOR_LINK and the SWC_LIVE_SECOND_* values.")
     }
     app.launch()
+    try SWCUITestCase.requireModalDrawer(in: app)
     pair(link)
     openDrawer()
     let settings = app.buttons["Settings"].firstMatch

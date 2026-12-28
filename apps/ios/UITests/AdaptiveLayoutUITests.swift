@@ -1,6 +1,6 @@
 import XCTest
 
-/// Real native app on fixture data. iPad runs are expanded-layout surrogates;
+/// Real native app on fixture data. iPad runs check the iPad layout itself;
 /// only the Duo runtime can validate actual fold/pose behavior.
 @MainActor
 final class AdaptiveLayoutUITests: SWCUITestCase {
@@ -21,7 +21,7 @@ final class AdaptiveLayoutUITests: SWCUITestCase {
     // Wide outer-display landscape can still have compact traits. The native
     // component tests enforce the trait/width policy; verify each visible mode here.
     if !button("Menu").exists {
-      XCTAssertGreaterThanOrEqual(sceneBounds.width, 760)
+      XCTAssertGreaterThanOrEqual(sceneBounds.width, Self.sidebarBreakpoint)
       waitForHittable(search)
       waitForHittable(field("Message"))
       XCTAssertFalse(button("Close menu").exists)

@@ -56,6 +56,7 @@ struct HostFileViewer: View {
     .task(id: attempt) { await load() }
     .sheet(item: $linked) { file in
       HostFileViewer(file: file, target: target, onOpenThread: onOpenThread)
+        .presentationSizing(.page)
     }
     // This viewer covers the chat, so pictures here save and share from here.
     .environment(\.markdownImageLoader, imageLoader?.with(

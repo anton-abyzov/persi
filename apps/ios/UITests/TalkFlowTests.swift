@@ -21,9 +21,10 @@ final class TalkFlowTests: SWCUITestCase {
     return seen
   }
 
-  func testTheTalkButtonRunsATurnWithPercy() {
+  func testTheTalkButtonRunsATurnWithPercy() throws {
     launch()
     waitForHome()
+    try requireModalDrawer("its Persi row has no Talk button")
     openDrawer()
     XCTAssertTrue(waitUntil { self.talk.isHittable }, "The Persi row has no Talk button")
     attachScreenshot("Talk button")

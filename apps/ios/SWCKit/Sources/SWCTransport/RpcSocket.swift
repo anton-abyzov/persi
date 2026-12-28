@@ -85,6 +85,8 @@ public actor RpcSocket {
   private static let heartbeatOrigin = ContinuousClock.now
   private var lastInbound: ContinuousClock.Instant?
   private var probe: Task<Void, Never>?
+  /// When the running probe sent its first ping.
+  private var probeStartedAt: ContinuousClock.Instant?
   private var tasks: [Task<Void, Never>] = []
   private var started = false
   private var closeWaiters: [UUID: CheckedContinuation<CloseReason?, Never>] = [:]
@@ -137,9 +139,11 @@ public actor RpcSocket {
           await self?.lost(error)
           return
         }
+        // Before decoding: a large frame that came before a probe says nothing about after it.
+        let receivedAt = ContinuousClock.now
         let messages = RpcSocket.decode(frame, with: decoder)
         guard let self else { return }
-        await self.handle(messages)
+        await self.handle(messages, receivedAt: receivedAt)
       }
     })
 
@@ -243,20 +247,19 @@ public actor RpcSocket {
     return nextId
   }
 
-  private func handle(_ messages: [RpcServerMessage]) {
+  private func handle(_ messages: [RpcServerMessage], receivedAt: ContinuousClock.Instant) {
     for message in messages {
       switch message {
       case .pong:
-        probe?.cancel()
-        probe = nil
+        endProbe()
       case let .chunk(requestId, values):
-        lastInbound = .now
+        noteInbound(at: receivedAt)
         guard case let .stream(continuation)? = pending[requestId] else { continue }
         let outbox = self.outbox
         let acker = Acker { outbox.yield(.ack(requestId: requestId)) }
         continuation.yield(RpcChunk(requestId: requestId, values: values, acker: acker))
       case let .exit(requestId, exit):
-        lastInbound = .now
+        noteInbound(at: receivedAt)
         guard let entry = pending.removeValue(forKey: requestId) else { continue }
         switch (entry, exit) {
         case let (.call(continuation, timeout), .success(value)):
@@ -279,6 +282,27 @@ public actor RpcSocket {
     }
   }
 
+  /// An answer that came in after the probe began proves the peer is there,
+  /// even while its pong waits behind a busy link. One from before it does not.
+  private func noteInbound(at instant: ContinuousClock.Instant) {
+    lastInbound = instant
+    if let probeStartedAt, instant >= probeStartedAt { endProbe() }
+  }
+
+  private func endProbe() {
+    probe?.cancel()
+    probe = nil
+    probeStartedAt = nil
+  }
+
+  /// Checks the peer now instead of at the next tick, e.g. after the network
+  /// path changed. A peer that answers keeps its socket; a silent one is
+  /// closed after the usual wait for a pong.
+  public func probeNow() {
+    guard started, closeReason == nil, probe == nil else { return }
+    startProbe()
+  }
+
   func shouldProbe(at now: ContinuousClock.Instant) -> Bool {
     guard closeReason == nil, probe == nil else { return false }
     guard let lastInbound else { return true }
@@ -288,6 +312,12 @@ public actor RpcSocket {
   private func pingTick() -> Bool {
     guard closeReason == nil else { return false }
     guard shouldProbe(at: .now) else { return true }
+    startProbe()
+    return true
+  }
+
+  private func startProbe() {
+    probeStartedAt = .now
     outbox.yield(.ping)
     let wait = configuration.pongWait
     let attempts = max(1, configuration.maxMissedPongs)
@@ -297,7 +327,6 @@ public actor RpcSocket {
         guard await self?.missedProbe(number, limit: attempts) == true else { return }
       }
     }
-    return true
   }
 
   private func missedProbe(_ number: Int, limit: Int) -> Bool {
@@ -348,8 +377,7 @@ public actor RpcSocket {
   private func finish(_ reason: CloseReason) {
     guard closeReason == nil else { return }
     closeReason = reason
-    probe?.cancel()
-    probe = nil
+    endProbe()
     for task in tasks { task.cancel() }
     tasks = []
     outbox.finish()

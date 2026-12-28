@@ -7,8 +7,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   desktopUpdaterComponent,
+  expirePersiServices,
   groupPastIncidents,
   groupStatusServices,
+  persiServicesView,
   statusHeadline,
   withLocalComponents,
 } from "./statusModel";
@@ -66,6 +68,94 @@ describe("status model", () => {
       ["app", "operational", 0],
       ["dependencies", "unknown", 1],
     ]);
+  });
+
+  const persi = (
+    overrides: Partial<StatusService> = {},
+    updates: Partial<StatusService["components"][number]> = {},
+  ) =>
+    service({
+      id: "persi-services",
+      group: "dependencies",
+      name: "Persi services",
+      detail: "All public checks passing.",
+      components: [
+        { id: "persi:connect", name: "Connect relay", level: "operational", detail: "Checked" },
+        { id: "persi:signin", name: "Sign-in", level: "operational", detail: "Checked" },
+        {
+          id: "persi:updates",
+          name: "Update feeds",
+          level: "operational",
+          detail: "Checked",
+          ...updates,
+        },
+      ],
+      ...overrides,
+    });
+  const labels = (entry: StatusService) =>
+    persiServicesView([service({}), entry])!.rows.map((row) => [row.name, row.label]);
+
+  it("lists Persi's public services under the overall state, outside the groups", () => {
+    expect(labels(persi())).toEqual([
+      ["Overall", "Operational"],
+      ["Connect relay", "Operational"],
+      ["Sign-in", "Operational"],
+      ["Update feeds", "Operational"],
+    ]);
+    expect(groupStatusServices([service({}), persi()]).map((group) => group.id)).toEqual(["app"]);
+    expect(persiServicesView([service({})])).toBeNull();
+  });
+
+  it("names a failing and an unchecked Persi service in the public page's words", () => {
+    expect(labels(persi({ level: "major_outage" }, { level: "major_outage" }))).toEqual([
+      ["Overall", "Outage"],
+      ["Connect relay", "Operational"],
+      ["Sign-in", "Operational"],
+      ["Update feeds", "Outage"],
+    ]);
+    expect(labels(persi({}, { level: "unknown" })).at(-1)).toEqual(["Update feeds", "Not checked"]);
+    expect(statusHeadline([service({}), persi({ level: "major_outage" })])).toMatchObject({
+      title: "This machine is operational",
+      description: "Persi services report issues.",
+    });
+  });
+
+  it("shows a pending release as up with its own label", () => {
+    const row = (detail: string) => persiServicesView([persi({}, { detail })])!.rows.at(-1);
+    expect(row("Pending release: Windows files are not attached yet")).toMatchObject({
+      level: "operational",
+      label: "Pending release",
+      detail: "Windows files are not attached yet",
+    });
+    expect(row("Pending release")).toMatchObject({ label: "Pending release", detail: null });
+  });
+
+  it("shows only the reason, and no rows, when the public page is unreadable or out of date", () => {
+    for (const detail of ["Could not read Persi status", "Persi status is out of date"]) {
+      expect(persiServicesView([persi({ level: "unknown", detail, components: [] })])).toEqual({
+        rows: [],
+        message: detail,
+      });
+    }
+  });
+
+  it("drops a kept snapshot's Persi status once its data has expired", () => {
+    const staleAt = "2026-10-16T18:30:00.000Z";
+    const kept = [service({}), persi({ level: "degraded", staleAt })];
+    expect(expirePersiServices(kept, Date.parse(staleAt))).toEqual(kept);
+    const expired = expirePersiServices(kept, Date.parse(staleAt) + 1);
+    expect(expired[0]).toEqual(kept[0]);
+    expect(persiServicesView(expired)).toEqual({
+      rows: [],
+      message: "Persi status is out of date",
+    });
+    expect(statusHeadline(expired).title).toBe("All systems operational");
+    // An expiry that cannot be read is treated as passed.
+    expect(
+      persiServicesView(expirePersiServices([persi({ staleAt: "soon" })], Date.parse(staleAt))),
+    ).toEqual({ rows: [], message: "Persi status is out of date" });
+    // An older host sends no expiry.
+    expect(expirePersiServices([persi()], Date.parse(staleAt))).toEqual([persi()]);
   });
 
   it("folds the desktop updater into Updates", () => {

@@ -81,6 +81,12 @@ public struct TitleCapsule<Icon: View>: View {
   /// Two targets side by side. Stacking two buttons in one 44 pt
   /// capsule left only half a line of touch space for each action.
   private func split(subtitle: String, link: TitleCapsuleLink) -> some View {
+    WidthLimit(maxWidth: isPlain ? nil : WeaveSize.titleCapsule) { targets(subtitle: subtitle, link: link) }
+      .plainOrGlass(isPlain, interactive: false)
+      .accessibilityElement(children: .contain)
+  }
+
+  private func targets(subtitle: String, link: TitleCapsuleLink) -> some View {
     HStack(spacing: 0) {
       Button(action: action ?? {}) {
         HStack(spacing: WeaveSpacing.s2) {
@@ -114,8 +120,6 @@ public struct TitleCapsule<Icon: View>: View {
       .accessibilityIdentifier(link.identifier)
       .accessibilityShowsLargeContentViewer { Text(subtitle) }
     }
-    .plainOrGlass(isPlain, interactive: false)
-    .accessibilityElement(children: .contain)
   }
 
   private var lines: some View {
@@ -161,12 +165,14 @@ public struct TitleCapsule<Icon: View>: View {
   }
 
   private func frame(_ content: some View) -> some View {
-    content
-      .padding(.leading, isPlain ? 0 : Icon.self == EmptyView.self ? 14 : WeaveSpacing.s2)
-      .padding(.trailing, isPlain ? 0 : 14)
-      .frame(minHeight: WeaveSize.control)
-      .plainOrGlass(isPlain, interactive: action != nil && subtitleLink == nil)
-      .contentShape(Rectangle())
+    WidthLimit(maxWidth: isPlain ? nil : WeaveSize.titleCapsule) {
+      content
+        .padding(.leading, isPlain ? 0 : Icon.self == EmptyView.self ? 14 : WeaveSpacing.s2)
+        .padding(.trailing, isPlain ? 0 : 14)
+        .frame(minHeight: WeaveSize.control)
+    }
+    .plainOrGlass(isPlain, interactive: action != nil && subtitleLink == nil)
+    .contentShape(Rectangle())
   }
 }
 

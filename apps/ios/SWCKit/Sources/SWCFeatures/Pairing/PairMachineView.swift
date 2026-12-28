@@ -12,9 +12,9 @@ struct PairMachineView: View {
 
   private var message: String {
     if let id = expectedMachineId, let machine = model.machine(id) {
-      return "Use a new QR code from \(machine.displayName). This phone must be on the same Wi-Fi or Tailscale network."
+      return "Use a new QR code from \(machine.displayName). This \(DeviceKind.current.generic) must be on the same Wi-Fi or Tailscale network."
     }
-    return "This phone must be on the same Wi-Fi or Tailscale network as the computer."
+    return "This \(DeviceKind.current.generic) must be on the same Wi-Fi or Tailscale network as the computer."
   }
 
   var body: some View {
@@ -27,6 +27,7 @@ struct PairMachineView: View {
           .padding(.horizontal, WeaveSpacing.s4)
         QRConnectForm(expectedMachineId: expectedMachineId)
       }
+      .readableWidth(WeaveSize.readableForm)
       .padding(.horizontal, WeaveSpacing.gutter)
       .padding(.top, WeaveSpacing.s4)
       .padding(.bottom, WeaveSpacing.s8)
@@ -66,11 +67,11 @@ struct QRConnectForm: View {
   private var trimmed: String { link.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   /// The desktop app's own labels, in the order the person meets them.
-  static let steps = [
+  static var steps: [String] { [
     "On the computer, open Persi and go to Settings > Machines.",
     "Press Add a device or machine, choose A phone, then Show QR code.",
-    "Scan the QR code with this phone.",
-  ]
+    "Scan the QR code with this \(DeviceKind.current.generic).",
+  ] }
 
   var body: some View {
     VStack(alignment: .leading, spacing: WeaveSpacing.s6) {
@@ -133,6 +134,7 @@ struct QRConnectForm: View {
         connect()
       }
       .weaveTheme(appearance: (router.appearanceOverride ?? model.appearance).rawValue)
+      .presentationSizing(.page)
     }
   }
 
@@ -218,6 +220,7 @@ private struct QRScannerSheet: View {
         .weaveFont(.callout)
         .foregroundStyle(Color.weave.ink)
         .multilineTextAlignment(.center)
+        .frame(maxWidth: WeaveSize.readableMessage)
         .padding(.horizontal, WeaveSpacing.s4)
         .padding(.vertical, WeaveSpacing.s3)
         .weaveGlass(in: RoundedRectangle(cornerRadius: WeaveRadius.lg, style: .continuous))

@@ -172,10 +172,9 @@ public final class WatchBridge {
         // Under the watch's id, so the machine too runs it once.
         if let spoken {
           try await model.engine.send(words, utterance: id, spoken: spoken, to: chat)
-        } else if let id {
-          try await model.engine.send(words, utterance: id, to: chat)
         } else {
-          try await model.engine.send(words, to: chat)
+          // An utterance waits only briefly for the machine; the watch needs its answer.
+          try await model.engine.send(words, utterance: id ?? UUID().uuidString, to: chat)
         }
         return WatchReply(ok: true)
       } catch {

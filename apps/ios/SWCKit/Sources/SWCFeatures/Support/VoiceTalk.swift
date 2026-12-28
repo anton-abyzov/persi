@@ -152,8 +152,8 @@ public final class VoiceTalk {
   /// A locked phone: the voice-only login when Talk while locked is on and
   /// saved, else what to do, each with its own words (1702 AC-06).
   private func lockedStart(_ model: AppModel) -> LiveStart {
-    guard settings.worksWhenLocked else { return .stopped(notice: VoiceLockedPhone.offNotice) }
-    guard let rpc = lockedRoute(model) else { return .stopped(notice: VoiceLockedPhone.renewNotice) }
+    guard settings.worksWhenLocked else { return .stopped(notice: VoiceLockedPhone.offNotice(on: .current)) }
+    guard let rpc = lockedRoute(model) else { return .stopped(notice: VoiceLockedPhone.renewNotice(on: .current)) }
     return .lockedBuiltIn(rpc, notice: nil)
   }
 
@@ -178,7 +178,7 @@ public final class VoiceTalk {
         return .lockedBuiltIn(rpc, notice: Self.notice(problem))
       case let problem?:
         lockedEnded(model, problem)
-        return .stopped(notice: VoiceEngineResolver.endNotice(for: problem) ?? VoiceLockedPhone.renewNotice)
+        return .stopped(notice: VoiceEngineResolver.endNotice(for: problem) ?? VoiceLockedPhone.renewNotice(on: .current))
       }
     }
     // The person picked Built-in. Never chosen means GPT-Live when the

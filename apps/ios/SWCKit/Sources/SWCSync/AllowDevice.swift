@@ -87,16 +87,16 @@ public enum AllowDeviceOutcome: Sendable, Hashable {
     }
   }
 
-  public func message(machine: String) -> String {
+  public func message(machine: String, on kind: DeviceKind = .current) -> String {
     switch self {
     case let .allowed(name, shortId):
       "Allowed \([name, shortId].compactMap { $0 }.joined(separator: " · "))"
     case .wrongCode: "That code doesn't match a waiting device. Check it and try again."
     case .expired: "That request expired. Ask the device for a new code."
-    case .ownCode: "That is this phone's own code."
+    case .ownCode: "That is this \(kind.generic)'s own code."
     case .paused: "Too many wrong codes. Try again in 10 minutes."
     case .unreachable: "Couldn't reach \(machine)"
-    case .noLongerAllowed: "This phone can no longer allow devices on \(machine)."
+    case .noLongerAllowed: "This \(kind.generic) can no longer allow devices on \(machine)."
     }
   }
 

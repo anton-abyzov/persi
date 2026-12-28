@@ -3,11 +3,14 @@
  * Public provider status feeds, read in the background by the status monitor.
  *
  * Claude, OpenAI, GitHub and Tailscale publish Atlassian Statuspage JSON;
- * Google publishes a Cloud incidents list and xAI an RSS feed. Parsers are
+ * Google publishes a Cloud incidents list and xAI an RSS feed. Persi's own
+ * public page publishes a versioned `status.json`. Parsers are
  * pure and tolerant: anything they cannot read becomes "unknown", never a
  * thrown error.
  */
 import {
+  STATUS_LEVEL_LABELS,
+  STATUS_LEVELS,
   rollupStatusLevels,
   type StatusComponent,
   type StatusIncident,
@@ -23,6 +26,8 @@ export interface FeedReading {
   readonly detail: string;
   readonly components: ReadonlyArray<StatusComponent>;
   readonly incidents: ReadonlyArray<StatusIncident>;
+  /** After this moment the reading no longer speaks for the service. */
+  readonly staleAtMs?: number;
 }
 
 export const unavailableFeed = (detail: string): FeedReading => ({
@@ -348,5 +353,112 @@ export function parseXaiStatusRss(
     detail: open.length > 0 ? open[0]!.title : "No open incidents.",
     components: [],
     incidents,
+  };
+}
+
+const PERSI_STATUS_UNREADABLE = "Could not read Persi status";
+
+/** The services the Status page shows from Persi's public page, in this order. */
+const PERSI_SERVICES = [
+  { id: "connect", name: "Connect relay" },
+  { id: "signin", name: "Sign-in" },
+  { id: "updates", name: "Update feeds" },
+] as const;
+
+/**
+ * "pending" (a release file not attached yet) counts as up. The wire contract
+ * has no such level, so its detail starts with this text, which the page turns
+ * into the label.
+ */
+const PENDING_RELEASE = "Pending release";
+
+/** The words Persi's public page and its section in the app use. */
+const PERSI_LEVEL_LABELS: Record<StatusLevel, string> = {
+  ...STATUS_LEVEL_LABELS,
+  major_outage: "Outage",
+  unknown: "Not checked",
+};
+
+const persiLevel = (value: unknown): StatusLevel =>
+  value === "pending"
+    ? "operational"
+    : (STATUS_LEVELS.find((level) => level === value) ?? "unknown");
+const persiDetail = (level: unknown, detail: string | null) =>
+  level !== "pending"
+    ? detail
+    : detail === null || detail.startsWith(PENDING_RELEASE)
+      ? (detail ?? PENDING_RELEASE)
+      : `${PENDING_RELEASE}: ${detail}`;
+
+/**
+ * Reads Persi's public `status.json` (schema 2). Unknown fields are ignored and
+ * unknown levels read as "unknown". The caller drops the reading once
+ * `staleAtMs` has passed, so a cached one cannot stay green.
+ */
+export function parsePersiStatus(raw: string | null): FeedReading {
+  const unreadable = unavailableFeed(PERSI_STATUS_UNREADABLE);
+  if (raw === null) return unreadable;
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return unreadable;
+  }
+  // Another schema version may mean something else by the same fields.
+  if (!record(json) || json.schemaVersion !== 2 || !Array.isArray(json.services)) return unreadable;
+  const generatedAt = iso(json.generatedAt);
+  const staleAfter = json.staleAfterSeconds;
+  // A file may not vouch for itself for less than a moment or longer than a day.
+  if (
+    generatedAt === null ||
+    typeof staleAfter !== "number" ||
+    !(staleAfter > 0 && staleAfter <= 86_400)
+  ) {
+    return unreadable;
+  }
+  const staleAtMs = Date.parse(generatedAt) + staleAfter * 1000;
+  if (Number.isNaN(new Date(staleAtMs).getTime())) return unreadable;
+  const services = json.services.filter(record);
+  const components = PERSI_SERVICES.map(({ id, name }): StatusComponent => {
+    const service = services.find((entry) => entry.id === id);
+    return {
+      id: `persi:${id}`,
+      name,
+      level: persiLevel(service?.level),
+      detail: service
+        ? persiDetail(service.level, text(service.detail)?.slice(0, 240) ?? null)
+        : "Not in the public status file.",
+    };
+  });
+  // The file's own level also covers Persi services without a row here. A row that
+  // is unknown or missing counts too, so the overall state never vouches for it.
+  const level = rollupStatusLevels([
+    persiLevel(json.level),
+    ...components.map((entry) => entry.level),
+  ]);
+  const shown = new Set<unknown>(PERSI_SERVICES.map(({ id }) => id));
+  const affected = [
+    ...components,
+    ...services.flatMap((service) => {
+      const name = text(service.name);
+      return service.group !== "persi" || shown.has(service.id) || name === null
+        ? []
+        : [{ name, level: persiLevel(service.level) }];
+    }),
+  ]
+    .filter((entry) => entry.level !== "operational")
+    .toSorted((a, b) => STATUS_LEVELS.indexOf(a.level) - STATUS_LEVELS.indexOf(b.level))
+    .map((entry) => `${entry.name}: ${PERSI_LEVEL_LABELS[entry.level]}`);
+  return {
+    level,
+    detail:
+      level === "operational"
+        ? persiDetail(json.level, "All public checks passing.")!
+        : affected.length > 0
+          ? affected.join(" · ").slice(0, 240)
+          : "See the public page for details.",
+    components,
+    incidents: [],
+    staleAtMs,
   };
 }

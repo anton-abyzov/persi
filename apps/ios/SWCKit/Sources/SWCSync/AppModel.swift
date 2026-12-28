@@ -81,7 +81,8 @@ public struct MachineSummary: Identifiable, Hashable, Sendable {
   public var isStale: Bool
   /// Reached through Persi Connect, the signed-in account.
   public var viaConnect: Bool
-  /// The account signed out; signing in again reconnects it.
+  /// The account signed out; signing in again reconnects it. Never set while
+  /// the app holds a signed-in user; see `signInUnconfirmed`.
   public var needsSignIn: Bool
   /// When Persi Connect last checked an offline computer.
   public var checkedAt: Date?
@@ -93,6 +94,9 @@ public struct MachineSummary: Identifiable, Hashable, Sendable {
   /// back to the front is still inside the connecting grace (3 seconds), so
   /// it reads "Connecting" instead of offline. A failed attempt ends it at once.
   public var isSettling: Bool = false
+  /// The relay did not accept the sign-in, but the app still holds a signed-in
+  /// user. The app tries again on its own, and Reconnect tries now.
+  public var signInUnconfirmed: Bool = false
   /// When its thread list last finished catching up over a live connection;
   /// nil while offline or before the first catch-up.
   public var caughtUpAt: Date? = nil
@@ -608,6 +612,18 @@ public final class ChatSession: Identifiable {
   public var canEditCoordinatorModel = false
   /// Last send error, shown inline above the composer.
   public var lastError: String?
+  /// What connection errors said since the machine last connected: "is
+  /// offline", or a photo that could not be uploaded. While `lastError` is one
+  /// of these texts, it is about the connection and goes away with it; screens
+  /// write `lastError` as plain text, so the text itself tells the two apart.
+  /// A set, because another chat's failure on the same machine adds its own text.
+  var offlineErrors: Set<String> = []
+
+  /// The machine is connected again. A refusal or a server error stays.
+  func clearOfflineError() {
+    if let lastError, offlineErrors.contains(lastError) { self.lastError = nil }
+    offlineErrors = []
+  }
   /// The conversation could not be loaded; `AppEngine.reload` tries again.
   public var loadError: String?
   /// Opening this chat may create the project's coordinator thread.
@@ -1097,6 +1113,11 @@ public final class AppModel {
   /// A watch send can target a closed chat. Leave unseen chats unallocated.
   public func cachedSession(for target: ChatTarget) -> ChatSession? { sessions[target] }
 
+  /// Every chat of a machine seen since launch, open or not.
+  func cachedSessions(on environmentId: String) -> [ChatSession] {
+    sessions.values.filter { $0.id.environmentId == environmentId }
+  }
+
   /// The shared session for a target; views call `openSession` on appear.
   public func session(for target: ChatTarget) -> ChatSession {
     if let s = sessions[target] { return s }
@@ -1120,10 +1141,11 @@ public final class AppModel {
 extension AppModel {
   /// "This phone: iPhone 16 Pro · ID 7KQ2", so the owner can match this phone
   /// to the row a machine shows in its approval dialog (1406).
-  public var thisPhoneLine: String? {
+  public var thisPhoneLine: String? { thisPhoneLine(on: .current) }
+  public func thisPhoneLine(on kind: DeviceKind) -> String? {
     guard let name = thisPhoneName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
-    guard let id = thisPhoneShortID, !id.isEmpty else { return "This phone: \(name)" }
-    return "This phone: \(name) · ID \(id)"
+    guard let id = thisPhoneShortID, !id.isEmpty else { return "This \(kind.generic): \(name)" }
+    return "This \(kind.generic): \(name) · ID \(id)"
   }
 
   /// Every machine still waiting to let this phone in, `first` on top. A machine

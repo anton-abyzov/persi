@@ -153,6 +153,14 @@ const make = Effect.gen(function* () {
         identity.nativeThreadId ?? `unknown:${identity.providerThreadId}:${identity.runId}`,
       ]),
     );
+  // `updated_at` orders the thread's receipts across projects, by when each context was
+  // prepared. Two in one millisecond, or a clock set back, must not tie or reorder them.
+  const nextStamp = (threadId: ThreadId) => {
+    const now = DateTime.formatIso(DateTime.nowUnsafe());
+    return sql`(SELECT CASE WHEN MAX(updated_at) >= ${now}
+      THEN strftime('%Y-%m-%dT%H:%M:%fZ', MAX(updated_at), '+0.001 seconds') ELSE ${now} END
+      FROM project_context_deliveries WHERE thread_id = ${threadId})`;
+  };
   const prepare = (identity: ProjectContextIdentity) =>
     knowledgeReady(identity.projectId).pipe(
       // Compute the memory/knowledge snapshot before opening the SQLite write
@@ -224,10 +232,10 @@ const make = Effect.gen(function* () {
               ? previous.pending_text!
               : projectContextDelta(projectId, next, baseline);
             yield* sql`INSERT INTO project_context_deliveries (scope_key,project_id,thread_id,accepted_json,accepted_epoch,pending_run_id,pending_json,pending_epoch,pending_text,updated_at)
-      VALUES (${key},${projectId},${threadId},${previous?.accepted_json ?? null},${previous?.accepted_epoch ?? null},${runId},${snapshotJson},${epoch},${text},${DateTime.formatIso(DateTime.nowUnsafe())})
+      VALUES (${key},${projectId},${threadId},${previous?.accepted_json ?? null},${previous?.accepted_epoch ?? null},${runId},${snapshotJson},${epoch},${text},${nextStamp(threadId)})
       ON CONFLICT(scope_key) DO UPDATE SET pending_run_id=excluded.pending_run_id,pending_json=excluded.pending_json,pending_epoch=excluded.pending_epoch,pending_text=excluded.pending_text,updated_at=excluded.updated_at`;
             const accepted =
-              sql`UPDATE project_context_deliveries SET accepted_json=pending_json,accepted_epoch=pending_epoch,pending_run_id=NULL,pending_json=NULL,pending_epoch=NULL,pending_text=NULL,updated_at=${DateTime.formatIso(DateTime.nowUnsafe())}
+              sql`UPDATE project_context_deliveries SET accepted_json=pending_json,accepted_epoch=pending_epoch,pending_run_id=NULL,pending_json=NULL,pending_epoch=NULL,pending_text=NULL
       WHERE scope_key=${key} AND pending_run_id=${runId} AND pending_json=${snapshotJson} AND pending_epoch=${epoch}`.pipe(
                 Effect.asVoid,
                 failure(projectId),
@@ -257,7 +265,7 @@ const make = Effect.gen(function* () {
         // theirs. Codex makes the next turn wait for the injection, so that
         // full snapshot reaches the model after this one.
         Effect.tap(() =>
-          sql`UPDATE project_context_deliveries SET accepted_epoch = accepted_epoch || ':restored', pending_epoch = pending_epoch || ':restored', updated_at=${DateTime.formatIso(DateTime.nowUnsafe())}
+          sql`UPDATE project_context_deliveries SET accepted_epoch = accepted_epoch || ':restored', pending_epoch = pending_epoch || ':restored', updated_at=${nextStamp(threadId)}
       WHERE scope_key=${scopeKey({ projectId, threadId, ...identity })}`.pipe(failure(projectId)),
         ),
       ),

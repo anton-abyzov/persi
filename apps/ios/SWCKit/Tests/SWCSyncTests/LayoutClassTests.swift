@@ -3,7 +3,7 @@ import Testing
 import Weave
 
 @Suite struct LayoutClassTests {
-  /// Portrait widths of the phones the app supports, and the class each gets.
+  /// Widths of the phones and iPads the app supports, and the class each gets.
   @Test func everyPhoneWidthGetsOneClass() {
     let phones: [(String, CGFloat, WeaveLayoutClass)] = [
       ("iPhone SE (1st generation)", 320, .compact),
@@ -14,8 +14,17 @@ import Weave
       ("iPhone 17, 17 Pro", 402, .regular),
       ("iPhone 16 Plus", 430, .large),
       ("iPhone 17 Pro Max", 440, .large),
-      ("iPhone in landscape", 759, .large),
-      ("unfolded iPhone Duo, iPad", 951, .wide),
+      ("iPad in a narrow Split View", 320, .compact),
+      ("iPad in Split View", 507, .large),
+      ("unfolded iPhone Duo held upright", 669, .large),
+      ("iPad in a wide Split View", 678, .large),
+      ("one point short of an iPad mini", 743, .large),
+      ("iPad mini", 744, .wide),
+      ("iPad", 820, .wide),
+      ("iPad Pro 11-inch", 834, .wide),
+      ("unfolded iPhone Duo", 951, .wide),
+      ("iPad Pro 13-inch", 1032, .wide),
+      ("iPad Pro 13-inch in landscape", 1376, .wide),
     ]
     for (name, width, expected) in phones {
       #expect(WeaveLayoutClass(width: width) == expected, "\(name) at \(width)")

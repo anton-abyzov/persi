@@ -13,9 +13,9 @@ public enum ApprovalBlock {
   public static let stopAskingMessage = "You can reconnect from each machine's page."
 
   /// "Allow this phone on m1", or "Allow this phone on 3 machines".
-  public static func title(for waiting: [MachineSummary]) -> String {
-    if waiting.count == 1, let only = waiting.first { return only.approvalTitle }
-    return "Allow this phone on \(waiting.count) machines"
+  public static func title(for waiting: [MachineSummary], on kind: DeviceKind = .current) -> String {
+    if waiting.count == 1, let only = waiting.first { return only.approvalTitle(on: kind) }
+    return "Allow this \(kind.generic) on \(waiting.count) machines"
   }
 
   /// The one row the block keeps after Hide.

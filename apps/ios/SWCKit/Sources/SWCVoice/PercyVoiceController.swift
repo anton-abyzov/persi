@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SWCSync
 import SWCWatchCore
 
 /// One voice conversation with Persi on the phone, for the Talk button, the
@@ -36,9 +37,16 @@ public final class PercyVoiceController {
 
   /// Read-aloud length, as the desktop's `speakableText` (VOICE_CALL_SPOKEN_CHARACTER_LIMIT).
   public static let spokenLimit = 700
-  public static let needsYouLine = "Persi needs you on the phone."
-  public static let noPercyLine = "Persi is not set up on this phone."
-  public static let timeoutLine = "No answer yet. It will be on your phone."
+  public static var needsYouLine: String { needsYouLine(on: .current) }
+  public static var noPercyLine: String { noPercyLine(on: .current) }
+  public static var timeoutLine: String { timeoutLine(on: .current) }
+  /// A reply as this device reads it; a shortened one ends with where the rest is.
+  static func readAloud(_ reply: String, answering question: String?, on kind: DeviceKind = .current) -> String {
+    SpokenText.forListening(reply, limit: spokenLimit, answering: question, device: kind.noun)
+  }
+  public static func needsYouLine(on kind: DeviceKind) -> String { "Persi needs you on the \(kind.generic)." }
+  public static func noPercyLine(on kind: DeviceKind) -> String { "Persi is not set up on this \(kind.generic)." }
+  public static func timeoutLine(on kind: DeviceKind) -> String { "No answer yet. It will be on your \(kind.generic)." }
 
   public init(
     link: any PercyVoiceLink,
@@ -185,7 +193,7 @@ public final class PercyVoiceController {
   private func run(_ effect: SessionState.Effect?) {
     switch effect {
     case let .speak(text, _):
-      say(SpokenText.forListening(text, limit: Self.spokenLimit, answering: state.said))
+      say(Self.readAloud(text, answering: state.said))
     case .stopSpeaking:
       speaker.stop()
       if audioUse == .speaking, !state.awaitingRun { use(.idle) }

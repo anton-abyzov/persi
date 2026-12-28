@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The Status page shows Persi's own services.** A new **Persi services** section has the overall state, the Connect relay, sign-in and the update feeds, read from the public status page, with a link to [status.persi.dev](https://status.persi.dev/). When that page cannot be read or its data is out of date, the section says so and shows no state. Persi only downloads the public file: your machine names, project names and errors are not sent.
+
 - **Fixed: save a picture from a chat on iPhone.** A picture in a reply could not be saved from the iPhone app. Touch and hold it and choose **Save to Photos** or **Share…**; the file viewer and a message photo's full-screen view have the same two buttons. The picture is saved full size and unchanged, and the first save asks for permission to add to Photos.
 
 - **Move a thread between Chats and a project, both ways.** **Move to project…** on a chat now takes it out of Chats and lists it with the project's threads. Before, a chat you had started stayed in Chats for good, even after it joined a project. Tick **Also keep it in Chats** to see it in both places. A project thread's menu has the way back: **Move to Chats…** makes it a chat without a project, with its conversation, folder and subagents. From then on it no longer gets the project's goal, instructions or memory, and it can return to that project as the same thread. A thread that is still working, or that an active routine posts to, stays where it is and Persi says why. For threads you moved earlier, **Show only in the project** takes them out of Chats. [Move between Chats and a project](docs/user/thread-sidebar.md#move-between-chats-and-a-project).

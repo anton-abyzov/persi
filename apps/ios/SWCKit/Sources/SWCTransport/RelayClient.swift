@@ -4,8 +4,20 @@ import Foundation
 /// with the Clerk SDK; SWCKit only needs the session JWT.
 public protocol ConnectSessionTokenProvider: Sendable {
   /// A Clerk session JWT from the relay's JWT template, nil when signed out.
-  /// `refresh` skips any cached token.
+  /// `refresh` skips any cached token. Throws when the session cannot say yet;
+  /// the caller tries again. Nil is only for a person who is signed out.
   func sessionToken(refresh: Bool) async throws -> String?
+}
+
+/// What an account's token lookup means for `ConnectSessionTokenProvider`.
+public enum ConnectSessionToken {
+  /// The provider can hold a session and still hand out no token for it. That
+  /// is a failed lookup to try again, not a person who signed out.
+  public static func checked(_ token: String?, holdsSession: Bool) throws -> String? {
+    if let token, !token.isEmpty { return token }
+    guard holdsSession else { return nil }
+    throw ConnectError.unreachable("The session has no token yet")
+  }
 }
 
 /// A machine linked to the signed-in account (`GET /v1/environments`).
@@ -172,7 +184,8 @@ extension ConnectError {
   public var isPermanent: Bool {
     switch self {
     case .signedOut: true
-    case let .relay(_, code, _): code == "environment_connect_not_authorized" || isDeviceRemoved
+    case let .relay(_, code, reason):
+      (code == "environment_connect_not_authorized" && reason != RelayClient.allocationNotReady) || isDeviceRemoved
     default: false
     }
   }
@@ -190,11 +203,23 @@ extension ConnectError {
     return false
   }
 
-  /// The relay refused this phone's proof or relay token, not the account:
-  /// a second refusal after a fresh Clerk token does not mean signed out.
-  var isProofRefusal: Bool {
-    if case let .relay(status: 401, _, reason) = self { return reason == RelayClient.invalidDpop }
-    return false
+  /// The relay did not accept the Clerk session itself. Only this, repeated
+  /// with a fresh Clerk token, means signed out. Any other 401 (the proof, an
+  /// approval the account asks for, a body the app cannot read) says nothing
+  /// about the session and is tried again.
+  public var isSessionRefusal: Bool {
+    guard case .relay(status: 401, code: "auth_invalid", let reason?) = self else { return false }
+    return reason == RelayClient.invalidBearer || reason == RelayClient.missingBearer
+  }
+
+  /// The relay or the way to it failed, or the computer's address is still
+  /// being set up. Nobody refused anything.
+  public var isTemporary: Bool {
+    switch self {
+    case .unreachable, .invalidResponse: true
+    case let .relay(status, _, reason): status >= 500 || status == 429 || reason == RelayClient.allocationNotReady
+    case .signedOut: false
+    }
   }
 
   /// Account deletion stopped partway and is safe to run again.
@@ -213,7 +238,10 @@ extension ConnectError {
 }
 
 extension ConnectError: LocalizedError {
-  public static let deviceRemovedMessage = "This iPhone was removed from your account. Sign in again to reconnect."
+  public static var deviceRemovedMessage: String { deviceRemovedMessage(on: .current) }
+  public static func deviceRemovedMessage(on kind: DeviceKind) -> String {
+    "This \(kind.noun) was removed from your account. Sign in again to reconnect."
+  }
 
   public var errorDescription: String? {
     switch self {
@@ -223,14 +251,20 @@ extension ConnectError: LocalizedError {
       switch (code, reason) {
       case ("environment_connect_not_authorized", "environment_link_not_found"?):
         "This computer is no longer linked to your account."
+      case ("environment_connect_not_authorized", RelayClient.allocationNotReady?):
+        "This computer's connection is still being set up. Persi keeps trying."
       case ("environment_connect_not_authorized", _):
         "This computer is not ready for Persi yet. Update Persi on it and try again."
       case ("environment_endpoint_unavailable", _), ("environment_endpoint_timed_out", _):
         "The computer is offline."
       case ("auth_invalid", RelayClient.deviceRemoved?):
         ConnectError.deviceRemovedMessage
-      case ("auth_invalid", _):
+      case ("auth_invalid", RelayClient.invalidBearer?), ("auth_invalid", RelayClient.missingBearer?):
         "Your sign-in expired. Sign in again."
+      case ("auth_invalid", RelayClient.notAuthorized?):
+        "Your account does not allow this device to connect right now. You are still signed in. It may need to be approved on one of your computers."
+      case ("auth_invalid", _):
+        "Persi couldn't verify this device. Check that its date and time are correct."
       default:
         "Persi is not available right now."
       }
@@ -258,6 +292,13 @@ public actor RelayClient {
   public static let deviceRemoved = "device_removed"
   /// The relay refused the DPoP proof or the relay token it binds.
   public static let invalidDpop = "invalid_dpop"
+  /// The relay refused, or did not get, the Clerk session.
+  public static let invalidBearer = "invalid_bearer"
+  public static let missingBearer = "missing_bearer"
+  /// The session is fine, but the account does not let this device in now.
+  public static let notAuthorized = "not_authorized"
+  /// The computer's tunnel is still being created.
+  public static let allocationNotReady = "managed_endpoint_allocation_not_ready"
   static let subjectTokenType = "urn:ietf:params:oauth:token-type:jwt"
   /// A relay token is renewed this long before it expires.
   static let refreshSkew: TimeInterval = 60
@@ -445,7 +486,7 @@ public actor RelayClient {
       } catch let error as ConnectError where error.isRenewable {
         // The bearer is the Clerk session itself: refused again with a fresh
         // one, the session is over.
-        guard !refresh else { tokens = [:]; throw error.isProofRefusal ? error : ConnectError.signedOut }
+        guard !refresh else { tokens = [:]; throw error.isSessionRefusal ? ConnectError.signedOut : error }
         refresh = true
       }
     }
@@ -463,7 +504,7 @@ public actor RelayClient {
       } catch let error as ConnectError where error.isRenewable {
         // The exchange checks the Clerk session itself: refused with a fresh
         // Clerk token, the session is over.
-        guard !refresh else { tokens = [:]; throw error.isProofRefusal ? error : ConnectError.signedOut }
+        guard !refresh else { tokens = [:]; throw error.isSessionRefusal ? ConnectError.signedOut : error }
         refresh = true
         continue
       }

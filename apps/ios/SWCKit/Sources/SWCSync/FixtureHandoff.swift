@@ -28,7 +28,7 @@ extension FixtureEngine {
       HandoffDestination(id: $0.id, name: $0.label, usesReplica: !summary.machineOnline)
     }
     return HandoffOptions(badge: "ready", destinations: destinations,
-      notices: ["Sample preview. No real machine or provider will run."] + candidates.filter { !$0.status.isOnline }.map { "\($0.label): offline or unreachable from this phone." })
+      notices: ["Sample preview. No real machine or provider will run."] + candidates.filter { !$0.status.isOnline }.map { "\($0.label): offline or unreachable from this \(DeviceKind.current.generic)." })
   }
 
   static func projectHandoffRows(_ rows: [TranscriptRow], receipt: TranscriptRow) -> [TranscriptRow] {

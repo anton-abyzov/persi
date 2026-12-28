@@ -75,10 +75,10 @@ struct RecordedMemo: View {
           Section {
             Toggle("Send this recording to Astra", isOn: $consent)
             Button("Analyze recording") { analyze() }.disabled(!consent)
-            Button("Transcribe on this iPhone") { analyze(local: true) }
+            Button("Transcribe on this \(DeviceKind.current.noun)") { analyze(local: true) }
             Button("Discard", role: .destructive) { media = nil; consent = false; status = "" }
           } footer: {
-            Text("Your Mac sends audio and video frames to OpenAI using its ChatGPT sign-in. Persi removes temporary media after analysis. If Astra is unavailable, this iPhone tries on-device transcription. Review the text before sending it to your chat.")
+            Text("Your Mac sends audio and video frames to OpenAI using its ChatGPT sign-in. Persi removes temporary media after analysis. If Astra is unavailable, this \(DeviceKind.current.noun) tries on-device transcription. Review the text before sending it to your chat.")
           }
           Text(status)
         } else if recorder != nil {
@@ -189,7 +189,7 @@ struct RecordedMemo: View {
         return
       }
       guard !Task.isCancelled else { return }
-      status = "Transcribing on this iPhone…"
+      status = "Transcribing on this \(DeviceKind.current.noun)…"
       let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + (mime == "audio/mp4" ? ".m4a" : mime == "video/mp4" ? ".mp4" : ".mov"))
       defer { try? FileManager.default.removeItem(at: url) }
       do {
