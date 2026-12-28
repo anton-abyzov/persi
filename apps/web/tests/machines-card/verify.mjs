@@ -836,7 +836,10 @@ async function clearOfSheet(page, name) {
       (button) => button.getClientRects().length > 0,
     );
     const buttons = [...document.querySelectorAll("[data-settings-page-scroll] li.machine-card")]
-      .flatMap((card) => [...card.firstElementChild.querySelectorAll("button")])
+      .flatMap((card) => [
+        // The color tile is a button once every machine is up to date, which these are not.
+        ...card.firstElementChild.querySelectorAll("button, [data-machine-color-button]"),
+      ])
       .map((button) => button.getBoundingClientRect())
       .filter(({ width }) => width > 0);
     const page = document.querySelector("[data-settings-page-scroll]").getBoundingClientRect();
@@ -851,7 +854,7 @@ async function clearOfSheet(page, name) {
       ],
     };
   });
-  check(`${name}: found the card's header buttons`, areas.buttons >= 4, String(areas.buttons));
+  check(`${name}: found the card's header buttons`, areas.buttons >= 5, String(areas.buttons));
   const toasts = await toastBoxes(page);
   const touches = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
   for (const part of ["header", "strip"])
