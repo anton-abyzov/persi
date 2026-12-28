@@ -553,7 +553,8 @@ function ToastProvider({
 }
 
 function Toasts({ position: basePosition }: { position: ToastPosition }) {
-  const position = toastPositionBesideSheet(basePosition, useAppSheetOpen());
+  const sheetOpen = useAppSheetOpen();
+  const position = toastPositionBesideSheet(basePosition, sheetOpen);
   const { toasts } = Toast.useToastManager<ThreadToastData>();
   const activeThreadRef = useActiveThreadRefFromRoute();
   const isTop = position.startsWith("top");
@@ -582,6 +583,8 @@ function Toasts({ position: basePosition }: { position: ToastPosition }) {
       <Toast.Viewport
         className={cn(
           "fixed mx-auto flex w-[calc(100%-var(--toast-inset)*2)] max-w-90 [--toast-header-offset:var(--workspace-topbar-height)] [--toast-inset:--spacing(4)] sm:[--toast-inset:--spacing(8)]",
+          // Beside the page of an open sheet: no wider than the window's edge to the end of its nav.
+          sheetOpen && "md:max-w-80 md:[--toast-inset:--spacing(4)]",
           // Above the sign-in dialog (10000), below its menus (11000).
           aboveSignInDialog ? "z-[10500]" : "z-100",
           // Vertical positioning (clear of the viewer overlay header and artifact strip when open)

@@ -9,9 +9,9 @@ export type ToastPosition =
   | "bottom-right";
 
 /**
- * Where the toasts sit. An open sheet has its close button at the top and its cards' buttons
- * down the right side, at any height once the page scrolls, so toasts move to the corner that
- * has neither: over the end of the sheet's nav.
+ * Where the toasts sit. An open sheet has its close button at the top, and its cards have
+ * buttons at both ends of their headers, at any height once the page scrolls. So toasts move to
+ * the corner that has neither: over the end of the sheet's nav.
  */
 export function toastPositionBesideSheet(
   position: ToastPosition,
