@@ -463,7 +463,10 @@ export function makePiAdapterV2(
         cwd,
         env: launch.env,
       }).pipe(
-        Effect.provideService(CurrentProviderProcessOwner, { threadId: input.threadId }),
+        Effect.provideService(CurrentProviderProcessOwner, {
+          threadId: input.threadId,
+          providerInstanceId: options.instanceId,
+        }),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, options.spawner),
         Effect.mapError(
           (cause) =>
@@ -2857,6 +2860,7 @@ export function makePiAdapterV2(
                 }).pipe(
                   Effect.provideService(CurrentProviderProcessOwner, {
                     threadId: forkInput.targetThreadId,
+                    providerInstanceId: options.instanceId,
                   }),
                 );
                 yield* Stream.fromQueue(forkConnection.events).pipe(

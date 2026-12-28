@@ -323,6 +323,7 @@ export const OpenCodeDriver: ProviderDriver<OpenCodeSettings, OpenCodeDriverEnv>
         serverPassword: effectiveConfig.serverPassword,
         directory: serverConfig.cwd,
         environment: processEnv,
+        providerInstanceId: instanceId,
       }).pipe(
         Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
         Effect.provideService(
@@ -397,6 +398,7 @@ export const OpenCodeDriver: ProviderDriver<OpenCodeSettings, OpenCodeDriverEnv>
           ? { serverPassword: effectiveConfig.serverPassword }
           : {}),
         environment: processEnv,
+        providerInstanceId: instanceId,
       });
       const textGeneration = selectOpenCodeRuntimeTextGeneration(
         runtimeProbe,

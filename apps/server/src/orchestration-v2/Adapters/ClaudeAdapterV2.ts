@@ -957,7 +957,12 @@ export const layerQueryRunner: Layer.Layer<
                   owned = spawnOwnedProcess(spawnOptions);
                   try {
                     if (!supervisionClosed) {
-                      runSupervision(superviseProviderProcess(owned.child.pid));
+                      runSupervision(
+                        superviseProviderProcess(owned.child.pid, {
+                          threadId: input.threadId,
+                          providerInstanceId: input.instanceId ?? CLAUDE_DEFAULT_INSTANCE_ID,
+                        }),
+                      );
                     }
                   } catch {
                     // The CLI runs at normal priority.
@@ -1004,10 +1009,11 @@ export const layerQueryRunner: Layer.Layer<
                   if (result.found > 0) {
                     yield* Effect.logInfo("orchestration-v2.claude-process-tree-ended", log);
                   }
+                  yield* closeSupervision;
                   return;
                 }
                 yield* Effect.logWarning("orchestration-v2.claude-process-tree-unconfirmed", log);
-                // Tried again in the background, holding the folder change meanwhile.
+                // Tried again in the background, holding the folder change and durable ledger meanwhile.
                 yield* Effect.promise(() => retryTreeEnd(tree)).pipe(
                   Effect.flatMap((last) => {
                     const confirmed = last !== null && last.survivors === 0 && !last.unknown;
@@ -1030,12 +1036,11 @@ export const layerQueryRunner: Layer.Layer<
                           held: true,
                         });
                   }),
-                  Effect.ensuring(Effect.sync(release)),
+                  Effect.ensuring(Effect.sync(release).pipe(Effect.andThen(closeSupervision))),
                   Effect.forkDetach,
                 );
               }),
             );
-            yield* closeSupervision;
           });
         });
         // prepareTurn may open the process before any active turn exists.
