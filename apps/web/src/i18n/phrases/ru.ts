@@ -6349,6 +6349,18 @@ export const ru: PhraseCatalog = {
   "Could not change access on {machine}.": "Не удалось изменить доступ на {machine}.",
   "{machine} did not allow workers from this machine.":
     "{machine} не разрешил воркеров с этой машины.",
+  "Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where.":
+    "Позволяет приложению Persi на той машине открывать проекты этой машины. Это касается вас, человека, а не агентов, поэтому не меняет, кто и где может начинать работу.",
+  "Wait a minute before allowing workers on this machine again.":
+    "Подождите минуту, прежде чем снова разрешать воркеров на этой машине.",
+  "This machine is not configured.": "Эта машина не настроена.",
+  "The worker grant could not be saved.": "Не удалось сохранить разрешение для воркеров.",
+  "Private machine configuration could not be read securely.":
+    "Не удалось безопасно прочитать настройки личных машин.",
+  "Could not allow workers on this machine. Refresh, then retry.":
+    "Не удалось разрешить воркеров на этой машине. Обновите и повторите.",
+  "Allowing workers on another machine needs Manage access on this server.":
+    "Чтобы разрешить воркеров на другой машине, нужно право управления доступом на этом сервере.",
   "Refresh, then retry.": "Обновите и повторите.",
   "That machine's Persi is too old to run workers for another machine.":
     "На той машине слишком старая версия Persi: она не может запускать воркеров для другой машины.",

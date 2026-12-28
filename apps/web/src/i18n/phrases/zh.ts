@@ -6088,6 +6088,17 @@ export const zh: PhraseCatalog = {
     "要从 {machineLabel} 打开这台电脑的项目，请在这里生成一次性链接，然后在那里打开。",
   "Could not change access on {machine}.": "无法更改 {machine} 上的权限。",
   "{machine} did not allow workers from this machine.": "{machine} 未允许来自此机器的工作节点。",
+  "Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where.":
+    "让那台电脑上的 Persi 应用打开这台电脑的项目。这只涉及你本人，不涉及智能体，因此不会改变谁可以在哪里开始工作。",
+  "Wait a minute before allowing workers on this machine again.":
+    "请等待一分钟，再重新允许这台电脑上的工作节点。",
+  "This machine is not configured.": "这台电脑尚未配置。",
+  "The worker grant could not be saved.": "无法保存工作节点的授权。",
+  "Private machine configuration could not be read securely.": "无法安全读取私有电脑的配置。",
+  "Could not allow workers on this machine. Refresh, then retry.":
+    "无法允许这台电脑上的工作节点。请刷新后重试。",
+  "Allowing workers on another machine needs Manage access on this server.":
+    "要允许另一台电脑上的工作节点，需要此服务器上的管理访问权限。",
   "Refresh, then retry.": "请刷新后重试。",
   "That machine's Persi is too old to run workers for another machine.":
     "那台机器上的 Persi 版本过旧，无法为其他机器运行工作节点。",

@@ -179,7 +179,9 @@ export function ConnectBothWaysView({
   return (
     <DetailLine
       label={tx("Let its app open this machine")}
-      help="Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where."
+      help={tx(
+        "Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where.",
+      )}
     >
       {teamRulesLock !== null ? (
         <TeamRulesLockNote lock={teamRulesLock} />

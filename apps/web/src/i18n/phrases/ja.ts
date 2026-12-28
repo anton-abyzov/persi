@@ -6361,6 +6361,18 @@ export const ja: PhraseCatalog = {
   "Could not change access on {machine}.": "{machine} のアクセスを変更できませんでした。",
   "{machine} did not allow workers from this machine.":
     "{machine} はこのマシンからのワーカーを許可しませんでした。",
+  "Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where.":
+    "相手のマシンの Persi アプリで、このマシンのプロジェクトを開けるようにします。対象はエージェントではなくあなた自身なので、誰がどこで作業を開始できるかは変わりません。",
+  "Wait a minute before allowing workers on this machine again.":
+    "このマシンでワーカーをもう一度許可するには、1 分お待ちください。",
+  "This machine is not configured.": "このマシンは設定されていません。",
+  "The worker grant could not be saved.": "ワーカーの許可を保存できませんでした。",
+  "Private machine configuration could not be read securely.":
+    "プライベートマシンの設定を安全に読み取れませんでした。",
+  "Could not allow workers on this machine. Refresh, then retry.":
+    "このマシンでワーカーを許可できませんでした。更新してからもう一度お試しください。",
+  "Allowing workers on another machine needs Manage access on this server.":
+    "別のマシンでワーカーを許可するには、このサーバーでアクセス管理の権限が必要です。",
   "Refresh, then retry.": "更新してからもう一度お試しください。",
   "That machine's Persi is too old to run workers for another machine.":
     "そのマシンの Persi は古すぎるため、別のマシンのワーカーを実行できません。",

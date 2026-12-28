@@ -6284,6 +6284,18 @@ export const ko: PhraseCatalog = {
   "Could not change access on {machine}.": "{machine}의 권한을 변경하지 못했습니다.",
   "{machine} did not allow workers from this machine.":
     "{machine}이(가) 이 머신의 워커를 허용하지 않았습니다.",
+  "Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where.":
+    "상대 컴퓨터의 Persi 앱에서 이 컴퓨터의 프로젝트를 열 수 있게 합니다. 에이전트가 아니라 사용자 본인에 관한 설정이므로 누가 어디에서 작업을 시작할 수 있는지는 바뀌지 않습니다.",
+  "Wait a minute before allowing workers on this machine again.":
+    "이 컴퓨터에서 워커를 다시 허용하려면 1분 기다리세요.",
+  "This machine is not configured.": "이 컴퓨터는 구성되어 있지 않습니다.",
+  "The worker grant could not be saved.": "워커 허용 권한을 저장하지 못했습니다.",
+  "Private machine configuration could not be read securely.":
+    "비공개 컴퓨터 구성을 안전하게 읽지 못했습니다.",
+  "Could not allow workers on this machine. Refresh, then retry.":
+    "이 컴퓨터에서 워커를 허용하지 못했습니다. 새로 고친 후 다시 시도하세요.",
+  "Allowing workers on another machine needs Manage access on this server.":
+    "다른 컴퓨터에서 워커를 허용하려면 이 서버에서 액세스 관리 권한이 필요합니다.",
   "Refresh, then retry.": "새로 고친 후 다시 시도하세요.",
   "That machine's Persi is too old to run workers for another machine.":
     "그 머신의 Persi가 너무 오래되어 다른 머신의 워커를 실행할 수 없습니다.",

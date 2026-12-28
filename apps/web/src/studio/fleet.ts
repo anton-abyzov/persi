@@ -374,6 +374,17 @@ export function fleetAddFailureMessage(cause: Cause.Cause<unknown>): string {
   );
 }
 
+/**
+ * What a server says when it refuses Allow (FleetWorkerGrantError there), listed so the
+ * outgoing line can show it translated. Team rules word their own refusal and are not here.
+ */
+export const ALLOW_WORKERS_REFUSALS = [
+  "Wait a minute before allowing workers on this machine again.",
+  "This machine is not configured.",
+  "The worker grant could not be saved.",
+  "Private machine configuration could not be read securely.",
+] as const;
+
 /** Why Allow was refused, in the server's words: a second change within a minute has to wait. */
 export function allowWorkersFailureMessage(cause: Cause.Cause<unknown>): string {
   return (

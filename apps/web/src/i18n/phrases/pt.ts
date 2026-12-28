@@ -6352,6 +6352,18 @@ export const pt: PhraseCatalog = {
   "Could not change access on {machine}.": "Não foi possível alterar o acesso em {machine}.",
   "{machine} did not allow workers from this machine.":
     "{machine} não permitiu workers desta máquina.",
+  "Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where.":
+    "Permite que o app Persi daquela máquina abra os projetos desta máquina. Trata-se de você, a pessoa, e não dos agentes, então não muda quem pode iniciar trabalho nem onde.",
+  "Wait a minute before allowing workers on this machine again.":
+    "Espere um minuto antes de permitir workers nesta máquina de novo.",
+  "This machine is not configured.": "Esta máquina não está configurada.",
+  "The worker grant could not be saved.": "Não foi possível salvar a permissão para workers.",
+  "Private machine configuration could not be read securely.":
+    "Não foi possível ler com segurança a configuração das máquinas privadas.",
+  "Could not allow workers on this machine. Refresh, then retry.":
+    "Não foi possível permitir workers nesta máquina. Atualize e tente de novo.",
+  "Allowing workers on another machine needs Manage access on this server.":
+    "Permitir workers em outra máquina exige acesso de Gerenciar neste servidor.",
   "Refresh, then retry.": "Atualize e tente de novo.",
   "That machine's Persi is too old to run workers for another machine.":
     "O Persi dessa máquina é antigo demais para executar workers de outra máquina.",
