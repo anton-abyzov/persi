@@ -4798,6 +4798,14 @@ export const ja: PhraseCatalog = {
     "その作業はここのサインインを使えないため、すべての起動が拒否されます。",
   Lasts: "有効期間",
   "Let another of your machines run work here": "自分の別のマシンにここで作業を実行させる",
+  "Let {machine} message this machine's threads":
+    "{machine} にこのマシンのスレッドへのメッセージ送信を許可",
+  "Can message this machine's threads": "このマシンのスレッドに送信できる",
+  "Can message only its own threads": "自分のスレッドにのみ送信できる",
+  "On: agents on {machine} may message and stop threads this machine started itself, in the projects and with the sign-ins it may use, except this machine's coordinator. They cannot answer a thread's open questions or run messages held in its queue. A thread that gets a message keeps its own access level, and Stop for {machine} does not end it.":
+    "オン: {machine} のエージェントは、許可されたプロジェクトとサインインの範囲で、このマシンが自分で開始したスレッド（コーディネーターを除く）にメッセージを送り、停止できます。スレッドの未回答の質問に答えることや、キューで保留中のメッセージを実行することはできません。メッセージを受け取ったスレッドは自身のアクセスレベルを保ち、{machine} を停止しても終了しません。",
+  "Off: agents on {machine} can read threads on this machine, but can message or stop only the ones they started here.":
+    "オフ: {machine} のエージェントはこのマシンのスレッドを読めますが、メッセージの送信や停止ができるのは、ここで自分が開始したスレッドだけです。",
   "Let {machine} manage scheduled routines": "{machine} に予定されたルーティンの管理を許可",
   Limits: "制限",
   "Linked projects": "リンクされたプロジェクト",

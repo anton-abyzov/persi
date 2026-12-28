@@ -168,6 +168,13 @@ run work here** there. Each machine has a row with a summary, a time limit, **St
   assistant's own project stays closed to all of them.
 - **Sign-ins:** **All**, **Chosen** or **None**. With **None**, nothing can start.
 - **Routines:** whether its agents may create, change, run and delete routines here. Off at first.
+- **Messages:** whether its agents may message and stop threads this machine started itself. Off at
+  first, so they can read those threads but message only the ones they started here. It is offered
+  only for **My machine**. It never covers this machine's coordinator or a thread a third machine
+  started, and changing, moving or deleting threads stays refused. Its agents cannot answer a
+  thread's open questions, and a thread whose queue is held (for example by **Stop**) takes no
+  message from them until someone continues it here. A thread that gets a message keeps its own access level and is not
+  ended by **Stop**.
 - **Access:** the most its threads may do. The sending machine chooses it; here you only see it.
 
 **Stop** refuses new work at once. Threads it already started here stop after 2 minutes. Their
