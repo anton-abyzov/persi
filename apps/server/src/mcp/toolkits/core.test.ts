@@ -11,6 +11,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
 } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
@@ -26,7 +27,10 @@ import {
   OrchestratorProjectionError,
 } from "../../orchestration-v2/Orchestrator.ts";
 
+import * as BrowserExtension from "../../browserExtension/BrowserExtension.ts";
+import { connectFake, setup } from "../../browserExtension/fakeChrome.testkit.ts";
 import * as ServerConfig from "../../config.ts";
+import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
@@ -356,6 +360,94 @@ it.effect("publishes a show_visual fragment as a visual reference", () =>
     expect(JSON.stringify(refused.content)).toContain("html_render");
   }).pipe(Effect.provide(htmlToolkitLayer)),
 );
+
+it.effect("the registered Chrome sign-in tool records one card and respects Not now", () => {
+  const { extension, token } = setup();
+  const chrome = connectFake(extension, token);
+  const thread = McpToolAccessTestkit.liveThreadShell(threadId);
+  const cards: Array<Extract<OrchestrationV2ServerCommand, { type: "access_request.record" }>> = [];
+  const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
+    getThreadShell: () => Effect.succeed(thread),
+    dispatch: (command) =>
+      Effect.sync(() => {
+        if (command.type === "access_request.record") cards.push(command);
+        return { sequence: 1 } as never;
+      }),
+    getThreadRecords: () =>
+      Effect.sync(
+        () =>
+          ({
+            thread,
+            runs: [
+              {
+                id: thread.activeRunId,
+                ordinal: 1,
+                rootNodeId: "node-root",
+                status: "running",
+                providerInstanceId: thread.providerInstanceId,
+              },
+            ],
+            turnItems: cards.map(({ turnItemId }) => ({
+              id: turnItemId,
+              type: "access_request",
+              accessStatus: "denied",
+            })),
+          }) as never,
+      ),
+  });
+  // Supply the server's dependencies, never the card service the toolkit must register.
+  const layer = McpHttpServer.layerChromeToolkit.pipe(
+    Layer.provideMerge(McpServer.McpServer.layer),
+    Layer.provide(NodeCrypto.layer),
+    Layer.provide(threads),
+    Layer.provide(McpToolAccessTestkit.noProjectsLayer),
+    Layer.provide(Layer.succeed(BrowserExtension.BrowserExtension, extension)),
+    Layer.provide(
+      Layer.mock(ServerEnvironment.ServerEnvironment)({
+        getEnvironmentId: Effect.succeed(scope.environmentId),
+        getDescriptor: Effect.succeed({
+          environmentId: scope.environmentId,
+          label: "Test",
+        } as never),
+      }),
+    ),
+    Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
+    Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
+    Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+    Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
+  );
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const result = yield* server
+      .callTool({
+        name: "chrome_sign_in_needed",
+        arguments: {
+          url: "https://example.test/login",
+          reason: "Read the workspace.",
+          profile: "Personal",
+          clientRequestId: "workspace-login",
+        },
+      })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...scope,
+          capabilities: new Set(["preview", "orchestration"]),
+        }),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(result.isError, JSON.stringify(result.content)).toBe(false);
+    expect(result.structuredContent).toMatchObject({ status: "declined" });
+    expect(cards).toMatchObject([
+      {
+        threadId,
+        runId: thread.activeRunId,
+        accessStatus: "pending",
+        subjects: [{ kind: "sign-in", label: "example.test" }],
+      },
+    ]);
+    expect(chrome.calls).toHaveLength(0);
+  }).pipe(Effect.provide(layer));
+});
 
 it.effect("keeps unexpected handler defects private through the production registration", () =>
   Effect.gen(function* () {
