@@ -17,11 +17,13 @@
 import { persiDestinationById } from "@specweave-studio/shared/jarvis2/persiKnowledge";
 import type { Jarvis2TextParserId } from "@specweave-studio/shared/jarvis2/protocol";
 import {
+  JARVIS2_INSTANT_REPEAT_WINDOW_MS,
   Jarvis2LayoutCache,
   classifyJarvis2Action,
   formatJarvis2ApprovalSummary,
   parseInstantMacCommand,
   type Jarvis2ActionSafetyContext,
+  type Jarvis2InstantCommand,
   type Jarvis2LayoutOrientation,
   type Jarvis2NativeElementInfo,
   type Jarvis2ProposedAction,
@@ -250,6 +252,13 @@ export class Jarvis2TurnEngine {
     | undefined;
 
   private activeTurnController: AbortController | null = null;
+  /** Settles when the active turn's `finally` has run (its lease and controller released). */
+  private activeTurnSettled: Promise<void> | null = null;
+  /** The last instant step that ran as harmless_immediate; the only thing "repeat that" repeats. */
+  private lastInstantStep: {
+    readonly action: Jarvis2ProposedAction;
+    readonly atMs: number;
+  } | null = null;
   private sessionHalted = false;
   private haltedReason: Jarvis2TakeoverReason | null = null;
 
@@ -442,6 +451,24 @@ export class Jarvis2TurnEngine {
       };
     }
 
+    if (instant.kind === "stop_and_correct") {
+      // Stop what is running without ending the session, then take the correction as a new
+      // request: it is parsed and classified from scratch like any other utterance.
+      this.lastInstantStep = null;
+      await this.cancelActiveTurnForCorrection();
+      if (this.sessionHalted) {
+        return {
+          status: "halted_takeover",
+          executedActionIds: [],
+          usedLayoutCache: false,
+          replyText: "Session is stopped.",
+          takeoverReason: this.haltedReason ?? "stop_button",
+          timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
+        };
+      }
+      return await this.handleUtterance(instant.correction, { isPartial: false });
+    }
+
     if (this.activeTurnController !== null) {
       return {
         status: "busy",
@@ -490,6 +517,11 @@ export class Jarvis2TurnEngine {
 
     const turnController = new AbortController();
     this.activeTurnController = turnController;
+    let markTurnSettled: () => void = () => {};
+    const turnSettled = new Promise<void>((resolve) => {
+      markTurnSettled = resolve;
+    });
+    this.activeTurnSettled = turnSettled;
     const isAborted = () => turnController.signal.aborted || this.sessionHalted;
 
     const haltedOutcome = (
@@ -550,6 +582,7 @@ export class Jarvis2TurnEngine {
           kind: "open_app",
           targetApp: instant.canonicalApp,
         });
+        this.lastInstantStep = null;
         if (instantVerdict.decision === "blocked") {
           return {
             status: "denied_approval",
@@ -584,6 +617,16 @@ export class Jarvis2TurnEngine {
         }
         const opened = await this.adapter.openApp(instant.canonicalApp);
         if (isAborted()) return haltedOutcome([], false, 0, 0);
+        if (opened.ok && instantVerdict.decision === "harmless_immediate") {
+          this.lastInstantStep = {
+            action: {
+              id: `instant-open-${instant.canonicalApp}`,
+              kind: "open_app",
+              targetApp: instant.canonicalApp,
+            },
+            atMs: this.nowMs(),
+          };
+        }
         const reply = opened.ok
           ? `Opened ${instant.canonicalApp}.`
           : `Could not open ${instant.canonicalApp}: ${opened.detail}`;
@@ -596,6 +639,16 @@ export class Jarvis2TurnEngine {
           timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
         };
       }
+
+      if (
+        (instant.kind === "instant_action" || instant.kind === "repeat_last") &&
+        this.textParser !== "planner-direct"
+      ) {
+        return await this.runInstantStep(instant, turnController.signal, isAborted, startMs);
+      }
+
+      // "repeat that" never repeats planner steps: a planner turn forgets the last instant step.
+      this.lastInstantStep = null;
 
       const transcriptForPlanner =
         instant.kind === "needs_planner" ? instant.transcript : rawTranscript.trim();
@@ -899,7 +952,194 @@ export class Jarvis2TurnEngine {
       if (legacyLockAcquired) {
         this.lock.release("jarvis2");
       }
+      if (this.activeTurnSettled === turnSettled) {
+        this.activeTurnSettled = null;
     }
+      markTurnSettled();
+    }
+  }
+
+  /**
+   * "stop, I meant X": abort the running turn (planner call, pending approval, next step) and wait
+   * until it has released its lease, so the correction never interleaves with the stopped turn.
+   * The session stays open; a plain "stop" still ends it through `triggerTakeover`.
+   */
+  private async cancelActiveTurnForCorrection(): Promise<void> {
+    const controller = this.activeTurnController;
+    if (controller === null) return;
+    const settled = this.activeTurnSettled;
+    controller.abort("correction");
+    try {
+      await this.adapter.cancelTurn?.();
+    } catch {
+      // Best-effort: stops speech and hides any approval panel.
+    }
+    await settled;
+  }
+
+  /** The real frontmost app for classifying an instant step, or null when it cannot be read. */
+  private async readFrontmostForInstant(): Promise<Jarvis2ScreenFingerprint | null> {
+    try {
+      const fp =
+        this.adapter.screenFingerprint !== undefined
+          ? await this.adapter.screenFingerprint()
+          : await this.adapter.captureLook(false, { includeScreenshot: false }).then((look) => ({
+              bundleId: look.bundleId,
+              appName: look.appName,
+              windowTitle: look.windowTitle,
+              screenHash: look.screenHash ?? "",
+            }));
+      if (fp === null) return null;
+      const unknown =
+        (fp.bundleId === "" || fp.bundleId === "unknown") &&
+        (fp.appName === "" || fp.appName === "Unknown");
+      return unknown ? null : fp;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * One instant step (scroll, focus_app, hotkey, type_text, or a repeat of the last harmless one).
+   * The step is classified with the real frontmost app like a planner step; abort and stop are
+   * re-checked after every await and right before dispatch.
+   */
+  private async runInstantStep(
+    instant: Extract<Jarvis2InstantCommand, { kind: "instant_action" | "repeat_last" }>,
+    signal: AbortSignal,
+    isAborted: () => boolean,
+    startMs: number,
+  ): Promise<Jarvis2TurnOutcome> {
+    const outcome = (
+      status: Jarvis2TurnOutcome["status"],
+      replyText: string,
+      executedActionIds: readonly string[] = [],
+    ): Jarvis2TurnOutcome => ({
+      status,
+      executedActionIds,
+      usedLayoutCache: false,
+      replyText,
+      ...(status === "halted_takeover"
+        ? { takeoverReason: this.haltedReason ?? "stop_button" }
+        : {}),
+      timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
+    });
+    const halted = () => outcome("halted_takeover", "");
+
+    const repeating = instant.kind === "repeat_last";
+    const last = this.lastInstantStep;
+    // Forget the step now; it is recorded again only after it runs as harmless_immediate.
+    this.lastInstantStep = null;
+    let action: Jarvis2ProposedAction;
+    if (repeating) {
+      if (last === null || this.nowMs() - last.atMs > JARVIS2_INSTANT_REPEAT_WINDOW_MS) {
+        const reply = "There is no recent step to repeat.";
+        await this.maybeSpeak(reply, signal);
+        return isAborted() ? halted() : outcome("ignored", reply);
+      }
+      action = last.action;
+    } else {
+      action = instant.action;
+    }
+
+    // open_app and focus_app are judged by their target alone; every other step by the real
+    // frontmost app, so "type ..." while Persi or a terminal is in front meets its guard.
+    let frontmost: Jarvis2ScreenFingerprint | null = null;
+    if (action.kind !== "open_app" && action.kind !== "focus_app") {
+      frontmost = await this.readFrontmostForInstant();
+      if (isAborted()) return halted();
+      if (frontmost === null) {
+        const reply = "I could not verify the frontmost app, so I did nothing.";
+        await this.maybeSpeak(reply, signal);
+        return isAborted() ? halted() : outcome("cancelled_screen_changed", reply);
+      }
+    }
+    const context: Jarvis2ActionSafetyContext | undefined =
+      frontmost === null
+        ? undefined
+        : { frontmostApp: frontmost.appName, frontmostBundleId: frontmost.bundleId };
+
+    const verdict = classifyJarvis2Action(action, context);
+    if (verdict.decision === "blocked") {
+      return outcome("denied_approval", verdict.reason);
+    }
+    if (verdict.decision === "confirm_physical_click") {
+      if (repeating) {
+        return outcome(
+          "denied_approval",
+          "I only repeat harmless steps. Say the command again to approve it.",
+        );
+      }
+      const decision = await this.awaitPhysicalApproval(
+        action,
+        verdict.reason,
+        signal,
+        formatJarvis2ApprovalSummary(action, context),
+      );
+      if (isAborted()) return halted();
+      if (!decision.approved || decision.method !== "physical_click") {
+        return outcome(
+          "denied_approval",
+          "Action paused; physical click approval was not granted.",
+        );
+      }
+      if (frontmost !== null && this.adapter.screenFingerprint !== undefined) {
+        const afterApproval = await this.adapter.screenFingerprint();
+        if (isAborted()) return halted();
+        const baseline = {
+          bundleId: frontmost.bundleId,
+          windowTitle: frontmost.windowTitle,
+          fullHash: frontmost.screenHash,
+          baseHash: baseScreenHashOf(frontmost.screenHash),
+        };
+        if (afterApproval === null || hasUnexpectedScreenChange(baseline, afterApproval)) {
+          if (this.adapter.cancelTurn !== undefined) await this.adapter.cancelTurn();
+          return outcome(
+            "cancelled_screen_changed",
+            "Cancelled approved action because the screen changed.",
+          );
+        }
+      }
+    }
+
+    if (isAborted()) return halted();
+    const receipt: Jarvis2ExecutionReceipt = await (
+      action.kind === "open_app"
+        ? this.adapter.openApp(action.targetApp ?? "")
+        : this.adapter.executeAction(action)
+    ).catch((error: unknown) => ({
+      ok: false,
+      detail: error instanceof Error ? error.message : String(error),
+    }));
+    if (isAborted()) return halted();
+    if (!receipt.ok) {
+      const reply = `Stopped because ${action.kind} failed: ${receipt.detail}`;
+      await this.maybeSpeak(reply, signal);
+      return isAborted() ? halted() : outcome("action_failed", reply);
+    }
+    if (verdict.decision === "harmless_immediate") {
+      this.lastInstantStep = { action, atMs: this.nowMs() };
+    }
+    const reply = describeInstantStep(action);
+    await this.maybeSpeak(reply, signal);
+    return outcome("completed_instant", reply, [action.id]);
+  }
+}
+
+function describeInstantStep(action: Jarvis2ProposedAction): string {
+  switch (action.kind) {
+    case "scroll":
+      return (action.deltaY ?? 0) < 0 ? "Scrolled down." : "Scrolled up.";
+    case "focus_app":
+      return `Switched to ${action.targetApp ?? "the app"}.`;
+    case "open_app":
+      return `Opened ${action.targetApp ?? "the app"}.`;
+    case "hotkey":
+      return `Pressed ${action.hotkey ?? "the keys"}.`;
+    case "type_text":
+      return "Typed it.";
+    default:
+      return "Done.";
   }
 }
 
