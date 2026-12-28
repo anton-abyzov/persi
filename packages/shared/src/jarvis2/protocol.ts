@@ -341,7 +341,7 @@ export const JARVIS2_SPEECH_INPUT_CATALOG: Readonly<
     desktopWired: true,
     status: "not_installed",
     notes:
-      "Runs on this Mac only: audio never leaves it. Uses the Parakeet model Persi Jarvis downloads (Settings > Persi Jarvis) and checks every file against its pinned checksum before listening; Jarvis 2 never downloads it and never switches to Apple Speech by itself.",
+      "Runs on this Mac only: audio never leaves it. Uses the Parakeet model Classic Persi Jarvis downloads (Settings > Persi Jarvis) and checks every file against its pinned checksum before listening; Persi Jarvis never downloads it and never switches to Apple Speech by itself.",
   },
   "whisper-local": {
     id: "whisper-local",
@@ -354,7 +354,7 @@ export const JARVIS2_SPEECH_INPUT_CATALOG: Readonly<
     desktopWired: false,
     status: "unverified_unknown",
     notes:
-      "Replaceable local ASR contract. Streaming latency vs. Parakeet in Jarvis 2 is unmeasured and weights are not downloaded automatically.",
+      "Replaceable local ASR contract. Streaming latency vs. Parakeet in Persi Jarvis is unmeasured and weights are not downloaded automatically.",
   },
   "openai-transcribe": {
     id: "openai-transcribe",
@@ -367,7 +367,7 @@ export const JARVIS2_SPEECH_INPUT_CATALOG: Readonly<
     desktopWired: false,
     status: "unsupported",
     notes:
-      "Not wired in Jarvis 2 yet: the Mac helper does not stream audio to OpenAI, so Persi refuses to start listening with it. Choose Apple Speech or local Parakeet.",
+      "Not wired in Persi Jarvis yet: the Mac helper does not stream audio to OpenAI, so Persi refuses to start listening with it. Choose Apple Speech or local Parakeet.",
   },
 };
 
@@ -741,7 +741,7 @@ export function applyJarvis2ConfigPatch(
   }
   if (candidate.speechInput === "parakeet-local" && candidate.speechModelPath === null) {
     warnings.push(
-      "Parakeet uses the model Persi Jarvis downloads (Settings > Persi Jarvis). Jarvis 2 does not download it; when it is missing or fails its checksum, the microphone stays off.",
+      "Parakeet uses the model Classic Persi Jarvis downloads (Settings > Persi Jarvis). Persi Jarvis does not download it; when it is missing or fails its checksum, the microphone stays off.",
     );
   }
   if (candidate.voiceOutput === "local-neural-tts" && candidate.voiceModelPath === null) {

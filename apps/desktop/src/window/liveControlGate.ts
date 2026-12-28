@@ -184,7 +184,7 @@ class LiveControlGate {
     if (this.overlay === "agent")
       throw new Error(`Stop ${LIVE_AGENT_NAME} on this Mac before using computer controls.`);
     if (this.overlay === "jarvis2")
-      throw new Error("Stop Jarvis 2 on this Mac before using computer controls.");
+      throw new Error("Stop Persi Jarvis (new) on this Mac before using computer controls.");
     if (this.held !== null) throw new Error(HELD_WARNING);
     this.agents++;
     try {

@@ -155,7 +155,7 @@ describe("JarvisSettingsSections", () => {
     expect(saveConfig).not.toHaveBeenCalled();
   });
 
-  it("keeps the earlier order and no Jarvis 2 controls on Windows, Linux or a remote machine", async () => {
+  it("shows only the classic settings on Windows, Linux or a remote machine", async () => {
     const { bridge, saveConfig, permissions } = makeMockBridge(true);
     await act(async () => {
       root.render(
@@ -167,7 +167,8 @@ describe("JarvisSettingsSections", () => {
         />,
       );
     });
-    expect(headingOrder()).toEqual(["Classic settings stub", "Persi Jarvis (new)"]);
+    expect(headingOrder()).toEqual(["Classic settings stub"]);
+    expect(container.textContent).not.toContain("Persi Jarvis (new)");
     expect(container.textContent).not.toContain("Classic Persi Jarvis");
     expect(container.querySelector('[aria-label="Use classic Persi Jarvis"]')).toBeNull();
     expect(bridge.getConfig).not.toHaveBeenCalled();
@@ -175,7 +176,7 @@ describe("JarvisSettingsSections", () => {
     expect(saveConfig).not.toHaveBeenCalled();
   });
 
-  it("keeps the earlier order on a PC opened with the Windows build switch", async () => {
+  it("shows only the classic settings on a PC opened with the Windows build switch", async () => {
     const { bridge } = makeMockBridge(false);
     await act(async () => {
       root.render(
@@ -187,7 +188,9 @@ describe("JarvisSettingsSections", () => {
         />,
       );
     });
-    expect(headingOrder()).toEqual(["Classic settings stub", "Persi Jarvis (new)"]);
+    expect(headingOrder()).toEqual(["Classic settings stub"]);
+    expect(container.textContent).not.toContain("Persi Jarvis (new)");
     expect(container.querySelector('[role="group"][aria-label="Classic Persi Jarvis"]')).toBeNull();
+    expect(bridge.getConfig).not.toHaveBeenCalled();
   });
 });

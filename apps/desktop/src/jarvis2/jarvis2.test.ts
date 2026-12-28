@@ -692,7 +692,7 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
       expect(liveControlGate.voiceAgentRunning).toBe(true);
       expect(liveControlGate.begin("agent")).toBe(false);
       expect(liveControlGate.admitViewer()).toBeNull();
-      await expect(liveControlGate.withAgent(async () => "nope")).rejects.toThrow("Stop Jarvis 2");
+      await expect(liveControlGate.withAgent(async () => "nope")).rejects.toThrow("Stop Persi Jarvis (new)");
 
       // Release session 1, start session 2, then call stale lease1.release() -> session 2 stays held!
       lease1!.release();

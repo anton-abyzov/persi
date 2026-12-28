@@ -565,7 +565,7 @@ private func runStdioLoop() -> Int32 {
                 hud.stopMonitoring()
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "takeover_monitor_stopped"))
             case "show_hud":
-                hud.showHud(status: req.statusText ?? "Jarvis 2 Active") {
+                hud.showHud(status: req.statusText ?? "Persi Jarvis Active") {
                     handleTakeover(.stopButton)
                 }
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "hud_shown"))

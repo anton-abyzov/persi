@@ -104,7 +104,7 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
     private var approvalScrollObserver: NSObjectProtocol?
     private var approvalReasonLabel: NSTextField?
     private var pendingApprovalId: String?
-    private var lastHudStatus: String = "Jarvis 2 Active"
+    private var lastHudStatus: String = "Persi Jarvis Active"
     private var onTakeover: ((Jarvis2TakeoverReason) -> Void)?
     private var onStopButton: (() -> Void)?
     private var onApprovalDecision: ((String, Bool) -> Void)?
@@ -382,8 +382,8 @@ final class Jarvis2LiveTakeoverAndHud: NSObject {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.pendingApprovalId = approvalId
-            self.ensurePanel(status: "Jarvis 2 — Physical Click Required")
-            self.statusLabel?.stringValue = "Jarvis 2 — Physical Click Required"
+            self.ensurePanel(status: "Persi Jarvis — Physical Click Required")
+            self.statusLabel?.stringValue = "Persi Jarvis — Physical Click Required"
             if let tv = self.approvalTextView {
                 Self.setApprovalText("Approve: \(summary)", on: tv, in: self.approvalScrollView, overflowLabel: self.approvalOverflowLabel)
             }

@@ -91,7 +91,7 @@ interface Jarvis2RuntimeStatus {
 function talkShortcutSourceLabel(source: Jarvis2TalkShortcutSource): string {
   switch (source) {
     case "jarvis2":
-      return "Jarvis 2 setting";
+      return "Persi Jarvis setting";
     case "persi-jarvis":
       return "Kept from Persi Jarvis";
     case "default":
@@ -274,7 +274,7 @@ export function Jarvis2PreviewCard({
     try {
       const res = await bridge.saveConfig(patch);
       if (!res.ok) {
-        setErrorMsg(`Could not save Jarvis 2 setting: ${res.error}`);
+        setErrorMsg(`Could not save Persi Jarvis setting: ${res.error}`);
       } else {
         await loadAll();
       }
@@ -315,7 +315,7 @@ export function Jarvis2PreviewCard({
         setErrorMsg(
           res.error === "old_jarvis_running"
             ? "Stop Classic Persi Jarvis below before starting Persi Jarvis (new). Only one voice controller can run at once."
-            : `Could not start Jarvis 2: ${res.error}`,
+            : `Could not start Persi Jarvis: ${res.error}`,
         );
       }
       await loadAll();
@@ -430,7 +430,7 @@ export function Jarvis2PreviewCard({
           {!consentValid && recipients.length > 0 ? (
             <div
               role="region"
-              aria-label="Jarvis 2 recipient consent"
+              aria-label="Persi Jarvis recipient consent"
               className="mx-3 mb-2 rounded-lg border border-warning/50 bg-warning/10 p-3 text-xs sm:mx-4"
             >
               <div className="font-medium text-foreground">
@@ -475,7 +475,7 @@ export function Jarvis2PreviewCard({
             }
             control={
               <select
-                aria-label="Jarvis 2 planner model provider"
+                aria-label="Persi Jarvis planner model provider"
                 className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
                 disabled={busy}
                 value={config.modelProvider}
@@ -537,7 +537,7 @@ export function Jarvis2PreviewCard({
               control={
                 <div className="flex items-center gap-1.5">
                   <Input
-                    aria-label="Jarvis 2 monthly spend cap in US dollars"
+                    aria-label="Persi Jarvis monthly spend cap in US dollars"
                     type="number"
                     size="sm"
                     min={0}
@@ -580,7 +580,7 @@ export function Jarvis2PreviewCard({
             description="Ultra Fast mode requests fast tier when supported; sustained throughput on real visual loops is still unverified."
             control={
               <select
-                aria-label="Jarvis 2 speed mode"
+                aria-label="Persi Jarvis speed mode"
                 className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
                 disabled={busy}
                 value={config.speedMode}
@@ -599,7 +599,7 @@ export function Jarvis2PreviewCard({
             description={JARVIS2_SPEECH_INPUT_CATALOG[config.speechInput].notes}
             control={
               <select
-                aria-label="Jarvis 2 speech input"
+                aria-label="Persi Jarvis speech input"
                 className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
                 disabled={busy}
                 value={config.speechInput}
@@ -624,7 +624,7 @@ export function Jarvis2PreviewCard({
             description={JARVIS2_TEXT_PARSER_CATALOG[config.textParser].notes}
             control={
               <select
-                aria-label="Jarvis 2 text parser"
+                aria-label="Persi Jarvis text parser"
                 className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
                 disabled={busy}
                 value={config.textParser}
@@ -649,7 +649,7 @@ export function Jarvis2PreviewCard({
             description={JARVIS2_VOICE_OUTPUT_CATALOG[config.voiceOutput].notes}
             control={
               <select
-                aria-label="Jarvis 2 output voice"
+                aria-label="Persi Jarvis output voice"
                 className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
                 disabled={busy}
                 value={config.voiceOutput}
@@ -760,7 +760,7 @@ export function Jarvis2PreviewCard({
               <div className="flex items-center gap-1.5">
                 <Input
                   size="sm"
-                  aria-label="Jarvis 2 talk shortcut"
+                  aria-label="Persi Jarvis talk shortcut"
                   placeholder={talkShortcut?.accelerator ?? "Control+Alt+H"}
                   value={shortcutDraft}
                   onChange={(e) => setShortcutDraft(e.target.value)}
@@ -817,7 +817,7 @@ export function Jarvis2PreviewCard({
                   </>
                 ) : (
                   <Button size="sm" variant="destructive" onClick={() => void handleStop()}>
-                    Stop Jarvis 2
+                    Stop Persi Jarvis
                   </Button>
                 )}
               </div>
@@ -833,7 +833,7 @@ export function Jarvis2PreviewCard({
                 Physical Click Required: {pendingApproval.summary}
               </div>
               <div className="mt-1 text-muted-foreground">
-                {pendingApproval.reason} Click Approve on the floating Jarvis 2 HUD panel at the top
+                {pendingApproval.reason} Click Approve on the floating Persi Jarvis HUD panel at the top
                 of the screen so the active app keeps focus. Voice approval is disabled for
                 irreversible actions.
               </div>
@@ -852,7 +852,7 @@ export function Jarvis2PreviewCard({
               <div className="flex w-full items-center gap-1.5">
                 <Input
                   size="sm"
-                  aria-label="Jarvis 2 command input"
+                  aria-label="Persi Jarvis command input"
                   placeholder="Open Calculator"
                   readOnly={busy}
                   value={turnInput}

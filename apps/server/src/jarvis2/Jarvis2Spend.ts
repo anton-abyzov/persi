@@ -269,11 +269,11 @@ export function createJarvis2SpendMeter(options: {
         if (!Number.isFinite(capUsd) || capUsd <= 0) {
           return {
             ok: false,
-            message: `Persi Jarvis 2 did not call ${label}: per-token planner calls are off because the monthly spend cap is $0. Set a cap in Settings > Persi Jarvis, or use the ChatGPT plan or a local model.`,
+            message: `Persi Jarvis did not call ${label}: per-token planner calls are off because the monthly spend cap is $0. Set a cap in Settings > Persi Jarvis, or use the ChatGPT plan or a local model.`,
           };
         }
         if (!Number.isFinite(worstUsd) || worstUsd < 0) {
-          return { ok: false, message: `Persi Jarvis 2 could not estimate the cost of this ${label} call.` };
+          return { ok: false, message: `Persi Jarvis could not estimate the cost of this ${label} call.` };
         }
         const month = jarvis2MonthOf(nowMs());
         const current = await load(month);
@@ -281,7 +281,7 @@ export function createJarvis2SpendMeter(options: {
         if (current.usd + pending + worstUsd > capUsd) {
           return {
             ok: false,
-            message: `Persi Jarvis 2 did not call ${label}: this month's estimated spend (${usd(current.usd + pending)}) plus this call's worst case (${usd(worstUsd)}) would pass your ${usd(capUsd)} monthly cap. Raise the cap in Settings > Persi Jarvis, or use the ChatGPT plan or a local model.`,
+            message: `Persi Jarvis did not call ${label}: this month's estimated spend (${usd(current.usd + pending)}) plus this call's worst case (${usd(worstUsd)}) would pass your ${usd(capUsd)} monthly cap. Raise the cap in Settings > Persi Jarvis, or use the ChatGPT plan or a local model.`,
           };
         }
         reserved.set(month, pending + worstUsd);

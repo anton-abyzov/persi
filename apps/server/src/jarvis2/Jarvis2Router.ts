@@ -225,7 +225,7 @@ export function evaluateJarvis2Capabilities(input: {
  */
 export function buildMacSystemPrompt(input: Jarvis2TurnInput): Jarvis2SystemPromptPacket {
   const stablePrefix = [
-    "You are Persi Jarvis 2 operating on macOS.",
+    "You are Persi Jarvis operating on macOS.",
     "Prioritize fast, direct Mac actions: open apps via OS launch, batch harmless UI steps, and keep spoken replies under 15 words.",
     "For unfamiliar apps with sparse Accessibility trees, orient on visual zones (menu_bar, toolbar, sidebar, canvas, inspector, modal) from the screenshot.",
     "Never click, type, scroll or press keys in Persi's own windows; to move within Persi use navigate_persi only. Always set label accurately on every click, and set irreversibleHint=true on any step that sends, deletes, pays, submits auth, or changes system settings.",

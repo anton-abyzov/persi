@@ -212,7 +212,7 @@ describe("Jarvis 2 spend meter", () => {
       fetchImpl,
       spend: { meter, capUsd: 0.0001 },
     });
-    await expect(tinyCap(request)).rejects.toThrow(/^spend_cap_reached:Persi Jarvis 2 did not call OpenAI API/);
+    await expect(tinyCap(request)).rejects.toThrow(/^spend_cap_reached:Persi Jarvis did not call OpenAI API/);
 
     const noMeter = createLiveJarvis2Transport({ readSecret, fetchImpl });
     await expect(noMeter({ ...request, provider: "anthropic-api" })).rejects.toThrow(
