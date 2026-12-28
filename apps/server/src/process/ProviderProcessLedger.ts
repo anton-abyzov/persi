@@ -18,7 +18,7 @@
  *
  * @module process/ProviderProcessLedger
  */
-import * as NodeCrypto from "node:crypto";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -182,8 +182,8 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
   const confirmMs = input.options?.confirmMs ?? DEFAULT_CONFIRM_MS;
   const pollIntervalMs = Math.max(1, input.options?.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS);
   const sleep = host.sleep ?? ((duration: Duration.Input) => Effect.sleep(duration));
-  // @effect-diagnostics-next-line globalDateInEffect:off -- persisted entry timestamp for audit/debugging.
-  const nowMs = host.nowMs ?? (() => Date.now());
+  const currentTimeMs = (): Effect.Effect<number> =>
+    host.nowMs !== undefined ? Effect.sync(host.nowMs) : Clock.currentTimeMillis;
 
   const realStateDir = yield* fs
     .realPath(input.stateDir)
@@ -226,7 +226,10 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
       yield* writeFileStringAtomically({
         filePath: entryFilePath(entry.id),
         contents: `${encoded}\n`,
-      });
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      );
       return true;
     }).pipe(Effect.orElseSucceed(() => false));
 
@@ -497,7 +500,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
       if (root === undefined || root.zombie || root.startTime.length === 0) return noopHandle;
 
       entrySeq += 1;
-      const entryId = `${trackInput.pid}-${entrySeq}-${NodeCrypto.randomBytes(4).toString("hex")}`;
+      const entryId = `${trackInput.pid}-${entrySeq}-${globalThis.crypto.randomUUID().slice(0, 8)}`;
       const ownsRootGroup =
         host.platform !== "win32" &&
         root.pgid !== null &&
@@ -519,7 +522,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         ...(trackInput.providerInstanceId !== undefined
           ? { providerInstanceId: trackInput.providerInstanceId }
           : {}),
-        recordedAtMs: nowMs(),
+        recordedAtMs: yield* currentTimeMs(),
       };
 
       const written = yield* writeEntry(currentEntry);
@@ -810,7 +813,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
                 descendants: [],
                 threadId: tags.threadId,
                 shared: false,
-                recordedAtMs: nowMs(),
+                recordedAtMs: yield* currentTimeMs(),
               },
             });
           }

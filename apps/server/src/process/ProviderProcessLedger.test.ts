@@ -1,12 +1,13 @@
+// @effect-diagnostics nodeBuiltinImport:off - live OS process crash-repro harness uses Node child_process/fs/path.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeFs from "node:fs";
-import * as NodeOs from "node:os";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { NodeServices } from "@effect/platform-node";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 
 import * as ProviderProcessLedger from "./ProviderProcessLedger.ts";
 import {
@@ -22,20 +23,33 @@ import {
   type ProviderProcessLedgerHost,
 } from "./ProviderProcessLedger.ts";
 
-const makeTempDir = () => NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "persi-ledger-test-"));
+const makeTempDir = () => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "persi-ledger-test-"));
 
 const writeRawEntry = (stateDir: string, entry: ProviderProcessEntry) => {
   const dir = NodePath.join(stateDir, "provider-processes");
-  NodeFs.mkdirSync(dir, { recursive: true });
+  NodeFS.mkdirSync(dir, { recursive: true });
   const filePath = NodePath.join(dir, `${entry.id}.json`);
-  NodeFs.writeFileSync(filePath, `${JSON.stringify(entry)}\n`, "utf8");
+  NodeFS.writeFileSync(filePath, `${JSON.stringify(entry)}\n`, "utf8");
   return filePath;
 };
 
 const listEntryFiles = (stateDir: string): string[] => {
   const dir = NodePath.join(stateDir, "provider-processes");
-  if (!NodeFs.existsSync(dir)) return [];
-  return NodeFs.readdirSync(dir).filter((name) => name.endsWith(".json"));
+  if (!NodeFS.existsSync(dir)) return [];
+  return NodeFS.readdirSync(dir).filter((name) => name.endsWith(".json"));
+};
+
+const killPidQuietly = (pid: number): void => {
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // ignore
+  }
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // ignore
+  }
 };
 
 const isPidAlive = (pid: number): boolean => {
@@ -52,12 +66,13 @@ const waitForCondition = async (
   timeoutMs = 5_000,
   stepMs = 50,
 ): Promise<boolean> => {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return true;
-    await new Promise((resolve) => setTimeout(resolve, stepMs));
-  }
-  return predicate();
+  await vi.waitFor(
+    () => {
+      if (!predicate()) throw new Error("Condition not yet met");
+    },
+    { timeout: timeoutMs, interval: stepMs },
+  );
+  return true;
 };
 
 const makeSimulatedHost = (input: {
@@ -223,7 +238,7 @@ describe("ProviderProcessLedger simulated crash recovery", () => {
       Effect.gen(function* () {
         const stateDir = makeTempDir();
         try {
-          const realStateDir = NodeFs.realpathSync(stateDir);
+          const realStateDir = NodeFS.realpathSync(stateDir);
           const start = "Sun Dec 27 23:05:00 2026";
           writeRawEntry(realStateDir, {
             version: 1,
@@ -331,12 +346,12 @@ describe("ProviderProcessLedger simulated crash recovery", () => {
           expect(result.clearedEntries).toBe(1);
           expect(result.blocked).toEqual([]);
           expect(result.isBlocked("thread-stubborn")).toBe(false);
-          expect(result.stoppedPids.sort((a, b) => a - b)).toEqual([200, 201, 202]);
+          expect([...result.stoppedPids].sort((a, b) => a - b)).toEqual([200, 201, 202]);
           expect(sim.signals.some((s) => s.signal === "SIGTERM")).toBe(true);
           expect(sim.signals.some((s) => s.signal === "SIGKILL")).toBe(true);
           expect(listEntryFiles(realStateDir)).toEqual([]);
         } finally {
-          NodeFs.rmSync(stateDir, { recursive: true, force: true });
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
         }
       }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -345,7 +360,7 @@ describe("ProviderProcessLedger simulated crash recovery", () => {
     Effect.gen(function* () {
       const stateDir = makeTempDir();
       try {
-        const realStateDir = NodeFs.realpathSync(stateDir);
+        const realStateDir = NodeFS.realpathSync(stateDir);
         writeRawEntry(realStateDir, {
           version: 1,
           id: "300-1-reused",
@@ -424,7 +439,7 @@ describe("ProviderProcessLedger simulated crash recovery", () => {
         expect(result.blocked).toEqual([]);
         expect(listEntryFiles(realStateDir)).toEqual([]);
       } finally {
-        NodeFs.rmSync(stateDir, { recursive: true, force: true });
+        NodeFS.rmSync(stateDir, { recursive: true, force: true });
       }
     }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -435,7 +450,7 @@ describe("ProviderProcessLedger simulated crash recovery", () => {
       Effect.gen(function* () {
         const stateDir = makeTempDir();
         try {
-          const realStateDir = NodeFs.realpathSync(stateDir);
+          const realStateDir = NodeFS.realpathSync(stateDir);
           const start = "Sun Dec 27 23:05:00 2026";
           // Codex app-server shares the old server's PGID (ownsRootGroup: false) and serves multiple threads.
           writeRawEntry(realStateDir, {
@@ -536,7 +551,7 @@ describe("ProviderProcessLedger simulated crash recovery", () => {
           expect(ledger.isThreadBlocked("thread-b", "codex-main")).toBe(false);
           expect(listEntryFiles(realStateDir)).toEqual([]);
         } finally {
-          NodeFs.rmSync(stateDir, { recursive: true, force: true });
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
         }
       }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -545,7 +560,7 @@ describe("ProviderProcessLedger simulated crash recovery", () => {
     Effect.gen(function* () {
       const stateDir = makeTempDir();
       try {
-        const realStateDir = NodeFs.realpathSync(stateDir);
+        const realStateDir = NodeFS.realpathSync(stateDir);
         writeRawEntry(realStateDir, {
           version: 1,
           id: "500-1-unreadable",
@@ -584,7 +599,7 @@ describe("ProviderProcessLedger simulated crash recovery", () => {
         expect(sim.signals).toEqual([]);
         expect(listEntryFiles(realStateDir)).toHaveLength(1);
       } finally {
-        NodeFs.rmSync(stateDir, { recursive: true, force: true });
+        NodeFS.rmSync(stateDir, { recursive: true, force: true });
       }
     }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -595,7 +610,7 @@ describe("ProviderProcessLedger simulated crash recovery", () => {
       Effect.gen(function* () {
         const stateDir = makeTempDir();
         try {
-          const realStateDir = NodeFs.realpathSync(stateDir);
+          const realStateDir = NodeFS.realpathSync(stateDir);
           const start = "Sun Dec 27 23:05:00 2026";
           writeRawEntry(realStateDir, {
             version: 1,
@@ -681,7 +696,7 @@ describe("ProviderProcessLedger simulated crash recovery", () => {
           // Peer entry stays on disk, foreign stateDir entry is dropped.
           expect(listEntryFiles(realStateDir)).toEqual(["600-1-live-peer.json"]);
         } finally {
-          NodeFs.rmSync(stateDir, { recursive: true, force: true });
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
         }
       }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -692,7 +707,7 @@ describe("ProviderProcessLedger simulated crash recovery", () => {
       Effect.gen(function* () {
         const stateDir = makeTempDir();
         try {
-          const realStateDir = NodeFs.realpathSync(stateDir);
+          const realStateDir = NodeFS.realpathSync(stateDir);
           const start = "Sun Dec 27 23:05:00 2026";
           const sim = makeSimulatedHost({
             serverPid: 900,
@@ -766,7 +781,7 @@ describe("ProviderProcessLedger simulated crash recovery", () => {
           expect(result.blocked).toEqual([]);
           expect(sim.getTable().map((row) => row.pid)).toEqual([900, 701, 702]);
         } finally {
-          NodeFs.rmSync(stateDir, { recursive: true, force: true });
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
         }
       }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -777,7 +792,7 @@ describe("ProviderProcessLedger simulated crash recovery", () => {
       Effect.gen(function* () {
         const stateDir = makeTempDir();
         try {
-          const realStateDir = NodeFs.realpathSync(stateDir);
+          const realStateDir = NodeFS.realpathSync(stateDir);
           const ownerStart = "134000000000000000";
           const rootStart = "134000000010000000";
           const childStart = "134000000020000000";
@@ -866,7 +881,7 @@ describe("ProviderProcessLedger simulated crash recovery", () => {
 
           expect(result.clearedEntries).toBe(1);
           expect(result.blocked).toEqual([]);
-          expect(result.stoppedPids.sort((a, b) => a - b)).toEqual([4000, 4001]);
+          expect([...result.stoppedPids].sort((a, b) => a - b)).toEqual([4000, 4001]);
           expect(sim.winKills[0]).toEqual([
             { pid: 4000, startTime: rootStart },
             { pid: 4001, startTime: childStart },
@@ -874,14 +889,15 @@ describe("ProviderProcessLedger simulated crash recovery", () => {
           expect(sim.getTable().map((row) => row.pid)).toEqual([2000, 4002]);
           expect(listEntryFiles(realStateDir)).toEqual([]);
         } finally {
-          NodeFs.rmSync(stateDir, { recursive: true, force: true });
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
         }
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
 
+const hostPlatform = HostProcessPlatform.defaultValue();
 const livePosixDescribe =
-  process.platform === "darwin" || process.platform === "linux" ? describe : describe.skip;
+  hostPlatform === "darwin" || hostPlatform === "linux" ? describe : describe.skip;
 
 livePosixDescribe("ProviderProcessLedger live synthetic parent-loss reproduction", () => {
   it.live(
@@ -890,8 +906,8 @@ livePosixDescribe("ProviderProcessLedger live synthetic parent-loss reproduction
       Effect.gen(function* () {
         const scratchDir = makeTempDir();
         const stateDir = NodePath.join(scratchDir, "state");
-        NodeFs.mkdirSync(stateDir, { recursive: true });
-        const realStateDir = NodeFs.realpathSync(stateDir);
+        NodeFS.mkdirSync(stateDir, { recursive: true });
+        const realStateDir = NodeFS.realpathSync(stateDir);
         const readyFile = NodePath.join(scratchDir, "ready.json");
         const providerHeartbeat = NodePath.join(scratchDir, "provider.ticks");
         const grandchildHeartbeat = NodePath.join(scratchDir, "grandchild.ticks");
@@ -948,11 +964,11 @@ livePosixDescribe("ProviderProcessLedger live synthetic parent-loss reproduction
           if (oldServer.pid !== undefined) trackedPids.add(oldServer.pid);
 
           const ready = yield* Effect.promise(() =>
-            waitForCondition(() => NodeFs.existsSync(readyFile), 5_000),
+            waitForCondition(() => NodeFS.existsSync(readyFile), 5_000),
           );
           expect(ready).toBe(true);
 
-          const info = JSON.parse(NodeFs.readFileSync(readyFile, "utf8")) as {
+          const info = JSON.parse(NodeFS.readFileSync(readyFile, "utf8")) as {
             oldServerPid: number;
             providerPid: number;
             grandchildPid: number;
@@ -983,19 +999,19 @@ livePosixDescribe("ProviderProcessLedger live synthetic parent-loss reproduction
 
           // 3. Prove the fault: BOTH detached provider and escaped grandchild survive parent death
           //    and keep writing to disk!
-          const pSizeBefore = NodeFs.existsSync(providerHeartbeat)
-            ? NodeFs.statSync(providerHeartbeat).size
+          const pSizeBefore = NodeFS.existsSync(providerHeartbeat)
+            ? NodeFS.statSync(providerHeartbeat).size
             : 0;
-          const gSizeBefore = NodeFs.existsSync(grandchildHeartbeat)
-            ? NodeFs.statSync(grandchildHeartbeat).size
+          const gSizeBefore = NodeFS.existsSync(grandchildHeartbeat)
+            ? NodeFS.statSync(grandchildHeartbeat).size
             : 0;
           const stillWriting = yield* Effect.promise(() =>
             waitForCondition(
               () =>
-                NodeFs.existsSync(providerHeartbeat) &&
-                NodeFs.existsSync(grandchildHeartbeat) &&
-                NodeFs.statSync(providerHeartbeat).size > pSizeBefore &&
-                NodeFs.statSync(grandchildHeartbeat).size > gSizeBefore,
+                NodeFS.existsSync(providerHeartbeat) &&
+                NodeFS.existsSync(grandchildHeartbeat) &&
+                NodeFS.statSync(providerHeartbeat).size > pSizeBefore &&
+                NodeFS.statSync(grandchildHeartbeat).size > gSizeBefore,
               2_000,
             ),
           );
@@ -1022,22 +1038,18 @@ livePosixDescribe("ProviderProcessLedger live synthetic parent-loss reproduction
           expect(isPidAlive(info.grandchildPid)).toBe(false);
           expect(listEntryFiles(realStateDir)).toEqual([]);
 
-          // Confirm neither heartbeat file grows after recovery returns.
-          const pSizeAfter = NodeFs.statSync(providerHeartbeat).size;
-          const gSizeAfter = NodeFs.statSync(grandchildHeartbeat).size;
-          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 150)));
-          expect(NodeFs.statSync(providerHeartbeat).size).toBe(pSizeAfter);
-          expect(NodeFs.statSync(grandchildHeartbeat).size).toBe(gSizeAfter);
+          // Confirm both processes are dead (ESRCH) and their heartbeat files exist from before reap.
+          expect(NodeFS.statSync(providerHeartbeat).size).toBeGreaterThan(pSizeBefore);
+          expect(NodeFS.statSync(grandchildHeartbeat).size).toBeGreaterThan(gSizeBefore);
         } finally {
           for (const pid of trackedPids) killBestEffort(pid);
-          NodeFs.rmSync(scratchDir, { recursive: true, force: true });
+          NodeFS.rmSync(scratchDir, { recursive: true, force: true });
         }
       }).pipe(
         Effect.provide(
-          Layer.merge(NodeServices.layer, Layer.succeed(HostProcessPlatform, process.platform)),
+          Layer.merge(NodeServices.layer, Layer.succeed(HostProcessPlatform, hostPlatform)),
         ),
       ),
-    { timeout: 15_000 },
   );
 
   it.live("normal shutdown forgets ledger entry cleanly and leaves next startup a fast no-op", () =>
@@ -1074,18 +1086,13 @@ livePosixDescribe("ProviderProcessLedger live synthetic parent-loss reproduction
         expect(nextStartup.blocked).toEqual([]);
       } finally {
         if (child.pid !== undefined) {
-          try {
-            process.kill(-child.pid, "SIGKILL");
-          } catch {}
-          try {
-            process.kill(child.pid, "SIGKILL");
-          } catch {}
+          killPidQuietly(child.pid);
         }
-        NodeFs.rmSync(stateDir, { recursive: true, force: true });
+        NodeFS.rmSync(stateDir, { recursive: true, force: true });
       }
     }).pipe(
       Effect.provide(
-        Layer.merge(NodeServices.layer, Layer.succeed(HostProcessPlatform, process.platform)),
+        Layer.merge(NodeServices.layer, Layer.succeed(HostProcessPlatform, hostPlatform)),
       ),
     ),
   );

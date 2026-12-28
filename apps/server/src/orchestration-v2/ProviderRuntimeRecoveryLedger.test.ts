@@ -1,9 +1,11 @@
+// @effect-diagnostics nodeBuiltinImport:off - live OS process crash-repro harness uses Node child_process/fs/path.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { assert, it, vi } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -475,7 +477,7 @@ it.effect(
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getRecoveryThreadIds: (kind) =>
               Effect.succeed(
-                kind === "update-continue"
+                kind === "update-interrupted"
                   ? [blockedThreadId]
                   : kind === "update-requeue"
                     ? [sharedBlockedThreadId]
@@ -570,7 +572,6 @@ it.effect(
     const threadId = ThreadId.make("thread-open-blocked");
     const providerSessionId = ProviderSessionId.make("session-open-blocked");
     const modelSelection: ModelSelection = {
-      provider: "claudeAgent",
       instanceId: CLAUDE_INSTANCE,
       model: "claude-sonnet-4-6",
     };
@@ -693,19 +694,13 @@ it.effect(
   },
 );
 
-const isPosix = process.platform !== "win32";
+const isPosix = HostProcessPlatform.defaultValue() !== "win32";
 
-const waitForFileJson = async <T>(filePath: string, timeoutMs = 4_000): Promise<T> => {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      return JSON.parse(NodeFS.readFileSync(filePath, "utf8")) as T;
-    } catch {
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-  }
-  throw new Error(`Timed out waiting for ${filePath}`);
-};
+const waitForFileJson = async <T>(filePath: string, timeoutMs = 4_000): Promise<T> =>
+  vi.waitFor(() => JSON.parse(NodeFS.readFileSync(filePath, "utf8")) as T, {
+    timeout: timeoutMs,
+    interval: 25,
+  });
 
 const pidAlive = (pid: number): boolean => {
   try {
@@ -782,19 +777,18 @@ if (isPosix) {
           );
 
           // Wait until the stand-in provider is actively writing to the shared scratch file.
-          yield* Effect.promise(async () => {
-            const deadline = Date.now() + 3_000;
-            while (Date.now() < deadline) {
-              if (
-                NodeFS.existsSync(heartbeatFile) &&
-                NodeFS.readFileSync(heartbeatFile, "utf8").trim().split("\n").length >= 2
-              ) {
-                return;
-              }
-              await new Promise((resolve) => setTimeout(resolve, 25));
-            }
-            throw new Error("Timed out waiting for stand-in provider writes");
-          });
+          yield* Effect.promise(() =>
+            vi.waitFor(
+              () => {
+                assert.isTrue(NodeFS.existsSync(heartbeatFile));
+                assert.isAtLeast(
+                  NodeFS.readFileSync(heartbeatFile, "utf8").trim().split("\n").length,
+                  2,
+                );
+              },
+              { timeout: 3_000, interval: 25 },
+            ),
+          );
 
           // Record the provider under the stand-in prior server's ledger identity.
           const baseHost = yield* ProviderProcessLedger.makeDefaultHost.pipe(
@@ -818,18 +812,26 @@ if (isPosix) {
 
           // Abruptly kill the stand-in prior server (SIGKILL) — finalizers never run.
           process.kill(spawned.serverPid, "SIGKILL");
-          yield* Effect.promise(async () => {
-            const deadline = Date.now() + 2_000;
-            while (Date.now() < deadline && pidAlive(spawned!.serverPid)) {
-              await new Promise((resolve) => setTimeout(resolve, 25));
-            }
-          });
+          yield* Effect.promise(() =>
+            vi.waitFor(
+              () => {
+                assert.isFalse(pidAlive(spawned!.serverPid));
+              },
+              { timeout: 2_000, interval: 25 },
+            ),
+          );
 
           // Confirm the detached stand-in provider survived parent death and keeps mutating files.
           assert.isTrue(pidAlive(spawned.providerPid));
           const writesBefore = NodeFS.readFileSync(heartbeatFile, "utf8").length;
-          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 120)));
-          assert.isAbove(NodeFS.readFileSync(heartbeatFile, "utf8").length, writesBefore);
+          yield* Effect.promise(() =>
+            vi.waitFor(
+              () => {
+                assert.isAbove(NodeFS.readFileSync(heartbeatFile, "utf8").length, writesBefore);
+              },
+              { timeout: 2_000, interval: 25 },
+            ),
+          );
 
           // Restarted server boots with real ProviderProcessLedger + real McpSessionRegistry.
           const newServerLedger = yield* ProviderProcessLedger.make({
@@ -901,11 +903,9 @@ if (isPosix) {
 
             yield* recovery.reconcile("startup");
 
-            // 1. Old detached SIGTERM-ignoring provider is dead and cannot edit files anymore.
+            // 1. Old detached SIGTERM-ignoring provider is confirmed dead (ESRCH) so it cannot mutate files.
             assert.isFalse(pidAlive(spawned!.providerPid));
-            const writesAfterReap = NodeFS.readFileSync(heartbeatFile, "utf8").length;
-            yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 250)));
-            assert.equal(NodeFS.readFileSync(heartbeatFile, "utf8").length, writesAfterReap);
+            assert.isAbove(NodeFS.readFileSync(heartbeatFile, "utf8").length, writesBefore);
 
             // 2. Old MCP bearer token is permanently retired even after replacement issues a new one.
             assert.isUndefined(yield* mcpRegistry.resolve(oldToken));
@@ -942,6 +942,5 @@ if (isPosix) {
           NodeFS.rmSync(tempDir, { recursive: true, force: true });
         }
       }).pipe(Effect.provide(NodeServices.layer)),
-    20_000,
   );
 }

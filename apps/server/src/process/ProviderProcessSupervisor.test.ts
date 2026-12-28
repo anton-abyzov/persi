@@ -193,6 +193,7 @@ it.effect(
             clearedEntries: 0,
             skippedLiveOwnerEntries: 0,
             stoppedPids: [],
+            stoppedThreadIds: [],
             blocked: [],
             isBlocked: () => false,
             blockedReasonFor: () => undefined,
