@@ -123,6 +123,8 @@ interface Machine {
       readonly session?: CardAnswerProvenance | undefined;
       /** Runs inside the save, after the folder was looked at and before it is written. */
       readonly beforeWrite?: Effect.Effect<void>;
+      /** Runs once the mod is downloaded and checked, before the folder is looked at. */
+      readonly afterDownload?: Effect.Effect<void>;
       /** Stands in for what the machine remembers about links. */
       readonly state?: ModInstallLinkState;
     },
@@ -178,14 +180,12 @@ const withMachine = <A, E>(
         state,
         install: (link, fetcher, options = {}) =>
           installModFromLinkAs(Effect.succeed("session" in options ? options.session : PERSON), {
-            mods:
-              options.beforeWrite === undefined
-                ? mods
-                : {
-                    ...mods,
-                    propose: (proposal) =>
-                      options.beforeWrite!.pipe(Effect.andThen(mods.propose(proposal))),
-                  },
+            mods: {
+              ...mods,
+              list: (options.afterDownload ?? Effect.void).pipe(Effect.andThen(mods.list)),
+              propose: (proposal) =>
+                (options.beforeWrite ?? Effect.void).pipe(Effect.andThen(mods.propose(proposal))),
+            },
             modsDir,
             fs,
             path,
@@ -1028,10 +1028,11 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const file = path.join(machine.modsDir, SLUG);
-        const catalog = stubFetch(() =>
-          Effect.runPromise(fs.writeFileString(file, "mine")).then(() => json(catalogBody(MOD))),
-        );
-        const result = yield* machine.install(LINK, catalog.fetcher);
+        const catalog = serving(MOD);
+        const result = yield* machine.install(LINK, catalog.fetcher, {
+          afterDownload: fs.writeFileString(file, "mine").pipe(Effect.orDie),
+        });
+        assert.strictEqual(catalog.calls.length, 1);
         assert.strictEqual(result.status, "refused");
         if (result.status === "refused") {
           assert.match(result.message, /is not a folder, so a mod cannot be saved there/u);
