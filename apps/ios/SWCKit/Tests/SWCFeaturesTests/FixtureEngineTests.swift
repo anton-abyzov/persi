@@ -314,7 +314,7 @@ struct FixtureEngineTests {
       _ = try await engine.pair(link: "https://bad.example/pair#token=1")
       Issue.record("Expected pairing to fail")
     } catch {
-      #expect(error.localizedDescription.contains("pairing link"))
+      #expect(error.localizedDescription.contains("QR code or link"))
     }
     await #expect(throws: (any Error).self) { try await engine.pair(link: "   ") }
     let machine = try await engine.pair(link: "https://m4-mini.local:3773/pair#token=ABC")

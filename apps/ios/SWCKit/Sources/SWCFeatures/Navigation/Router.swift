@@ -12,9 +12,9 @@ public nonisolated enum Route: Hashable, Codable, Sendable {
   case allowDevice(String)
   case machine(String)
   case pair
-  /// "Add a device or machine": a phone or a computer on the same account.
+  /// "Add another computer": the account or a QR code.
   case addDevice
-  /// "Pair again" for a known machine: a link to any other machine is refused.
+  /// "Connect again" for a known machine: a link to any other machine is refused.
   case repair(String)
 }
 
@@ -54,6 +54,22 @@ final class StackNavigator {
 
   func pop() {
     if !path.isEmpty { path.removeLast() }
+  }
+
+  /// A computer connected: back to the screen the person added it from.
+  func leaveConnecting() {
+    path = Self.withoutConnecting(path)
+  }
+
+  nonisolated static func withoutConnecting(_ path: [Route]) -> [Route] {
+    var path = path
+    while let last = path.last {
+      switch last {
+      case .pair, .repair, .addDevice: path.removeLast()
+      default: return path
+      }
+    }
+    return path
   }
 }
 
@@ -271,7 +287,11 @@ final class AppRouter {
     pendingPhotoBatches[target] = count > 1 ? count - 1 : nil
   }
 
-  /// A pairing link from a deep link, picked up by the pairing screen.
+  /// The first-run guide.
+  let setup = SetupGuide()
+  /// The person asked to scan: the next connect screen opens the camera.
+  @ObservationIgnored var scansOnArrival = false
+  /// A connection link from a deep link, picked up by the connect screen.
   var pairPrefill: String?
   /// Set by a launch argument; cleared when the person picks an appearance.
   var appearanceOverride: AppearancePreference?
@@ -309,6 +329,8 @@ final class AppRouter {
 
   /// Shows a chat at the root of the main stack and closes the drawer.
   func open(_ target: ChatTarget) {
+    // On a wide screen the sidebar stays in reach beside the guide.
+    setup.finish()
     openExact(remembered(target))
   }
 
@@ -815,6 +837,17 @@ final class AppRouter {
     case let .project(ref): model.projects.contains { $0.contains(ref) && !$0.archived }
     case let .thread(ref): model.machine(ref.environmentId) != nil
     }
+  }
+
+  /// The first-run guide covers the root screen.
+  func showsSetup(in model: AppModel) -> Bool {
+    setup.isShown(hasComputers: !model.machines.isEmpty, isLoading: model.isLoading)
+  }
+
+  /// The guide's list of computers shows each approval code itself, unless
+  /// another screen, such as a thread from a link, covers it.
+  func setupShowsCodes(in model: AppModel) -> Bool {
+    showsSetup(in: model) && main.path.isEmpty
   }
 
   func handle(_ link: DeepLink) {

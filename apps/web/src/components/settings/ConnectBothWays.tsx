@@ -121,7 +121,7 @@ export function ConnectBothWays({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Could not create a pairing link",
+          title: "Could not create a connection link",
           description: failure instanceof Error ? failure.message : "Try again in a moment.",
         }),
       );
@@ -203,7 +203,7 @@ export function ConnectBothWaysView({
             {creating
               ? tx("Creating…")
               : canCreate
-                ? tx("Make pairing link")
+                ? tx("Make connection link")
                 : tx("Manage access required")}
           </Button>
         </div>
@@ -212,14 +212,14 @@ export function ConnectBothWaysView({
           <p className="text-xs text-foreground/80">
             {created.link
               ? connectBothWaysInstruction(machineLabel)
-              : `On ${machineLabel}, open Settings > Machines > Advanced > Saved connections > Add connection > Remote link, enter this machine's private address and this pairing code.`}
+              : `On ${machineLabel}, open Settings > Machines > Advanced > Saved connections > Add connection > Remote link, enter this machine's private address and this connection code.`}
           </p>
           <div className="flex min-w-0 gap-2">
             <Input
               readOnly
               size="sm"
               className="min-w-0 flex-1 font-mono text-xs"
-              aria-label={created.link ? tx("Pairing link") : tx("Pairing code")}
+              aria-label={created.link ? tx("Connection link") : tx("Connection code")}
               value={created.link ?? created.code}
               onFocus={(event) => event.currentTarget.select()}
             />
@@ -227,7 +227,10 @@ export function ConnectBothWaysView({
               size="xs"
               variant="outline"
               onClick={() =>
-                void copyText(created.link ?? created.code, created.link ? "Link" : "Pairing code")
+                void copyText(
+                  created.link ?? created.code,
+                  created.link ? "Connection link" : "Connection code",
+                )
               }
             >
               {tx("Copy")}

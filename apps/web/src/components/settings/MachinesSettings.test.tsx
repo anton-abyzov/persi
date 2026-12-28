@@ -595,7 +595,7 @@ describe("Settings > Machines", () => {
     await openConnectionDetails();
     const bothWays = rendered!.root
       .findAllByType("button")
-      .find((button) => button.props.children === "Make pairing link");
+      .find((button) => button.props.children === "Make connection link");
     await act(async () => bothWays!.props.onClick());
     expect(runtime.createCredential).toHaveBeenCalledWith(
       expect.objectContaining({ label: "App on MacBook Pro" }),
@@ -610,7 +610,7 @@ describe("Settings > Machines", () => {
     );
   });
 
-  it("falls back to the pairing code when no address another machine can open is known", () => {
+  it("falls back to the connection code when no address another machine can open is known", () => {
     const html = renderToStaticMarkup(
       <ConnectBothWaysView
         machineLabel="MacBook Pro"
@@ -621,7 +621,7 @@ describe("Settings > Machines", () => {
         onDone={vi.fn()}
       />,
     );
-    expect(html).toContain("enter this machine&#x27;s private address and this pairing code");
+    expect(html).toContain("enter this machine&#x27;s private address and this connection code");
     expect(html).toContain("Works once, until 12:05 PM");
   });
 });
@@ -707,7 +707,7 @@ describe("the access level on the outgoing line", () => {
       }),
     );
     expect(level(outgoing)!.textContent).toBe("Full access");
-    const code = outgoing.querySelector('[aria-label="Pairing code made on Work laptop"]')!;
+    const code = outgoing.querySelector('[aria-label="Connection code made on Work laptop"]')!;
     expect(code.getAttribute("placeholder")).toBe("Code made on Work laptop for this machine");
     const change = outgoing.querySelector<HTMLButtonElement>(
       '[data-direction-action="change-access"]',
@@ -837,12 +837,12 @@ describe("another machine's card and its Set up and repair fold", () => {
       runtime.discovering = false;
       const { fold, panel, redraw, done } = await mount({ route });
       await act(async () => fold!.click());
-      expect(panel()!.textContent!.includes("Make pairing link")).toBe(offered);
+      expect(panel()!.textContent!.includes("Make connection link")).toBe(offered);
       // The list is read again from empty: the last answer stands.
       runtime.discovered = new Map();
       runtime.discovering = true;
       await redraw();
-      expect(panel()!.textContent!.includes("Make pairing link")).toBe(offered);
+      expect(panel()!.textContent!.includes("Make connection link")).toBe(offered);
       await done();
     }
   });

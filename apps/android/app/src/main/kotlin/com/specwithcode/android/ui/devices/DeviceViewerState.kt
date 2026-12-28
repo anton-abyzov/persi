@@ -152,7 +152,7 @@ class DeviceViewerState(
         const val MAX_REFUSALS = 3
         const val START_TIMEOUT_MS = 15_000L
         const val HIDE_CONTROLS_MS = 4_000L
-        const val REFUSED_MESSAGE = "This computer refused the device stream. Pair the phone again if this keeps happening."
+        const val REFUSED_MESSAGE = "This computer refused the device stream. Connect the phone again if this keeps happening."
         const val STOPPED_MESSAGE = "Device viewer stopped. Reconnect to try again."
         const val START_FAILED_MESSAGE = "Device viewer could not start. Reconnect to try again."
         const val LOAD_FAILED_MESSAGE = "Device viewer could not load. Reconnect to try again."

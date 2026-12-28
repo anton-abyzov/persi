@@ -125,11 +125,11 @@ export const fr: Messages = {
   "wizard.connect.keepRunning":
     "Laissez Persi ouvert. Sélectionnez ci-dessus les ordinateurs à configurer.",
 
-  "wizard.pairing.failed": "Échec de l’appairage.",
-  "wizard.pairing.label": "Lien d’appairage",
-  "wizard.pairing.need": "Besoin d’un lien d’appairage ?",
-  "wizard.pairing.pairing": "Appairage...",
-  "wizard.pairing.pair": "Appairer",
+  "wizard.pairing.failed": "Échec de la connexion.",
+  "wizard.pairing.label": "Lien de connexion",
+  "wizard.pairing.need": "Besoin d’un lien de connexion ?",
+  "wizard.pairing.pairing": "Connexion...",
+  "wizard.pairing.pair": "Connecter",
   "wizard.pairing.runThis": "Exécutez ceci sur l’ordinateur qui contient votre code.",
   "wizard.pairing.startFirst":
     "Lancez d’abord Persi, ou exécutez {serve}. Ajoutez {tailscale} pour utiliser votre tailnet.",

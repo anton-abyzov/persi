@@ -78,7 +78,7 @@ private struct AppScreens: View {
     // screens below it start under it.
     VStack(spacing: 0) {
       if sampleData.isActive { SampleDataBar(onExit: sampleData.exit) }
-      ApprovalCodesBlock(placement: .screen)
+      if !router.setupShowsCodes(in: model) { ApprovalCodesBlock(placement: .screen) }
       WaitingDeviceLinks()
       screens
     }
@@ -125,7 +125,7 @@ private struct AppScreens: View {
         bottom: max(proxy.safeAreaInsets.bottom, keyboardInset), trailing: proxy.safeAreaInsets.trailing
       )
       let chatColumn = router.besideCoordinator(in: model) != nil
-      DrawerContainer(isOpen: $router.isDrawerOpen, isCollapsed: $router.isSidebarCollapsed, isChatColumn: chatColumn, isContentCollapsed: router.showsColumnOnly(in: model), edgeSwipeEnabled: main.path.isEmpty && !model.machines.isEmpty, sceneInsets: insets) {
+      DrawerContainer(isOpen: $router.isDrawerOpen, isCollapsed: $router.isSidebarCollapsed, isChatColumn: chatColumn, isContentCollapsed: router.showsColumnOnly(in: model), edgeSwipeEnabled: main.path.isEmpty && !model.machines.isEmpty && !router.setup.isRunning, sceneInsets: insets) {
         NavigationColumn()
       } content: {
         NavigationStack(path: $main.path) {
@@ -184,8 +184,10 @@ private struct RootContent: View {
   @Environment(\.isWideLayout) private var wide
 
   var body: some View {
-    if model.machines.isEmpty {
-      if model.isLoading { LoadingView() } else { PairWelcomeView() }
+    if router.showsSetup(in: model) {
+      SetupGuideView()
+    } else if model.machines.isEmpty {
+      LoadingView()
     } else if wide, router.showsThreadsBeside(in: model) {
       SidebarView()
         .environment(\.isThreadsPane, true)

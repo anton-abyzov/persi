@@ -101,7 +101,7 @@ class ConnectSignInUnavailable : ConnectSignIn {
     override val isSignedIn: Boolean = false
 
     override suspend fun signIn(): Result<Unit> = Result.failure(
-        IllegalStateException("Signing in with Persi isn't available yet. Pair with a QR code or link instead."),
+        IllegalStateException("Signing in with Persi isn't available yet. Connect with a QR code or link instead."),
     )
 
     override suspend fun signOut() = Unit

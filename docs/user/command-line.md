@@ -4,7 +4,7 @@
 
 `specwithcode` and `specweave-studio` are older names for the same command. Not every install adds them. If you installed with the PowerShell line on Windows, the command is `persi` (or `specweave-studio`), not `specwithcode`.
 
-You need it to add or join a machine over SSH or on a server with no screen, to link Connect from a terminal, to pair a phone, to check the background service, and in scripts and agents. You do not need it for anything you do in the app's own windows.
+You need it to add or join a machine over SSH or on a server with no screen, to link Connect from a terminal, to connect a phone, to check the background service, and in scripts and agents. You do not need it for anything you do in the app's own windows.
 
 ## Install it from the app
 
@@ -73,7 +73,7 @@ an OpenAI key saved for live voice without asking, and
 | Add a machine from its line                      | `persi fleet add '<line>'`                                         |
 | Save a Tailscale fallback for agents             | `persi fleet add-address <machine> https://<name>.ts.net`          |
 | Link this machine to Connect                     | `persi connect link`                                               |
-| Pair a phone                                     | `persi pair`                                                       |
+| Connect a phone                                  | `persi pair`                                                       |
 | Check the background service                     | `persi service status`                                             |
 | Start a thread and wait for its answer           | `persi thread start -m "Fix the failing test" --wait`              |
 | See what differs from the checked-in setup file  | `persi plan`                                                       |

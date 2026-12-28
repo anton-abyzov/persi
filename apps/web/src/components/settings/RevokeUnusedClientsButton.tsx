@@ -55,7 +55,7 @@ export function RevokeUnusedClientsButton(props: {
         confirm: async (asked) => {
           const confirmed = await ensureLocalApi().dialogs.confirm(
             tx(
-              "Revoke {count} computer sign-ins that have had no connection for 24 hours? A computer that was only switched off for a day is among them and will need a new pairing link or code. This app, connected clients, phones, your other machines and their keys are kept.",
+              "Revoke {count} computer sign-ins that have had no connection for 24 hours? A computer that was only switched off for a day is among them and will need a new connection link or code. This app, connected clients, phones, your other machines and their keys are kept.",
               { count: asked },
             ),
             { variant: "destructive" },

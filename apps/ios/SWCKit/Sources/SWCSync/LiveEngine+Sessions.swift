@@ -560,7 +560,7 @@ extension LiveEngine {
     return nil
   }
 
-  static let readOnlyReason = "This computer was paired without permission to make changes. Pair it again to send messages."
+  static let readOnlyReason = "This computer was connected without permission to make changes. Connect it again to send messages."
   static let deletedReason = "This thread was deleted."
 
   /// Marks an open thread read once per finished run, like the web app does on view.

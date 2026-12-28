@@ -128,11 +128,11 @@ export const en = {
   "wizard.connect.keepRunning":
     "Keep Persi running. Select the computers you want to set up above.",
 
-  "wizard.pairing.failed": "Pairing failed.",
-  "wizard.pairing.label": "Pairing link",
-  "wizard.pairing.need": "Need a pairing link?",
-  "wizard.pairing.pairing": "Pairing...",
-  "wizard.pairing.pair": "Pair",
+  "wizard.pairing.failed": "Could not connect.",
+  "wizard.pairing.label": "Connection link",
+  "wizard.pairing.need": "Need a connection link?",
+  "wizard.pairing.pairing": "Connecting...",
+  "wizard.pairing.pair": "Connect",
   "wizard.pairing.runThis": "Run this on the computer with your code.",
   "wizard.pairing.startFirst":
     "Start Persi first, or run {serve}. Add {tailscale} to use your tailnet.",

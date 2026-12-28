@@ -840,7 +840,7 @@ describe("workers on private machines", () => {
     const code = (tree: unknown) =>
       visitElements(
         tree,
-        (element) => element.props["aria-label"] === "Pairing code made on Mac M1",
+        (element) => element.props["aria-label"] === "Connection code made on Mac M1",
       );
     expect(code(FleetWorkersRow(props))).toBeNull();
     const raised = FleetWorkersRow({ ...props, draft: { access: "full-access", pairingCode: "" } });
@@ -896,7 +896,7 @@ describe("workers on private machines", () => {
     expect(
       visitElements(
         row,
-        (element) => element.props["aria-label"] === "Pairing code made on Mac M1",
+        (element) => element.props["aria-label"] === "Connection code made on Mac M1",
       ),
     ).toBeNull();
     const allow = button(row, "Allow workers")!;
@@ -913,7 +913,7 @@ describe("workers on private machines", () => {
     });
     const field = visitElements(
       refused,
-      (element) => element.props["aria-label"] === "Pairing code made on Mac M1",
+      (element) => element.props["aria-label"] === "Connection code made on Mac M1",
     );
     expect(field?.props.placeholder).toBe("Code made on Mac M1 for this machine");
     expect(button(refused, "Allow workers")?.props.disabled).toBe(true);

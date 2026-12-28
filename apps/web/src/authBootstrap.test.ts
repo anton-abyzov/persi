@@ -565,7 +565,7 @@ describe("resolveInitialServerAuthGateState", () => {
         const rejected = expect(submitServerAuthCredential(token!)).rejects.toMatchObject({
           _tag: "PrimaryEnvironmentPairingCredentialRejectedError",
           message:
-            "This pairing link is expired, already used or unknown. A link works once and only for a few minutes: create a new one on the machine you are pairing with.",
+            "This connection link is expired, already used or unknown. A link works once and only for a few minutes: create a new one on the computer you are connecting to.",
         });
         await exchangeStarted.promise;
         await expect(resolveInitialServerAuthGateState()).resolves.toEqual(requiresAuth);
@@ -706,7 +706,7 @@ describe("resolveInitialServerAuthGateState", () => {
       _tag: "PrimaryEnvironmentPairingCredentialRejectedError",
       providedLength: 9,
       message:
-        "This pairing link is expired, already used or unknown. A link works once and only for a few minutes: create a new one on the machine you are pairing with.",
+        "This connection link is expired, already used or unknown. A link works once and only for a few minutes: create a new one on the computer you are connecting to.",
     });
     expect(isPrimaryEnvironmentPairingCredentialRejectedError(error)).toBe(true);
     if (!isPrimaryEnvironmentPairingCredentialRejectedError(error)) {
@@ -897,7 +897,7 @@ describe("resolveInitialServerAuthGateState", () => {
       status: "requires-auth",
       auth: LOOPBACK_AUTH,
       errorMessage:
-        "This pairing link is expired, already used or unknown. A link works once and only for a few minutes: create a new one on the machine you are pairing with.",
+        "This connection link is expired, already used or unknown. A link works once and only for a few minutes: create a new one on the computer you are connecting to.",
     } as const;
     await expect(explicitPairing).resolves.toEqual(rejectedState);
     await expect(laterCaller).resolves.toEqual(rejectedState);
@@ -940,7 +940,7 @@ describe("resolveInitialServerAuthGateState", () => {
       status: "requires-auth",
       auth: LOOPBACK_AUTH,
       errorMessage:
-        "This pairing link is expired, already used or unknown. A link works once and only for a few minutes: create a new one on the machine you are pairing with.",
+        "This connection link is expired, already used or unknown. A link works once and only for a few minutes: create a new one on the computer you are connecting to.",
     });
     await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
       status: "requires-auth",

@@ -50,12 +50,12 @@ public enum PairingLinkError: Error, Sendable, Hashable {
 extension PairingLinkError: LocalizedError {
   public var errorDescription: String? {
     switch self {
-    case .empty: "Scan or paste a pairing link."
+    case .empty: "Scan a QR code or paste a connection link."
     case .missingHost: "Enter the computer's address."
-    case .invalidLink: "That pairing link is not valid."
+    case .invalidLink: "That is not a Persi connection link."
     case .invalidHost: "That computer address is not valid."
-    case .missingToken: "That pairing link is missing its code."
-    case .missingCode: "Enter a pairing code."
+    case .missingToken: "That connection link is incomplete. Copy it again."
+    case .missingCode: "Enter the code from the connection link."
     }
   }
 }

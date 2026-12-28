@@ -95,7 +95,7 @@ final class HitTargetAuditUITests: SWCUITestCase {
       },
       Screen(name: "machines") {
         self.launch(route: "machines")
-        self.waitForHittable(self.button("Pair a machine"))
+        self.waitForHittable(self.button("Add another computer"))
       },
       Screen(name: "pair") {
         self.launch(route: "pair")
@@ -103,7 +103,17 @@ final class HitTargetAuditUITests: SWCUITestCase {
       },
       Screen(name: "welcome (empty)") {
         self.launch(fixture: "empty")
-        self.waitForHittable(self.button("Pair a machine"))
+        self.waitForHittable(self.button("Connect your computers"))
+      },
+      Screen(name: "setup: get Persi") {
+        self.launch(fixture: "empty")
+        self.tap(self.button("Persi isn't on my computer yet"))
+        self.waitForHittable(self.button("Persi is installed"))
+      },
+      Screen(name: "setup: connect") {
+        self.launch(fixture: "connect-welcome")
+        self.tap(self.button("Connect your computers"))
+        self.waitForHittable(self.button("Sign in with Apple"))
       },
       Screen(name: "sample data") {
         self.launch(fixture: "empty")

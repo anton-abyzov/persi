@@ -483,7 +483,7 @@ private struct ChatScreen: View {
       }
       if machine.deviceApprovalCode == nil || machine.isDisconnected { recoveryButton }
     } else {
-      transcriptPlaceholder(title: "Machine unavailable", message: "Choose a machine or pair again.")
+      transcriptPlaceholder(title: "Computer unavailable", message: "Choose another computer or connect this one again.")
       WeaveButton("Machines", kind: .secondary) { nav.push(.machines) }
     }
   }

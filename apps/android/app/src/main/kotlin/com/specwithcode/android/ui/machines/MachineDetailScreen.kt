@@ -85,19 +85,19 @@ internal fun MachineSummary.notice(): MachineNotice? = when {
     needsSignIn -> MachineNotice("Sign in again", "You signed out, so this phone can't reach $displayName. Sign in again in Settings.", Tone.Fail)
     status == MachineStatus.NeedsRepair && !hasDirectPairing && viaConnect -> MachineNotice(
         "Can't reach $displayName",
-        "Persi couldn't open a connection to $displayName. Make sure Connect is on in its Settings > Machines.",
+        "Persi couldn't open a connection to $displayName. Make sure Persi remote access is on in its Settings > Machines.",
         Tone.Fail,
     )
     status == MachineStatus.NeedsRepair -> MachineNotice(
-        "Pair again",
-        reapprovalNotice ?: "The pairing for $displayName has expired. Pair again to keep using it from this phone.",
+        "Connect again",
+        reapprovalNotice ?: "The direct connection to $displayName has expired. Connect again to keep using it from this phone.",
         Tone.Fail,
         pairAgain = true,
     )
     status == MachineStatus.Unsupported -> MachineNotice("Update needed", "Update Persi on $displayName to use it from this phone.", Tone.Warn)
     hasDirectPairing && tokenDaysLeft != null && tokenDaysLeft!! < EXPIRY_WARNING_DAYS -> MachineNotice(
-        "Pair again soon",
-        "The pairing for $displayName expires ${expiryText(tokenDaysLeft)}. Pair again to keep using it from this phone.",
+        "Connect again soon",
+        "The direct connection to $displayName expires ${expiryText(tokenDaysLeft)}. Connect again to keep using it from this phone.",
         Tone.Warn,
         pairAgain = true,
     )
@@ -111,7 +111,7 @@ internal fun MachineSummary.usesServerIcon(): Boolean {
     return "linux" in platform || "windows" in platform
 }
 
-/** One machine: status, address, versions, pairing expiry, team rules and actions. */
+/** One machine: status, address, versions, direct connection expiry, team rules and actions. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MachineDetailScreen(
@@ -147,7 +147,7 @@ fun MachineDetailScreen(
         },
     ) { padding ->
         if (machine == null) {
-            EmptyState("Machine removed", "This phone is no longer paired with it.", Modifier.padding(padding))
+            EmptyState("Machine removed", "This phone is no longer connected to it.", Modifier.padding(padding))
             return@Scaffold
         }
         fun setEnabled(enabled: Boolean) {
@@ -180,14 +180,14 @@ fun MachineDetailScreen(
                     DetailRow("Reconnect", icon = Icons.Filled.Refresh, tag = "machine.reconnect") { engine.reconnect(machine.id) }
                     RowDivider()
                     DetailRow(
-                        "Disconnect", subtitle = "Pause on this phone. Keep pairing and drafts.", icon = Icons.Filled.PauseCircle,
+                        "Disconnect", subtitle = "Pause on this phone. Keep the connection and drafts.", icon = Icons.Filled.PauseCircle,
                         enabled = !changing, tag = "machine.disconnect",
                     ) { setEnabled(false) }
                 }
                 RowDivider()
                 DetailRow(
-                    if (machine.hasDirectPairing) "Pair again" else "Pair with a link or QR code",
-                    subtitle = "Fallback over local Wi-Fi or Tailscale", icon = Icons.Filled.QrCode, showsChevron = true, tag = "machine.pairAgain",
+                    if (machine.hasDirectPairing) "Connect again" else "Connect with a QR code or link",
+                    subtitle = "Works without an account, on the same Wi-Fi or over Tailscale", icon = Icons.Filled.QrCode, showsChevron = true, tag = "machine.pairAgain",
                 ) { onPair(machine.id) }
                 RowDivider()
                 DetailRow("Choose another machine", icon = Icons.Filled.Laptop, showsChevron = true, tag = "machine.choose", onClick = onMachines)
@@ -195,7 +195,7 @@ fun MachineDetailScreen(
             machine.notice()?.let { notice ->
                 Banner(
                     notice.message, notice.tone, Modifier.testTag("machine.notice"), title = notice.title,
-                    actionLabel = if (notice.pairAgain) "Pair again" else null,
+                    actionLabel = if (notice.pairAgain) "Connect again" else null,
                     onAction = if (notice.pairAgain) ({ onPair(machine.id) }) else null,
                 )
             }
@@ -216,7 +216,7 @@ fun MachineDetailScreen(
                 }
                 if (machine.hasDirectPairing) {
                     RowDivider()
-                    DetailRow("Pairing expires", trailingText = expiryText(machine.tokenDaysLeft).replaceFirstChar { it.uppercase() })
+                    DetailRow("Direct connection expires", trailingText = expiryText(machine.tokenDaysLeft).replaceFirstChar { it.uppercase() })
                 }
             }
             TeamRulesCard(machine.teamRules)
@@ -232,7 +232,7 @@ fun MachineDetailScreen(
         AlertDialog(
             onDismissRequest = { confirmRemove = false },
             title = { Text("Remove ${machine.displayName}?") },
-            text = { Text("This phone forgets the machine and its pairing. Persi keeps running on it, and you can pair again later.") },
+            text = { Text("This phone forgets the machine and how to reach it. Persi keeps running on it, and you can connect again later.") },
             confirmButton = {
                 TextButton(onClick = { confirmRemove = false; onRemove(machine.id); onBack() }, modifier = Modifier.testTag("machine.remove.confirm")) {
                     Text("Remove machine", color = Weave.colors.fail)

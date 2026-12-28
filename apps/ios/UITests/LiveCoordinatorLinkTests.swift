@@ -2,7 +2,7 @@ import XCTest
 
 /// A real coordinator on a real server starts a real worker, and the phone taps
 /// the link it posts and sends it a photo. Skipped unless `SWC_LIVE_COORDINATOR_LINK`
-/// holds a fresh pairing link for a server with a project "Live Demo" and a
+/// holds a fresh connection link for a server with a project "Live Demo" and a
 /// signed-in provider.
 @MainActor
 final class LiveCoordinatorLinkTests: XCTestCase {
@@ -210,14 +210,11 @@ final class LiveCoordinatorLinkTests: XCTestCase {
   }
 
   private func pair(_ link: String) {
-    let pair = app.buttons["Pair a machine"]
-    XCTAssertTrue(pair.waitForExistence(timeout: 20), "Welcome screen did not appear")
-    pair.tap()
-    enterPairingLink(link)
+    connectFromWelcome(app, link: link)
   }
 
   private func enterPairingLink(_ link: String) {
-    let field = app.textFields["Pairing link"]
+    let field = app.textFields["Connection link"]
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     field.tap()
     field.typeText(link)
