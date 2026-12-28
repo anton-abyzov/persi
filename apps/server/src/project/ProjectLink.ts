@@ -561,29 +561,31 @@ const make = Effect.gen(function* () {
   const turnsSince = (member: LogicalProjectMember, since: string | undefined) =>
     since === undefined
       ? Effect.succeed<ReadonlyArray<ProjectDisconnectedTurn>>([])
-      : projections.getThreadProjection(member.coordinatorThreadId).pipe(
-          Effect.map((projection) => {
-            const from = Date.parse(since);
-            return projection.runs
-              .filter((run) => DateTime.toEpochMillis(run.requestedAt) >= from)
-              .toSorted(
-                (left, right) =>
-                  DateTime.toEpochMillis(left.requestedAt) -
-                  DateTime.toEpochMillis(right.requestedAt),
-              )
-              .slice(-200)
-              .map((run): ProjectDisconnectedTurn => ({
-                threadId: member.coordinatorThreadId,
-                runId: run.id,
-                requestedAt: DateTime.formatIso(run.requestedAt),
-                request:
-                  projection.messages
-                    .find((message) => message.id === run.userMessageId)
-                    ?.text.slice(0, 400) ?? null,
-              }));
-          }),
-          Effect.orElseSucceed((): ReadonlyArray<ProjectDisconnectedTurn> => []),
-        );
+      : Effect.gen(function* () {
+          const threadId = member.coordinatorThreadId;
+          const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+          const from = Date.parse(since);
+          const recent = runs
+            .filter((run) => DateTime.toEpochMillis(run.requestedAt) >= from)
+            .toSorted(
+              (left, right) =>
+                DateTime.toEpochMillis(left.requestedAt) -
+                DateTime.toEpochMillis(right.requestedAt),
+            )
+            .slice(-200);
+          if (recent.length === 0) return [];
+          const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
+            messageIds: recent.map((run) => run.userMessageId),
+          });
+          return recent.map((run): ProjectDisconnectedTurn => ({
+            threadId,
+            runId: run.id,
+            requestedAt: DateTime.formatIso(run.requestedAt),
+            request:
+              messages.find((message) => message.id === run.userMessageId)?.text.slice(0, 400) ??
+              null,
+          }));
+        }).pipe(Effect.orElseSucceed((): ReadonlyArray<ProjectDisconnectedTurn> => []));
 
   const preview: ProjectLink["Service"]["preview"] = ({ projectId }) =>
     Effect.gen(function* () {
