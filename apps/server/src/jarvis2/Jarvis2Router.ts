@@ -18,9 +18,11 @@ import {
 } from "@specweave-studio/shared/jarvis2/protocol";
 import {
   classifyJarvis2Action,
+  formatJarvis2StepHistory,
   type Jarvis2LayoutOrientation,
   type Jarvis2ProposedAction,
   type Jarvis2SafetyVerdict,
+  type Jarvis2StepHistoryEntry,
 } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
 import type { Jarvis2KeyPresence } from "./Jarvis2ConfigStore.ts";
 
@@ -63,6 +65,9 @@ export interface Jarvis2TurnInput {
   readonly viewportHeight?: number | undefined;
   readonly imageWidth?: number | undefined;
   readonly imageHeight?: number | undefined;
+  /** Multi-step loop: 1-based step number and the concise history of earlier steps. */
+  readonly stepIndex?: number | undefined;
+  readonly stepHistory?: readonly Jarvis2StepHistoryEntry[] | undefined;
 }
 
 export interface Jarvis2CheckedAction {
@@ -79,6 +84,8 @@ export interface Jarvis2TurnPlanResult {
   readonly refusedReason?: string;
   readonly replyText: string;
   readonly actions: readonly Jarvis2CheckedAction[];
+  readonly done?: boolean;
+  readonly progressNote?: string;
   readonly prompt: Jarvis2SystemPromptPacket;
 }
 
@@ -94,6 +101,8 @@ export type Jarvis2PlannerTransport = (request: {
 }) => Promise<{
   readonly replyText: string;
   readonly actions: readonly Jarvis2ProposedAction[];
+  readonly done?: boolean;
+  readonly progressNote?: string;
 }>;
 
 export function evaluateJarvis2Capabilities(input: {
@@ -215,6 +224,7 @@ export function buildMacSystemPrompt(input: Jarvis2TurnInput): Jarvis2SystemProm
     "Prioritize fast, direct Mac actions: open apps via OS launch, batch harmless UI steps, and keep spoken replies under 15 words.",
     "For unfamiliar apps with sparse Accessibility trees, orient on visual zones (menu_bar, toolbar, sidebar, canvas, inspector, modal) from the screenshot.",
     "Never target Persi's own windows. Always set label accurately on every click, and set irreversibleHint=true on any step that sends, deletes, pays, submits auth, or changes system settings.",
+    "Multi-step tasks: after your actions run you get a fresh screenshot and the prior steps. Set done=false only when more steps are needed after seeing the new screen; set done=true when the request is finished or cannot progress.",
   ].join("\n");
 
   const resolvedLayoutSummary =
@@ -231,7 +241,17 @@ export function buildMacSystemPrompt(input: Jarvis2TurnInput): Jarvis2SystemProm
         ? `Active Display Local Points: ${Math.round(input.viewportWidth)}x${Math.round(input.viewportHeight)} pt. AX @(x,y,wxh) frames are in active-display-local points (origin 0,0); give click x, y in active-display-local points.`
         : null;
 
+  const stepHistory =
+    input.stepHistory !== undefined && input.stepHistory.length > 0
+      ? formatJarvis2StepHistory(input.stepHistory)
+      : "";
+  const stepLines =
+    input.stepIndex !== undefined && input.stepIndex > 1
+      ? [`Step: ${Math.round(input.stepIndex)}`, `Prior Steps:\n${stepHistory || "none"}`]
+      : [];
+
   const dynamicContext = [
+    ...stepLines,
     `Active App: ${input.activeApp}${input.bundleId ? ` (${input.bundleId})` : ""}`,
     `Window Title: ${input.windowTitle}`,
     `Screenshot Attached: ${input.hasScreenshot ? "yes" : "no"}`,
@@ -304,6 +324,8 @@ export async function executeJarvis2PlanTurn(input: {
     fallbackAttempted: false,
     replyText: raw.replyText,
     actions: checked,
+    ...(raw.done !== undefined ? { done: raw.done } : {}),
+    ...(raw.progressNote !== undefined ? { progressNote: raw.progressNote } : {}),
     prompt,
   };
 }

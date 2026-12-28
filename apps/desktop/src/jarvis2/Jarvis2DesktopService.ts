@@ -215,6 +215,8 @@ export function decodeServerTurnResultToPlan(res: DesktopJarvis2Result): Jarvis2
   return {
     replyText: decoded.replyText ?? "",
     actions: (decoded.actions ?? []).map((item) => item.action),
+    ...(decoded.done !== undefined ? { done: decoded.done } : {}),
+    ...(decoded.progressNote !== undefined ? { progressNote: decoded.progressNote } : {}),
   };
 }
 
@@ -902,7 +904,13 @@ const make = Effect.gen(function* () {
           void stopSessionAsync(`Halted by ${reason}.`, { skipEngineTakeover: true, expectedSessionToken: sessionToken });
         }
       },
-      requestPlan: async ({ transcript, look, cachedLayout, signal }) => {
+      onStepProgress: (progress) => {
+        const note = progress.note.trim();
+        const planned = `${progress.actionCount} action${progress.actionCount === 1 ? "" : "s"} planned`;
+        const next = progress.final ? "" : " (will look again)";
+        emitEvent("status", `Step ${progress.step}: ${note.length > 0 ? note : planned}${next}`);
+      },
+      requestPlan: async ({ transcript, look, cachedLayout, signal, stepIndex, stepHistory }) => {
         emitEvent(
           "look",
           `Looked at ${look.appName}${look.windowTitle ? ` (${look.windowTitle})` : ""} in ${look.captureMs ?? 0}ms`,
@@ -921,6 +929,7 @@ const make = Effect.gen(function* () {
             viewportHeight: look.viewportHeight,
             ...(look.imageWidth !== undefined ? { imageWidth: look.imageWidth } : {}),
             ...(look.imageHeight !== undefined ? { imageHeight: look.imageHeight } : {}),
+            ...(stepIndex > 1 ? { stepIndex, stepHistory } : {}),
           },
           signal,
         );

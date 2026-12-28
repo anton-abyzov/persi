@@ -23,7 +23,10 @@ import {
   platformRolloutFor,
   type Jarvis2SecretSlot,
 } from "@specweave-studio/shared/jarvis2/protocol";
-import { parseInstantMacCommand } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
+import {
+  Jarvis2StepHistoryEntrySchema,
+  parseInstantMacCommand,
+} from "@specweave-studio/shared/jarvis2/safetyAndCommands";
 import * as ByteSize from "effect/ByteSize";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -77,6 +80,8 @@ const TurnRequestSchema = Schema.Struct({
   viewportHeight: Schema.optional(Schema.Number),
   imageWidth: Schema.optional(Schema.Number),
   imageHeight: Schema.optional(Schema.Number),
+  stepIndex: Schema.optional(Schema.Number),
+  stepHistory: Schema.optional(Schema.Array(Jarvis2StepHistoryEntrySchema)),
 });
 const decodeTurnRequest = Schema.decodeUnknownEffect(TurnRequestSchema);
 
@@ -357,6 +362,12 @@ const routeLayer = HttpRouter.use(
                 : {}),
               ...(decoded.value.imageHeight !== undefined
                 ? { imageHeight: decoded.value.imageHeight }
+                : {}),
+              ...(decoded.value.stepIndex !== undefined
+                ? { stepIndex: decoded.value.stepIndex }
+                : {}),
+              ...(decoded.value.stepHistory !== undefined
+                ? { stepHistory: decoded.value.stepHistory }
                 : {}),
             },
             transport: liveTransport,
