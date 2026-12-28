@@ -26,6 +26,8 @@ final class ClerkConnectAccount: ConnectAccount {
     }
   }
 
+  var isRestored: Bool { Clerk.shared.session != nil || Clerk.shared.isLoaded }
+
   var currentUser: ConnectUser? {
     guard Clerk.shared.session != nil, let user = Clerk.shared.user else { return nil }
     let name = [user.firstName, user.lastName].compactMap { $0 }.joined(separator: " ")

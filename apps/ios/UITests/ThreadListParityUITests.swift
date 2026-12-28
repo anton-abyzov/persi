@@ -7,6 +7,8 @@ final class ThreadListParityUITests: SWCUITestCase {
 
   private func verifyRecents(appearance: String) throws {
     launch(fixture: "thread-lists", route: "drawer", appearance: appearance)
+    waitFor(app.windows.firstMatch)
+    try requireModalDrawer("its rows and headings differ from the drawer's date groups and provider labels")
     waitFor(text(startingWith: "Recents"))
     XCTAssertTrue(button(startingWith: "Release 3.1 checklist").label.contains("Claude Code · Opus 5.5"))
     XCTAssertTrue(button(startingWith: "Write handoff docs").label.contains("Codex · GPT-6.1 Sol"))

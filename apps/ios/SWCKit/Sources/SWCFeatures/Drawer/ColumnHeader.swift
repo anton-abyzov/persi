@@ -130,6 +130,8 @@ struct PaneSwitch: View {
       choice(.column, symbol: "rectangle.lefthalf.inset.filled", label: "Coordinator only")
       choice(.both, symbol: "rectangle.split.2x1", label: "Coordinator and \(detail.lowercased())")
       choice(.detail, symbol: "rectangle.righthalf.inset.filled", label: "\(detail) only")
+        // Hides the column, as "Hide sidebar" does over the list.
+        .keyboardShortcut("s", modifiers: [.control, .command])
     }
     .padding(.horizontal, 2)
     .weaveGlass(in: Capsule(), interactive: true)

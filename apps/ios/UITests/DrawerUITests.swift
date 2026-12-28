@@ -61,7 +61,8 @@ final class DrawerUITests: SWCUITestCase {
       XCTAssertTrue(hittableButton(titled(title)).exists, "Drawer is missing \(title)")
     }
     waitFor(app.staticTexts["Projects"])
-    waitFor(app.staticTexts["Recents"])
+    // The column's heading is one labeled element rather than plain text.
+    waitFor(element(containing: "Recents"))
     XCTAssertTrue(hittableButton(titled("Release 3.1 checklist")).exists, "Recents are missing the release thread")
 
     // Machines sit below the fold.
@@ -79,8 +80,8 @@ final class DrawerUITests: SWCUITestCase {
     launch()
     waitForHome()
     openDrawer()
-    let office = app.buttons["drawer.percy.env-studio-mac"]
-    let buildBox = app.buttons["drawer.percy.env-build-box"]
+    let office = percyRow("env-studio-mac")
+    let buildBox = percyRow("env-build-box")
     waitFor(office, "The drawer should list the Office Mac's Persi")
     waitFor(buildBox, "The drawer should list the build box's Persi")
     attachScreenshot("Persi on each machine")

@@ -605,7 +605,6 @@ extension LiveEngine {
   }
 
   func send(_ text: String, images: [OutgoingImage], modelSelection: ModelSelection?, utterance: String?, spoken: SpokenSend? = nil, to target: ChatTarget) async throws {
-    let ids = Self.sendIds(utterance: utterance)
     let again = utterance.map { !attemptedUtterances.insert($0).inserted } ?? false
     let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !words.isEmpty || !images.isEmpty else { throw SyncError.emptyMessage }
@@ -624,7 +623,11 @@ extension LiveEngine {
     if case .thread = target {} else if SpokenSend.understood(by: entry.config?.environment.capabilities) { origin = spoken?.origin }
     let text = origin == nil ? (spoken?.written(words) ?? words) : words
     let sendId = UUID()
-    let patience = SendPatience()
+    let aloud = utterance != nil || spoken != nil
+    let patience = SendPatience(startedAt: options.now(), isBrief: aloud)
+    let repeated = aloud ? nil : takeUnconfirmed(target, words: words, images: images, modelSelection: modelSelection)
+    patience.mayHaveArrived = repeated != nil
+    let ids = repeated ?? Self.sendIds(utterance: utterance)
     let sendingSession = controller?.session ?? model?.cachedSession(for: target)
     sendingSession?.suggestion.begin(sendId)
 
@@ -663,7 +666,7 @@ extension LiveEngine {
         do {
           let attachments = try await upload(images, to: entry, patience: patience)
           let input = CoordinatorSendInput(projectId: project.projectId, commandId: ids.command, prompt: text, attachments: attachments.isEmpty ? nil : attachments, spoken: origin)
-          result = try await withRetry(project.environmentId, patience: patience) { socket in
+          result = try await deliver(project.environmentId, patience: patience) { socket in
             try await Self.decode(CoordinatorResult.self, from: socket.call(tag: RpcMethod.coordinatorSend.rawValue, payload: JSONValue.from(input)))
           }
         } catch {
@@ -678,7 +681,11 @@ extension LiveEngine {
       sendingSession?.suggestion.finish(sendId, accepted: true)
     } catch {
       sendingSession?.suggestion.finish(sendId, accepted: false)
-      let error = SyncError.wrap(error)
+      var error = SyncError.wrap(error)
+      if patience.mayHaveArrived, !Self.settlesSend(error) {
+        error = SendFailure.mayHaveBeenSent
+        if !aloud { unconfirmedSends[target] = UnconfirmedSend(words: words, images: images.map(\.id), modelSelection: modelSelection, ids: ids, at: options.now()) }
+      }
       controllers[target]?.session.lastError = error.localizedDescription
       throw error
     }
@@ -707,6 +714,16 @@ extension LiveEngine {
   /// starts over with a new ticket, on the next socket; the ones before it keep
   /// their IDs. Nothing is sent until every photo is there.
   func upload(_ images: [OutgoingImage], to entry: MachineEntry, patience: SendPatience? = nil) async throws -> [ChatAttachment] {
+    do {
+      return try await stage(images, to: entry, patience: patience)
+    } catch let error as TransportError where Self.isLostConnection(error) {
+      // Nothing was sent, so this is only about the connection and goes with it.
+      noteOffline(error, on: entry)
+      throw error
+    }
+  }
+
+  private func stage(_ images: [OutgoingImage], to entry: MachineEntry, patience: SendPatience?) async throws -> [ChatAttachment] {
     var attachments: [ChatAttachment] = []
     for image in images {
       let payload: JSONValue = .object([
@@ -898,18 +915,74 @@ extension LiveEngine {
 
   func dispatch(_ command: OrchestrationCommand, on env: String, patience: SendPatience? = nil) async throws {
     let payload = try JSONValue.from(command)
-    _ = try await withRetry(env, patience: patience) { socket in
+    _ = try await deliver(env, patience: patience) { socket in
       try await socket.call(tag: RpcMethod.dispatchCommand.rawValue, payload: payload)
     }
   }
 
   // MARK: - Calls
 
-  /// How long one send has waited for its machine, over all its photos and retries.
+  /// One send's limits and what became of it, over all its photos and retries.
   final class SendPatience {
+    /// When the send began, on the engine's clock. Its age counts from here,
+    /// whatever the time went into.
+    let startedAt: ContinuousClock.Instant
+    /// Waits `socketWait` by the wall clock, as other commands do.
+    let isBrief: Bool
+    /// How long it has waited for its machine with the app in front.
     var waited = Duration.zero
-    /// All the time it has waited, in front or not.
-    var age = Duration.zero
+    /// The message went out and no answer came back: it may be on the machine.
+    var mayHaveArrived = false
+
+    init(startedAt: ContinuousClock.Instant, isBrief: Bool) {
+      self.startedAt = startedAt
+      self.isBrief = isBrief
+    }
+  }
+
+  /// A message that may be on the machine under `ids`.
+  struct UnconfirmedSend {
+    let words: String
+    /// The photos' own ids, not their bytes.
+    let images: [String]
+    let modelSelection: ModelSelection?
+    let ids: (command: String, message: String)
+    let at: ContinuousClock.Instant
+  }
+
+  /// The ids of this chat's unconfirmed message when `words` and the rest are
+  /// that same message, sent again soon and not in the chat yet. Any other
+  /// send ends the wait for a repeat.
+  private func takeUnconfirmed(_ target: ChatTarget, words: String, images: [OutgoingImage], modelSelection: ModelSelection?) -> (command: String, message: String)? {
+    guard let earlier = unconfirmedSends.removeValue(forKey: target),
+          earlier.words == words, earlier.images == images.map(\.id), earlier.modelSelection == modelSelection,
+          options.now() - earlier.at < options.sendAgeLimit else { return nil }
+    // A coordinator's message id ends in the command id.
+    let received = controllers[target]?.projection.map(TranscriptMapper.receivedUserMessages) ?? []
+    guard !received.contains(where: { $0.messageId == earlier.ids.message || $0.messageId.hasSuffix(earlier.ids.command) }) else { return nil }
+    return earlier.ids
+  }
+
+  /// Hands a message to the machine. A call that got no answer may have run
+  /// there, and the send remembers that whatever happens next.
+  private func deliver<T: Sendable>(_ env: String, patience: SendPatience?, _ body: (RpcSocket) async throws -> T) async throws -> T {
+    try await withRetry(env, patience: patience) { socket in
+      do {
+        return try await body(socket)
+      } catch let error as TransportError where [.closed, .timedOut].contains(error) {
+        patience?.mayHaveArrived = true
+        throw error
+      }
+    }
+  }
+
+  /// Whether `error` says what became of a message sent earlier under the same
+  /// ids: the machine answered. A refused or missing connection does not.
+  private static func settlesSend(_ error: Error) -> Bool {
+    switch error {
+    case SyncError.server, SyncError.unreadableAnswer, SyncError.sendBlocked: true
+    default: false
+    }
   }
 
   /// Runs a call on the machine's socket, waiting briefly for one, and retries
@@ -934,10 +1007,14 @@ extension LiveEngine {
   /// wait is `socketWait` by the wall clock. With it, the wait is a send's:
   /// longer, counted on the engine's clock only while the app is in front,
   /// started over when the app comes back, and limited over the whole send.
+  /// A brief one waits like other commands. No send gets a socket, live or
+  /// not, once it is older than `sendAgeLimit`.
   /// A machine that refuses, or needs the person, ends either wait at once.
   func awaitSocket(_ env: String, patience: SendPatience? = nil) async throws -> RpcSocket {
-    let clock = patience == nil ? { ContinuousClock.now } : options.now
-    let limit = patience == nil ? options.socketWait : options.sendWait
+    // Nil for the short wait, which ends by the wall clock alone.
+    let long = patience?.isBrief == false ? patience : nil
+    let clock = long == nil ? { ContinuousClock.now } : options.now
+    let limit = long == nil ? options.socketWait : options.sendWait
     var waited = Duration.zero
     var last = clock()
     var activation = activations
@@ -945,55 +1022,89 @@ extension LiveEngine {
     while true {
       guard let entry = machines[env] else { throw SyncError.unknownMachine }
       guard entry.record.enabled else { throw SyncError.machineDisconnected(label: displayName(entry)) }
-      if let socket = entry.socket, !(await socket.isClosed) { return socket }
-      if let refusal = refusal(of: entry) { throw refusal }
+      var live = entry.socket
+      if let socket = live, await socket.isClosed { live = nil }
+      let isTooOld = patience.map { options.now() - $0.startedAt >= options.sendAgeLimit } ?? false
+      if let live {
+        if isTooOld { throw SendFailure.tookTooLong }
+        return live
+      }
+      if let refusal = refusal(of: entry, patience: long) { throw refusal }
 
       let now = clock()
-      patience?.age += now - last
-      if patience != nil, !active || activation != activations {
+      if long != nil, !active || activation != activations {
         waited = .zero
         activation = activations
       } else {
         waited += now - last
-        patience?.waited += now - last
+        long?.waited += now - last
       }
       last = now
-      // Not on every pass: each nudge starts the machine's backoff over.
-      if active, lastNudge.map({ now - $0 >= options.nudgeInterval }) ?? true {
+      // Not on every pass: each nudge starts the machine's backoff over. A
+      // machine refused its sign-in is on the account's own retry schedule.
+      if active, !entry.stoppedOnSignIn, lastNudge.map({ now - $0 >= options.nudgeInterval }) ?? true {
         lastNudge = now
         let connection = entry.connection
         Task { await connection.skipBackoff() }
       }
-      if waited >= limit || patience.map({ $0.waited >= options.sendWaitLimit || $0.age >= options.sendAgeLimit }) == true { throw offline(entry) }
+      if isTooOld || waited >= limit || long.map({ $0.waited >= options.sendWaitLimit }) == true { throw offline(entry) }
       try await Task.sleep(for: .milliseconds(100))
     }
   }
 
   /// Why waiting for `entry` is pointless: it answered with a refusal, or it
   /// stopped until the person does something. Nil while it may still connect.
-  private func refusal(of entry: MachineEntry) -> Error? {
+  private func refusal(of entry: MachineEntry, patience: SendPatience?) -> Error? {
     switch entry.status.lastError {
     case .teamRules?, .awaitingApproval?: return entry.status.lastError
     default: break
     }
     guard entry.status.state == .needsRepair || entry.status.state == .unsupported else { return nil }
-    // Still signed in: "Sign in" would be wrong, and the app keeps trying.
-    if entry.stoppedOnSignIn, model?.connect?.user != nil { return offline(entry) }
+    // Still signed in: "Sign in" would be wrong, and the app keeps trying. A
+    // send waits for that; when the account says the session is over, the
+    // user is gone and the next pass says so.
+    if entry.stoppedOnSignIn, model?.connect?.user != nil { return patience == nil ? offline(entry) : nil }
     return entry.status.lastError ?? offline(entry)
   }
 
-  /// "Is offline", remembered by the machine's chats so whichever shows it
-  /// drops it once the machine connects.
   private func offline(_ entry: MachineEntry) -> SyncError {
     let error = SyncError.machineOffline(label: displayName(entry))
-    for session in model?.cachedSessions(on: entry.environmentId) ?? [] { session.offlineError = error.localizedDescription }
+    noteOffline(error, on: entry)
     return error
+  }
+
+  /// An error about the connection alone, remembered by the machine's chats so
+  /// whichever shows it drops it once the machine connects.
+  private func noteOffline(_ error: any Error, on entry: MachineEntry) {
+    for session in model?.cachedSessions(on: entry.environmentId) ?? [] { session.offlineError = error.localizedDescription }
+  }
+
+  private static func isLostConnection(_ error: TransportError) -> Bool {
+    switch error {
+    case .timedOut, .closed, .unreachable: true
+    default: false
+    }
   }
 
   static func isTransient(_ error: TransportError) -> Bool {
     switch error {
     case .timedOut, .closed, .unreachable, .upgradeFailed: true
     default: false
+    }
+  }
+}
+
+/// Why a send ended without the machine's answer, when "is offline" would be wrong.
+enum SendFailure: LocalizedError, Hashable {
+  /// It went out at least once and no answer came back.
+  case mayHaveBeenSent
+  /// It reached its age limit with the machine connected; nothing went out.
+  case tookTooLong
+
+  var errorDescription: String? {
+    switch self {
+    case .mayHaveBeenSent: "The message may have been sent. Check the chat before sending again."
+    case .tookTooLong: "This message took too long to send. Try again."
     }
   }
 }

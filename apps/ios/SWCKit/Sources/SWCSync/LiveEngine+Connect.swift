@@ -29,8 +29,13 @@ public final class ConnectRuntime {
   /// Which refresh `refreshTask` is; a sign-in starts a new one over an older one.
   var refreshRun = 0
   /// The saved sign-in is still being restored, so a missing session means
-  /// nothing yet. Ends with `ConnectAccount.load()`, which is bounded.
+  /// nothing yet. Ends with `ConnectAccount.load()`, or, when that gave up
+  /// before the session was back, with the wait after it. Both are bounded.
   let restore = SignInRestore()
+  /// How often, and how many times, a device that was signed in looks again
+  /// for a session `ConnectAccount.load()` did not wait for.
+  var restorePollInterval: Duration = .seconds(1)
+  var restorePollLimit = 60
   /// What the relay is told about this phone for notifications.
   let device: ConnectDevice
   /// The APNs token in hex, once the system handed one over.
@@ -161,8 +166,15 @@ extension LiveEngine {
   /// Restores a saved sign-in and lists the account's computers.
   func startConnect() async {
     guard let connect else { return }
+    let generation = connect.signInGeneration
     await connect.account.load()
+    // Not loaded yet is not signed out. A sign-out meanwhile ends the wait.
+    for _ in 0..<connect.restorePollLimit where connect.wasSignedIn && !connect.account.isRestored {
+      try? await Task.sleep(for: connect.restorePollInterval)
+    }
     connect.restore.isFinished = true
+    // The person signed in or out meanwhile, and that did the rest.
+    guard generation == connect.signInGeneration else { return }
     updateConnect { $0.user = connect.account.currentUser }
     if connect.account.currentUser != nil {
       connect.wasSignedIn = true
@@ -484,7 +496,7 @@ extension LiveEngine {
       }
       return
     }
-    guard generation == connect.signInGeneration else { return }
+    guard generation == connect.signInGeneration, !connect.signingOut, !connect.handlingRemoval, connect.account.currentUser != nil else { return }
     connect.lastRefresh = Date()
     // The relay just accepted this session, so its person is signed in, also
     // when the sign-in was restored too late for `startConnect` to see it.
@@ -494,7 +506,7 @@ extension LiveEngine {
       connect.sessionEndedElsewhere = false
       updateConnect { $0.user = user }
     }
-    await adoptConnectEnvironments(environments)
+    await adoptConnectEnvironments(environments, generation: generation)
     guard generation == connect.signInGeneration else { return }
     updateConnect { state in
       let known = Dictionary(state.macs.map { ($0.id, $0.isOnline) }, uniquingKeysWith: { first, _ in first })
@@ -510,10 +522,14 @@ extension LiveEngine {
     if restored, generation == connect.signInGeneration, !connect.wasRemoved { await connectAfterSignIn() }
   }
 
-  /// Adds the account's computers and stops reaching removed ones through Connect.
-  func adoptConnectEnvironments(_ environments: [ConnectEnvironment]) async {
+  /// Adds the account's computers and stops reaching removed ones through
+  /// Connect. Stops once the sign-in that listed them, `generation`, is over,
+  /// so it adds nothing back behind a sign-out.
+  func adoptConnectEnvironments(_ environments: [ConnectEnvironment], generation: Int) async {
+    guard let connect else { return }
     let listed = Set(environments.map(\.environmentId))
     for environment in environments {
+      guard generation == connect.signInGeneration else { return }
       guard let route = ConnectAuthorizer.route(for: environment.endpoint) else { continue }
       let env = environment.environmentId
       let changed = machines[env]?.record.connectRoute != route
@@ -524,17 +540,20 @@ extension LiveEngine {
         Self.log.error("Could not save \(env, privacy: .public): \(String(describing: error), privacy: .public)")
         continue
       }
+      guard generation == connect.signInGeneration else { return }
       if let entry = machines[env] {
         // Local intent wins even if this actor result was queued before Disconnect.
         record.enabled = entry.record.enabled
         entry.record = record
         await entry.connection.update(record)
+        guard generation == connect.signInGeneration else { return }
         if changed { await entry.connection.reconnect() }
       } else {
         addMachine(record, credential: nil)
       }
     }
     for record in await registry.all() where record.connectRoute != nil && !listed.contains(record.environmentId) {
+      guard generation == connect.signInGeneration else { return }
       await dropConnectRoute(record)
     }
   }
@@ -591,6 +610,8 @@ extension LiveEngine {
   /// Forgets everything the account gave this phone.
   func forgetConnect() async {
     guard let connect else { return }
+    // A refresh that started during the sign-out is outdated from here on.
+    connect.signInGeneration += 1
     for record in await registry.all() where record.connectRoute != nil {
       await dropConnectRoute(record)
     }
@@ -615,6 +636,7 @@ extension LiveEngine {
     if let entry = machines[env] {
       updated.enabled = entry.record.enabled
       entry.record = updated
+      entry.lacksSignIn = false
       await entry.connection.update(updated)
       await entry.connection.reconnect()
     }
@@ -626,7 +648,10 @@ extension LiveEngine {
     change(&state)
     if state != model.connect { model.connect = state }
     // Whether a machine asks for a sign-in depends on the user.
-    if state.user != user { schedulePublish() }
+    if state.user != user {
+      if state.user != nil { for entry in machines.values { entry.lacksSignIn = false } }
+      schedulePublish()
+    }
   }
 
   static func isSignedOut(_ error: any Error) -> Bool {

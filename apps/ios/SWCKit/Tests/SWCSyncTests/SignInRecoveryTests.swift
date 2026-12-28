@@ -63,6 +63,41 @@ import SWCTransport
     #expect(h.relay.requests(path: "/v1/client/removal-status").isEmpty)
   }
 
+  /// The provider gave up waiting before it had an answer. That is not signed
+  /// out, and the session it finds later is picked up without another nudge.
+  @Test func aLoadThatGaveUpKeepsWaitingForTheSession() async throws {
+    let h = try await relaunch()
+    defer { h.engine.setActive(false) }
+    let connect = try #require(h.engine.connect)
+    connect.restorePollInterval = .milliseconds(2)
+    connect.restorePollLimit = 100_000
+    h.account.isRestored = false
+    h.account.isRestoring = false
+    #expect(await until { h.account.tokenRequests > 0 && state(h)?.lastError != nil })
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(!connect.restore.isFinished)
+    #expect(state(h)?.state != .needsRepair)
+    h.engine.publishNow()
+    #expect(h.model.machine(env)?.needsSignIn == false)
+    #expect(h.defaults.bool(forKey: ConnectRuntime.signedInKey))
+    #expect(h.relay.requests(path: "/v1/client/removal-status").isEmpty)
+    h.account.currentUser = user
+    h.account.isRestored = true
+    #expect(await until { h.model.connect?.user == user && h.model.machine(env)?.status == .connected })
+    #expect(connect.restore.isFinished)
+  }
+
+  @Test func aSessionThatNeverComesBackAsksForASignInAfterTheLimit() async throws {
+    let h = try await relaunch()
+    defer { h.engine.setActive(false) }
+    h.engine.connect?.restorePollInterval = .milliseconds(2)
+    h.account.isRestored = false
+    h.account.isRestoring = false
+    #expect(await until { h.engine.connect?.restore.isFinished == true })
+    #expect(await until { h.model.machine(env)?.needsSignIn == true })
+    #expect(h.model.connect?.isSignedIn == false)
+  }
+
   /// The guard against waiting for ever: with no session once the restore
   /// ended, the person is signed out and is told so.
   @Test func noSessionAfterTheRestoreAsksForASignIn() async throws {
@@ -153,6 +188,77 @@ import SWCTransport
     #expect(!h.defaults.bool(forKey: ConnectRuntime.signedInKey))
   }
 
+  @Test func aRefreshStartedDuringASignOutBringsNothingBack() async throws {
+    let h = try await support.harness()
+    defer { h.engine.setActive(false) }
+    try await support.waitForInitialRefresh(h)
+    let connect = try #require(h.engine.connect)
+    let generation = connect.signInGeneration
+    h.account.holdsSignOut = true
+    h.rules.holdsListing = true
+    let listed = h.relay.requests(path: "/v1/environments").count
+    let signOut = Task { await h.engine.connectSignOut() }
+    #expect(await until { connect.signingOut })
+    let refresh = Task { await h.engine.connectRefresh() }
+    #expect(await until { h.relay.requests(path: "/v1/environments").count == listed + 1 })
+    h.account.holdsSignOut = false
+    await signOut.value
+    h.rules.holdsListing = false
+    await refresh.value
+    #expect(h.model.connect?.isSignedIn == false)
+    #expect(h.model.connect?.macs.isEmpty == true)
+    #expect(h.engine.machines.isEmpty)
+    #expect(await h.registry.all().isEmpty)
+
+    // An adoption that was already running stops too.
+    let office = ConnectEnvironment(environmentId: env, label: "Office Mac", endpoint: ConnectEndpoint(httpBaseUrl: PhoneRemovalEngineTests.tunnel, wsBaseUrl: "wss://env-1.tunnels.example.com"))
+    await h.engine.adoptConnectEnvironments([office], generation: generation)
+    #expect(h.engine.machines.isEmpty)
+    #expect(await h.registry.all().isEmpty)
+  }
+
+  // MARK: - Still signed out
+
+  @Test func anUnreachableComputerStillAsksForTheMissingSignIn() async throws {
+    let h = try await stopped()
+    defer { h.engine.setActive(false) }
+    h.rules.machineIsDown = true
+    h.engine.wake(machineId: env)
+    #expect(await until { if case .unreachable? = state(h)?.lastError { true } else { false } })
+    h.engine.publishNow()
+    #expect(h.model.machine(env)?.needsSignIn == true)
+    #expect(h.model.machine(env)?.recoveryTitle == "Sign in again")
+    // Signed in, the computer is only out of reach.
+    try await h.engine.connectSignIn(with: .apple)
+    h.engine.publishNow()
+    #expect(h.model.machine(env)?.needsSignIn == false)
+    #expect(h.engine.machines[env]?.lacksSignIn == false)
+  }
+
+  @Test func anotherRefusalReplacesTheMissingSignIn() async throws {
+    let h = try await stopped()
+    defer { h.engine.setActive(false) }
+    let entry = try #require(h.engine.machines[env])
+    let signedOut = MachineConnection.Status(state: .needsRepair, lastError: .connect(.signedOut))
+    let removed = ConnectError.relay(status: 401, code: "auth_invalid", reason: "device_removed")
+    for (status, asks) in [
+      (MachineConnection.Status(state: .offline, lastError: .unreachable("x")), true),
+      (.init(state: .reconnecting, lastError: .timedOut), true),
+      (.init(state: .offline), true),
+      (.init(state: .connected), false),
+      (.init(state: .needsRepair, lastError: .needsRepair), false),
+      (.init(state: .needsRepair, lastError: .connect(removed)), false),
+      (.init(state: .unsupported), false),
+      (.init(state: .offline, lastError: .teamRules(message: "x")), false),
+      (.init(state: .offline, lastError: .awaitingApproval(code: "ABC234", message: "x")), false),
+    ] {
+      entry.noteSignIn(signedOut)
+      #expect(entry.lacksSignIn)
+      entry.noteSignIn(status)
+      #expect(entry.lacksSignIn == asks, "\(status.state) \(String(describing: status.lastError))")
+    }
+  }
+
   // MARK: - A refusal while signed in
 
   @Test func aRefusalWhileSignedInOffersReconnectUntilTheAccountSaysItEnded() async throws {
@@ -172,9 +278,9 @@ import SWCTransport
     #expect(machine.recoveryTitle == "Persi couldn't check your sign-in")
     #expect(machine.recoveryMessage(on: .phone).hasPrefix("You are still signed in on this phone"))
     #expect(machine.recoveryMessage.contains("sign in again"))
-    // A send ends at once and is not told to sign in.
+    // Another command ends at once and is not told to sign in.
     await #expect(throws: SyncError.machineOffline(label: machine.displayName)) {
-      try await h.engine.send("Hello", to: .thread(ThreadRef(environmentId: env, threadId: "thr_1")))
+      try await h.engine.perform(.pin, on: ThreadRef(environmentId: env, threadId: "thr_1"))
     }
 
     // Now the account confirms the session is over.
@@ -183,6 +289,49 @@ import SWCTransport
     await h.engine.connectRefresh()
     #expect(await until { h.model.machine(env)?.needsSignIn == true })
     #expect(h.model.machine(env)?.signInUnconfirmed == false)
+    #expect(h.model.connect?.isSignedIn == false)
+  }
+
+  /// Refused though signed in, with a send waiting; the next retry is the test's.
+  func refusedSend() async throws -> (PhoneRemovalEngineTests.Harness, SendRecoveryTests.Outcome) {
+    let h = try await support.harness()
+    try await support.waitForInitialRefresh(h)
+    h.rules.refusal = .sessionRejected
+    await h.engine.connect?.authorizer.forget([env])
+    await h.engine.connect?.relay.reset()
+    h.engine.reconnect(machineId: env)
+    try #require(await until { h.engine.connect?.rejectionRetryTask != nil && h.engine.machines[env]?.stoppedOnSignIn == true })
+    let asked = h.account.tokenRequests
+    let outcome = SendRecoveryTests.Outcome()
+    let target = ChatTarget.thread(ThreadRef(environmentId: env, threadId: "thr_1"))
+    Task {
+      do { try await h.engine.send("Hello", to: target) } catch { outcome.error = error }
+      outcome.isFinished = true
+    }
+    _ = await until(timeout: .milliseconds(250)) { outcome.isFinished }
+    #expect(!outcome.isFinished)
+    #expect(h.account.tokenRequests == asked, "the send leaves the retry to the account's schedule")
+    h.engine.connect?.rejectionRetryInterval = 0
+    return (h, outcome)
+  }
+
+  @Test func aSendWaitsOutARefusalWhileSignedIn() async throws {
+    let (h, outcome) = try await refusedSend()
+    defer { h.engine.setActive(false) }
+    h.rules.refusal = .none
+    await h.engine.connectRefresh()
+    #expect(await until { outcome.isFinished })
+    #expect(outcome.error == nil)
+    #expect(h.model.machine(env)?.status == .connected)
+  }
+
+  @Test func aWaitingSendEndsWhenTheSessionIsOver() async throws {
+    let (h, outcome) = try await refusedSend()
+    defer { h.engine.setActive(false) }
+    h.account.serverSessionAlive = false
+    await h.engine.connectRefresh()
+    #expect(await until { outcome.isFinished })
+    #expect(outcome.error as? TransportError == .connect(.signedOut))
     #expect(h.model.connect?.isSignedIn == false)
   }
 

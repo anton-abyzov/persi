@@ -20,7 +20,9 @@ public final class LiveEngine: AppEngine {
     /// How long a command waits for a machine to come online.
     public var socketWait: Duration
     /// The same for a message or its photos: one good reconnect can take
-    /// longer than `socketWait`. Time in the background does not count.
+    /// longer than `socketWait`. Time in the background does not count. Words
+    /// from the watch or said aloud keep `socketWait`: their answer is due
+    /// before the app's short time in the background ends.
     public var sendWait: Duration
     /// The longest one send may wait in all, over its photos and retries.
     public var sendWaitLimit: Duration
@@ -125,6 +127,9 @@ public final class LiveEngine: AppEngine {
   /// Utterances already handed to a machine once. Said again, one shows no second
   /// "sending" row: the machine may hold the first, and its chat will show it.
   var attemptedUtterances: Set<String> = []
+  /// Sends that may have reached the machine without an answer, by chat. The
+  /// same message sent again goes under the same ids and runs once.
+  var unconfirmedSends: [ChatTarget: UnconfirmedSend] = [:]
   /// Thread state of recently closed conversations, so reopening one resumes
   /// with `afterSequence` instead of downloading the snapshot again.
   var retainedThreads: [ChatTarget: RetainedThread] = [:]
@@ -385,6 +390,7 @@ public final class LiveEngine: AppEngine {
     if dropped { markSeen(entry) }
     entry.status = status
     entry.noteApproval(status)
+    entry.noteSignIn(status)
     if case let .connect(error)? = status.lastError, error.isDeviceRemoved {
       Task { await connectHandleRemoval(error) }
     } else if status.state == .needsRepair, status.lastError == .connect(.signedOut) {
@@ -733,7 +739,7 @@ public final class LiveEngine: AppEngine {
       tokenDaysLeft: entry.record.routes.isEmpty || entry.status.route?.issuer == ConnectAuthorizer.issuer ? nil : entry.tokenDaysLeft,
       isStale: entry.isOnline && entry.snapshot != nil && !entry.isSynchronized,
       viaConnect: entry.record.connectRoute != nil,
-      needsSignIn: refusedSignIn && !holdsUser,
+      needsSignIn: (refusedSignIn || entry.lacksSignIn) && !holdsUser,
       checkedAt: entry.isOnline ? nil : connect?.checkedAt[entry.environmentId],
       hasDirectPairing: !entry.record.routes.isEmpty
     )
@@ -849,6 +855,20 @@ final class MachineEntry {
   /// The last code this machine asked for while it waits to let this phone in.
   /// A network blip keeps it, so the row and the code stay up (1406, 1408).
   var approvalCode: String?
+
+  /// The machine stopped for lack of a sign-in and has not connected since.
+  /// A later attempt that does not even reach it changes nothing about that.
+  var lacksSignIn = false
+
+  /// Remembers a missing sign-in until the machine connects or refuses for
+  /// another reason. A user signing in clears it too (`updateConnect`).
+  func noteSignIn(_ status: MachineConnection.Status) {
+    switch (status.state, status.lastError) {
+    case (.needsRepair, .connect(.signedOut)?): lacksSignIn = true
+    case (.connected, _), (.needsRepair, _), (.unsupported, _), (_, .teamRules?), (_, .awaitingApproval?): lacksSignIn = false
+    default: break
+    }
+  }
 
   /// Remembers or forgets the approval code from a new status.
   func noteApproval(_ status: MachineConnection.Status) {

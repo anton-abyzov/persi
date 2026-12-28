@@ -525,7 +525,6 @@ struct SidebarView: View {
       WeaveIconButton("gearshape", label: "Settings", size: 44) {
         router.sheet = .globalSettings
       }
-      .keyboardShortcut(",")
       Spacer(minLength: 0)
     }
     .dynamicTypeSize(...DynamicTypeSize.xxLarge)

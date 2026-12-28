@@ -235,6 +235,63 @@ private final class Gate: Sendable {
     await connection.setActive(false)
   }
 
+  /// Connected for the first time after three failures, on a network whose next change is noticed.
+  @Test func aSocketLostToANetworkChangeIsReplacedAtOnce() async throws {
+    let first = ScriptedConnection(responder: ScriptedConnection.pongs)
+    let second = ScriptedConnection(responder: ScriptedConnection.pongs)
+    let delays = Recorder<Duration>()
+    var configuration = support.configuration(delays: delays)
+    configuration.stableConnection = .seconds(60)
+    let connector = FakeConnector([.fail(.timedOut), .fail(.timedOut), .fail(.timedOut), .connect(first), .connect(second)])
+    let connection = MachineConnection(record: support.record(), credentials: support.credentials(), http: MachineHTTP(transport: support.http(.init())), connector: connector, configuration: configuration)
+    await connection.setActive(true)
+    #expect(await support.wait(for: .connected, on: connection))
+    let earlier: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2)]
+    #expect(delays.values == earlier)
+    await connection.networkChanged()
+    first.close()
+    #expect(await eventually { connector.connections.count == 2 })
+    #expect(await support.wait(for: .connected, on: connection))
+    #expect(delays.values == earlier, "no wait, and nothing left of the earlier failures")
+
+    // Again in the same moment: no second free attempt, and the backoff starts over.
+    await connection.networkChanged()
+    second.close()
+    #expect(await eventually { connector.connections.count == 3 })
+    #expect(delays.values == earlier + [.milliseconds(500)])
+    await connection.setActive(false)
+  }
+
+  @Test func aNetworkChangeAsAnAttemptSucceedsChecksTheNewSocket() async throws {
+    let gate = Gate()
+    let inner = support.http(.init())
+    let http = FakeHTTP { request in
+      try await gate.pass()
+      let (data, response) = try await inner.send(request)
+      return (response.statusCode, String(decoding: data, as: UTF8.self))
+    }
+    let first = ScriptedConnection(responder: ScriptedConnection.pongs)
+    let delays = Recorder<Duration>()
+    var configuration = support.configuration(delays: delays)
+    configuration.stableConnection = .seconds(60)
+    // The first tick comes too late to be mistaken for the probe.
+    configuration.socket = .init(pingInterval: .seconds(60))
+    let connector = FakeConnector([.connect(first)])
+    let connection = MachineConnection(record: support.record(), credentials: support.credentials(), http: MachineHTTP(transport: http), connector: connector, configuration: configuration)
+    await connection.setActive(true)
+    #expect(await eventually { http.requests.count == 1 })
+    await connection.networkChanged()
+    gate.answer()
+    #expect(await support.wait(for: .connected, on: connection))
+    #expect(await eventually { first.sentFrames(tag: "Ping").count == 1 })
+    #expect(!first.isClosed)
+    // Its loss still counts as the change's doing.
+    first.close()
+    #expect(await eventually { connector.connections.count == 2 })
+    #expect(delays.values.isEmpty)
+    await connection.setActive(false)
+  }
+
   @Test func aNetworkChangeReplacesASilentSocket() async throws {
     let silent = ScriptedConnection()
     var configuration = support.configuration()

@@ -146,9 +146,16 @@ class SWCUITestCase: XCTestCase {
   var showsSidebar: Bool { sceneBounds.width >= Self.sidebarBreakpoint }
 
   /// For tests of the drawer itself, which a wide scene does not have.
-  func requireModalDrawer() throws {
-    try XCTSkipIf(showsSidebar, "The list is a column on this display; there is no drawer to open or close")
+  func requireModalDrawer(_ reason: String = "there is no drawer to open or close") throws {
+    try XCTSkipIf(showsSidebar, "The list is a column on this display; \(reason)")
   }
+
+  /// Identifiers of the Persi rows end with the machine's id. The drawer and
+  /// the column beside the chat are different lists with their own prefix.
+  var percyRowPrefix: String { showsSidebar ? "sidebar.percy." : "drawer.percy." }
+
+  /// The Persi row of one machine, in whichever list this display shows.
+  func percyRow(_ environmentId: String) -> XCUIElement { app.buttons[percyRowPrefix + environmentId] }
 
   func useWideScene() throws {
     if !showsSidebar {
@@ -234,6 +241,13 @@ class SWCUITestCase: XCTestCase {
   func dismissMenu() {
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.55)).tap()
     _ = button("Rename…").waitForNonExistence(timeout: timeout)
+  }
+
+  /// For live tests, which drive the phone's drawer without this class.
+  static func requireModalDrawer(in app: XCUIApplication) throws {
+    let window = app.windows.firstMatch
+    XCTAssertTrue(window.waitForExistence(timeout: 20), "The app did not open a window")
+    try XCTSkipIf(window.frame.width >= sidebarBreakpoint, "This run opens the phone's drawer; on this display the list is a column with no Menu button")
   }
 
   // MARK: Evidence

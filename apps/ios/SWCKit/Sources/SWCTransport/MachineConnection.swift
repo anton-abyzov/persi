@@ -135,6 +135,9 @@ public actor MachineConnection {
   private var backingOff = false
   /// The network path changed while the attempt in flight was running.
   private var pathChangedDuringAttempt = false
+  /// The network path changed while the current socket was open, so its close
+  /// may be the change's doing and not a flapping server's.
+  private var pathChangedOnSocket = false
   private var lastPathRetry: Date?
   /// The last ticket and the issuer of the token that bought it; a ticket
   /// only goes back to routes of the same issuer.
@@ -239,10 +242,12 @@ public actor MachineConnection {
   /// The network path changed. A wait between attempts ends now. An attempt in
   /// flight goes on, and if it fails the next one starts at once, since it may
   /// have been dialing over the old network. A live socket is only checked:
-  /// it closes when it does not answer, never because the path changed.
+  /// it closes when it does not answer, never because the path changed. If it
+  /// does close, the next attempt starts at once.
   public func networkChanged() {
     guard active, record.enabled else { return }
     if let socket {
+      pathChangedOnSocket = true
       Task { await socket.probeNow() }
       return
     }
@@ -445,6 +450,7 @@ public actor MachineConnection {
     loop = nil
     backingOff = false
     pathChangedDuringAttempt = false
+    pathChangedOnSocket = false
     if let socket {
       self.socket = nil
       Task { await socket.close() }
@@ -480,6 +486,10 @@ public actor MachineConnection {
         }
         everConnected = true
         self.socket = socket
+        // The path changed as this attempt finished: the socket may be bound to the old network.
+        pathChangedOnSocket = pathChangedDuringAttempt
+        pathChangedDuringAttempt = false
+        if pathChangedOnSocket { Task { await socket.probeNow() } }
         let connectedAt = configuration.now()
         setStatus(Status(state: .connected, route: route, descriptor: descriptor, tokenDaysLeft: credential.daysLeft(now: configuration.now())))
         for observer in socketObservers.values { observer.yield(socket) }
@@ -489,6 +499,12 @@ public actor MachineConnection {
         self.socket = nil
         // The reason can quote the failing URL, which carries the ticket.
         Self.log.notice("Socket to \(self.environmentId, privacy: .public) closed: \(String(describing: reason), privacy: .private)")
+        if pathChangedOnSocket {
+          // It was on the old network: earlier failures don't count.
+          pathChangedOnSocket = false
+          failures = 0
+          if takePathRetry() { continue }
+        }
         if configuration.now().timeIntervalSince(connectedAt) >= configuration.stableConnection.timeInterval {
           failures = 0
         } else {

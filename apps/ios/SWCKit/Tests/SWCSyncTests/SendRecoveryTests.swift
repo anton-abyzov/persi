@@ -2,6 +2,7 @@ import Foundation
 import Synchronization
 import Testing
 import SWCTransport
+import SWCWatchCore
 import SWCWire
 @testable import SWCSync
 
@@ -23,6 +24,12 @@ import SWCWire
     func failUploads(_ attempts: Set<Int>) { state.withLock { $0.failingUploads = attempts } }
     /// Which upload attempts get a 503 from the tunnel in front of the machine.
     func refuseUploads(_ attempts: Set<Int>) { state.withLock { $0.refusedUploads = attempts } }
+    /// Runs while an upload is on its way.
+    private let hook = Mutex<(@Sendable () -> Void)?>(nil)
+    var duringUpload: (@Sendable () -> Void)? {
+      get { hook.withLock { $0 } }
+      set { hook.withLock { $0 = newValue } }
+    }
     var uploadAttempts: Int { state.withLock { $0.uploads } }
     func nextUpload() -> (number: Int, fails: Bool, refused: Bool) {
       state.withLock {
@@ -67,6 +74,7 @@ import SWCWire
       if request.url?.path.hasPrefix("/api/attachments/upload/") == true {
         let upload = network.nextUpload()
         ticket(upload.number + 1)
+        network.duringUpload?()
         if upload.fails { throw URLError(.networkConnectionLost) }
         if upload.refused { return (503, "") }
       }
@@ -333,6 +341,146 @@ import SWCWire
     await #expect(throws: TransportError.self) { try await h.engine.send("Look", images: [photo], to: h.project) }
     #expect(h.network.uploadAttempts == 4, "the first and three retries")
     #expect(h.sent.isEmpty)
+  }
+
+  /// The age of a message counts what its uploads took, not only the waits.
+  @Test(arguments: [true, false]) func aMessageGrownOldDuringAnUploadIsNotSent(uploadFails: Bool) async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    if uploadFails { h.network.failUploads([1]) }
+    let clock = h.clock
+    h.network.duringUpload = { clock.advance(.seconds(601)) }
+    let photo = try PhotoAttachmentTests().image()
+    await #expect(throws: SendFailure.tookTooLong) { try await h.engine.send("Look", images: [photo], to: h.project) }
+    #expect(h.network.uploadAttempts == 1)
+    #expect(h.sent.isEmpty)
+  }
+
+  @Test func aFailedUploadsErrorGoesOnceTheMachineIsBack() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    let session = h.model.session(for: h.project)
+    h.engine.open(session)
+    h.network.failUploads(Set(1...50))
+    let photo = try PhotoAttachmentTests().image()
+    await #expect(throws: TransportError.self) { try await h.engine.send("Look", images: [photo], to: h.project) }
+    #expect(session.lastError == TransportError.unreachable("").localizedDescription)
+    h.engine.reconnect(machineId: env)
+    #expect(await until { session.lastError == nil })
+  }
+
+  // MARK: - A lost answer
+
+  /// The message reached the machine; the connection went before the answer came.
+  func loseAnswer(_ h: Harness, to target: ChatTarget? = nil) async throws -> Outcome {
+    h.machine.loseAnswer(to: "projects.coordinatorSend")
+    let sent = h.sent.count
+    let outcome = send(h, to: target)
+    try #require(await until { h.sent.count == sent + 1 })
+    try await drop(h, .down)
+    return outcome
+  }
+
+  /// Moves time on until the send gives up.
+  func waitOut(_ h: Harness, _ outcome: Outcome) async {
+    for _ in 0..<15 where !outcome.isFinished {
+      h.clock.advance(.seconds(10))
+      _ = await until(timeout: .milliseconds(250)) { outcome.isFinished }
+    }
+    #expect(outcome.isFinished)
+  }
+
+  @Test func aLostAnswerIsRetriedUnderTheSameIds() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    let outcome = try await loseAnswer(h)
+    h.network.mode = .up
+    h.engine.reconnect(machineId: env)
+    #expect(await until { outcome.isFinished })
+    #expect(outcome.error == nil)
+    #expect(h.sent.count == 2)
+    #expect(Set(h.sent.map { $0["commandId"]?.stringValue }).count == 1)
+  }
+
+  @Test func aSendWithoutAnAnswerSaysItMayHaveArrived() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    let session = h.model.session(for: h.project)
+    h.engine.open(session)
+    let outcome = try await loseAnswer(h)
+    await waitOut(h, outcome)
+    #expect(outcome.error as? SendFailure == .mayHaveBeenSent)
+    let shown = SendFailure.mayHaveBeenSent.localizedDescription
+    #expect(session.lastError == shown)
+    // It is not about the connection, so it stays when that is back.
+    h.network.mode = .up
+    h.engine.reconnect(machineId: env)
+    #expect(await until { h.model.machine(env)?.status == .connected })
+    h.engine.publishNow()
+    #expect(session.lastError == shown)
+
+    // The same message again is the same command there; the one after is new.
+    try await h.engine.send("Hello", to: h.project)
+    try await h.engine.send("Hello", to: h.project)
+    let ids = h.sent.map { $0["commandId"]?.stringValue }
+    #expect(ids.count == 3)
+    #expect(ids[0] == ids[1])
+    #expect(ids[1] != ids[2])
+  }
+
+  @Test func anotherMessageAfterALostAnswerIsNew() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    let outcome = try await loseAnswer(h)
+    await waitOut(h, outcome)
+    h.network.mode = .up
+    h.engine.reconnect(machineId: env)
+    #expect(await until { h.model.machine(env)?.status == .connected })
+    try await h.engine.send("Something else", to: h.project)
+    #expect(Set(h.sent.map { $0["commandId"]?.stringValue }).count == 2)
+    #expect(h.engine.unconfirmedSends.isEmpty)
+  }
+
+  @Test func theMachinesOwnAnswerAfterALostOneStays() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    let outcome = try await loseAnswer(h)
+    h.machine.fail("projects.coordinatorSend", with: #"{"_tag":"ProjectError","message":"The project is busy."}"#)
+    h.network.mode = .up
+    h.engine.reconnect(machineId: env)
+    #expect(await until { outcome.isFinished })
+    #expect((outcome.error as? SyncError)?.serverError != nil)
+    #expect(h.sent.count == 2)
+  }
+
+  // MARK: - The watch and words said aloud
+
+  /// The iPhone is up for the watch only briefly, so the answer cannot wait
+  /// for a reconnect. The engine's clock stands still: only the short wait ends these.
+  @Test func wordsFromTheWatchKeepTheShortWait() async throws {
+    let h = try await harness()
+    defer { h.engine.setActive(false) }
+    try await drop(h, .down)
+    let outcome = Outcome()
+    Task {
+      do { try await h.engine.send("Hello", utterance: UUID().uuidString, to: h.project) } catch { outcome.error = error }
+      outcome.isFinished = true
+    }
+    #expect(await until { outcome.isFinished })
+    #expect(outcome.error as? SyncError == offline)
+
+    guard case let .project(ref) = h.project else { return }
+    let target = WatchTarget(kind: .project, environmentId: ref.environmentId, itemId: ref.projectId)
+    for spoken in [nil, SpokenSend.watch("Hello")] {
+      var reply: WatchReply?
+      Task { reply = await WatchBridge(model: h.model).say("Hello", to: target, spoken: spoken, id: nil) }
+      #expect(await until { reply != nil })
+      #expect(reply?.ok == false)
+      #expect(reply?.message == offline.localizedDescription)
+    }
+    #expect(h.sent.isEmpty)
+    // Ends whatever still waits.
+    h.clock.advance(.seconds(601))
   }
 
   // MARK: - The error after it

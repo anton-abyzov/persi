@@ -44,6 +44,9 @@ public protocol ConnectAccount: AnyObject, Sendable {
   var config: ConnectConfig { get }
   /// Waits until a saved session, if any, is restored.
   func load() async
+  /// The saved session is back, or it is certain that there is none. False
+  /// when `load()` gave up waiting: no session then says nothing yet.
+  var isRestored: Bool { get }
   /// The signed-in person, nil when signed out.
   var currentUser: ConnectUser? { get }
   func signIn(with method: ConnectSignInMethod) async throws

@@ -39,6 +39,12 @@ import SWCWire
       get { listing.withLock { $0.held } }
       set { listing.withLock { $0.held = newValue } }
     }
+    /// The computer itself does not answer.
+    private let down = Mutex(false)
+    var machineIsDown: Bool {
+      get { down.withLock { $0 } }
+      set { down.withLock { $0 = newValue } }
+    }
     var removeCurrent: Bool {
       get { state.withLock { $0.removeCurrent } }
       set { state.withLock { $0.removeCurrent = newValue } }
@@ -63,14 +69,15 @@ import SWCWire
     let store = InMemoryCredentialStore()
     let machine = FakeMachine()
     let base = machine.http()
+    let rules = RelayRules()
     let machineHTTP = FakeHTTP { request in
+      if rules.machineIsDown { throw URLError(.cannotConnectToHost) }
       if request.url?.path == "/oauth/token" {
         return (200, #"{"access_token":"machine-session","token_type":"DPoP","expires_in":3600,"scope":"orchestration:read orchestration:operate"}"#)
       }
       let (data, response) = try await base.send(request)
       return (response.statusCode, String(decoding: data, as: UTF8.self))
     }
-    let rules = RelayRules()
     rules.refusal = refusal
     rules.removalStatus = removalStatus
     let relay = FakeHTTP { request in

@@ -612,7 +612,8 @@ public final class ChatSession: Identifiable {
   public var canEditCoordinatorModel = false
   /// Last send error, shown inline above the composer.
   public var lastError: String?
-  /// What an "is offline" error of this chat says. While `lastError` is this
+  /// What this chat's last connection error says: "is offline", or a photo that
+  /// could not be uploaded. While `lastError` is this
   /// text, it is about the connection and goes away with it; screens write
   /// `lastError` as plain text, so the text itself tells the two apart.
   var offlineError: String?

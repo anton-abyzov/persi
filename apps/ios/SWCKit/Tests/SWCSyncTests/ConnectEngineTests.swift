@@ -21,11 +21,19 @@ final class FakeAccount: ConnectAccount {
   func load() async {
     while isRestoring { try? await Task.sleep(for: .milliseconds(2)) }
   }
+  /// `load()` returned before the saved session was back.
+  var isRestored = true
   func signIn(with method: ConnectSignInMethod) async throws {
     currentUser = ConnectUser(id: "user_1", displayName: "Anton", email: "anton@example.com")
   }
   private(set) var signOutCount = 0
-  func signOut() async throws { currentUser = nil; signOutCount += 1 }
+  /// Signing out goes on until the test ends it.
+  var holdsSignOut = false
+  func signOut() async throws {
+    while holdsSignOut { try await Task.sleep(for: .milliseconds(2)) }
+    currentUser = nil
+    signOutCount += 1
+  }
   /// Clerk could not be reached, or has no token for its session yet.
   var tokenError: (any Error)?
   private(set) var tokenRequests = 0
