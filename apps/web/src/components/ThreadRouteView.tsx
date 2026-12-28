@@ -228,7 +228,14 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
   const serverThreadStarted = threadHasStarted(serverThreadShell);
   // It names only the thread on screen: one opened by asking its machine clears it.
   const nextShownThreadKey =
-    renderState !== "ready" ? shownThreadKey : serverThread !== null ? serverThreadKey : null;
+    renderState === "ready"
+      ? serverThread !== null
+        ? serverThreadKey
+        : null
+      : // Another route (a draft, a thread that cannot open) is not the thread that was shown.
+        shownThreadKey === serverThreadKey
+        ? shownThreadKey
+        : null;
   if (nextShownThreadKey !== shownThreadKey) {
     setShownThreadKey(nextShownThreadKey);
   }

@@ -56,6 +56,9 @@ export function useThreadRouteLookup(
     readonly lookup: ThreadRouteLookup;
   } | null>(null);
 
+  // The page is shared by every thread route: an answer kept for a thread that was
+  // left would be served, or skip the asking, when the route comes back to it.
+  if (result !== null && result.threadKey !== threadKey) setResult(null);
   const found = result !== null && result.threadKey === threadKey && result.lookup.kind === "here";
   useEffect(() => {
     if (ref === null || threadKey === null || found) return;
@@ -71,8 +74,9 @@ export function useThreadRouteLookup(
           : askMachineForThread(environmentId, threadId),
     }).then((lookup) => {
       if (cancelled) return;
-      // Its machine was not asked yet: only another machine having it is an answer.
-      if (!routeMachineLive && lookup.kind !== "elsewhere") setResult(null);
+      // Its machine was not asked yet: only another machine's own answer counts.
+      if (!routeMachineLive && lookup.kind !== "elsewhere" && lookup.kind !== "deleted")
+        setResult(null);
       else setResult({ threadKey, lookup });
     });
     return () => {

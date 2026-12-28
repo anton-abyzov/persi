@@ -46,8 +46,8 @@ export async function askMachineForThread(
   const release = appAtomRegistry.mount(atom);
   try {
     const askedAt = Date.now();
-    // A request already on its way is the fresh one; refreshing would only restart it.
-    if (!appAtomRegistry.get(atom).waiting) appAtomRegistry.refresh(atom);
+    // Always a new request: one still waiting may be an earlier ask that never came back.
+    appAtomRegistry.refresh(atom);
     await waitForAtomValue({
       registry: appAtomRegistry,
       atom,
