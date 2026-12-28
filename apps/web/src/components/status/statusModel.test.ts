@@ -150,6 +150,10 @@ describe("status model", () => {
       message: "Persi status is out of date",
     });
     expect(statusHeadline(expired).title).toBe("All systems operational");
+    // An expiry that cannot be read is treated as passed.
+    expect(
+      persiServicesView(expirePersiServices([persi({ staleAt: "soon" })], Date.parse(staleAt))),
+    ).toEqual({ rows: [], message: "Persi status is out of date" });
     // An older host sends no expiry.
     expect(expirePersiServices([persi()], Date.parse(staleAt))).toEqual([persi()]);
   });

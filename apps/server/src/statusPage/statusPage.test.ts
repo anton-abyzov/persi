@@ -631,6 +631,11 @@ describe("Persi services", () => {
       persiFile({}, { generatedAt: "soon" }),
       persiFile({}, { staleAfterSeconds: undefined }),
       persiFile({}, { staleAfterSeconds: 1e300 }),
+      persiFile({}, { staleAfterSeconds: 0 }),
+      persiFile({}, { staleAfterSeconds: -60 }),
+      persiFile({}, { staleAfterSeconds: 2_700_000 }),
+      persiFile({}, { schemaVersion: 3 }),
+      persiFile({}, { schemaVersion: undefined }),
     ]) {
       expect(persi(raw)).toMatchObject({
         level: "unknown",

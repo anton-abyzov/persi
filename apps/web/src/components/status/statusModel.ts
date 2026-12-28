@@ -187,7 +187,7 @@ export function expirePersiServices(
   return services.map((service) =>
     service.id === PERSI_SERVICES_ID &&
     service.staleAt !== undefined &&
-    now > Date.parse(service.staleAt)
+    !(now <= Date.parse(service.staleAt))
       ? { ...service, level: "unknown", detail: "Persi status is out of date", components: [] }
       : service,
   );

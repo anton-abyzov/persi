@@ -404,10 +404,18 @@ export function parsePersiStatus(raw: string | null): FeedReading {
   } catch {
     return unreadable;
   }
-  if (!record(json) || !Array.isArray(json.services)) return unreadable;
+  // Another schema version may mean something else by the same fields.
+  if (!record(json) || json.schemaVersion !== 2 || !Array.isArray(json.services)) return unreadable;
   const generatedAt = iso(json.generatedAt);
   const staleAfter = json.staleAfterSeconds;
-  if (generatedAt === null || typeof staleAfter !== "number") return unreadable;
+  // A file may not vouch for itself for less than a moment or longer than a day.
+  if (
+    generatedAt === null ||
+    typeof staleAfter !== "number" ||
+    !(staleAfter > 0 && staleAfter <= 86_400)
+  ) {
+    return unreadable;
+  }
   const staleAtMs = Date.parse(generatedAt) + staleAfter * 1000;
   if (Number.isNaN(new Date(staleAtMs).getTime())) return unreadable;
   const services = json.services.filter(record);
