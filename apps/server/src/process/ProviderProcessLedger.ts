@@ -34,11 +34,13 @@ import * as ServerConfig from "../config.ts";
 import {
   ProviderProcessEntrySchema,
   blockedMatchesThread,
+  buildRecoveryResult,
   collectEnvOrphanCandidates,
   computeProtectedPids,
   discoverLiveDescendants,
   hasLiveOwnOwnerProcess,
   isNewerSchemaVersionJson,
+  isOwnerLive,
   isOwnerlessNonShared,
   isSystemProtectedCommand,
   makeDefaultHost,
@@ -53,6 +55,7 @@ import {
   type ProcessEnvTags,
   type ProviderProcessEntry,
   type ProviderProcessLedgerHost,
+  type ReapRecoveryResult,
   type RecordedProcess,
 } from "./providerProcessIdentity.ts";
 
@@ -76,6 +79,7 @@ export {
   type ProcessEnvTags,
   type ProviderProcessEntry,
   type ProviderProcessLedgerHost,
+  type ReapRecoveryResult,
   type RecordedProcess,
 } from "./providerProcessIdentity.ts";
 
@@ -121,17 +125,6 @@ export interface TrackedProviderProcessHandle {
    * file on disk and records it as blocked until cleared.
    */
   readonly forgetIfStopped: Effect.Effect<void>;
-}
-
-export interface ReapRecoveryResult {
-  readonly inspectedEntries: number;
-  readonly clearedEntries: number;
-  readonly skippedLiveOwnerEntries: number;
-  readonly stoppedPids: ReadonlyArray<number>;
-  readonly stoppedThreadIds: ReadonlyArray<string>;
-  readonly blocked: ReadonlyArray<BlockedProviderProcess>;
-  readonly isBlocked: (threadId: string, providerInstanceId?: string) => boolean;
-  readonly blockedReasonFor: (threadId: string, providerInstanceId?: string) => string | undefined;
 }
 
 export type ThreadClearanceResult =
@@ -196,6 +189,7 @@ type BlockedLedgerRecord =
       readonly fromClose: boolean;
       /** True when recorded solely because the OS process table could not be read (not a confirmed live survivor). */
       readonly unverifiedUnreadableTable: boolean;
+      readonly stopAttempted?: boolean;
       blocked: BlockedProviderProcess;
     }
   | {
@@ -260,30 +254,6 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
       }
       return cachedOwner;
     });
-
-  const isOwnerLive = (
-    entry: ProviderProcessEntry,
-    byPid: ReadonlyMap<number, ObservedProcess>,
-    currentOwner: ObservedProcess | undefined,
-  ): "self" | "peer" | "dead" => {
-    if (
-      entry.owner.pid === host.serverPid &&
-      currentOwner !== undefined &&
-      entry.owner.startTime === currentOwner.startTime
-    ) {
-      return "self";
-    }
-    const liveOwner = byPid.get(entry.owner.pid);
-    if (
-      liveOwner !== undefined &&
-      !liveOwner.zombie &&
-      entry.owner.startTime.length > 0 &&
-      liveOwner.startTime === entry.owner.startTime
-    ) {
-      return "peer";
-    }
-    return "dead";
-  };
 
   const entryFilePath = (id: string) => path.join(directory, `${id}.json`);
 
@@ -369,6 +339,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
     record: BlockedProviderProcess,
     remembered?: ReadonlyMap<number, RecordedProcess>,
     unverifiedUnreadableTable = false,
+    stopAttempted = false,
   ): Effect.Effect<void> =>
     Effect.gen(function* () {
       const updatedEntry = mergeEntryDescendants(
@@ -387,6 +358,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         filePath: persistedPath,
         fromClose: candidate.fromClose === true,
         unverifiedUnreadableTable,
+        ...(stopAttempted ? { stopAttempted: true } : {}),
         blocked: record,
       });
     });
@@ -410,11 +382,13 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
       const stoppedThreadIds = new Set<string>();
       const rememberedByEntryId = new Map<string, Map<number, RecordedProcess>>();
       const confirmedAliveIds = new Set<string>();
+      const priorStopAttemptedIds = new Set<string>();
       for (const candidate of candidates) {
         rememberedByEntryId.set(candidate.entry.id, new Map());
         const existing = blockedByEntryId.get(candidate.entry.id);
-        if (existing?.kind === "entry" && !existing.unverifiedUnreadableTable) {
-          confirmedAliveIds.add(candidate.entry.id);
+        if (existing?.kind === "entry") {
+          if (!existing.unverifiedUnreadableTable) confirmedAliveIds.add(candidate.entry.id);
+          if (existing.stopAttempted === true) priorStopAttemptedIds.add(candidate.entry.id);
         }
       }
 
@@ -497,8 +471,12 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
             latestActive =
               latestTable !== undefined ? evaluateTable(latestTable, envMap, true) : undefined;
             if (latestActive !== undefined) {
+              const activeIds = new Set(latestActive.map((item) => item.entry.id));
+              for (const candidate of candidates) {
+                if (activeIds.has(candidate.entry.id)) confirmedAliveIds.add(candidate.entry.id);
+                else confirmedAliveIds.delete(candidate.entry.id);
+              }
               if (latestActive.length === 0) break;
-              for (const item of latestActive) confirmedAliveIds.add(item.entry.id);
             }
             const nowMs = yield* currentTimeMs();
             if (nowMs >= deadlineMs) break;
@@ -520,7 +498,10 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         };
       }
 
+      const initialActiveIds = new Set<string>();
       for (const item of initialActive) {
+        initialActiveIds.add(item.entry.id);
+        if (priorStopAttemptedIds.has(item.entry.id)) confirmedAliveIds.add(item.entry.id);
         if (item.entry.threadId !== undefined) stoppedThreadIds.add(item.entry.threadId);
       }
       yield* stopTargetBatch(initialActive, "SIGTERM", stoppedPids);
@@ -551,11 +532,25 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
             survivingPids,
             `Could not verify exit of prior provider process(es) ${survivingPids.join(", ")}: OS process table unavailable.`,
           );
+          const latestBlocked = blockedByEntryId.get(candidate.entry.id);
+          const confirmedConcurrent =
+            latestBlocked?.kind === "entry" && !latestBlocked.unverifiedUnreadableTable;
           const deferOnWindows =
-            host.platform === "win32" && !confirmedAliveIds.has(candidate.entry.id);
+            host.platform === "win32" &&
+            !confirmedAliveIds.has(candidate.entry.id) &&
+            !confirmedConcurrent;
           if (!deferOnWindows) blocked.push(record);
           else deferredCount += 1;
-          yield* persistBlockedCandidate(candidate, record, rememberedMap, deferOnWindows);
+          const attempted =
+            initialActiveIds.has(candidate.entry.id) ||
+            priorStopAttemptedIds.has(candidate.entry.id);
+          yield* persistBlockedCandidate(
+            candidate,
+            record,
+            rememberedMap,
+            deferOnWindows,
+            attempted,
+          );
         }
         if (deferredCount > 0) {
           yield* Effect.logWarning(
@@ -590,6 +585,8 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
             candidate,
             record,
             rememberedByEntryId.get(candidate.entry.id),
+            false,
+            true,
           );
         }
       }
@@ -601,22 +598,6 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         blocked,
       };
     });
-
-  const buildRecoveryResult = (result: {
-    readonly inspectedEntries: number;
-    readonly clearedEntries: number;
-    readonly skippedLiveOwnerEntries: number;
-    readonly stoppedPids: ReadonlyArray<number>;
-    readonly stoppedThreadIds: ReadonlyArray<string>;
-    readonly blocked: ReadonlyArray<BlockedProviderProcess>;
-  }): ReapRecoveryResult => ({
-    ...result,
-    isBlocked: (threadId, providerInstanceId) =>
-      result.blocked.some((item) => blockedMatchesThread(item, threadId, providerInstanceId)),
-    blockedReasonFor: (threadId, providerInstanceId) =>
-      result.blocked.find((item) => blockedMatchesThread(item, threadId, providerInstanceId))
-        ?.reason,
-  });
 
   const isThreadBlocked = (threadId: string, providerInstanceId?: string): boolean => {
     for (const item of blockedByEntryId.values()) {
@@ -1143,7 +1124,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
       }> = [];
 
       for (const item of decodedEntries) {
-        const ownerState = isOwnerLive(item.entry, byPid, currentOwner);
+        const ownerState = isOwnerLive(item.entry, host.serverPid, byPid, currentOwner);
         if (ownerState === "self") {
           skippedLiveOwnerEntries += 1;
           continue;
@@ -1292,6 +1273,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         readonly fromClose: boolean;
       }> = [];
       const stillBlocked: Array<BlockedProviderProcess> = [];
+      const resolvedUnreadableKeys = new Set<string>();
 
       const inspectUnreadableFile = (
         entryId: string,
@@ -1322,14 +1304,17 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
 
           const decoded = decodeEntry(raw);
           if (Option.isSome(decoded)) {
-            blockedByEntryId.delete(entryId);
             const entry = decoded.value;
             if (entry.stateDir !== realStateDir) {
+              blockedByEntryId.delete(entryId);
               yield* removeFileQuietly(filePath);
               return;
             }
-            if (isOwnerLive(entry, byPid, currentOwner) === "dead") {
+            if (isOwnerLive(entry, host.serverPid, byPid, currentOwner) === "dead") {
+              resolvedUnreadableKeys.add(entryId);
               deadToReap.push({ entry, filePath, fromClose: false });
+            } else {
+              blockedByEntryId.delete(entryId);
             }
             return;
           }
@@ -1394,7 +1379,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
             if (names === undefined) {
               stillBlocked.push(item.blocked);
             } else {
-              blockedByEntryId.delete(entryId);
+              resolvedUnreadableKeys.add(entryId);
               for (const name of names) {
                 if (!ENTRY_FILE_PATTERN.test(name)) continue;
                 yield* inspectUnreadableFile(
@@ -1440,7 +1425,7 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         // Entries blocked by `forgetIfStopped` (fromClose=true) belong to an
         // already-closed session of this server and must still be reaped.
         if (!item.fromClose) {
-          const ownerState = isOwnerLive(item.entry, byPid, currentOwner);
+          const ownerState = isOwnerLive(item.entry, host.serverPid, byPid, currentOwner);
           if (ownerState !== "dead") {
             blockedByEntryId.delete(entryId);
             continue;
@@ -1458,6 +1443,9 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         for (const record of outcome.blocked) {
           if (!isOwnerlessNonShared(record)) stillBlocked.push(record);
         }
+      }
+      for (const key of resolvedUnreadableKeys) {
+        if (blockedByEntryId.get(key)?.kind !== "entry") blockedByEntryId.delete(key);
       }
 
       if (stillBlocked.length === 0) return { cleared: true } as const;

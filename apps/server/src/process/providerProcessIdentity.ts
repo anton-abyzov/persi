@@ -1004,19 +1004,92 @@ export function collectEnvOrphanCandidates(input: {
   return results;
 }
 
+export function isOwnerLive(
+  entry: ProviderProcessEntry,
+  serverPid: number,
+  byPid: ReadonlyMap<number, ObservedProcess>,
+  currentOwner: ObservedProcess | undefined,
+): "self" | "peer" | "dead" {
+  if (
+    entry.owner.pid === serverPid &&
+    currentOwner !== undefined &&
+    entry.owner.startTime === currentOwner.startTime
+  ) {
+    return "self";
+  }
+  const liveOwner = byPid.get(entry.owner.pid);
+  if (
+    liveOwner !== undefined &&
+    !liveOwner.zombie &&
+    entry.owner.startTime.length > 0 &&
+    liveOwner.startTime === entry.owner.startTime
+  ) {
+    return "peer";
+  }
+  return "dead";
+}
+
+export interface ReapRecoveryResult {
+  readonly inspectedEntries: number;
+  readonly clearedEntries: number;
+  readonly skippedLiveOwnerEntries: number;
+  readonly stoppedPids: ReadonlyArray<number>;
+  readonly stoppedThreadIds: ReadonlyArray<string>;
+  readonly blocked: ReadonlyArray<BlockedProviderProcess>;
+  readonly isBlocked: (threadId: string, providerInstanceId?: string) => boolean;
+  readonly blockedReasonFor: (threadId: string, providerInstanceId?: string) => string | undefined;
+}
+
+export function buildRecoveryResult(result: {
+  readonly inspectedEntries: number;
+  readonly clearedEntries: number;
+  readonly skippedLiveOwnerEntries: number;
+  readonly stoppedPids: ReadonlyArray<number>;
+  readonly stoppedThreadIds: ReadonlyArray<string>;
+  readonly blocked: ReadonlyArray<BlockedProviderProcess>;
+}): ReapRecoveryResult {
+  return {
+    ...result,
+    isBlocked: (threadId, providerInstanceId) =>
+      result.blocked.some((item) => blockedMatchesThread(item, threadId, providerInstanceId)),
+    blockedReasonFor: (threadId, providerInstanceId) =>
+      result.blocked.find((item) => blockedMatchesThread(item, threadId, providerInstanceId))
+        ?.reason,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Default OS host (macOS / Linux / Windows)
 // ---------------------------------------------------------------------------
 
-const WINDOWS_PROCESS_LIST_SCRIPT =
+/**
+ * Disable PowerShell 5.1 module auto-loading and restrict `$env:PSModulePath` to built-in
+ * modules before importing only the modules we need. Without this, environments that omit
+ * `PSModuleAnalysisCachePath` or use a fresh `LOCALAPPDATA` (including Windows services and
+ * isolated E2E runs on `windows-latest`) scan every installed SDK module on disk (~18-33s)
+ * and time out on every query.
+ */
+const WINDOWS_PS_QUERY_PREAMBLE =
   "$ErrorActionPreference='Stop';" +
-  "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId," +
+  "$PSModuleAutoLoadingPreference='None';" +
+  '$env:PSModulePath="$PSHOME\\Modules";' +
+  "Import-Module CimCmdlets,Microsoft.PowerShell.Utility;";
+
+const WINDOWS_PS_KILL_PREAMBLE =
+  "$PSModuleAutoLoadingPreference='None';" +
+  '$env:PSModulePath="$PSHOME\\Modules";' +
+  "Import-Module Microsoft.PowerShell.Management;";
+
+const WINDOWS_PROCESS_LIST_SCRIPT =
+  WINDOWS_PS_QUERY_PREAMBLE +
+  "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,CommandLine | " +
+  "Select-Object ProcessId,ParentProcessId," +
   "@{n='Start';e={if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc().ToString() } else { $null }}}," +
   "CommandLine | ConvertTo-Json -Compress";
 
 const windowsSingleProcessScript = (pid: number): string =>
-  "$ErrorActionPreference='Stop';" +
-  `Get-CimInstance Win32_Process -Filter "ProcessId=${Math.trunc(pid)}" | ` +
+  WINDOWS_PS_QUERY_PREAMBLE +
+  `Get-CimInstance Win32_Process -Filter "ProcessId=${Math.trunc(pid)}" -Property ProcessId,ParentProcessId,CreationDate,CommandLine | ` +
   "Select-Object ProcessId,ParentProcessId," +
   "@{n='Start';e={if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc().ToString() } else { $null }}}," +
   "CommandLine | ConvertTo-Json -Compress";
@@ -1038,6 +1111,7 @@ function encodePowerShellScript(script: string): string {
  */
 export function windowsPowerShellArgs(script: string): ReadonlyArray<string> {
   return [
+    "-NoLogo",
     "-NoProfile",
     "-NonInteractive",
     "-InputFormat",
@@ -1281,7 +1355,7 @@ export const makeDefaultHostWithOptions = (options?: DefaultHostOptions) =>
           .string(
             ChildProcess.make(
               windowsPowerShellPath(),
-              windowsPowerShellArgs(windowsKillScript(batch)),
+              windowsPowerShellArgs(`${WINDOWS_PS_KILL_PREAMBLE}${windowsKillScript(batch)}`),
               {
                 stdin: "ignore",
                 stderr: "ignore",
