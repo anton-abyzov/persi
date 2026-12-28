@@ -610,7 +610,7 @@ export function fleetMachineRepairTools({
 }: FleetMachineTools): ReactNode {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5" data-machine-tools="">
-      <span className="text-foreground/80">
+      <span className="text-foreground/80 sm:min-w-44">
         {tx("Tools on {machine}", { machine: machine.label })}
       </span>
       {ready ? (

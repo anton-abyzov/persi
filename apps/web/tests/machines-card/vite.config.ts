@@ -31,6 +31,7 @@ const standIns: Readonly<Record<string, StandIn>> = {
   "cloud/dpop": data("readStoredBrowserDpopKey"),
   "cloud/publicConfig": data("hasCloudPublicConfig"),
   "components/screenShare/screenShareBrowser": data("askMachineToSetUp", "readMachineReadiness"),
+  "components/ThreadTerminalDrawer": data("TerminalViewport"),
   "components/settings/useAvailableSettingsSearchItems": data("useAvailableSettingsSearchItems"),
   "components/studio/shell/HostLimits": data("useHostLimitBlocks"),
   "connection/catalog": data("environmentCatalog"),

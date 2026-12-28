@@ -91,7 +91,7 @@ export function AccountsSummaryLine({
   const summary = accountsSummary(accounts);
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5" data-machine-accounts="">
-      <span className="text-foreground/80">
+      <span className="text-foreground/80 sm:min-w-44">
         {tx("Accounts on {machine}", { machine: machineLabel })}
       </span>
       <span className="text-muted-foreground">{tx(summary.text, summary.values)}</span>

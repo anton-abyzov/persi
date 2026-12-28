@@ -1,7 +1,7 @@
 // Another machine's card in Settings > Machines (2081), in the real Settings sheet, on invented
 // machines. Query:
-//   ?scene=dated|renewable|offline|additional|no-manage|other-account&theme=light|dark
-// verify.mjs opens the card and its details by pressing the page's own buttons.
+//   ?scene=<a name in SCENES, mocks.tsx>&theme=light|dark
+// verify.mjs opens the card and its Set up and repair fold by pressing the page's own buttons.
 import {
   createMemoryHistory,
   createRootRoute,

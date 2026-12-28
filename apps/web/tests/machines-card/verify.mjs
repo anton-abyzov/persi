@@ -2,8 +2,8 @@
 // after building:
 //   node node_modules/vite-plus/bin/vp build --config apps/web/tests/machines-card/vite.config.ts
 //   node apps/web/tests/machines-card/verify.mjs /absolute/owned/report-dir [before|after]
-// The second argument names the screenshots, and `after` (the default) also runs the checks in
-// AFTER. Set STUDIO_TEST_CHROMIUM (or STUDIO_CHROME) to a headless Chromium. Exits non-zero when
+// The second argument names the screenshots and picks the checks: BEFORE, or AFTER and PRESSES
+// (the default). `before` passes only on the card from before 2081. Set STUDIO_TEST_CHROMIUM (or STUDIO_CHROME) to a headless Chromium. Exits non-zero when
 // a check fails or a scene throws.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
@@ -67,7 +67,8 @@ const cardOf = (page, machine) =>
 const openCard = (card) => card.locator("[data-machine-fold]").first().click();
 /** Shows the setup and repair part of an open card. */
 async function openDetails(page, card) {
-  await card.locator("[data-machine-more]").first().click();
+  // Before 2081 it was an item of the card's menu; now it is a fold in the card.
+  if (stage === "before") await card.locator("[data-machine-more]").first().click();
   await page.locator("[data-connection-details]").click();
   await card.locator('[data-slot="connection-details"]').waitFor();
 }
@@ -107,6 +108,20 @@ const SCENES = {
   },
   "g-no-manage": { query: "no-manage", open: "details", readiness: "missing" },
   "h-other-account": { query: "other-account", open: "details", readiness: "missing" },
+  ...(stage === "before"
+    ? {}
+    : {
+        "i-refusing": { query: "refusing", open: "card", readiness: "missing" },
+        "j-code": { query: "code", open: "card", readiness: "missing" },
+        "k-not-allowed": {
+          query: "not-allowed",
+          open: "card",
+          readiness: "missing",
+          directions: { incoming: "yes", outgoing: "no" },
+        },
+        "l-screen-ready": { query: "screen-ready", open: "card", readiness: "ready" },
+        "m-screen-refused": { query: "screen-refused", open: "card", readiness: "unknown" },
+      }),
 };
 
 /** Checks that hold only for the card before 2081, by scene. */
@@ -130,8 +145,424 @@ const BEFORE = {
       "unknown",
     ),
 };
-/** Checks of the card 2081 builds, by scene, each with the same argument as in BEFORE. */
-const AFTER = {};
+
+// ---- The card 2081 builds ----
+
+const outgoing = (card) => card.locator('[data-direction="outgoing"]');
+const level = (card) => outgoing(card).getByRole("combobox");
+const action = (card, name) => outgoing(card).locator(`[data-direction-action="${name}"]`);
+const panel = (card) => card.locator('[data-slot="connection-details"]');
+const fold = (card) => card.locator("[data-connection-details]");
+const viewScreen = (card) => card.locator("[data-view-screen]");
+const NOTE = "[data-direction-note]";
+/** The calls that change something, in order. */
+const written = (page) =>
+  page.evaluate(() =>
+    window.fixture.calls.filter(({ call }) => !["readReadiness", "refresh"].includes(call)),
+  );
+const viewers = (page) => page.evaluate(() => window.fixtureViewers.map(({ name }) => name));
+/** Picks a level by its name in the open list, as a person does. */
+async function pickLevel(page, card, name) {
+  await level(card).click();
+  await page.getByRole("option", { name, exact: true }).click();
+  await page.getByRole("listbox").waitFor({ state: "detached" });
+}
+/** The setup step that holds the focus, if one does. */
+const focusedStep = (page) =>
+  page.evaluate(
+    () => document.activeElement?.closest("[data-setup-step]")?.dataset.setupStep ?? null,
+  );
+/** What the header's screen button says, and whether it can be pressed. */
+const screenButton = async (card) => [
+  await viewScreen(card).innerText(),
+  await viewScreen(card).isEnabled(),
+];
+
+/** True of every other-machine card on the page, in every scene. */
+async function everyCard({ page, name }) {
+  const cards = await page
+    .locator("[data-settings-page-scroll] li.machine-card[aria-label]")
+    .evaluateAll((all) =>
+      all
+        // This machine's own card is in a fold of its own and keeps its accounts list.
+        .filter((card) => card.closest("[data-machine-here-details]") === null)
+        .map((card) => {
+          const more = [...card.querySelectorAll("[data-machine-more]")];
+          return {
+            machine: card.getAttribute("aria-label"),
+            text: card.innerText,
+            addresses: card.outerHTML.includes("@example.test"),
+            nested: card.querySelectorAll("li.machine-card").length,
+            tiles: card.querySelectorAll("[data-machine-color-button]").length,
+            // Beside the machine's name and the fold, not in the card's body.
+            menusInHeader: more.filter(
+              (button) => button.parentElement.querySelector("h3") !== null,
+            ).length,
+            menus: card.querySelectorAll('[aria-label^="More for"], [aria-label^="More actions"]')
+              .length,
+            buttons: [...card.querySelectorAll("button")].map((button) => button.innerText.trim()),
+            header: [...(card.firstElementChild?.querySelectorAll("button") ?? [])]
+              .filter((button) => /projects|screen|view yet/i.test(button.innerText))
+              .map((button) => [
+                button.classList.contains("sm:h-6"),
+                button.getBoundingClientRect().height,
+              ]),
+          };
+        }),
+    );
+  check(`${name}: has cards`, cards.length > 0);
+  for (const card of cards) {
+    const on = `${name}: ${card.machine}`;
+    for (const gone of [
+      "Connection details",
+      "Most access for agents",
+      "Its app sees this machine",
+      "Saved here",
+      "Ask Garden Mac",
+    ])
+      // A machine still to be allowed names its first level this way in its setup step.
+      if (gone !== "Most access for agents" || !name.startsWith("k-"))
+        check(`${on}: no "${gone}"`, !card.text.includes(gone));
+    check(`${on}: no Change… button`, !card.buttons.includes("Change…"), card.buttons.join(", "));
+    equal(`${on}: AC-11 one menu, in the header`, [card.menus, card.menusInHeader], [1, 1]);
+    check(`${on}: AC-12 no address`, !card.addresses);
+    equal(`${on}: AC-10 no card in the card`, [card.nested, card.tiles], [0, 1]);
+    equal(`${on}: AC-13 header buttons are xs`, card.header, [
+      [true, 24],
+      [true, 24],
+    ]);
+  }
+}
+
+/** AC-07 and AC-08: a grant that ends on a date has its level and Extend on the line. */
+async function datedLine({ card, name }) {
+  equal(`${name}: AC-07 level on the line`, await level(card).innerText(), "Full access");
+  check(`${name}: AC-07 level can be changed`, await level(card).isEnabled());
+  equal(`${name}: AC-07 nothing to confirm yet`, await action(card, "change-access").count(), 0);
+  equal(
+    `${name}: AC-08 end date`,
+    await outgoing(card).locator(NOTE).innerText(),
+    "Ends January 26. Studio Mac cannot renew it by itself.",
+  );
+  equal(`${name}: AC-08 Extend`, await action(card, "extend").innerText(), "Extend");
+}
+
+/** AC-10 and AC-12: what the open fold of a listed machine holds. */
+async function foldParts({ card, name, scene }) {
+  const parts = panel(card);
+  for (const tool of ["Check readiness", "Install tools", "Terminal"])
+    equal(
+      `${name}: AC-10 ${tool}`,
+      await parts.getByRole("button", { name: tool, exact: true }).count(),
+      1,
+    );
+  const route = parts.locator("[data-machine-route]");
+  equal(`${name}: AC-10 one route line`, await route.count(), 1);
+  const said = await route.innerText();
+  check(`${name}: AC-10 route in words`, said.startsWith("Reached through Persi"), said);
+  check(`${name}: AC-10 host`, said.includes("garden-7f3a.connect.example.test"), said);
+  equal(
+    `${name}: AC-10 Copy`,
+    await route.getByRole("button", { name: "Copy address" }).innerText(),
+    "Copy",
+  );
+  const accounts = parts.locator("[data-machine-accounts]");
+  equal(`${name}: AC-12 one accounts line`, await accounts.count(), 1);
+  check(
+    `${name}: AC-12 count`,
+    (await accounts.innerText()).includes("3 providers signed in"),
+    await accounts.innerText(),
+  );
+  equal(
+    `${name}: AC-12 link`,
+    await accounts.getByRole("link", { name: "Open in Providers" }).count(),
+    1,
+  );
+  const text = await parts.innerText();
+  check(`${name}: AC-10 no second status`, !/\bConnected\b|Garden MacBook Pro/.test(text), text);
+  equal(
+    `${name}: AC-09 pairing link`,
+    [text.includes("Let its app open this machine"), text.includes("Make pairing link")],
+    scene.query === "other-account" ? [true, true] : [false, false],
+  );
+  check(`${name}: AC-09 never says No`, !/\bNo\b/.test(text), text);
+  // The three lines start their controls at one edge.
+  const edges = await parts.evaluate((element) =>
+    ["[data-machine-tools]", "[data-machine-route]", "[data-machine-accounts]"].map((line) =>
+      Math.round(element.querySelector(line).children[1].getBoundingClientRect().left),
+    ),
+  );
+  check(`${name}: fold lines line up`, new Set(edges).size === 1, edges.join(", "));
+}
+
+/** Facts of the card at rest, by scene, each with the same argument as in BEFORE. */
+const AFTER = {
+  "a-folded": async ({ card, name }) =>
+    equal(`${name}: AC-13 folded card`, await screenButton(card), ["Screen is off", true]),
+  "b-open": async (given) => {
+    const { card, name } = given;
+    await datedLine(given);
+    equal(
+      `${name}: AC-10 fold is closed`,
+      [
+        await fold(card).innerText(),
+        await fold(card).getAttribute("aria-expanded"),
+        await panel(card).count(),
+      ],
+      ["Set up and repair", "false", 0],
+    );
+    const line = card.locator("[data-screen-share-readiness]");
+    check(
+      `${name}: AC-14 screen line`,
+      (await line.innerText()).startsWith("You can't view Garden Mac's screen yet"),
+      await line.innerText(),
+    );
+    equal(
+      `${name}: AC-14 one reason, no list`,
+      [
+        await line.locator("[data-screen-share-missing]").count(),
+        await line.locator("[data-screen-share-steps]").count(),
+      ],
+      [1, 0],
+    );
+    equal(
+      `${name}: AC-14 Remind me on`,
+      await line.locator("[data-screen-share-ask-setup]").innerText(),
+      "Remind me on Garden Mac",
+    );
+  },
+  "c-details": foldParts,
+  "d-renewable": async ({ card, name }) => {
+    equal(
+      `${name}: AC-08 no date, no Extend`,
+      [await outgoing(card).locator(NOTE).count(), await action(card, "extend").count()],
+      [0, 0],
+    );
+    equal(`${name}: AC-07 level on the line`, await level(card).innerText(), "Full access");
+  },
+  "e-offline": async ({ card, name }) => {
+    equal(`${name}: AC-13 disabled`, await screenButton(card), ["View screen", false]);
+    const text = await card.innerText();
+    check(`${name}: AC-10 last seen`, text.includes("last seen 2h ago"), text);
+    check(`${name}: AC-10 reason and retry`, text.includes("No answer.") && text.includes("Retry"));
+  },
+  "f-additional": async ({ card, name }) => {
+    equal(`${name}: AC-13 ready`, await screenButton(card), ["View screen", true]);
+    equal(`${name}: no level before a grant`, await level(card).count(), 0);
+  },
+  "g-no-manage": async (given) => {
+    const { card, name } = given;
+    equal(`${name}: AC-07 level shown`, await level(card).innerText(), "Full access");
+    check(`${name}: AC-07 level disabled`, await level(card).isDisabled());
+    equal(
+      `${name}: AC-07 nothing to press`,
+      [await action(card, "extend").count(), await action(card, "change-access").count()],
+      [0, 0],
+    );
+    check(
+      `${name}: AC-07 says why`,
+      (await outgoing(card).innerText()).includes("needs Manage access"),
+    );
+    await foldParts(given);
+  },
+  "h-other-account": foldParts,
+  "i-refusing": datedLine,
+  "j-code": async ({ card, name }) => {
+    check(`${name}: AC-07 waits for the code`, await action(card, "extend").isDisabled());
+    equal(`${name}: AC-07 code field`, await outgoing(card).getByRole("textbox").count(), 1);
+    check(
+      `${name}: the code field shows its whole hint`,
+      await outgoing(card)
+        .getByRole("textbox")
+        .evaluate((input) => {
+          const pen = document.createElement("canvas").getContext("2d");
+          const style = getComputedStyle(input);
+          pen.font = `${style.fontSize} ${style.fontFamily}`;
+          const room =
+            input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+          return pen.measureText(input.placeholder).width <= room;
+        }),
+    );
+  },
+  "l-screen-ready": async ({ card, name }) =>
+    equal(`${name}: AC-13 ready`, await screenButton(card), ["View screen", true]),
+  "m-screen-refused": async ({ card, name }) =>
+    equal(`${name}: AC-13 unknown`, await screenButton(card), ["View screen", true]),
+};
+
+/** AC-07: a pick is only a draft until the confirm is pressed. */
+async function pickAuto({ page, card, name }) {
+  await pickLevel(page, card, "Auto");
+  equal(
+    `${name}: AC-07 confirm shown`,
+    await action(card, "change-access").innerText(),
+    "Change access",
+  );
+  equal(`${name}: AC-07 Extend gives way`, await action(card, "extend").count(), 0);
+  equal(`${name}: AC-07 nothing written yet`, await written(page), []);
+}
+
+/** AC-13: a machine that is ready, or has not said, opens a viewer. */
+async function opensViewer({ page, card, name }) {
+  await viewScreen(card).click();
+  equal(`${name}: AC-13 opens a viewer`, await viewers(page), ["Garden Mac"]);
+}
+
+/** Presses made after the pictures of the card at rest, by scene. */
+const PRESSES = {
+  "a-folded": async ({ page, card, name }) => {
+    await viewScreen(card).click();
+    await card.locator("[data-screen-share-readiness]").waitFor();
+    await drawn(page);
+    equal(
+      `${name}: AC-13 opens the screen line`,
+      [
+        await card.locator("[data-machine-fold]").getAttribute("aria-expanded"),
+        await page.evaluate(
+          () => document.activeElement?.matches("[data-machine-screen-line]") === true,
+        ),
+      ],
+      ["true", true],
+    );
+    equal(`${name}: AC-13 no viewer, no ask`, [await viewers(page), await written(page)], [[], []]);
+  },
+  "b-open": async (given) => {
+    const { page, card, name, file } = given;
+    await pickAuto(given);
+    await fits(page, `${name}, level picked`);
+    if (file.includes("1280")) await shoot(page, `${file}-picked`);
+    await action(card, "change-access").click();
+    await action(card, "extend").waitFor();
+    equal(`${name}: AC-07 confirm writes`, await written(page), [
+      { call: "allowWorkers", input: { id: "garden-mac", access: "auto" } },
+    ]);
+    equal(`${name}: AC-07 level in force`, await level(card).innerText(), "Auto");
+  },
+  "c-details": async ({ page, card, name, file }) => {
+    const terminal = card.locator("[data-thread-terminal-drawer]");
+    await panel(card).getByRole("button", { name: "Terminal", exact: true }).click();
+    await terminal.waitFor();
+    await fits(page, `${name}, terminal open`);
+    await terminal.scrollIntoViewIfNeeded();
+    if (file.includes("1280")) await shoot(page, `${file}-terminal`);
+    await fold(card).click();
+    await panel(card).waitFor({ state: "detached" });
+    equal(`${name}: AC-10 terminal goes with the fold`, await terminal.count(), 0);
+    await fold(card).click();
+    await terminal.waitFor();
+    equal(`${name}: AC-10 the shell was kept`, await written(page), []);
+
+    // The card's menu is drawn over the page, not in the card.
+    await card.locator("[data-machine-more]").click();
+    const items = page.getByRole("menuitem");
+    await items.first().waitFor();
+    equal(`${name}: AC-11 menu`, await items.allInnerTexts(), [
+      "Rename…",
+      "Stop Studio Mac's workers on Garden Mac",
+      "Remove machine",
+    ]);
+    await items.filter({ hasText: "Remove machine" }).click();
+    const dialog = page.getByRole("alertdialog");
+    await dialog.waitFor();
+    check(
+      `${name}: AC-11 Remove asks first`,
+      (await dialog.innerText()).includes("Remove Garden Mac from this machine's list?"),
+    );
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await dialog.waitFor({ state: "detached" });
+    check(
+      `${name}: AC-11 nothing removed`,
+      !(await written(page)).some(({ call }) => call === "removeMachine"),
+    );
+
+    await panel(card).getByRole("link", { name: "Open in Providers" }).click();
+    await page.waitForFunction(() => window.fixture.address().includes("/settings/providers"));
+    check(
+      `${name}: AC-12 link names the machine`,
+      (await page.evaluate(() => window.fixture.address())).includes("machine=env-garden-mac"),
+    );
+  },
+  "d-renewable": pickAuto,
+  "f-additional": async ({ page, card, name }) => {
+    await action(card, "set-up").click();
+    await panel(card).waitFor();
+    await drawn(page);
+    equal(`${name}: AC-10 Set up… focuses its step`, await focusedStep(page), "outgoing");
+    equal(
+      `${name}: setup steps`,
+      await card
+        .locator("[data-setup-step]")
+        .evaluateAll((steps) => steps.map((step) => step.dataset.setupStep)),
+      ["outgoing", "incoming"],
+    );
+    await fold(card).click();
+    await panel(card).waitFor({ state: "detached" });
+    await card.locator('[data-direction-action="allow-setup"]').click();
+    const dialog = page.getByRole("alertdialog");
+    await dialog.waitFor();
+    check(
+      `${name}: AC-10 Allow… asks at once`,
+      (await dialog.innerText()).includes("Allow Attic Linux to run work on Studio Mac?"),
+    );
+    equal(
+      `${name}: AC-10 its step is open`,
+      await card.locator('[data-setup-step="incoming"]').count(),
+      1,
+    );
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await dialog.waitFor({ state: "detached" });
+    equal(`${name}: nothing written`, await written(page), []);
+  },
+  "i-refusing": async (given) => {
+    const { page, card, name, file } = given;
+    await pickAuto(given);
+    await action(card, "change-access").click();
+    const alert = outgoing(card).getByRole("alert");
+    await alert.waitFor();
+    check(
+      `${name}: AC-07 error on the line`,
+      (await alert.innerText()).includes("Garden Mac did not allow"),
+      await alert.innerText(),
+    );
+    await action(card, "extend").waitFor();
+    equal(
+      `${name}: AC-07 stored level again`,
+      [await level(card).innerText(), await action(card, "change-access").count()],
+      ["Full access", 0],
+    );
+    await fits(page, `${name}, refused`);
+    await shoot(page, `${file}-refused`);
+  },
+  "j-code": async ({ page, card, name }) => {
+    await pickLevel(page, card, "Auto");
+    const confirm = action(card, "change-access");
+    check(`${name}: AC-07 confirm waits for the code`, await confirm.isDisabled());
+    await fits(page, `${name}, code needed`);
+    await outgoing(card).getByRole("textbox").fill("GARDEN-7");
+    await confirm.click();
+    await action(card, "extend").waitFor();
+    equal(`${name}: AC-07 sends the code`, await written(page), [
+      {
+        call: "allowWorkers",
+        input: { id: "garden-mac", access: "auto", pairingCode: "GARDEN-7" },
+      },
+    ]);
+    equal(
+      `${name}: AC-07 the code is not kept`,
+      await outgoing(card).getByRole("textbox").inputValue(),
+      "",
+    );
+  },
+  "k-not-allowed": async ({ page, card, name, file }) => {
+    await action(card, "set-up").click();
+    await panel(card).waitFor();
+    await drawn(page);
+    equal(`${name}: AC-10 Set up… focuses its step`, await focusedStep(page), "outgoing");
+    await shoot(page, `${file}-setup`);
+  },
+  "l-screen-ready": opensViewer,
+  "m-screen-refused": opensViewer,
+};
 
 /** The checks true of the card before and after 2081. */
 async function always({ page, card, name, scene }) {
@@ -159,7 +590,11 @@ async function always({ page, card, name, scene }) {
   if (scene.readiness === "missing")
     equal(`${name}: ask button`, await count(card, "[data-screen-share-ask-setup]"), 1);
 
-  // The sheet is the app's own, at its real size, and nothing in it is wider than it.
+  await fits(page, name);
+}
+
+/** The sheet is the app's own, at its real size, and nothing in it is wider than it. */
+async function fits(page, name) {
   const box = await page.evaluate(() => {
     const sheet = document.querySelector("[data-app-sheet]");
     const scroll = sheet.querySelector("[data-settings-page-scroll]");
@@ -235,6 +670,7 @@ async function run(id, scene, theme, viewport) {
     await drawn(page);
     const given = { page, card, name, scene };
     await always(given);
+    if (stage === "after") await everyCard(given);
     await (stage === "before" ? BEFORE : AFTER)[id]?.(given);
 
     const file = `${id}-${theme}-${viewport.width}`;
@@ -247,17 +683,9 @@ async function run(id, scene, theme, viewport) {
       await shoot(page, `${file}-end`);
     }
 
-    // A machine off this machine's own list still has both setup steps to open.
-    if (id === "f-additional") {
+    if (stage === "after") {
       await scroll.evaluate((element) => element.scrollTo(0, 0));
-      await openDetails(page, card);
-      equal(
-        `${name}: setup steps`,
-        await card
-          .locator("[data-setup-step]")
-          .evaluateAll((steps) => steps.map((step) => step.dataset.setupStep)),
-        ["outgoing", "incoming"],
-      );
+      await PRESSES[id]?.({ ...given, file });
     }
   } catch (error) {
     problems.push(`${name}: ${error}`);

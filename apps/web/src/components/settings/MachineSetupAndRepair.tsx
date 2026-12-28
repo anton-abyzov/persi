@@ -116,7 +116,7 @@ function RouteLine({ route, here }: { route: FleetMachineRouteView; here: string
   const label = tx(ROUTE_LABELS[route.via]);
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5" data-machine-route={route.via}>
-      <span className="flex items-center gap-1 text-foreground/80">
+      <span className="flex items-center gap-1 text-foreground/80 sm:min-w-44">
         {label}
         <SettingHelp label={label}>
           {tx("The address {here}'s server has for it. This window may use another.", {

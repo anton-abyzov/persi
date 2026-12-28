@@ -33,6 +33,7 @@ import type {
   AskSetupAnswer,
   MachineReadinessAnswer,
 } from "../../src/components/screenShare/screenShareReadiness.logic";
+import { recordMachinePhases } from "../../src/lib/machineLastSeen";
 
 /** What verify.mjs opens, one page each. */
 const SCENES = {
@@ -44,6 +45,15 @@ const SCENES = {
   additional: { additional: true },
   "no-manage": { manage: false },
   "other-account": { account: false },
+  /** Garden Mac turns down every change of access. */
+  refusing: { refuses: true },
+  /** This machine has no key there, so a change needs a code made on Garden Mac. */
+  code: { needsCode: true },
+  /** Garden Mac is listed here but has not allowed this machine yet. */
+  "not-allowed": { allowed: false },
+  "screen-ready": { screen: "ready" },
+  /** Garden Mac has not approved this device, so it does not say what its screen needs. */
+  "screen-refused": { screen: "refused" },
 } satisfies Record<string, Scene>;
 interface Scene {
   readonly renewable?: boolean;
@@ -53,6 +63,12 @@ interface Scene {
   readonly manage?: boolean;
   /** Garden Mac is on this window's Persi account. */
   readonly account?: boolean;
+  readonly refuses?: boolean;
+  readonly needsCode?: boolean;
+  /** Garden Mac lets this machine start work there. */
+  readonly allowed?: boolean;
+  /** What Garden Mac answers about its screen; sharing is off there when absent. */
+  readonly screen?: "ready" | "refused";
 }
 const requested = new URLSearchParams(location.search).get("scene") ?? "dated";
 if (!(requested in SCENES)) throw new Error(`No scene called ${requested}.`);
@@ -124,6 +140,8 @@ const ASLEEP: EnvironmentConnectionPresentation = {
   lastConnectedAt: LOST,
   cause: "no-service",
 };
+// The app notes when it last saw a machine; this device saw Garden Mac until it was lost.
+if (scene.offline) recordMachinePhases([{ environmentId: GARDEN, connection: CONNECTED }], LOST);
 
 /** The fields these screens read; a real config has many more. */
 const configOf = (
@@ -291,6 +309,20 @@ const hardware = (cpuModel: string, cpuCores: number, memoryGiB: number, machine
   machineKind,
   observedAt: "2026-12-27T14:59:00.000Z",
 });
+const ALLOWED: StudioFleetWorkers = {
+  status: "allowed",
+  access: "full-access",
+  expiresAt: ENDS,
+  renewable: scene.renewable === true,
+  problem: null,
+};
+const NOT_ALLOWED: StudioFleetWorkers = {
+  status: "not_allowed",
+  access: null,
+  expiresAt: null,
+  renewable: false,
+  problem: null,
+};
 const garden: StudioFleetMachine = {
   id: "garden-mac",
   label: "Garden Mac",
@@ -299,15 +331,9 @@ const garden: StudioFleetMachine = {
   connectUrl: GARDEN_CONNECT_URL,
   ...(scene.offline ? {} : { transport: "connect" as const, managementBinding: "proof" as const }),
   status: scene.offline ? "unreachable" : "reachable",
-  pairingConfigured: true,
+  pairingConfigured: scene.needsCode !== true,
   machineName: "Garden MacBook Pro",
-  workers: {
-    status: "allowed",
-    access: "full-access",
-    expiresAt: ENDS,
-    renewable: scene.renewable === true,
-    problem: null,
-  },
+  workers: scene.allowed === false ? NOT_ALLOWED : ALLOWED,
   hardware: hardware("Apple M4 Pro", 14, 48, "laptop"),
 };
 const grantToGarden: StudioWorkGrant = {
@@ -399,6 +425,12 @@ export async function allowStudioFleetWorkers(
 ): Promise<StudioFleetWorkersResult> {
   record("allowWorkers", input);
   await answered();
+  // As a server answers a refusal: the grant in force, with why nothing changed beside it.
+  if (scene.refuses)
+    return {
+      id: input.id,
+      workers: setWorkers(input.id, { ...ALLOWED, problem: "unreachable" }),
+    };
   return {
     id: input.id,
     workers: setWorkers(input.id, {
@@ -418,13 +450,7 @@ export async function stopStudioFleetWorkers(
   await answered();
   return {
     id,
-    workers: setWorkers(id, {
-      status: "not_allowed",
-      access: null,
-      expiresAt: null,
-      renewable: false,
-      problem: null,
-    }),
+    workers: setWorkers(id, NOT_ALLOWED),
   };
 }
 export async function removeStudioFleetMachine(_environmentId: EnvironmentId, id: string) {
@@ -514,8 +540,9 @@ const READY: MachineReadinessAnswer = {
 };
 export const readMachineReadiness = async (id: EnvironmentId): Promise<MachineReadinessAnswer> => {
   record("readReadiness", { id });
-  if (id === GARDEN) return scene.offline ? "unreachable" : OFF;
-  return READY;
+  if (id !== GARDEN || scene.screen === "ready") return READY;
+  if (scene.screen === "refused") return "refused";
+  return scene.offline ? "unreachable" : OFF;
 };
 export const askMachineToSetUp = async (id: EnvironmentId): Promise<AskSetupAnswer | null> => {
   record("askSetup", { id });
@@ -523,6 +550,13 @@ export const askMachineToSetUp = async (id: EnvironmentId): Promise<AskSetupAnsw
   return { asked: true, delivery: "queued" };
 };
 export const readStoredBrowserDpopKey = () => Effect.succeed(null);
+
+// ---- The terminal ----
+
+/** The app's terminal draws a real shell; here only that it is on the page matters. */
+export const TerminalViewport = ({ terminalLabel }: { readonly terminalLabel: string }) => (
+  <pre className="p-3 text-xs">{terminalLabel}</pre>
+);
 
 // ---- Around the page ----
 

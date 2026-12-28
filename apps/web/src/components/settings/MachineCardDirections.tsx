@@ -481,7 +481,7 @@ export function OutgoingAccessControls({
           <Input
             size="compact"
             font="mono"
-            className="w-64 max-w-full"
+            className="w-80 max-w-full"
             aria-label={tx("Pairing code made on {there}", { there })}
             placeholder={tx("Code made on {there} for this machine", { there })}
             autoComplete="off"
