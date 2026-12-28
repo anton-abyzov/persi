@@ -80,6 +80,7 @@ import {
   latestNativeContextUsage,
   nativeSessionTooFullForHandoff,
 } from "./ContextHandoffBudget.ts";
+import { turnHandoffTarget } from "./turnStartHandoffs.ts";
 import { executedHistory, historyRange } from "./handoffRunHistory.ts";
 import { safeguardRefusalState, withoutRefusedRuns } from "./safeguardRefusal.ts";
 import {
@@ -548,26 +549,31 @@ export const layer: Layer.Layer<
         (candidate) => candidate.id === rootNode?.checkpointScopeId,
       );
       const history = executedHistory(projection.runs, run.id);
-      const handoffs = projection.contextHandoffs.filter(
-        (handoff) =>
-          handoff.status === "ready" &&
-          (handoff.targetRunId === run.id ||
-            (handoff.toProviderThreadId === run.providerThreadId &&
-              projection.runs.some(
-                (source) =>
-                  source.id === handoff.targetRunId &&
-                  (source.status === "failed" ||
-                    source.status === "interrupted" ||
-                    (source.status === "completed" &&
-                      handoff.delivery === undefined &&
-                      projection.messages.some(
-                        (message) =>
-                          message.id === source.userMessageId &&
-                          message.attachments.length === 0 &&
-                          message.text.trim().toLowerCase() === "/compact",
-                      ))),
-              ))),
+      const target = turnHandoffTarget(projection, runId);
+      const handoffs = projection.contextHandoffs.filter((row) =>
+        target(row, row.delivery !== undefined),
       );
+      // Resume, fork or folder binding can select a different native session.
+      // In that case look up just its receipts from the startup index.
+      const sessionHandoffs = (nativeId: string | null | undefined) =>
+        Effect.gen(function* () {
+          const ids = (projection.otherHandoffs ?? [])
+            .filter(
+              (row) =>
+                row.toProviderThreadId === run.providerThreadId &&
+                row.nativeId === (nativeId ?? null),
+            )
+            .map((row) => row.id);
+          if (ids.length === 0) return projection.contextHandoffs;
+          const extra = yield* projectionStore.getThreadRecords(
+            input.threadId,
+            ["contextHandoffs"],
+            {
+              contextHandoffIds: ids,
+            },
+          );
+          return [...projection.contextHandoffs, ...extra.contextHandoffs];
+        });
       const nativeForkTransfer = projection.contextTransfers.find(
         (transfer) =>
           transfer.type === "fork" &&
@@ -758,6 +764,7 @@ export const layer: Layer.Layer<
               outcome.ownerRepository,
               workspaceRoot,
             ).pipe(Effect.provide(worktreeRestoreContext))) ||
+            (projection.otherHandoffs?.length ?? 0) > 0 ||
             !canStartOnFreshBranch({ ...projection, currentRunId: run.id }) ||
             (yield* readWorktreeSet(worktreePath).pipe(Effect.provide(worktreeRestoreContext))) !==
               null
@@ -914,21 +921,28 @@ export const layer: Layer.Layer<
                   DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
               )[0]?.providerInstanceId;
       const manualCodexCreditIntent = run.manualCodexCreditIntent;
-      // The latest run on this native session failed because the model
-      // rejected the session's restored history (a missing Gemini thought
-      // signature). Loading that session again fails identically, so this
-      // turn opens fresh and resumes through the handoff fallback below.
+      // Invalid native history and safeguard refusals both require a failed
+      // run. Legacy refusals also need the assistant's reply. Don't read a
+      // whole transcript here and then again for the fresh-session handoff.
+      const failedRunIds = history
+        .filter((prior) => prior.status === "failed")
+        .map((prior) => prior.id);
       const priorItems =
-        providerThread.nativeThreadRef === null
-          ? null
+        providerThread.nativeThreadRef === null || failedRunIds.length === 0
+          ? []
           : yield* projectionStore
-              .getTurnStartHistory(projection.thread.id)
-              .pipe(Effect.orElseSucceed(() => null));
+              .getThreadRecords(projection.thread.id, ["turnItems"], {
+                turnItemRunIds: failedRunIds,
+                turnItemTypes: ["error", "assistant_message"],
+              })
+              .pipe(
+                Effect.map((rows) => rows.turnItems),
+                Effect.orElseSucceed(() => []),
+              );
       const latestPriorRun = history.findLast(
         (candidate) => candidate.providerThreadId === providerThread.id,
       );
       const nativeHistoryInvalid =
-        priorItems !== null &&
         latestPriorRun?.status === "failed" &&
         priorItems.some(
           (item) =>
@@ -943,7 +957,7 @@ export const layer: Layer.Layer<
       const refusals = safeguardRefusalState({
         history,
         attempts: projection.attempts,
-        items: priorItems ?? [],
+        items: priorItems,
         providerThread,
       });
       const safeguardRefused = refusals.sessionHoldsRefusal;
@@ -1103,7 +1117,9 @@ export const layer: Layer.Layer<
           if (creditRequestConsumed)
             return yield* Effect.fail("This one-request credit permission was already consumed.");
           creditRequestConsumed = true;
-          const current = yield* projectionStore.getTurnStartContext(input.threadId, runId);
+          const current = yield* projectionStore.getTurnStartContext(input.threadId, runId, {
+            skipHandoffs: true,
+          });
           const currentRun = current.runs.find((candidate) => candidate.id === runId);
           const currentAttempt = current.attempts.find((candidate) => candidate.id === attempt.id);
           const currentMessage = current.messages.find((candidate) => candidate.id === message.id);
@@ -1432,7 +1448,7 @@ export const layer: Layer.Layer<
             forkNativeId != null &&
             (importFork ||
               importHistoryInSession({
-                handoffs: projection.contextHandoffs,
+                handoffs: yield* sessionHandoffs(forkNativeId),
                 pending: effectiveHandoffs,
                 providerThreadId: providerThread.id,
                 nativeId: forkNativeId,
@@ -1912,7 +1928,9 @@ export const layer: Layer.Layer<
       const tokenCap = yield* handoffTokenCapConfig.pipe(
         Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
       );
-      const settledHandoffs = projection.contextHandoffs.filter(
+      const settledHandoffs = (yield* sessionHandoffs(
+        runningProviderThread.nativeThreadRef?.nativeId,
+      )).filter(
         (handoff) =>
           handoff.toProviderThreadId === providerThread.id &&
           handoff.delivery?.nativeThreadId === runningProviderThread.nativeThreadRef?.nativeId &&
@@ -2032,7 +2050,9 @@ export const layer: Layer.Layer<
         Effect.gen(function* () {
           // prepareTurn has persisted earlier-process loss before this callback.
           // Read again now, before composing any text offered to the provider.
-          const current = yield* projectionStore.getTurnStartContext(input.threadId, run.id);
+          const current = yield* projectionStore.getTurnStartContext(input.threadId, run.id, {
+            skipHandoffs: true,
+          });
           const currentRun = current.runs.find((candidate) => candidate.id === run.id) ?? run;
           const lost = pendingRestartCancelledBackgroundWork({
             runs: current.runs,
@@ -2416,7 +2436,9 @@ export const layer: Layer.Layer<
         readonly runId: RunId;
         readonly message: string;
       }) {
-        const projection = yield* projectionStore.getTurnStartContext(input.threadId, input.runId);
+        const projection = yield* projectionStore.getTurnStartContext(input.threadId, input.runId, {
+          skipHandoffs: true,
+        });
         const run = projection.runs.find((candidate) => candidate.id === input.runId);
         // A run already running opened its session: that hang is no open failure.
         if (run === undefined || run.status !== "starting") return false;
