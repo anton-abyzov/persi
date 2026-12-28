@@ -176,9 +176,9 @@ async function readCapped(
 export async function downloadCatalogMod(
   slug: string,
   fetcher: typeof globalThis.fetch,
-  options: { readonly origin?: string; readonly timeoutMs?: number } = {},
+  options: { readonly timeoutMs?: number } = {},
 ): Promise<CatalogDownload> {
-  const url = catalogModUrl(slug, options.origin);
+  const url = catalogModUrl(slug);
   if (url === null) return failed(MOD_LINK_MESSAGES.host);
   const signal = AbortSignal.timeout(options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS);
   let response: Response;
@@ -287,13 +287,7 @@ const installModFromLink = Effect.fn("ModInstallLink.install")(function* (
     } satisfies ModInstallLinkResult;
   }
 
-  const download = yield* Effect.promise(() =>
-    downloadCatalogMod(
-      slug,
-      deps.fetcher,
-      deps.origin === undefined ? {} : { origin: deps.origin },
-    ),
-  );
+  const download = yield* Effect.promise(() => downloadCatalogMod(slug, deps.fetcher));
   if (!download.ok) return refused(download.message);
   if (download.sha256 !== sha256) return refused(otherContents(slug));
   // The rules every mod folder meets, with the name the link gave as the folder's.
@@ -378,8 +372,6 @@ export interface ModInstallLinkDeps {
   readonly fs: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly fetcher: typeof globalThis.fetch;
-  /** Tests only: the catalog has one address. */
-  readonly origin?: string;
 }
 
 /**
