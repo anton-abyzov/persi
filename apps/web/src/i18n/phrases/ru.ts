@@ -4379,8 +4379,8 @@ export const ru: PhraseCatalog = {
   "iPhone or Android. The store code shows here once this machine is on Persi.":
     "iPhone или Android. Код магазина появится здесь, когда эта машина подключится к Persi.",
   "{machine} is on Persi": "{machine} работает через Persi",
-  "{machine} shows up on the phone by itself, with every other computer signed in to this account. Nothing to scan or type.":
-    "{machine} появляется на телефоне автоматически вместе со всеми остальными компьютерами этого аккаунта. Ничего сканировать и вводить не нужно.",
+  "{machine} shows up on the phone by itself, with every other computer signed in to this account. A computer may ask for a short approval code once.":
+    "{machine} появляется на телефоне автоматически вместе со всеми остальными компьютерами этого аккаунта. Компьютер может один раз попросить короткий код подтверждения.",
   "{machine} shows up there by itself.": "{machine} появляется там автоматически.",
   "Next step": "Следующий шаг",
   "Open Persi on {machine} to do this.": "Чтобы сделать это, откройте Persi на {machine}.",
@@ -4410,10 +4410,10 @@ export const ru: PhraseCatalog = {
     "Установите Tailscale на телефон. Войдите в ту же сеть Tailscale, что и этот компьютер, и включите VPN.",
   "Network access, for a phone on the same Wi-Fi or network.":
     "Доступ к сети: для телефона в той же сети (Wi-Fi или другой).",
-  "Open Persi, tap “Connect your computers”, then “Scan QR code”.":
-    "Откройте Persi, нажмите «Connect your computers», затем «Scan QR code».",
-  "Already using Persi on this phone? Go to Settings > “Add another computer”, then “Scan QR code”.":
-    "Уже пользуетесь Persi на этом телефоне? Откройте Settings > «Add another computer», затем «Scan QR code».",
+  "Open Persi. On an iPhone, tap “Connect your computers”, then “Scan QR code”. On Android, tap “Connect with a QR code or link”.":
+    "Откройте Persi. На iPhone нажмите «Connect your computers», затем «Scan QR code». На Android нажмите «Connect with a QR code or link».",
+  "Already using Persi on this phone? Go to Settings > “Add another computer”.":
+    "Уже пользуетесь Persi на этом телефоне? Откройте Settings > «Add another computer».",
   "Connect with a QR code": "Подключить по QR-коду",
   "QR code for the Persi phone app": "QR-код для приложения Persi на телефоне",
   "One phone can connect to several computers. Show a QR code on each one.":

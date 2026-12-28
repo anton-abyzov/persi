@@ -9,6 +9,8 @@ struct AddDeviceView: View {
   enum Kind: Hashable { case phone, computer }
 
   @Environment(AppModel.self) private var model
+  @Environment(AppRouter.self) private var router
+  @Environment(StackNavigator.self) private var nav
 
   var body: some View {
     ScrollView {
@@ -36,6 +38,14 @@ struct AddDeviceView: View {
       .padding(.bottom, WeaveSpacing.s8)
       .frame(maxWidth: 560)
       .frame(maxWidth: .infinity)
+    }
+    .modifier(LooksForComputers())
+    // The new computer arrived: say which, and go back to the list it is on.
+    // The QR screen above this one says so itself.
+    .onChange(of: model.machines.map(\.id)) { before, now in
+      guard nav.path.last == .addDevice, let id = now.first(where: { !before.contains($0) }), let machine = model.machine(id) else { return }
+      router.toast = WeaveToastMessage("Added \(machine.displayName)", kind: .pass)
+      nav.leaveConnecting()
     }
     .screenChrome {
       ScreenHeader {
@@ -91,11 +101,11 @@ struct AddDeviceView: View {
     case .computer:
       ["Open persi.dev/download and install Persi.",
        "Sign in as \(account).",
-       "Pick your main machine and press Allow there. It appears here by itself."]
+       "In Settings > Machines there, turn on Persi remote access if it is off. It appears here by itself."]
     }
   }
 
   static func footer(_ kind: Kind) -> String {
-    kind == .phone ? "iPhone or Android." : "Mac, Windows or Linux. Works from anywhere."
+    kind == .phone ? "iPhone or Android." : "Mac, Windows or Linux. A new computer may ask for a short approval code once."
   }
 }

@@ -4407,8 +4407,8 @@ export const de: PhraseCatalog = {
   "iPhone or Android. The store code shows here once this machine is on Persi.":
     "iPhone oder Android. Der Store-Code erscheint hier, sobald dieser Rechner bei Persi ist.",
   "{machine} is on Persi": "{machine} ist bei Persi",
-  "{machine} shows up on the phone by itself, with every other computer signed in to this account. Nothing to scan or type.":
-    "{machine} erscheint von selbst auf dem Telefon, zusammen mit jedem anderen Computer, der in diesem Konto angemeldet ist. Nichts zu scannen oder einzutippen.",
+  "{machine} shows up on the phone by itself, with every other computer signed in to this account. A computer may ask for a short approval code once.":
+    "{machine} erscheint von selbst auf dem Telefon, zusammen mit jedem anderen Computer, der in diesem Konto angemeldet ist. Ein Computer fragt vielleicht einmal nach einem kurzen Bestätigungscode.",
   "{machine} shows up there by itself.": "{machine} erscheint dort von selbst.",
   "Next step": "Nächster Schritt",
   "Open Persi on {machine} to do this.": "Öffne Persi auf {machine}, um das zu tun.",
@@ -4437,10 +4437,10 @@ export const de: PhraseCatalog = {
     "Installiere Tailscale auf deinem Telefon. Melde dich im selben Tailscale-Netzwerk wie dieser Computer an und schalte das VPN ein.",
   "Network access, for a phone on the same Wi-Fi or network.":
     "Netzwerkzugriff, für ein Telefon im selben Wi-Fi oder Netzwerk.",
-  "Open Persi, tap “Connect your computers”, then “Scan QR code”.":
-    "Öffne Persi und tippe auf „Connect your computers“, dann auf „Scan QR code“.",
-  "Already using Persi on this phone? Go to Settings > “Add another computer”, then “Scan QR code”.":
-    "Du nutzt Persi schon auf diesem Telefon? Gehe zu Settings > „Add another computer“, dann „Scan QR code“.",
+  "Open Persi. On an iPhone, tap “Connect your computers”, then “Scan QR code”. On Android, tap “Connect with a QR code or link”.":
+    "Öffne Persi. Auf einem iPhone tippe auf „Connect your computers“, dann auf „Scan QR code“. Auf Android tippe auf „Connect with a QR code or link“.",
+  "Already using Persi on this phone? Go to Settings > “Add another computer”.":
+    "Du nutzt Persi schon auf diesem Telefon? Gehe zu Settings > „Add another computer“.",
   "Connect with a QR code": "Mit einem QR-Code verbinden",
   "QR code for the Persi phone app": "QR-Code für die Persi-App auf dem Telefon",
   "One phone can connect to several computers. Show a QR code on each one.":

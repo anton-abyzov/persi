@@ -245,7 +245,7 @@ private struct ConnectStep: View {
 
 /// Asks the account for new computers while this screen is up and the app is
 /// in front, and less often while the account cannot be reached.
-private struct LooksForComputers: ViewModifier {
+struct LooksForComputers: ViewModifier {
   @Environment(AppModel.self) private var model
   @Environment(\.scenePhase) private var scenePhase
 
@@ -342,6 +342,7 @@ private struct ComputersStep: View {
       WeaveButton(anyOnline ? "Start using Persi" : "Continue without waiting", kind: anyOnline ? .primary : .secondary, fullWidth: true) { router.setup.finish() }
         .accessibilityIdentifier("setup.finish")
     }
+    .modifier(LooksForComputers())
   }
 }
 

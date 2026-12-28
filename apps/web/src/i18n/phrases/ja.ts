@@ -4387,8 +4387,8 @@ export const ja: PhraseCatalog = {
   "iPhone or Android. The store code shows here once this machine is on Persi.":
     "iPhone または Android。このマシンが Persi を使うようになると、ストア用のコードがここに表示されます。",
   "{machine} is on Persi": "{machine} は Persi を使っています",
-  "{machine} shows up on the phone by itself, with every other computer signed in to this account. Nothing to scan or type.":
-    "{machine} は、このアカウントにサインインしているほかのコンピューターと一緒に、自動でスマートフォンに表示されます。スキャンも入力も不要です。",
+  "{machine} shows up on the phone by itself, with every other computer signed in to this account. A computer may ask for a short approval code once.":
+    "{machine} は、このアカウントにサインインしているほかのコンピューターと一緒に、自動でスマートフォンに表示されます。コンピューターで短い承認コードを一度だけ求められることがあります。",
   "{machine} shows up there by itself.": "{machine} は自動でそこに表示されます。",
   "Next step": "次のステップ",
   "Open Persi on {machine} to do this.": "これを行うには、{machine} で Persi を開いてください。",
@@ -4417,10 +4417,10 @@ export const ja: PhraseCatalog = {
     "スマートフォンに Tailscale をインストールします。このコンピューターと同じ Tailscale ネットワークにサインインし、VPN をオンにしてください。",
   "Network access, for a phone on the same Wi-Fi or network.":
     "ネットワークアクセス。同じ Wi-Fi またはネットワークにあるスマートフォン向けです。",
-  "Open Persi, tap “Connect your computers”, then “Scan QR code”.":
-    "Persi を開き、「Connect your computers」、続いて「Scan QR code」をタップします。",
-  "Already using Persi on this phone? Go to Settings > “Add another computer”, then “Scan QR code”.":
-    "このスマートフォンで Persi を使用中の場合は、Settings >「Add another computer」、続いて「Scan QR code」を選びます。",
+  "Open Persi. On an iPhone, tap “Connect your computers”, then “Scan QR code”. On Android, tap “Connect with a QR code or link”.":
+    "Persi を開きます。iPhone では「Connect your computers」、続いて「Scan QR code」をタップします。Android では「Connect with a QR code or link」をタップします。",
+  "Already using Persi on this phone? Go to Settings > “Add another computer”.":
+    "このスマートフォンで Persi を使用中の場合は、Settings >「Add another computer」を選びます。",
   "Connect with a QR code": "QR コードで接続",
   "QR code for the Persi phone app": "Persi スマートフォンアプリ用の QR コード",
   "One phone can connect to several computers. Show a QR code on each one.":

@@ -352,10 +352,20 @@ public final class FixtureEngine: AppEngine {
   }
 
   /// First run: the account's computers appear on the first look after
-  /// signing in, one ready and one waiting for its approval code.
+  /// signing in, one ready and one waiting for its approval code. With
+  /// `-SWCLaterComputer` a third one appears on the next look.
   public func connectRefresh() async {
-    guard scenario == .connectWelcome, let model, model.connect?.isSignedIn == true, model.machines.isEmpty,
+    guard scenario == .connectWelcome, let model, model.connect?.isSignedIn == true,
       !ProcessInfo.processInfo.arguments.contains("-SWCNoComputers") else { return }
+    guard model.machines.isEmpty else {
+      if ProcessInfo.processInfo.arguments.contains("-SWCLaterComputer"), model.machine(FixtureSample.travel) == nil,
+        let later = FixtureSample.machines.first(where: { $0.id == FixtureSample.travel }) {
+        model.machines.append(later)
+        unreachable.insert(later.id)
+        recompute()
+      }
+      return
+    }
     model.machines = FixtureSample.machines.filter { $0.id != FixtureSample.travel }
     for i in model.machines.indices where model.machines[i].id != FixtureSample.studio {
       model.machines[i].status = .offline

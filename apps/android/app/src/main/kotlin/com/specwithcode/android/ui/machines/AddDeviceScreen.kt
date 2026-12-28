@@ -63,7 +63,7 @@ object AddDeviceCopy {
         AddDeviceKind.Computer -> listOf(
             "Open persi.dev/download and install Persi.",
             "Sign in as $account.",
-            "Pick your main machine and press Allow there. It shows up here by itself.",
+            "In Settings > Machines there, turn on Persi remote access if it is off. It shows up here by itself.",
         )
     }
 

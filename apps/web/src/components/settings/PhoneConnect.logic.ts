@@ -69,7 +69,7 @@ export function phoneCardSteps(input: {
           : { text: "Sign in on the phone with the same account" },
       body: on
         ? {
-            text: "{machine} shows up on the phone by itself, with every other computer signed in to this account. Nothing to scan or type.",
+            text: "{machine} shows up on the phone by itself, with every other computer signed in to this account. A computer may ask for a short approval code once.",
             values: { machine },
           }
         : { text: "{machine} shows up there by itself.", values: { machine } },

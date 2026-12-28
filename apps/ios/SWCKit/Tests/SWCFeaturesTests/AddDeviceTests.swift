@@ -25,7 +25,7 @@ struct AddDeviceTests {
       #expect(steps.count == 3)
       #expect(steps[1] == "Sign in as sam@example.com.")
     }
-    #expect(AddDeviceView.steps(.computer, account: "a").last?.contains("press Allow there") == true)
+    #expect(AddDeviceView.steps(.computer, account: "a").last?.contains("turn on Persi remote access") == true)
   }
 
   @Test func routeRoundTrips() throws {

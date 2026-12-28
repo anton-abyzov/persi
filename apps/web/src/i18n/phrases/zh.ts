@@ -4221,8 +4221,8 @@ export const zh: PhraseCatalog = {
   "iPhone or Android. The store code shows here once this machine is on Persi.":
     "iPhone 或 Android。这台电脑接入 Persi 后，应用商店二维码会显示在这里。",
   "{machine} is on Persi": "{machine} 已接入 Persi",
-  "{machine} shows up on the phone by itself, with every other computer signed in to this account. Nothing to scan or type.":
-    "{machine} 会自动出现在手机上，登录此账号的其他电脑也会一起出现。无需扫描或输入。",
+  "{machine} shows up on the phone by itself, with every other computer signed in to this account. A computer may ask for a short approval code once.":
+    "{machine} 会自动出现在手机上，登录此账号的其他电脑也会一起出现。电脑可能会要求输入一次简短的批准码。",
   "{machine} shows up there by itself.": "{machine} 会自动出现在那里。",
   "Next step": "下一步",
   "Open Persi on {machine} to do this.": "请在 {machine} 上打开 Persi 来完成此操作。",
@@ -4250,10 +4250,10 @@ export const zh: PhraseCatalog = {
     "在手机上安装 Tailscale。登录与这台电脑相同的 Tailscale 网络并开启 VPN。",
   "Network access, for a phone on the same Wi-Fi or network.":
     "网络访问，适用于处于同一 Wi-Fi 或网络的手机。",
-  "Open Persi, tap “Connect your computers”, then “Scan QR code”.":
-    "打开 Persi，轻点“Connect your computers”，再轻点“Scan QR code”。",
-  "Already using Persi on this phone? Go to Settings > “Add another computer”, then “Scan QR code”.":
-    "已在这部手机上使用 Persi？前往 Settings >“Add another computer”，再选“Scan QR code”。",
+  "Open Persi. On an iPhone, tap “Connect your computers”, then “Scan QR code”. On Android, tap “Connect with a QR code or link”.":
+    "打开 Persi。在 iPhone 上，轻点“Connect your computers”，再轻点“Scan QR code”。在 Android 上，轻点“Connect with a QR code or link”。",
+  "Already using Persi on this phone? Go to Settings > “Add another computer”.":
+    "已在这部手机上使用 Persi？前往 Settings >“Add another computer”。",
   "Connect with a QR code": "用二维码连接",
   "QR code for the Persi phone app": "用于 Persi 手机应用的二维码",
   "One phone can connect to several computers. Show a QR code on each one.":

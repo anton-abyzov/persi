@@ -41,6 +41,19 @@ final class SetupGuideUITests: SWCUITestCase {
     capture("7 App")
   }
 
+  func testAnotherComputerOnTheAccountAppearsByItself() throws {
+    launch(fixture: "connect-welcome", extra: ["-SWCLaterComputer"])
+    tap(button("Connect your computers"))
+    tap(button("Continue with GitHub"))
+    let add = app.buttons["setup.add"]
+    XCTAssertTrue(add.waitForExistence(timeout: 20), "The first computers should appear")
+    waitFor(element(containing: "of 2 computers"))
+    tap(add)
+    waitFor(element(containing: "On the new computer"))
+    XCTAssertTrue(element(containing: "Added Travel laptop").waitForExistence(timeout: 20), "The add screen should find the new computer without a tap")
+    waitFor(element(containing: "of 3 computers"), "Then it goes back to the list with the new computer")
+  }
+
   func testQRPathWithoutAnAccountShowsTheFirstComputer() throws {
     launch(fixture: "empty")
     tap(button("Connect your computers"))

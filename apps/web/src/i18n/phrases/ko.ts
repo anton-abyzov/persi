@@ -4343,8 +4343,8 @@ export const ko: PhraseCatalog = {
   "iPhone or Android. The store code shows here once this machine is on Persi.":
     "iPhone 또는 Android. 이 컴퓨터가 Persi를 사용하면 스토어 코드가 여기에 표시됩니다.",
   "{machine} is on Persi": "{machine}이(가) Persi를 사용 중입니다",
-  "{machine} shows up on the phone by itself, with every other computer signed in to this account. Nothing to scan or type.":
-    "{machine}이(가) 이 계정에 로그인한 다른 모든 컴퓨터와 함께 휴대폰에 자동으로 나타납니다. 스캔하거나 입력할 필요가 없습니다.",
+  "{machine} shows up on the phone by itself, with every other computer signed in to this account. A computer may ask for a short approval code once.":
+    "{machine}이(가) 이 계정에 로그인한 다른 모든 컴퓨터와 함께 휴대폰에 자동으로 나타납니다. 컴퓨터에서 짧은 승인 코드를 한 번 요청할 수 있습니다.",
   "{machine} shows up there by itself.": "{machine}이(가) 거기에 자동으로 나타납니다.",
   "Next step": "다음 단계",
   "Open Persi on {machine} to do this.": "이 작업을 하려면 {machine}에서 Persi를 여세요.",
@@ -4373,10 +4373,10 @@ export const ko: PhraseCatalog = {
     "휴대폰에 Tailscale을 설치하세요. 이 컴퓨터와 같은 Tailscale 네트워크에 로그인하고 VPN을 켜세요.",
   "Network access, for a phone on the same Wi-Fi or network.":
     "네트워크 접근. 같은 Wi-Fi나 네트워크에 있는 휴대폰용입니다.",
-  "Open Persi, tap “Connect your computers”, then “Scan QR code”.":
-    "Persi를 열고 “Connect your computers”, 이어서 “Scan QR code”를 탭하세요.",
-  "Already using Persi on this phone? Go to Settings > “Add another computer”, then “Scan QR code”.":
-    "이 휴대폰에서 이미 Persi를 사용 중인가요? Settings > “Add another computer”, 이어서 “Scan QR code”로 이동하세요.",
+  "Open Persi. On an iPhone, tap “Connect your computers”, then “Scan QR code”. On Android, tap “Connect with a QR code or link”.":
+    "Persi를 여세요. iPhone에서는 “Connect your computers”, 이어서 “Scan QR code”를 탭하세요. Android에서는 “Connect with a QR code or link”를 탭하세요.",
+  "Already using Persi on this phone? Go to Settings > “Add another computer”.":
+    "이 휴대폰에서 이미 Persi를 사용 중인가요? Settings > “Add another computer”로 이동하세요.",
   "Connect with a QR code": "QR 코드로 연결",
   "QR code for the Persi phone app": "Persi 휴대폰 앱용 QR 코드",
   "One phone can connect to several computers. Show a QR code on each one.":

@@ -172,10 +172,10 @@ function PhoneSteps({ address }: { readonly address: PhonePairingAddress }) {
     { text: tx("Get Persi on the phone: search for it in the App Store or Google Play.") },
     { text: tx(describePhoneNetworkHint(address.hint)) },
     {
-      text: tx("Open Persi, tap “Connect your computers”, then “Scan QR code”."),
-      note: tx(
-        "Already using Persi on this phone? Go to Settings > “Add another computer”, then “Scan QR code”.",
+      text: tx(
+        "Open Persi. On an iPhone, tap “Connect your computers”, then “Scan QR code”. On Android, tap “Connect with a QR code or link”.",
       ),
+      note: tx("Already using Persi on this phone? Go to Settings > “Add another computer”."),
     },
   ];
   return (
