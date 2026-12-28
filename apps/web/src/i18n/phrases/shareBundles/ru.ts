@@ -247,7 +247,7 @@ export const shareBundlesRu = {
     "Получатель открывает ссылку в браузере и выбирает «Open in Persi», чтобы сохранить копию. В Persi её также можно вставить в разделе Настройки > Интеграции > Обмен файлами > Получить по ссылке.",
   "This makes a private link and a passcode. Send them to the person separately. Anyone with both can open it. Sending to a named Persi account is not available yet.":
     "Будут созданы приватная ссылка и код доступа. Отправьте их человеку по отдельности. Открыть сможет любой, у кого есть и то и другое. Отправка на конкретный аккаунт Persi пока недоступна.",
-  "Open Machines settings": "Открыть настройки компьютеров",
+  "Open Machines settings": "Открыть настройки «Машины»",
   "Restore selection": "Восстановить выбор",
   "Undo the last change": "Отменить последнее изменение",
 };

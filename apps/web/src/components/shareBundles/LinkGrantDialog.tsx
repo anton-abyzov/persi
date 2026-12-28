@@ -337,7 +337,8 @@ export function LinkGrantDialog({
         title,
         url: value.url,
         ...(value.passcode ? { passcode: value.passcode } : {}),
-        ...(person ? { person } : {}),
+        // A view-only link offers the recipient no copy, so no steps for keeping one.
+        ...(person && permission === "copy" ? { person } : {}),
       });
       onClose();
       onCreated();
@@ -414,6 +415,7 @@ export function LinkGrantDialog({
                 <Button
                   size="sm"
                   variant="outline"
+                  disabled={pending}
                   onClick={() => {
                     onClose();
                     void navigate({ to: "/settings/machines", search: { machine: environmentId } });
@@ -576,7 +578,8 @@ export function LinkActions({
               : tx("Private link")}
         </Button>
       ))}
-      {blocker && (blocker === "signed-out" || !disabled) && (
+      {/* Offline also takes the preview and the connection away, so it is said regardless. */}
+      {blocker && (blocker === "signed-out" || blocker === "offline" || !disabled) && (
         <span data-link-hint="" className="w-full text-start text-xs text-muted-foreground">
           {blockerText(blocker, tx)}
         </span>

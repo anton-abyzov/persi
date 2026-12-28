@@ -615,7 +615,9 @@ function ShareSession({
     expiresAt: number;
   } | null>(null);
   const current = read && result?.input === input && !result.drawing ? result.receipt : null;
-  const lastGood = result && !result.drawing ? result.receipt.input : null;
+  // The last list that loaded in full. A drawing still rendering is not one, and its failure
+  // must not take away the way back.
+  const [lastGood, setLastGood] = useState<Receipt["input"] | null>(null);
   const drawings = useRef<{ selection: typeof selection; cache: DrawingCache } | null>(null);
   const titleField = useRef<HTMLInputElement>(null);
   const prepared = usePreparedConnection(environmentId);
@@ -680,7 +682,7 @@ function ShareSession({
         if (remaining.length === whiteboards.length) throw failure;
         whiteboards = remaining;
       }
-      if (!stale)
+      if (!stale) {
         setResult({
           input,
           receipt: {
@@ -688,6 +690,8 @@ function ShareSession({
             preview: final,
           },
         });
+        setLastGood(request);
+      }
     }
     const timer = setTimeout(
       () =>

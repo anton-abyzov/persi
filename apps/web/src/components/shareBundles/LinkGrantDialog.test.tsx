@@ -254,6 +254,22 @@ it("shares with a person through a private link that allows copies", async () =>
     },
   });
   expect(host.textContent).toContain("Open in Persi");
+  // A view-only link gives the recipient nothing to keep, so the receipt promises no copy.
+  await click("Close");
+  run.mockResolvedValueOnce({
+    _tag: "Success",
+    value: { url: "fixture-link", passcode: "fixture-code" },
+  });
+  await click("Share with a person");
+  const select = host.querySelector("select")!;
+  await act(async () => {
+    select.value = "view";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await click("Create link");
+  expect(run.mock.calls.at(-1)![0].input.permission).toBe("view");
+  expect(host.textContent).toContain("Link created");
+  expect(host.textContent).not.toContain("Open in Persi");
 });
 it.each([
   ["offline", "This machine is offline."],

@@ -153,7 +153,9 @@ const settingsWrite = "settings:write";
 export const useEnvironmentScope = (_id: unknown, scope: string) =>
   scope !== settingsWrite || scene !== "no-access";
 const prepared = { _tag: "Some", value: {} };
-export const usePreparedConnection = () => prepared;
+// A machine that went offline has no prepared connection either.
+const none = { _tag: "None" };
+export const usePreparedConnection = () => (scene === "offline" ? none : prepared);
 export const readPreparedConnection = () => ({ httpBaseUrl: "https://files.example.test/base" });
 export const useEnvironmentSessionState = () => ({ data: { authenticated: true } });
 export const useEnvironmentPresentation = () => ({ isReady: true });
