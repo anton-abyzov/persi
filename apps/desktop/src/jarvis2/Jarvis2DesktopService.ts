@@ -202,6 +202,11 @@ export function createLiveControlGateLock(): Jarvis2LiveControlGateLock {
  */
 export function decodeServerTurnResultToPlan(res: DesktopJarvis2Result): Jarvis2TurnPlan {
   if (!res.ok) {
+    // The server's own message says exactly why (a $0 cap, the cap passed, an unpriced model).
+    // Consent keeps its own instruction below.
+    if (res.error !== "consent_required" && res.refusedReason !== undefined && res.refusedReason.length > 0) {
+      return { replyText: res.refusedReason, actions: [], planError: res.error };
+    }
     if (res.error === "spend_cap_reached") {
       return {
         replyText:
@@ -305,7 +310,13 @@ async function callLocalServerJson(input: {
             : typeof obj?.message === "string" && obj.message.length > 0
               ? obj.message
               : `http_${res.status}`;
-      return { ok: false, error: errCode };
+      const refusedReason =
+        typeof obj?.refusedReason === "string" && obj.refusedReason.trim().length > 0
+          ? obj.refusedReason
+          : null;
+      return refusedReason === null
+        ? { ok: false, error: errCode }
+        : { ok: false, error: errCode, refusedReason };
     }
     return { ok: true, value: parsed };
   } catch (err) {
