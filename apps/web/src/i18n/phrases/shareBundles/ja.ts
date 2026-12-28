@@ -255,4 +255,6 @@ export const shareBundlesJa = {
   "Open Machines settings": "マシンの設定を開く",
   "Restore selection": "選択を元に戻す",
   "Undo the last change": "直前の変更を取り消す",
+  "Turning Web links on also resumes paused links on this machine.":
+    "ウェブリンクをオンにすると、このマシンの一時停止中のリンクも再開されます。",
 };

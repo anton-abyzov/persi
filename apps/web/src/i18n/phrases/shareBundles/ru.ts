@@ -250,4 +250,6 @@ export const shareBundlesRu = {
   "Open Machines settings": "Открыть настройки «Машины»",
   "Restore selection": "Восстановить выбор",
   "Undo the last change": "Отменить последнее изменение",
+  "Turning Web links on also resumes paused links on this machine.":
+    "При включении веб-ссылок снова заработают и приостановленные ссылки на этом компьютере.",
 };

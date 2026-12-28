@@ -241,4 +241,6 @@ export const shareBundlesZh = {
   "Open Machines settings": "打开电脑设置",
   "Restore selection": "恢复选择",
   "Undo the last change": "撤销上次更改",
+  "Turning Web links on also resumes paused links on this machine.":
+    "开启网页链接后，此设备上已暂停的链接也会恢复。",
 };

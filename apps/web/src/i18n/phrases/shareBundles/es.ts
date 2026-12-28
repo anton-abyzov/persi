@@ -252,4 +252,6 @@ export const shareBundlesEs = {
   "Open Machines settings": "Abrir ajustes de Equipos",
   "Restore selection": "Restaurar la selección",
   "Undo the last change": "Deshacer el último cambio",
+  "Turning Web links on also resumes paused links on this machine.":
+    "Al activar los enlaces web, también se reanudan los enlaces en pausa de este equipo.",
 };

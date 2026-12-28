@@ -408,7 +408,12 @@ export function LinkGrantDialog({
                   : tx("Only people with the link and passcode can open it.")}
             </p>
             {blocker === "web-links-off" ? (
-              <WebLinksSetting environmentId={environmentId} enabled={false} disabled={pending} />
+              <>
+                <WebLinksSetting environmentId={environmentId} enabled={false} disabled={pending} />
+                <p className="text-muted-foreground">
+                  {tx("Turning Web links on also resumes paused links on this machine.")}
+                </p>
+              </>
             ) : blocker === "not-linked" ? (
               <div className="space-y-2 rounded-xl border bg-card p-4" role="alert">
                 <p>{blockerText(blocker, tx)}</p>

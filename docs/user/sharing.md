@@ -34,7 +34,7 @@ A bundle can contain up to 20,000 entries and 4 GiB, including generated files. 
 
 ## Create a link
 
-Links need **Web links** on the machine that holds the bundle. This setting is off by default. If it is off when you choose a link in **Share files**, the form shows the **Web links** switch: turn it on there, or under **Settings > Integrations > Sharing**. Only a person using Persi can change it.
+Links need **Web links** on the machine that holds the bundle. This setting is off by default. If it is off when you choose a link in **Share files**, the form shows the **Web links** switch: turn it on there, or under **Settings > Integrations > Sharing**. Only a person using Persi can change it. Turning it on also resumes any paused links on that machine.
 
 The machine must be linked to Connect and stay online to serve the files. If it is not linked, the form says so and **Open Machines settings** takes you to where you link it. The link contains the machine’s Connect host name. Browsing and downloading use your machine’s upload connection.
 

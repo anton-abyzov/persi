@@ -252,4 +252,6 @@ export const shareBundlesPt = {
   "Open Machines settings": "Abrir configurações de Máquinas",
   "Restore selection": "Restaurar seleção",
   "Undo the last change": "Desfazer a última alteração",
+  "Turning Web links on also resumes paused links on this machine.":
+    "Ativar os links da web também retoma os links pausados nesta máquina.",
 };

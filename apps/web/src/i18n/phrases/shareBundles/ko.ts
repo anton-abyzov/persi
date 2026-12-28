@@ -250,4 +250,6 @@ export const shareBundlesKo = {
   "Open Machines settings": "컴퓨터 설정 열기",
   "Restore selection": "선택 복원",
   "Undo the last change": "마지막 변경 취소",
+  "Turning Web links on also resumes paused links on this machine.":
+    "웹 링크를 켜면 이 컴퓨터에서 일시 중지된 링크도 다시 작동합니다.",
 };
