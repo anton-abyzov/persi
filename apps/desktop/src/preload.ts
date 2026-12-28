@@ -6,6 +6,7 @@ import type {
   DesktopLiveAgentResult,
   ScreenCaptureKeyMessage,
   ScreenShareEndViews,
+  ScreenSharePendingAsk,
   DesktopConnectSignInState,
   DesktopPreviewPointerEvent,
   DesktopPreviewRecordingInputEvent,
@@ -274,6 +275,21 @@ contextBridge.exposeInMainWorld("desktopBridge", {
               ipcRenderer.removeListener(IpcChannels.SCREEN_SHARE_CAPTURE_EVENT, receive);
             };
           },
+          // 2081: only a Mac's app keeps a reminder of an ask to set up.
+          pendingAsk: () => ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_PENDING_ASK_CHANNEL),
+          onPendingAsk: (listener) => {
+            const receive = (
+              _event: Electron.IpcRendererEvent,
+              ask: ScreenSharePendingAsk | null,
+            ) => listener(ask);
+            ipcRenderer.on(IpcChannels.SCREEN_SHARE_PENDING_ASK_EVENT, receive);
+            return () => {
+              ipcRenderer.removeListener(IpcChannels.SCREEN_SHARE_PENDING_ASK_EVENT, receive);
+            };
+          },
+          askShown: (id) => ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_ASK_SHOWN_CHANNEL, id),
+          answerAsk: (answer) =>
+            ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_ANSWER_ASK_CHANNEL, answer),
         }
       : {}),
     keysToMachine: (on) => ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_KEYS_TO_MACHINE_CHANNEL, on),
