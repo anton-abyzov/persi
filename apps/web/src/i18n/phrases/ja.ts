@@ -6358,4 +6358,19 @@ export const ja: PhraseCatalog = {
   "Let its app open this machine": "相手のアプリでこのマシンを開けるようにする",
   "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
     "{machineLabel} からこのマシンのプロジェクトを開くには、ここで 1 回限りのリンクを作成し、そちらで開いてください。",
+  "Could not change access on {machine}.": "{machine} のアクセスを変更できませんでした。",
+  "{machine} did not allow workers from this machine.":
+    "{machine} はこのマシンからのワーカーを許可しませんでした。",
+  "Refresh, then retry.": "更新してからもう一度お試しください。",
+  "That machine's Persi is too old to run workers for another machine.":
+    "そのマシンの Persi は古すぎるため、別のマシンのワーカーを実行できません。",
+  "That machine answers on a different address than configured here.":
+    "そのマシンは、ここで設定されているものとは別のアドレスで応答しています。",
+  "This machine's key there cannot make a code. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "このマシンのキーでは、そのマシンでコードを作成できません。そのマシンで 設定 > マシン > 自分の別のマシンにここで作業を実行させる を開き、このマシンを選んでください。",
+  "That machine did not accept the code. A code from Create link does not work here. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "そのマシンはコードを受け付けませんでした。「リンクを作成」のコードはここでは使えません。そのマシンで 設定 > マシン > 自分の別のマシンにここで作業を実行させる を開き、このマシンを選んでください。",
+  "That machine could not be reached.": "そのマシンに接続できませんでした。",
+  "A different Persi answers at that machine's address.":
+    "そのマシンのアドレスで別の Persi が応答しています。",
 };

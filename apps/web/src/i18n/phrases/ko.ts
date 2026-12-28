@@ -6281,4 +6281,19 @@ export const ko: PhraseCatalog = {
   "Let its app open this machine": "상대 앱에서 이 컴퓨터를 열 수 있게 하기",
   "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
     "{machineLabel}에서 이 컴퓨터의 프로젝트를 열려면 여기서 일회용 링크를 만들어 그곳에서 여세요.",
+  "Could not change access on {machine}.": "{machine}의 권한을 변경하지 못했습니다.",
+  "{machine} did not allow workers from this machine.":
+    "{machine}이(가) 이 머신의 워커를 허용하지 않았습니다.",
+  "Refresh, then retry.": "새로 고친 후 다시 시도하세요.",
+  "That machine's Persi is too old to run workers for another machine.":
+    "그 머신의 Persi가 너무 오래되어 다른 머신의 워커를 실행할 수 없습니다.",
+  "That machine answers on a different address than configured here.":
+    "그 머신이 여기에 설정된 것과 다른 주소에서 응답합니다.",
+  "This machine's key there cannot make a code. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "이 머신의 키로는 그 머신에서 코드를 만들 수 없습니다. 그 머신에서 설정 > 머신 > 내 다른 컴퓨터가 여기서 작업을 실행하도록 허용을 열고 이 머신을 선택하세요.",
+  "That machine did not accept the code. A code from Create link does not work here. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "그 머신이 코드를 받아들이지 않았습니다. 링크 만들기의 코드는 여기서 사용할 수 없습니다. 그 머신에서 설정 > 머신 > 내 다른 컴퓨터가 여기서 작업을 실행하도록 허용을 열고 이 머신을 선택하세요.",
+  "That machine could not be reached.": "그 머신에 연결할 수 없습니다.",
+  "A different Persi answers at that machine's address.":
+    "그 머신의 주소에서 다른 Persi가 응답합니다.",
 };

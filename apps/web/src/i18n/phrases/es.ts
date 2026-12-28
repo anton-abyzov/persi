@@ -6377,4 +6377,19 @@ export const es: PhraseCatalog = {
   "Let its app open this machine": "Permitir que su app abra esta máquina",
   "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
     "Para abrir los proyectos de esta máquina desde {machineLabel}, crea aquí un enlace de un solo uso y ábrelo allí.",
+  "Could not change access on {machine}.": "No se pudo cambiar el acceso en {machine}.",
+  "{machine} did not allow workers from this machine.":
+    "{machine} no permitió workers de esta máquina.",
+  "Refresh, then retry.": "Actualiza y vuelve a intentarlo.",
+  "That machine's Persi is too old to run workers for another machine.":
+    "El Persi de esa máquina es demasiado antiguo para ejecutar workers de otra máquina.",
+  "That machine answers on a different address than configured here.":
+    "Esa máquina responde en una dirección distinta de la configurada aquí.",
+  "This machine's key there cannot make a code. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "La clave de esta máquina no puede crear un código allí. En esa máquina, abre Ajustes > Máquinas > Permitir que otra de tus máquinas ejecute trabajo aquí y elige esta máquina.",
+  "That machine did not accept the code. A code from Create link does not work here. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "Esa máquina no aceptó el código. Un código de Crear enlace no sirve aquí. En esa máquina, abre Ajustes > Máquinas > Permitir que otra de tus máquinas ejecute trabajo aquí y elige esta máquina.",
+  "That machine could not be reached.": "No se pudo contactar con esa máquina.",
+  "A different Persi answers at that machine's address.":
+    "En la dirección de esa máquina responde otro Persi.",
 };

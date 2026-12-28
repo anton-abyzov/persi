@@ -6086,4 +6086,18 @@ export const zh: PhraseCatalog = {
   "Let its app open this machine": "让对方的应用打开这台电脑",
   "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
     "要从 {machineLabel} 打开这台电脑的项目，请在这里生成一次性链接，然后在那里打开。",
+  "Could not change access on {machine}.": "无法更改 {machine} 上的权限。",
+  "{machine} did not allow workers from this machine.": "{machine} 未允许来自此机器的工作节点。",
+  "Refresh, then retry.": "请刷新后重试。",
+  "That machine's Persi is too old to run workers for another machine.":
+    "那台机器上的 Persi 版本过旧，无法为其他机器运行工作节点。",
+  "That machine answers on a different address than configured here.":
+    "那台机器的响应地址与此处配置的不同。",
+  "This machine's key there cannot make a code. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "此机器在那里的密钥无法生成代码。请在那台机器上打开 设置 > 机器 > 让你的另一台电脑在这里运行工作，然后选择此机器。",
+  "That machine did not accept the code. A code from Create link does not work here. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "那台机器未接受该代码。“创建链接”生成的代码在这里无效。请在那台机器上打开 设置 > 机器 > 让你的另一台电脑在这里运行工作，然后选择此机器。",
+  "That machine could not be reached.": "无法连接到那台机器。",
+  "A different Persi answers at that machine's address.":
+    "在那台机器的地址上响应的是另一个 Persi。",
 };

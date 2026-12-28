@@ -1,5 +1,5 @@
 import { renderRich } from "../../i18n/rich";
-import { useTx } from "../../i18n";
+import { txNow, useTx } from "../../i18n";
 import { hasRelayRoute } from "@specweave-studio/client-runtime/connection";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
@@ -330,7 +330,7 @@ export function StudioFleetConnections({
           access: draft.access,
           ...(draft.pairingCode.trim() ? { pairingCode: draft.pairingCode.trim() } : {}),
         });
-        fail(fleetWorkersAllowFailure(allowed.workers, machine.label));
+        fail(fleetWorkersAllowFailure(allowed.workers, machine.label, txNow));
         if (onLine) setAnswered({ before: rawSnapshot, id: machine.id, workers: allowed.workers });
       }
       // A pasted code is single-use: never keep it once sent. A first Allow that was refused

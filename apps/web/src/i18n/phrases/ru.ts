@@ -6346,4 +6346,19 @@ export const ru: PhraseCatalog = {
   "Let its app open this machine": "Разрешить её приложению открывать эту машину",
   "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
     "Чтобы открыть проекты этой машины с {machineLabel}, создайте здесь одноразовую ссылку и откройте её там.",
+  "Could not change access on {machine}.": "Не удалось изменить доступ на {machine}.",
+  "{machine} did not allow workers from this machine.":
+    "{machine} не разрешил воркеров с этой машины.",
+  "Refresh, then retry.": "Обновите и повторите.",
+  "That machine's Persi is too old to run workers for another machine.":
+    "На той машине слишком старая версия Persi: она не может запускать воркеров для другой машины.",
+  "That machine answers on a different address than configured here.":
+    "Та машина отвечает по другому адресу, чем указан здесь.",
+  "This machine's key there cannot make a code. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "Ключ этой машины не может создать там код. На той машине откройте «Настройки > Машины > Разрешить другой вашей машине запускать здесь работу» и выберите эту машину.",
+  "That machine did not accept the code. A code from Create link does not work here. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "Та машина не приняла код. Код из «Создать ссылку» здесь не подходит. На той машине откройте «Настройки > Машины > Разрешить другой вашей машине запускать здесь работу» и выберите эту машину.",
+  "That machine could not be reached.": "Не удалось связаться с той машиной.",
+  "A different Persi answers at that machine's address.":
+    "По адресу той машины отвечает другой Persi.",
 };
