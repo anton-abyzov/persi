@@ -21,7 +21,7 @@ final class PictureExporter {
   @ObservationIgnored var downloader = PictureDownloader()
   @ObservationIgnored var saver: (StagedPicture) async -> PictureExport.SaveResult = PictureExporter.photos
   /// Shows the share sheet and calls back when it closes. False when nothing could show it.
-  @ObservationIgnored var presentShare: @MainActor (StagedPicture, @escaping @MainActor () -> Void) -> Bool = PictureExporter.shareSheet
+  @ObservationIgnored var presentShare: @MainActor (StagedPicture, @escaping @MainActor () -> Void) async -> Bool = PictureExporter.shareSheet
   @ObservationIgnored private var task: Task<Void, Never>?
 
   private static let sweptOnce: Void = PictureExport.sweep()
@@ -37,12 +37,17 @@ final class PictureExporter {
       defer { busy = nil }
       do {
         guard let source = try await source() else { throw PictureExport.Failure.unavailable }
+        try Task.checkCancellation()
         let staged = try await downloader.stage(source, name: name)
         guard !Task.isCancelled else { return staged.remove() }
         switch action {
         case .share:
           sharing = staged
-          let shown = presentShare(staged) { [weak self] in self?.finishSharing(staged) }
+          // The copy goes when the sheet closes, also when this screen is gone by then.
+          let shown = await presentShare(staged) { [weak self] in
+            staged.remove()
+            self?.finishSharing(staged)
+          }
           if !shown {
             finishSharing(staged)
             report(.other)
@@ -82,9 +87,9 @@ final class PictureExporter {
     toast = WeaveToastMessage(PictureExport.message(for: failure), kind: .fail)
   }
 
-  private static func shareSheet(_ picture: StagedPicture, onClose: @escaping @MainActor () -> Void) -> Bool {
+  private static func shareSheet(_ picture: StagedPicture, onClose: @escaping @MainActor () -> Void) async -> Bool {
     #if os(iOS)
-    PictureShareSheet.present(picture, onClose: onClose)
+    await PictureShareSheet.present(picture, onClose: onClose)
     #else
     false
     #endif
@@ -175,11 +180,16 @@ private struct PictureExportPresentation: ViewModifier {
 /// its name, never a URL to it. It goes on top of whatever is showing: the
 /// chat, the file viewer's sheet or a photo's full-screen view.
 enum PictureShareSheet {
-  static func present(_ picture: StagedPicture, onClose: @escaping @MainActor () -> Void) -> Bool {
-    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-    let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
-    guard var top = scene?.keyWindow?.rootViewController else { return false }
-    while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
+  /// False when no screen could show the sheet; `onClose` then never runs.
+  static func present(_ picture: StagedPicture, onClose: @escaping @MainActor () -> Void) async -> Bool {
+    // A menu or a sheet may still be closing; UIKit drops a presentation started then.
+    var presenter: UIViewController?
+    for _ in 0..<20 {
+      presenter = readyPresenter()
+      if presenter != nil { break }
+      try? await Task.sleep(for: .milliseconds(100))
+    }
+    guard let top = presenter else { return false }
     let controller = UIActivityViewController(activityItems: [picture.url], applicationActivities: nil)
     controller.completionWithItemsHandler = { _, _, _, _ in Task { @MainActor in onClose() } }
     // An iPad shows it as a popover, which needs a place to point from.
@@ -188,6 +198,19 @@ enum PictureShareSheet {
     controller.popoverPresentationController?.permittedArrowDirections = []
     top.present(controller, animated: true)
     return true
+  }
+
+  /// The screen on top, once it is on screen and nothing is appearing or leaving.
+  private static func readyPresenter() -> UIViewController? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+    guard var top = scene?.keyWindow?.rootViewController else { return nil }
+    while let presented = top.presentedViewController {
+      if presented.isBeingDismissed { return nil }
+      top = presented
+    }
+    guard !top.isBeingPresented, !top.isBeingDismissed, top.viewIfLoaded?.window != nil else { return nil }
+    return top
   }
 }
 #endif

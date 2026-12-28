@@ -178,7 +178,7 @@ private struct AttachmentImageViewer: View {
           }
         }
       HStack(spacing: 0) {
-        PictureActionButtons(exporter: exporter, identifierPrefix: "message.attachment") { action in
+        PictureActionButtons(exporter: exporter, canSave: PictureExport.canSaveToPhotos(name: name), identifierPrefix: "message.attachment") { action in
           exporter.run(action, name: name, source: source)
         }
         Button { dismiss() } label: {

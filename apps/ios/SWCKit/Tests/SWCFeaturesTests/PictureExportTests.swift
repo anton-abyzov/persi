@@ -55,14 +55,21 @@ struct PictureExportTests {
   @Test func anErrorPageIsNotAPicture() {
     #expect(PictureExport.type(head: Data("<!doctype html><html>".utf8), mime: "image/png", name: "a.png") == nil)
     #expect(PictureExport.type(head: Data(#"{"error":"gone"}"#.utf8), mime: "image/png", name: "a.png") == nil)
-    #expect(PictureExport.type(head: Data("plain words".utf8), mime: "text/plain", name: "notes.txt") == nil)
+    // A name or a stated type never makes other bytes a picture.
+    for body in ["Not Found", "", "%PDF-1.7", "PK\u{3}\u{4}zip", #"<?xml version="1.0"?><Error><Code>AccessDenied</Code></Error>"#, "#!/bin/sh"] {
+      #expect(PictureExport.type(head: Data(body.utf8), mime: "image/png", name: "a.png") == nil, "\(body)")
+      #expect(PictureExport.type(head: Data(body.utf8), mime: "image/svg+xml", name: "a.svg") == nil, "\(body)")
+    }
+    #expect(PictureExport.type(head: Data("<html><body><svg></svg></body></html>".utf8), mime: "image/svg+xml", name: "a.svg") == nil)
     #expect(PictureExport.type(head: Data(#"<svg xmlns="http://www.w3.org/2000/svg">"#.utf8), mime: "image/svg+xml", name: "flow.svg") == .svg)
+    #expect(PictureExport.type(head: Data(#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg">"#.utf8), mime: nil, name: "flow.svg") == .svg)
+    #expect(PictureExport.type(head: Data(#"<svg xmlns="http://www.w3.org/2000/svg">"#.utf8), mime: "image/png", name: "flow.png") == nil)
   }
 
   @Test func onlyRasterPicturesGoToPhotos() {
     #expect(PictureExport.canSaveToPhotos(.png) && PictureExport.canSaveToPhotos(.gif) && PictureExport.canSaveToPhotos(.heic))
     #expect(!PictureExport.canSaveToPhotos(.svg))
-    #expect(PictureExport.canSaveToPhotos(name: "Photo.JPG"))
+    #expect(PictureExport.canSaveToPhotos(name: "Photo.JPG") && PictureExport.canSaveToPhotos(name: "IMG_0001"))
     #expect(!PictureExport.canSaveToPhotos(name: "release-flow.svg"))
   }
 
@@ -126,6 +133,25 @@ struct PictureExportTests {
     await #expect(throws: PictureExport.Failure.unavailable) {
       _ = try await downloader { _ in (200, [:], Self.png) }.stage(request("file:///etc/hosts"), name: "hosts")
     }
+  }
+
+  @Test func aCancelledDownloadEndsAtOnce() async throws {
+    let loader = downloader { _ in (200, [:], Self.png) }
+    let source = try request()
+    // Cancelled before it starts, and cancelled while it runs: neither may wait forever.
+    for delay in [Duration.zero, .milliseconds(1)] {
+      let task = Task { try await loader.stage(source, name: "photo.png") }
+      if delay > .zero { try await Task.sleep(for: delay) }
+      task.cancel()
+      let outcome = await task.result
+      if case let .success(staged) = outcome { staged.remove() }
+    }
+    let exporter = PictureExporter()
+    exporter.downloader = loader
+    exporter.run(.save, name: "photo.png") { source }
+    exporter.cancel()
+    for _ in 0..<20_000 where exporter.busy != nil { await Task.yield() }
+    #expect(exporter.busy == nil && exporter.toast == nil)
   }
 
   @Test func bytesInHandAreStagedToo() async throws {

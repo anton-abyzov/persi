@@ -34,15 +34,13 @@ nonisolated enum PictureExport {
 
   static let avif = UTType(filenameExtension: "avif", conformingTo: .image) ?? .image
 
-  /// What the bytes are. The first bytes decide; the server's type and the
-  /// name only speak for a format with no signature here, such as SVG.
+  /// What the bytes are, or nil when they are not a picture. Only the bytes
+  /// decide: a page, an error text or another file served under a picture's
+  /// name is refused. SVG has no signature, so it also needs its name or type.
   static func type(head: Data, mime: String?, name: String) -> UTType? {
     if let sniffed = sniff(head) { return sniffed }
-    // A page or a JSON error served in place of the picture is not one.
-    if looksLikeText(head), !looksLikeSVG(head) { return nil }
-    let fromMime = mime.flatMap { UTType(mimeType: $0) }
-    let fromName = UTType(filenameExtension: (name as NSString).pathExtension)
-    return [fromMime, fromName].compactMap { $0 }.first { $0.conforms(to: .image) }
+    let saysSVG = mime?.lowercased().hasPrefix("image/svg") == true || (name as NSString).pathExtension.lowercased() == "svg"
+    return saysSVG && looksLikeSVG(head) ? .svg : nil
   }
 
   static func sniff(_ head: Data) -> UTType? {
@@ -54,32 +52,31 @@ nonisolated enum PictureExport {
     if bytes.starts(with: [0xFF, 0xD8, 0xFF]) { return .jpeg }
     if ascii(0..<4) == "GIF8" { return .gif }
     if ascii(0..<4) == "RIFF", ascii(8..<12) == "WEBP" { return .webP }
+    if bytes.starts(with: [0x49, 0x49, 0x2A, 0x00]) || bytes.starts(with: [0x4D, 0x4D, 0x00, 0x2A]) { return .tiff }
+    if bytes.count >= 6, ascii(0..<2) == "BM", bytes[2...5].contains(where: { $0 != 0 }) { return .bmp }
     guard ascii(4..<8) == "ftyp" else { return nil }
     switch ascii(8..<12) {
     case "avif", "avis": return avif
-    case "heic", "heix", "mif1", "msf1": return .heic
+    case "heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1": return .heic
     default: return nil
     }
   }
 
-  private static func looksLikeText(_ head: Data) -> Bool {
-    let text = String(decoding: head.prefix(64), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-    return text.hasPrefix("<") || text.hasPrefix("{") || text.hasPrefix("[")
-  }
-
+  /// An SVG document: it opens as XML or with the tag itself, has the tag, and is not a page.
   private static func looksLikeSVG(_ head: Data) -> Bool {
-    let text = String(decoding: head.prefix(512), as: UTF8.self).lowercased()
-    return text.contains("<svg") || (text.hasPrefix("<?xml") && !text.contains("<html"))
+    let text = String(decoding: head, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard text.hasPrefix("<svg") || text.hasPrefix("<?xml") || text.hasPrefix("<!doctype svg") || text.hasPrefix("<!--") else { return false }
+    return text.contains("<svg") && !text.contains("<html") && !text.contains("<body")
   }
 
   /// Photos holds raster pictures; a vector file can only be shared.
   static func canSaveToPhotos(_ type: UTType) -> Bool {
-    [UTType.png, .jpeg, .gif, .webP, .heic, avif].contains(type)
+    [UTType.png, .jpeg, .gif, .webP, .heic, .tiff, .bmp, avif].contains(type)
   }
 
-  /// Whether a file with this name can go to Photos, before its bytes are known.
+  /// Whether a file with this name may go to Photos, before its bytes are known: anything but a vector file.
   static func canSaveToPhotos(name: String) -> Bool {
-    ["png", "jpg", "jpeg", "gif", "webp", "heic", "avif"].contains((name as NSString).pathExtension.lowercased())
+    (name as NSString).pathExtension.lowercased() != "svg"
   }
 
   /// The name of the copy: the last path component, with an extension that
@@ -168,38 +165,47 @@ nonisolated struct PictureDownloader: Sendable {
   func stage(_ source: PictureSource, name: String) async throws -> StagedPicture {
     switch source {
     case let .data(data, mime):
-      return try write(data, mime: mime, name: name)
+      return try await write(data, mime: mime, name: name)
     case let .remote(request):
       guard let scheme = request.url?.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
         throw PictureExport.Failure.unavailable
       }
       let (data, mime) = try await fetch(request)
-      return try write(data, mime: mime, name: name)
+      try Task.checkCancellation()
+      return try await write(data, mime: mime, name: name)
     }
   }
 
   private func fetch(_ request: URLRequest) async throws -> (Data, String?) {
+    try Task.checkCancellation()
     let settings = configuration()
     settings.urlCache = nil
     settings.httpShouldSetCookies = false
     settings.timeoutIntervalForResource = 120
     let collector = PictureCollector()
     let session = URLSession(configuration: settings, delegate: collector, delegateQueue: nil)
-    defer { session.finishTasksAndInvalidate() }
+    defer { session.invalidateAndCancel() }
     let task = session.dataTask(with: request)
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
+        // A cancellation can land before this line; the collector then answers at once.
         collector.start(continuation)
-        task.resume()
+        if Task.isCancelled {
+          collector.finish(.failure(CancellationError()))
+        } else {
+          task.resume()
+        }
       }
     } onCancel: {
       task.cancel()
+      collector.finish(.failure(CancellationError()))
     }
   }
 
-  private func write(_ data: Data, mime: String?, name: String) throws -> StagedPicture {
+  /// Off the caller's actor: a large picture is not written on the main thread.
+  @concurrent private func write(_ data: Data, mime: String?, name: String) async throws -> StagedPicture {
     guard data.count <= PictureExport.maxBytes else { throw PictureExport.Failure.tooLarge }
-    guard let type = PictureExport.type(head: data.prefix(512), mime: mime, name: name) else {
+    guard let type = PictureExport.type(head: data.prefix(4096), mime: mime, name: name) else {
       throw PictureExport.Failure.notAPicture
     }
     let own = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -245,16 +251,35 @@ nonisolated enum PhotoSaver {
 #endif
 
 /// Gathers one answer's bytes as they arrive and stops at the first sign of a
-/// refusal or of a file over the limit, so neither is read to the end.
+/// refusal or of a file over the limit, so neither is read to the end. It
+/// answers exactly once, whichever comes first: the end, a failure or a cancellation.
 private nonisolated final class PictureCollector: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+  private typealias Answer = Result<(Data, String?), Error>
   private let lock = NSLock()
   private var continuation: CheckedContinuation<(Data, String?), Error>?
+  private var answer: Answer?
   private var data = Data()
   private var mime: String?
   private var failure: PictureExport.Failure?
 
   func start(_ continuation: CheckedContinuation<(Data, String?), Error>) {
-    lock.withLock { self.continuation = continuation }
+    let ready: Answer? = lock.withLock {
+      if answer == nil { self.continuation = continuation }
+      return answer
+    }
+    if let ready { continuation.resume(with: ready) }
+  }
+
+  /// The first answer wins; later ones are dropped.
+  func finish(_ result: Result<(Data, String?), Error>) {
+    let waiting: CheckedContinuation<(Data, String?), Error>? = lock.withLock {
+      guard answer == nil else { return nil }
+      answer = result
+      data = Data()
+      defer { continuation = nil }
+      return continuation
+    }
+    waiting?.resume(with: result)
   }
 
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse) async -> URLSession.ResponseDisposition {
@@ -276,24 +301,25 @@ private nonisolated final class PictureCollector: NSObject, URLSessionDataDelega
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
     // The stated length can be absent or wrong, so the count is the limit.
     let over = lock.withLock {
+      guard failure == nil, answer == nil else { return true }
       data.append(chunk)
-      if data.count > PictureExport.maxBytes { failure = .tooLarge }
+      if data.count > PictureExport.maxBytes {
+        failure = .tooLarge
+        data = Data()
+      }
       return failure != nil
     }
     if over { dataTask.cancel() }
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-    let (continuation, failure, data, mime) = lock.withLock {
-      defer { self.continuation = nil }
-      return (self.continuation, self.failure, self.data, self.mime)
-    }
+    let (failure, data, mime) = lock.withLock { (self.failure, self.data, self.mime) }
     if let failure {
-      continuation?.resume(throwing: failure)
+      finish(.failure(failure))
     } else if let error {
-      continuation?.resume(throwing: (error as? URLError)?.code == .cancelled ? CancellationError() as Error : PictureExport.Failure.transport)
+      finish(.failure((error as? URLError)?.code == .cancelled ? CancellationError() as Error : PictureExport.Failure.transport))
     } else {
-      continuation?.resume(returning: (data, mime))
+      finish(.success((data, mime)))
     }
   }
 }
