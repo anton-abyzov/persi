@@ -15,14 +15,17 @@ import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentShell, environmentSnapshotAtom } from "./shell";
 
-const environmentSnapshotLiveAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.map(environmentShell.stateValueAtom(environmentId), (shell) => shell.status === "live"),
+const environmentShellStateAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.map(environmentShell.stateValueAtom(environmentId), (shell) => ({
+    snapshot: Option.getOrNull(shell.snapshot),
+    live: shell.status === "live",
+  })),
 );
 
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   environmentSnapshotAtom,
-  { isSnapshotLiveAtom: environmentSnapshotLiveAtom },
+  { shellStateAtom: environmentShellStateAtom },
 );
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(

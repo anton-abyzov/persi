@@ -173,20 +173,38 @@ function ThreadMoveDialog({
   });
   // A retry to the same project resumes the same move; another project is a new move.
   const [ids, setIds] = useState(newMoveIds);
+  const [targetProjectId, setTargetProjectId] = useState<ProjectId | null>(null);
   const liveThreadShell = useThreadShell(threadRef);
   const [initialThread] = useState(() => liveThreadShell ?? readThreadShell(threadRef));
   const [submitting, setSubmitting] = useState(false);
-  // Freeze the displayed shell only while our own submission is in flight so the
-  // optimistic move does not briefly switch the dialog into restart mode before closing.
+  // Freeze the displayed shell while our own submission is in flight (or when an in-place
+  // move already landed on the target project before reporting failure, so the user can
+  // retry with the exact same commandId to finish remaining server steps like access mode).
   const [frozenThread, setFrozenThread] = useState<ReturnType<typeof readThreadShell>>(null);
+  const [failedRetry, setFailedRetry] = useState<{
+    readonly targetProjectId: ProjectId;
+    readonly frozenThread: NonNullable<ReturnType<typeof readThreadShell>>;
+    readonly keepsThread: boolean;
+  } | null>(null);
   const [staleRaceThread, setStaleRaceThread] = useState<{
     readonly thread: NonNullable<ReturnType<typeof readThreadShell>>;
     readonly seenLive: ReturnType<typeof readThreadShell>;
   } | null>(null);
+  const activeFailedRetry =
+    failedRetry !== null &&
+    failedRetry.keepsThread &&
+    failedRetry.targetProjectId === targetProjectId &&
+    liveThreadShell !== null &&
+    liveThreadShell.projectId === failedRetry.targetProjectId &&
+    liveThreadShell.movedTo == null
+      ? failedRetry
+      : null;
   const resolvedLiveThread =
-    staleRaceThread !== null && liveThreadShell === staleRaceThread.seenLive
-      ? staleRaceThread.thread
-      : (liveThreadShell ?? initialThread);
+    activeFailedRetry !== null
+      ? activeFailedRetry.frozenThread
+      : staleRaceThread !== null && liveThreadShell === staleRaceThread.seenLive
+        ? staleRaceThread.thread
+        : (liveThreadShell ?? initialThread);
   const thread = submitting ? (frozenThread ?? resolvedLiveThread) : resolvedLiveThread;
   const targets = useMemo(
     () =>
@@ -212,7 +230,6 @@ function ThreadMoveDialog({
   const sourceProject = findThreadSourceProject(thread, threadRef.environmentId, projects);
   const fromChats = isThreadInChats(thread, threadRef.environmentId, projects, configs);
   const [query, setQuery] = useState("");
-  const [targetProjectId, setTargetProjectId] = useState<ProjectId | null>(null);
   const [highlightedId, setHighlightedId] = useState<ProjectId | null>(null);
   const target = targets.find((project) => project.id === targetProjectId) ?? null;
   const effectiveTargetProjectId = target?.id ?? null;
@@ -285,6 +302,7 @@ function ThreadMoveDialog({
   const selectTarget = (projectId: ProjectId) => {
     if (projectId !== effectiveTargetProjectId) {
       setIds(newMoveIds());
+      setFailedRetry(null);
     }
     setTargetProjectId(projectId);
     setHighlightedId(projectId);
@@ -317,24 +335,43 @@ function ThreadMoveDialog({
         : ids;
     if (overrideTarget !== undefined && overrideTarget.id !== effectiveTargetProjectId) {
       setIds(moveIds);
+      setFailedRetry(null);
       setTargetProjectId(overrideTarget.id);
       setHighlightedId(overrideTarget.id);
     }
     const liveThread = readThreadShell(threadRef) ?? thread;
+    const isRetryingLandedInPlace =
+      failedRetry !== null &&
+      failedRetry.keepsThread &&
+      failedRetry.targetProjectId === chosenTarget.id &&
+      liveThread.projectId === chosenTarget.id &&
+      liveThread.movedTo == null;
+    const effectiveLiveThread = isRetryingLandedInPlace ? failedRetry.frozenThread : liveThread;
     const liveSourceProject = findThreadSourceProject(
-      liveThread,
+      effectiveLiveThread,
       threadRef.environmentId,
       projects,
     );
-    const liveFromChats = isThreadInChats(liveThread, threadRef.environmentId, projects, configs);
-    const moveKeepsThread = threadMoveKeepsThread(liveThread, liveFromChats, chosenTarget.id);
+    const liveFromChats = isThreadInChats(
+      effectiveLiveThread,
+      threadRef.environmentId,
+      projects,
+      configs,
+    );
+    const moveKeepsThread = threadMoveKeepsThread(
+      effectiveLiveThread,
+      liveFromChats,
+      chosenTarget.id,
+    );
     const chosenLabel = labels.get(chosenTarget.id)?.title ?? chosenTarget.title;
     if (liveThread.movedTo != null) {
+      setFailedRetry(null);
       setStaleRaceThread({ thread: liveThread, seenLive: liveThreadShell });
       setError(`Already moved to "${liveThread.movedTo.title}".`);
       return;
     }
-    if (liveThread.projectId === chosenTarget.id) {
+    if (!isRetryingLandedInPlace && liveThread.projectId === chosenTarget.id) {
+      setFailedRetry(null);
       setStaleRaceThread({ thread: liveThread, seenLive: liveThreadShell });
       setTargetProjectId(null);
       setHighlightedId(null);
@@ -345,6 +382,7 @@ function ThreadMoveDialog({
     if (keepsThread && !moveKeepsThread) {
       // Another client moved this chat into a project before React synced the form:
       // reveal the restart form and opening request instead of dead-ending or restarting blindly.
+      setFailedRetry(null);
       setStaleRaceThread({ thread: liveThread, seenLive: liveThreadShell });
       setTargetProjectId(chosenTarget.id);
       setHighlightedId(chosenTarget.id);
@@ -358,7 +396,7 @@ function ThreadMoveDialog({
       setError("Write the request the new thread should start with, or leave it unstarted.");
       return;
     }
-    setFrozenThread(liveThread);
+    setFrozenThread(effectiveLiveThread);
     setStaleRaceThread(null);
     setSubmitting(true);
     setSlowMove(false);
@@ -404,6 +442,11 @@ function ThreadMoveDialog({
         setSubmitting(false);
         setFrozenThread(null);
         setSlowMove(false);
+        setFailedRetry({
+          targetProjectId: chosenTarget.id,
+          frozenThread: effectiveLiveThread,
+          keepsThread: moveKeepsThread,
+        });
         setError(message);
         setFailedSubmit(true);
         queueMicrotask(() => {
@@ -434,6 +477,7 @@ function ThreadMoveDialog({
     if (stillOpen) {
       setSubmitting(false);
       setFrozenThread(null);
+      setFailedRetry(null);
       setSlowMove(false);
     }
 
@@ -856,6 +900,7 @@ function ThreadMoveDialog({
                     onCheckedChange={(checked) => {
                       setAlsoInChats(checked === true);
                       setIds(newMoveIds());
+                      setFailedRetry(null);
                     }}
                   />
                   <span className="flex flex-col gap-0.5">

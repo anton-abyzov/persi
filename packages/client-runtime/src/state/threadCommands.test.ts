@@ -20,7 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -144,18 +144,33 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
       ),
     ),
   );
-  const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
-    Atom.make<OrchestrationV2ShellSnapshot | null>(SNAPSHOT),
+  const shellStateAtom = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make<{
+      readonly snapshot: OrchestrationV2ShellSnapshot | null;
+      readonly live: boolean;
+    }>({ snapshot: SNAPSHOT, live: true }).pipe(Atom.keepAlive),
   );
-  const isLiveAtom = Atom.family((_environmentId: EnvironmentId) => Atom.make(true));
+  const snapshotAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.map(shellStateAtom(environmentId), (shell) => shell.snapshot),
+  );
   const commands = createThreadEnvironmentAtoms(runtime, snapshotAtom, {
-    isSnapshotLiveAtom: isLiveAtom,
+    shellStateAtom,
   });
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
   const visibleAtom = commands.snapshotAtom(ENVIRONMENT_ID);
+  const setSnapshot = (
+    environmentId: EnvironmentId,
+    snapshot: OrchestrationV2ShellSnapshot | null,
+    live?: boolean,
+  ) => {
+    registry.update(shellStateAtom(environmentId), (current) => ({
+      snapshot,
+      live: live ?? current.live,
+    }));
+  };
   registry.mount(visibleAtom);
-  return { registry, commands, snapshotAtom, isLiveAtom, visibleAtom, requests };
+  return { registry, commands, shellStateAtom, snapshotAtom, setSnapshot, visibleAtom, requests };
 });
 
 describe("history loading", () => {
@@ -233,7 +248,6 @@ describe("remote thread lifecycle commands", () => {
     ([action, input, expected]) =>
       Effect.gen(function* () {
         const h = yield* makeHarness();
-        const source = h.snapshotAtom(ENVIRONMENT_ID);
         const initial = {
           ...SNAPSHOT,
           threads: [
@@ -251,7 +265,7 @@ describe("remote thread lifecycle commands", () => {
             },
           ],
         };
-        h.registry.set(source, initial);
+        h.setSnapshot(ENVIRONMENT_ID, initial);
         const result = h.commands[action].run(h.registry, {
           environmentId: ENVIRONMENT_ID,
           input: {
@@ -266,7 +280,7 @@ describe("remote thread lifecycle commands", () => {
         });
         expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject(expected);
         const request = yield* Queue.take(h.requests);
-        expect(h.registry.get(source)).toBe(initial);
+        expect(h.registry.get(h.snapshotAtom(ENVIRONMENT_ID))).toBe(initial);
         yield* Deferred.fail(request.reply, new Error("Remote rejected the action"));
         expect((yield* Effect.promise(() => result))._tag).toBe("Failure");
         expect(h.registry.get(h.visibleAtom)).toBe(initial);
@@ -288,7 +302,7 @@ describe("remote thread lifecycle commands", () => {
         snapshotSequence: 2,
         threads: [{ ...SNAPSHOT.threads[0]!, title: "Renamed remotely" }],
       };
-      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), changed);
+      h.setSnapshot(ENVIRONMENT_ID, changed);
       expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject({
         title: "Renamed remotely",
         settledOverride: "settled",
@@ -304,9 +318,9 @@ describe("remote thread lifecycle commands", () => {
           },
         ],
       };
-      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), confirmed);
+      h.setSnapshot(ENVIRONMENT_ID, confirmed);
       expect(h.registry.get(h.visibleAtom)).toBe(confirmed);
-      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), { ...SNAPSHOT, snapshotSequence: 4 });
+      h.setSnapshot(ENVIRONMENT_ID, { ...SNAPSHOT, snapshotSequence: 4 });
       expect(h.registry.get(h.visibleAtom)?.threads[0]?.settledOverride).toBeNull();
     }),
   );
@@ -336,7 +350,7 @@ describe("remote thread lifecycle commands", () => {
           snapshotSequence: 2,
           threads: [{ ...SNAPSHOT.threads[0]!, settledOverride: "active" as const }],
         };
-        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), confirmed);
+        h.setSnapshot(ENVIRONMENT_ID, confirmed);
         yield* Deferred.succeed(second.reply, { sequence: 2 });
         yield* Effect.promise(() => unsettle);
         expect(h.registry.get(h.visibleAtom)).toBe(confirmed);
@@ -354,7 +368,7 @@ describe("remote thread lifecycle commands", () => {
       const request = yield* Queue.take(h.requests);
       expect(h.registry.get(h.commands.snapshotAtom(otherEnvironment))).toBe(SNAPSHOT);
       const removed = { ...SNAPSHOT, snapshotSequence: 2, threads: [] };
-      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), removed);
+      h.setSnapshot(ENVIRONMENT_ID, removed);
       expect(h.registry.get(h.visibleAtom)?.threads).toEqual([]);
       yield* Deferred.fail(request.reply, new Error("Thread removed"));
       yield* Effect.promise(() => result);
@@ -369,7 +383,7 @@ describe("remote thread lifecycle commands", () => {
         ...SNAPSHOT,
         threads: [{ ...SNAPSHOT.threads[0]!, pendingRuntimeRequest: APPROVAL }],
       };
-      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), blocked);
+      h.setSnapshot(ENVIRONMENT_ID, blocked);
       const result = h.commands.settle.run(h.registry, {
         environmentId: ENVIRONMENT_ID,
         input: { threadId: THREAD_ID },
@@ -385,7 +399,7 @@ describe("remote thread lifecycle commands", () => {
     Effect.gen(function* () {
       const h = yield* makeHarness();
       const shell = { ...SNAPSHOT.threads[0]!, status: "failed" as const, heldQueuedCount: 1 };
-      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), { ...SNAPSHOT, threads: [shell] });
+      h.setSnapshot(ENVIRONMENT_ID, { ...SNAPSHOT, threads: [shell] });
       const result = h.commands.settle.run(h.registry, {
         environmentId: ENVIRONMENT_ID,
         input: { threadId: THREAD_ID },
@@ -424,7 +438,7 @@ describe("remote thread lifecycle commands", () => {
         snapshotSequence: 2,
         threads: [{ ...SNAPSHOT.threads[0]!, ...parked }],
       };
-      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), confirmed);
+      h.setSnapshot(ENVIRONMENT_ID, confirmed);
       expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject(awake);
       const second = yield* Queue.take(h.requests);
       expect(second.command.type).toBe(action === "settle" ? "thread.unsettle" : "thread.unsnooze");
@@ -449,7 +463,7 @@ describe("remote thread lifecycle commands", () => {
           snapshotSequence: 3,
           threads: [{ ...SNAPSHOT.threads[0]!, pendingRuntimeRequest: APPROVAL }],
         };
-        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), newer);
+        h.setSnapshot(ENVIRONMENT_ID, newer);
         expect(h.registry.get(h.visibleAtom)?.threads[0]).toBe(newer.threads[0]);
         yield* Deferred.succeed(request.reply, { sequence: 2 });
         expect((yield* Effect.promise(() => result))._tag).toBe("Success");
@@ -466,7 +480,7 @@ describe("remote thread lifecycle commands", () => {
           ...SNAPSHOT,
           threads: [{ ...SNAPSHOT.threads[0]!, pendingRuntimeRequest: USER_INPUT }],
         };
-        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), stale);
+        h.setSnapshot(ENVIRONMENT_ID, stale);
         const result = h.commands[action].run(h.registry, {
           environmentId: ENVIRONMENT_ID,
           input: { threadId: THREAD_ID, snoozedUntil: "2099-01-01T00:00:00.000Z" },
@@ -566,13 +580,13 @@ describe("thread move commands", () => {
         expect(h.registry.get(h.visibleAtom)?.threads[0]?.projectId).toBe(TARGET_PROJECT_ID);
 
         // Transient null snapshot during WS reconnect followed by an older snapshot must not revert it.
-        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), null);
+        h.setSnapshot(ENVIRONMENT_ID, null);
         expect(h.registry.get(h.visibleAtom)).toBeNull();
         const staleReconnect: OrchestrationV2ShellSnapshot = {
           ...SNAPSHOT,
           snapshotSequence: 2,
         };
-        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), staleReconnect);
+        h.setSnapshot(ENVIRONMENT_ID, staleReconnect);
         expect(h.registry.get(h.visibleAtom)?.threads[0]?.projectId).toBe(TARGET_PROJECT_ID);
 
         // Authoritative snapshot at >= sequence clears the overlay cleanly.
@@ -581,7 +595,7 @@ describe("thread move commands", () => {
           snapshotSequence: 4,
           threads: [{ ...SNAPSHOT.threads[0]!, projectId: TARGET_PROJECT_ID }],
         };
-        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), authoritative);
+        h.setSnapshot(ENVIRONMENT_ID, authoritative);
         expect(h.registry.get(h.visibleAtom)).toBe(authoritative);
       }),
   );
@@ -634,7 +648,7 @@ describe("thread move commands", () => {
           ...SNAPSHOT,
           snapshotSequence: 10,
         };
-        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), base);
+        h.setSnapshot(ENVIRONMENT_ID, base);
 
         const move = h.commands.moveToProject.run(h.registry, {
           environmentId: ENVIRONMENT_ID,
@@ -653,13 +667,12 @@ describe("thread move commands", () => {
 
         // Disconnect clears snapshot, then an older disk-cached snapshot (seq 9 < 10) loads
         // while status is cached/synchronizing (not live). Overlay must survive.
-        h.registry.set(h.isLiveAtom(ENVIRONMENT_ID), false);
-        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), null);
+        h.setSnapshot(ENVIRONMENT_ID, null, false);
         const restoredCache: OrchestrationV2ShellSnapshot = {
           ...SNAPSHOT,
           snapshotSequence: 9,
         };
-        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), restoredCache);
+        h.setSnapshot(ENVIRONMENT_ID, restoredCache, false);
         expect(h.registry.get(h.visibleAtom)?.threads[0]?.projectId).toBe(TARGET_PROJECT_ID);
 
         // Once the live stream catches up to >= 12, the overlay clears cleanly.
@@ -668,9 +681,64 @@ describe("thread move commands", () => {
           snapshotSequence: 12,
           threads: [{ ...SNAPSHOT.threads[0]!, projectId: TARGET_PROJECT_ID }],
         };
-        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), authoritative);
-        h.registry.set(h.isLiveAtom(ENVIRONMENT_ID), true);
+        h.setSnapshot(ENVIRONMENT_ID, authoritative, true);
         expect(h.registry.get(h.visibleAtom)).toBe(authoritative);
+      }),
+  );
+
+  it.effect(
+    "keeps a confirmed overlay when a single shell write transitions live(10) to synchronizing(9) regardless of mount order",
+    () =>
+      Effect.gen(function* () {
+        const { createOptimisticThreadLifecycle } = yield* Effect.promise(
+          () => import("./threadLifecycle.ts"),
+        );
+        for (const order of ["snapshot-first", "state-first"] as const) {
+          const registry = AtomRegistry.make();
+          yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+          const base: OrchestrationV2ShellSnapshot = {
+            ...SNAPSHOT,
+            snapshotSequence: 10,
+          };
+          const rawShell = Atom.make<{
+            readonly snapshot: OrchestrationV2ShellSnapshot | null;
+            readonly status: "live" | "synchronizing";
+          }>({ snapshot: base, status: "live" }).pipe(Atom.keepAlive);
+          const derivedSnapshot = Atom.map(rawShell, (shell) => shell.snapshot);
+          const derivedState = Atom.map(rawShell, (shell) => ({
+            snapshot: shell.snapshot,
+            live: shell.status === "live",
+          }));
+          const optimistic = createOptimisticThreadLifecycle(() => derivedSnapshot, {
+            shellStateAtom: () => derivedState,
+          });
+          const visible = optimistic.snapshotAtom(ENVIRONMENT_ID);
+          if (order === "state-first") registry.mount(derivedState);
+          registry.mount(visible);
+          const moveCommand = optimistic.wrap(
+            {
+              label: "test-move",
+              run: async () => AsyncResult.success({ sequence: 12 }),
+            },
+            (thread) => ({ ...thread, projectId: TARGET_PROJECT_ID }),
+          );
+          const outcome = yield* Effect.promise(() =>
+            moveCommand.run(registry, {
+              environmentId: ENVIRONMENT_ID,
+              input: { threadId: THREAD_ID },
+            }),
+          );
+          expect(outcome._tag).toBe("Success");
+          expect(registry.get(visible)?.threads[0]?.projectId).toBe(TARGET_PROJECT_ID);
+
+          // Single atomic write changing both snapshot (10 -> 9) and status (live -> synchronizing)
+          // without an intervening null snapshot must never drop the confirmed overlay.
+          registry.set(rawShell, {
+            snapshot: { ...SNAPSHOT, snapshotSequence: 9 },
+            status: "synchronizing",
+          });
+          expect(registry.get(visible)?.threads[0]?.projectId).toBe(TARGET_PROJECT_ID);
+        }
       }),
   );
 
@@ -683,7 +751,7 @@ describe("thread move commands", () => {
           ...SNAPSHOT,
           snapshotSequence: 10,
         };
-        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), base);
+        h.setSnapshot(ENVIRONMENT_ID, base, true);
 
         const move = h.commands.moveToProject.run(h.registry, {
           environmentId: ENVIRONMENT_ID,
@@ -700,17 +768,16 @@ describe("thread move commands", () => {
         expect((yield* Effect.promise(() => move))._tag).toBe("Success");
         expect(h.registry.get(h.visibleAtom)?.threads[0]?.projectId).toBe(TARGET_PROJECT_ID);
 
-        // Synchronizing reset snapshot (not yet live) keeps the overlay until synchronized.
-        h.registry.set(h.isLiveAtom(ENVIRONMENT_ID), false);
+        // Single-write synchronizing reset snapshot (not yet live) keeps the overlay until synchronized.
         const resetSnapshot: OrchestrationV2ShellSnapshot = {
           ...SNAPSHOT,
           snapshotSequence: 1,
         };
-        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), resetSnapshot);
+        h.setSnapshot(ENVIRONMENT_ID, resetSnapshot, false);
         expect(h.registry.get(h.visibleAtom)?.threads[0]?.projectId).toBe(TARGET_PROJECT_ID);
 
         // Marking the same reset snapshot live drops the stale overlay immediately.
-        h.registry.set(h.isLiveAtom(ENVIRONMENT_ID), true);
+        h.setSnapshot(ENVIRONMENT_ID, resetSnapshot, true);
         expect(h.registry.get(h.visibleAtom)).toBe(resetSnapshot);
       }),
   );

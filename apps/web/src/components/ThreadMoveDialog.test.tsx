@@ -849,4 +849,131 @@ describe("ThreadMoveDialog", () => {
     expect(getSearchInput()).not.toBeNull();
     expect(input.getAttribute("aria-activedescendant")).toBe(initialActive);
   });
+
+  it.each([
+    { via: "button" as const, running: false },
+    { via: "button" as const, running: true },
+    { via: "enter" as const, running: false },
+    { via: "enter" as const, running: true },
+  ])(
+    "retries a landed-but-failed in-place move with the same commandId ($via, running=$running)",
+    async ({ via, running }) => {
+      let attempts = 0;
+      if (running) {
+        state.thread = {
+          ...state.thread!,
+          runtime: { status: "running" },
+        };
+      }
+      state.moveImpl = async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          // Simulate step 1 (project change) committing before step 2 (access mode) fails.
+          state.thread = {
+            ...state.thread!,
+            projectId: specweaveId,
+          };
+          for (const listener of state.threadListeners) listener();
+          return {
+            _tag: "Failure",
+            cause: {
+              _tag: "Fail",
+              error: new Error("The chat moved to SpecWeave, but its access mode did not change."),
+            },
+          };
+        }
+        return { _tag: "Success", value: { sequence: 55 } };
+      };
+
+      await act(async () => {
+        root.render(<ThreadMoveDialogHost />);
+      });
+      await act(async () => {
+        void requestThreadMove(threadRef);
+      });
+      await act(async () => {
+        getOptions()[0]?.click();
+      });
+      await act(async () => {
+        getButton(/^Move to SpecWeave$/)?.click();
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      // Target remains selectable/selected, Retry button stays enabled, and restart form does not hijack retry.
+      const retryButton = getButton(/^Retry move to SpecWeave$/);
+      expect(retryButton).toBeDefined();
+      expect(retryButton?.disabled).toBe(false);
+      expect(document.querySelector("textarea")).toBeNull();
+      expect(document.querySelector("[role='alert']")?.textContent).toContain(
+        "access mode did not change",
+      );
+
+      await act(async () => {
+        if (via === "enter") {
+          getSearchInput()!.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+          );
+        } else {
+          retryButton?.click();
+        }
+      });
+
+      expect(state.moveCalls).toHaveLength(2);
+      expect(state.moveCalls[1]?.input.commandId).toBe(state.moveCalls[0]?.input.commandId);
+      expect(state.moveCalls[1]?.input.keepsThread).toBe(true);
+      expect(state.moveCalls[1]?.input.targetProjectId).toBe(specweaveId);
+      expect(getSearchInput()).toBeNull();
+    },
+  );
+
+  it("clears the landed-but-failed retry freeze and switches to restart mode if the user picks another project", async () => {
+    state.moveImpl = async () => {
+      state.thread = {
+        ...state.thread!,
+        projectId: specweaveId,
+      };
+      for (const listener of state.threadListeners) listener();
+      return {
+        _tag: "Failure",
+        cause: {
+          _tag: "Fail",
+          error: new Error("The chat moved to SpecWeave, but its access mode did not change."),
+        },
+      };
+    };
+
+    await act(async () => {
+      root.render(<ThreadMoveDialogHost />);
+    });
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+    await act(async () => {
+      getOptions()[0]?.click();
+    });
+    await act(async () => {
+      getButton(/^Move to SpecWeave$/)?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(getButton(/^Retry move to SpecWeave$/)).toBeDefined();
+
+    // Choosing a different project (EasyChamp) clears the retry freeze and reveals restart UI from SpecWeave.
+    const easyOption = getOptions().find((option) => option.textContent?.includes("EasyChamp"));
+    await act(async () => {
+      easyOption?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(document.body.textContent).toContain("stops in specweave-umb and starts over");
+    expect(document.querySelector("textarea")).not.toBeNull();
+    expect(getButton(/^Move to EasyChamp$/)).toBeDefined();
+    expect(getOptions().some((option) => option.textContent?.includes("SpecWeave"))).toBe(false);
+  });
 });
