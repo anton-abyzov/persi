@@ -4833,6 +4833,14 @@ export const fr: PhraseCatalog = {
   Lasts: "Durée",
   "Let another of your machines run work here":
     "Laisser une autre de vos machines lancer du travail ici",
+  "Let {machine} message this machine's threads":
+    "Laisser {machine} envoyer des messages aux fils de cette machine",
+  "Can message this machine's threads": "Peut écrire aux fils de cette machine",
+  "Can message only its own threads": "Peut écrire seulement à ses propres fils",
+  "On: agents on {machine} may message and stop threads this machine started itself, in the projects and with the sign-ins it may use, except this machine's coordinator. They cannot answer a thread's open questions or run messages held in its queue. A thread that gets a message keeps its own access level, and Stop for {machine} does not end it.":
+    "Activé : les agents sur {machine} peuvent envoyer des messages aux fils que cette machine a lancés elle-même et les arrêter, dans les projets et avec les connexions autorisés, sauf le coordinateur de cette machine. Ils ne peuvent pas répondre aux questions ouvertes d'un fil ni exécuter les messages retenus dans sa file. Un fil qui reçoit un message garde son propre niveau d'accès, et Arrêter pour {machine} n'y met pas fin.",
+  "Off: agents on {machine} can read threads on this machine, but can message or stop only the ones they started here.":
+    "Désactivé : les agents sur {machine} peuvent lire les fils de cette machine, mais ne peuvent écrire qu'à ceux qu'ils ont lancés ici, ou arrêter ceux-là.",
   "Let {machine} manage scheduled routines": "Laisser {machine} gérer les routines planifiées",
   Limits: "Limites",
   "Linked projects": "Projets liés",

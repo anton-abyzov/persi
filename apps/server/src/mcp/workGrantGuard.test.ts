@@ -15,6 +15,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import type * as Toolkit from "effect/ai/Toolkit";
 
@@ -23,6 +24,7 @@ import * as ServerConfig from "../config.ts";
 import * as RemoteWorkers from "../fleet/RemoteWorkers.ts";
 import * as WorkGrants from "../fleet/WorkGrants.ts";
 import { workerClientName } from "../fleet/workerGrantMint.ts";
+import { HeldQueueGuard } from "../orchestration-v2/HeldQueueGuard.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -37,6 +39,9 @@ import * as Repositories from "../sourceControl/SourceControlRepositoryService.t
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
+import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
+import * as OrchestratorHandlers from "./toolkits/orchestrator/handlers.ts";
+import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import * as ProjectHandlers from "./toolkits/project/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as ProjectMemoryHandlers from "./toolkits/projectMemory/handlers.ts";
@@ -55,6 +60,8 @@ import { ThreadToolkit } from "./toolkits/thread/tools.ts";
  * only projects linked to M4MAX.
  */
 const HERE = EnvironmentId.make("env-m3");
+/** A message the mocked send treats as aimed at a thread whose queue is held. */
+const HELD = "Please run what waits here.";
 const M4 = EnvironmentId.make("env-m4");
 const codex = ProviderInstanceId.make("codex");
 const linkedProject = ProjectId.make("linked");
@@ -103,7 +110,7 @@ const linkedOwned = ThreadId.make("linked-owned");
 /** In a project the grant does not cover. */
 const unlinked = ThreadId.make("unlinked-thread");
 
-type Which = "thread" | "project" | "memory" | "plan" | "pullRequests";
+type Which = "orchestrator" | "thread" | "project" | "memory" | "plan" | "pullRequests";
 
 /** With `projections`, thread reads succeed, so a write goes on to its dispatch. */
 const setup = (prefix: string, options: { readonly projections?: boolean } = {}) => {
@@ -151,6 +158,22 @@ const setup = (prefix: string, options: { readonly projections?: boolean } = {})
           reach(
             `send:${input.mode}:${input.modelSelection?.instanceId}:${input.senderThreadId}:${input.text}`,
           ) as never,
+      }),
+      Layer.mock(OrchestratorMcpService.OrchestratorMcpService)({
+        sendToThread: (_scope, input) =>
+          Effect.gen(function* () {
+            const guard = yield* HeldQueueGuard;
+            if (guard === undefined || input.message !== HELD)
+              return yield* reach(
+                `message:${input.threadId}${guard === undefined ? "" : ":guarded"}`,
+              );
+            yield* Ref.set(guard.refused, true);
+            return yield* new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: "wrapped",
+            });
+          }) as never,
+        interruptThread: (_scope, input) => reach(`interrupt:${input.threadId}`) as never,
       }),
       Layer.mock(Orchestrator.OrchestratorV2)({
         getThreadShell: (id) => Effect.succeed(shells.get(id) ?? null),
@@ -238,6 +261,7 @@ const setup = (prefix: string, options: { readonly projections?: boolean } = {})
     capabilities,
   });
   const toolkits = {
+    orchestrator: [OrchestratorToolkit, OrchestratorHandlers.layer],
     thread: [ThreadToolkit, ThreadHandlers.layer],
     project: [ProjectToolkit, ProjectHandlers.layer],
     memory: [ProjectMemoryToolkit, ProjectMemoryHandlers.layer],
@@ -300,6 +324,96 @@ const setup = (prefix: string, options: { readonly projections?: boolean } = {})
 
 const refused = (result: Record<string, unknown>, label: string) =>
   expect(result, label).toMatchObject({ code: "outside_grant_scope" });
+
+describe("2087: messages to this machine's own threads", () => {
+  it.live("lets only a send and a stop through, once the owner turned Messages on", () => {
+    const world = setup("studio-grant-guard-messages-");
+    const send = { message: "Please also check the tests." };
+    return Effect.gen(function* () {
+      yield* world.ownedByM4;
+      const off = yield* world.call("orchestrator", "studio_thread_send", world.fromM4, {
+        threadId: linkedLocal,
+        ...send,
+      });
+      refused(off, "send while off");
+      expect(String(off.message)).toContain("turn on Messages in Settings > Machines");
+      refused(
+        yield* world.call("orchestrator", "studio_thread_interrupt", world.fromM4, {
+          threadId: linkedLocal,
+        }),
+        "interrupt while off",
+      );
+      expect(world.reached).toEqual([]);
+
+      yield* world.grants((service) =>
+        service.update({ coordinatorEnvironmentId: M4, messageThreads: true }),
+      );
+      yield* world.call("orchestrator", "studio_thread_send", world.fromM4, {
+        threadId: linkedLocal,
+        ...send,
+      });
+      yield* world.call("orchestrator", "studio_thread_interrupt", world.fromM4, {
+        threadId: linkedLocal,
+      });
+      expect(world.reached).toEqual([`message:${linkedLocal}:guarded`, `interrupt:${linkedLocal}`]);
+
+      // The owner's open cards and a queue the owner held stay the owner's.
+      const answering = yield* world.call("orchestrator", "studio_thread_send", world.fromM4, {
+        threadId: linkedLocal,
+        ...send,
+        answersRequestIds: ["request-1"],
+      });
+      refused(answering, "send that closes a card");
+      expect(String(answering.message)).toContain("without answersRequestIds");
+      const held = yield* world.call("orchestrator", "studio_thread_send", world.fromM4, {
+        threadId: linkedLocal,
+        message: HELD,
+      });
+      refused(held, "send into a held queue");
+      expect(String(held.message)).toContain("its queue is held");
+      expect(world.reached).toHaveLength(2);
+
+      // Its own thread here takes both, as before.
+      yield* world.call("orchestrator", "studio_thread_send", world.fromM4, {
+        threadId: linkedOwned,
+        message: HELD,
+        answersRequestIds: ["request-1"],
+      });
+      expect(world.reached.splice(2)).toEqual([`message:${linkedOwned}`]);
+
+      // Outside the grant's projects it stays refused, and so does every other change.
+      refused(
+        yield* world.call("orchestrator", "studio_thread_send", world.fromM4, {
+          threadId: unlinked,
+          ...send,
+        }),
+        "send outside the grant",
+      );
+      for (const [tool, params] of [
+        ["studio_thread_organize", { action: "archive" }],
+        ["studio_queue_resume", {}],
+        ["studio_thread_configure", { modelSelection: selection(codex) }],
+        ["studio_pending_request_respond", { requestId: "request-1", answers: {} }],
+      ] as const)
+        refused(
+          yield* world.call("thread", tool, world.fromM4, { threadId: linkedLocal, ...params }),
+          tool,
+        );
+
+      // A sign-in the grant does not allow is not run by a message either.
+      yield* world.grants((service) =>
+        service.update({ coordinatorEnvironmentId: M4, accounts: { kind: "none" } }),
+      );
+      expect(
+        yield* world.call("orchestrator", "studio_thread_send", world.fromM4, {
+          threadId: linkedLocal,
+          ...send,
+        }),
+      ).toMatchObject({ code: "account_not_allowed" });
+      expect(world.reached).toHaveLength(2);
+    }).pipe(Effect.provide(world.layer));
+  });
+});
 
 describe("M-01: thread reads and writes keep to the grant", () => {
   it.live("refuses reading a thread outside the grant through every read tool", () => {
