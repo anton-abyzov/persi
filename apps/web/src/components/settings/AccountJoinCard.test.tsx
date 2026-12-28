@@ -375,6 +375,71 @@ describe("allowing the chosen machine", () => {
     await view.unmount();
   });
 
+  it("keeps the pending action and its refusal through a grants refresh without enabling a stale retry", async () => {
+    world({ saved: [savedMachine(m1, "M1"), savedMachine(m3, "M3")] });
+    const grants = { snapshot, loading: false, failed: false, refresh: vi.fn() };
+    vi.mocked(useMachineWorkGrants).mockImplementation(() => grants);
+    vi.mocked(requestConfirmDialog).mockResolvedValue(true);
+    let refuse!: (reason: Error) => void;
+    vi.mocked(joinAccountMachineForWorkers).mockReturnValueOnce(
+      new Promise((_, reject) => {
+        refuse = reject;
+      }),
+    );
+    const view = await mount(body());
+    await act(async () => view.radio("m1").props.onChange());
+    await act(async () => view.button("Allow M1")!.props.onClick());
+    grants.loading = true;
+    await act(async () => view.rerender(body()));
+    const pending = view.button("Setting up…")?.props.disabled;
+    await act(async () => refuse(new Error("M1 refused this request.")));
+    expect(view.text()).toContain("M1 refused this request.");
+    expect(pending).toBe(true);
+    expect(view.button("Allow M1")).toBeUndefined();
+    grants.loading = false;
+    grants.failed = true;
+    await act(async () => view.rerender(body()));
+    expect(view.text()).toContain("M1 refused this request.");
+    expect(view.button("Allow M1")).toBeUndefined();
+    await act(async () => view.button("Refresh")!.props.onClick());
+    expect(grants.refresh).toHaveBeenCalledOnce();
+    grants.failed = false;
+    await act(async () => view.rerender(body()));
+    expect(view.text().match(/M1 refused this request/g)).toHaveLength(1);
+    expect(view.button("Allow M1")?.props.disabled).toBe(false);
+    expect(joinAccountMachineForWorkers).toHaveBeenCalledOnce();
+    await act(async () => view.radio("m3").props.onChange());
+    expect(view.text()).not.toContain("M1 refused this request.");
+    await view.unmount();
+  });
+
+  it("reports a late failure even when a refreshed grant removes the choice", async () => {
+    world({ saved: [savedMachine(m1, "M1")] });
+    vi.mocked(requestConfirmDialog).mockResolvedValue(true);
+    let refuse!: (reason: Error) => void;
+    vi.mocked(joinAccountMachineForWorkers).mockReturnValueOnce(
+      new Promise((_, reject) => {
+        refuse = reject;
+      }),
+    );
+    const onDone = vi.fn();
+    const view = await mount(body(signedIn, { onDone }));
+    await act(async () => view.radio("m1").props.onChange());
+    await act(async () => view.button("Allow M1")!.props.onClick());
+    const active = {
+      grants: [{ coordinatorEnvironmentId: m1, status: "active" }],
+      accounts: [],
+      projects: [],
+    } as never;
+    await act(async () => view.rerender(body(signedIn, { onDone, snapshot: active })));
+    await act(async () => refuse(new Error("M1 did not confirm the change.")));
+    expect(view.text()).toContain("M1 did not confirm the change.");
+    expect(view.text()).not.toContain("M1 can now start work");
+    expect(view.button("Allow M1")).toBeUndefined();
+    expect(onDone).not.toHaveBeenCalled();
+    await view.unmount();
+  });
+
   it("requires consent before replacing someone else's direct-only grant even on first run", async () => {
     world({ saved: [savedMachine(m1, "M1")] });
     vi.mocked(requestConfirmDialog).mockResolvedValue(false);

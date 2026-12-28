@@ -168,7 +168,8 @@ export function AccountJoinCardBody({
   const name = useMachineNicknames();
   const [selected, setSelected] = useState<EnvironmentId | null>(null);
   const [opening, setOpening] = useState<EnvironmentId | null>(null);
-  const [openError, setOpenError] = useState<string | null>(null);
+  // Both opening and allowing can finish after a refresh removes the chosen row.
+  const [stepError, setStepError] = useState<string | null>(null);
   // Allow is running for the chosen machine: the choice must not change under it.
   const [allowing, setAllowing] = useState(false);
   // Kept across choices, so picking another machine does not reset the cap.
@@ -253,7 +254,10 @@ export function AccountJoinCardBody({
     ].filter((id) => id !== environmentId),
   );
   const allAllowed = others.size > 0 && [...others].every(granted);
-  const chosen = candidates.find((environment) => environment.environmentId === selected);
+  // A refreshed grant may remove this choice before Allow returns.
+  const chosen = (allowing ? environments : candidates).find(
+    (environment) => environment.environmentId === selected,
+  );
   const previous = snapshot.grants.find((grant) => grant.coordinatorEnvironmentId === selected);
   const here = environments.find((environment) => environment.environmentId === environmentId);
   async function choose(machine: JoinCardMachine) {
@@ -261,14 +265,14 @@ export function AccountJoinCardBody({
     const record = accountOnly.find((item) => item.environmentId === machine.environmentId);
     const operation = record ? beginMachineAction(appKey(record.environmentId), "open") : null;
     if (record && !operation) return;
-    setOpenError(null);
+    setStepError(null);
     setSelected(machine.environmentId);
     // A join the owner starts: a code card closed earlier for this machine shows again.
     reopenJoinCodes([machine.environmentId]);
     if (!record || !operation) return;
     // Choosing an account machine opens it through Persi; Allow follows.
     setOpening(record.environmentId);
-    operation.watch(setOpenError);
+    operation.watch(setStepError);
     try {
       const result = await openEnvironment(
         new RelayConnectionRegistration({
@@ -278,12 +282,12 @@ export function AccountJoinCardBody({
           }),
         }),
       );
-      setOpenError(null);
+      setStepError(null);
       if (result._tag === "Success") return;
       // Back to no choice: picking the same machine again must be a change.
       setSelected(null);
       if (!isAtomCommandInterrupted(result))
-        setOpenError(
+        setStepError(
           tx(
             "Could not open {label} through Persi. Check that it is online, then choose it again.",
             {
@@ -293,7 +297,7 @@ export function AccountJoinCardBody({
         );
     } catch (error) {
       setSelected(null);
-      setOpenError(actionError(error));
+      setStepError(actionError(error));
     } finally {
       operation.finish();
       setOpening(null);
@@ -417,12 +421,12 @@ export function AccountJoinCardBody({
           {tx("Opening {label} through Persi…", { label: openingLabel })}
         </p>
       ) : null}
-      {openError ? (
+      {stepError ? (
         <p role="alert" className="mt-2 text-xs text-destructive-foreground">
-          {openError}
+          {stepError}
         </p>
       ) : null}
-      {chosen && (loading || failed) ? (
+      {chosen && !allowing && (loading || failed) ? (
         <div className="mt-3 space-y-2">
           <p role="status" className="text-xs text-muted-foreground">
             {failed
@@ -453,12 +457,17 @@ export function AccountJoinCardBody({
           previous={previous}
           access={previous ? undefined : access}
           onAccessChange={previous ? undefined : setAccess}
-          onPendingChange={setAllowing}
+          onPendingChange={(next) => {
+            if (next) setStepError(null);
+            setAllowing(next);
+          }}
+          onFailed={setStepError}
           // First-run setup: the card states what Allow gives, so it asks once.
           confirm={!firstRun}
           leaveLabel={firstRun ? tx("Skip") : tx("Not now")}
           onLeave={leave}
           onGranted={(grant) => {
+            setStepError(null);
             const coordinatorLabel = name(chosen.environmentId, chosen.label);
             setSaved({ coordinator: chosen.environmentId, coordinatorLabel, ...grant });
             setSelected(null);
@@ -479,7 +488,6 @@ export function AccountJoinCardBody({
           lasts={tx("Until you stop it, here or on that machine.")}
           pending={false}
           unavailable={null}
-          error={null}
           onAllow={null}
           leaveLabel={firstRun ? tx("Skip") : tx("Not now")}
           onLeave={leave}
@@ -670,7 +678,7 @@ function JoinCardChosenAction({
 }: Parameters<typeof useIncomingWorkerAllow>[0] & { leaveLabel: string; onLeave: () => void }) {
   const tx = useTx();
   const { coordinatorLabel } = input;
-  const { access, setAccess, pending, error, unavailable, waitingCode, throughAccount, allow } =
+  const { access, setAccess, pending, unavailable, waitingCode, throughAccount, allow } =
     useIncomingWorkerAllow(input);
   return (
     <JoinCardAction
@@ -699,7 +707,6 @@ function JoinCardChosenAction({
           />
         )
       }
-      error={error}
       onAllow={() => void allow()}
       leaveLabel={leaveLabel}
       onLeave={onLeave}
@@ -717,7 +724,6 @@ function JoinCardAction({
   pending,
   unavailable,
   waiting = null,
-  error,
   onAllow,
   leaveLabel,
   onLeave,
@@ -732,7 +738,6 @@ function JoinCardAction({
   unavailable: string | null;
   /** The code the chosen machine wants typed on it, in place of `unavailable`. */
   waiting?: ReactNode;
-  error: string | null;
   onAllow: (() => void) | null;
   /** "Not now" in Settings, "Skip" in a first-run step. */
   leaveLabel: string;
@@ -819,11 +824,6 @@ function JoinCardAction({
       ) : unavailable ? (
         <p role="status" className="text-xs text-muted-foreground">
           {unavailable}
-        </p>
-      ) : null}
-      {error ? (
-        <p role="alert" className="text-xs text-destructive-foreground">
-          {error}
         </p>
       ) : null}
     </div>
