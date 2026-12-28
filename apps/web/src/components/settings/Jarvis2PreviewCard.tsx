@@ -205,7 +205,7 @@ function Jarvis2KeyRow({
             Save
           </Button>
           {configured ? (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={onRemove}>
+            <Button size="sm" variant="destructive-outline" disabled={busy} onClick={onRemove}>
               Remove
             </Button>
           ) : null}
@@ -982,7 +982,7 @@ export function Jarvis2PreviewCard({
                 {talkShortcut?.source === "jarvis2" ? (
                   <Button
                     size="sm"
-                    variant="ghost"
+                    variant="outline"
                     disabled={busy}
                     onClick={() => void patchConfig({ talkShortcut: null })}
                   >

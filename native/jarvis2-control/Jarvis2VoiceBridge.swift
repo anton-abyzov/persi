@@ -73,7 +73,8 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
     private lazy var localGate = Jarvis2LocalStartGate(callbackQueue: queue)
     private var localSession: Jarvis2LocalListenSession?
     #if LIVE_LOCAL_SPEECH
-    private var localBackend: LocalSpeechBackend?
+    /// A LocalSpeechBackend (macOS 14 and newer); held untyped so the helper still loads on macOS 12 and 13.
+    private var localBackend: AnyObject?
     #endif
 
     override init() {
@@ -251,6 +252,7 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
     /// Voice queue. Only after the weights for this folder were verified in this process.
     private func beginLocalRecognitionLocked() -> (ok: Bool, detail: String) {
         #if LIVE_LOCAL_SPEECH
+        guard #available(macOS 14, *) else { return (false, "parakeet_unavailable:needs_macos_14") }
         guard let directory = localDirectory,
               Jarvis2LocalSpeechAvailability.stillVerified(localVerifiedFingerprint, directory: directory)
         else {
@@ -262,7 +264,7 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
         teardownRecognitionLocked()
         let generation = listenGeneration
         let backend: LocalSpeechBackend
-        if let existing = localBackend, existing.directory == directory, existing.state != .failed {
+        if let existing = localBackend as? LocalSpeechBackend, existing.directory == directory, existing.state != .failed {
             backend = existing
         } else {
             backend = LocalSpeechBackend(directory: directory)

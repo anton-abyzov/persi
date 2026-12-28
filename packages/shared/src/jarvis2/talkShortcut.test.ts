@@ -45,16 +45,16 @@ describe("Jarvis 2 talk shortcut preference resolution", () => {
   it("validates the chord on patch and clears it with null", () => {
     expect(isJarvis2ShortcutShape("Control+Alt+H")).toBe(true);
     expect(isJarvis2ShortcutShape("Control+Alt")).toBe(false);
-    expect(applyJarvis2ConfigPatch(JARVIS2_DEFAULT_CONFIG, { talkShortcut: "Q" })).toMatchObject({
+    expect(applyJarvis2ConfigPatch(JARVIS2_DEFAULT_CONFIG, { talkShortcut: "Q" }, 1_000)).toMatchObject({
       ok: false,
       code: "invalid_shortcut",
     });
-    const set = applyJarvis2ConfigPatch(JARVIS2_DEFAULT_CONFIG, { talkShortcut: " Control+Alt+K " });
+    const set = applyJarvis2ConfigPatch(JARVIS2_DEFAULT_CONFIG, { talkShortcut: " Control+Alt+K " }, 1_000);
     expect(set.ok && set.config.talkShortcut).toBe("Control+Alt+K");
     if (set.ok) {
-      const cleared = applyJarvis2ConfigPatch(set.config, { talkShortcut: null });
+      const cleared = applyJarvis2ConfigPatch(set.config, { talkShortcut: null }, 1_000);
       expect(cleared.ok && cleared.config.talkShortcut).toBeNull();
-      const untouched = applyJarvis2ConfigPatch(set.config, { speakReplies: true });
+      const untouched = applyJarvis2ConfigPatch(set.config, { speakReplies: true }, 1_000);
       expect(untouched.ok && untouched.config.talkShortcut).toBe("Control+Alt+K");
     }
   });
