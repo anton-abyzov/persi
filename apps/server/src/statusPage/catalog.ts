@@ -746,11 +746,7 @@ function persiServices(feed: FeedReading | undefined, now: number): BuiltService
     name: "Persi services",
     level: feed === undefined || stale ? "unknown" : feed.level,
     detail:
-      feed === undefined
-        ? "Not checked yet."
-        : stale
-          ? "Persi status is out of date"
-          : feed.detail,
+      feed === undefined ? "Not checked yet." : stale ? "Persi status is out of date" : feed.detail,
     source: FEEDS.persi.label,
     sourceUrl: FEEDS.persi.pageUrl,
     dependents: ["Phone and browser access", "Sign-in", "App updates"],

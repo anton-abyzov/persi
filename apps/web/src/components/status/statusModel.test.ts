@@ -131,9 +131,10 @@ describe("status model", () => {
 
   it("shows only the reason, and no rows, when the public page is unreadable or out of date", () => {
     for (const detail of ["Could not read Persi status", "Persi status is out of date"]) {
-      expect(
-        persiServicesView([persi({ level: "unknown", detail, components: [] })]),
-      ).toEqual({ rows: [], message: detail });
+      expect(persiServicesView([persi({ level: "unknown", detail, components: [] })])).toEqual({
+        rows: [],
+        message: detail,
+      });
     }
   });
 
