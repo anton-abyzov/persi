@@ -13,11 +13,16 @@
  *   `cancelTurn` (keeping the HUD and takeover monitor active) on `cancelled_screen_changed`.
  * - Deterministic safety gate using the REAL OS foreground app + AX element under pointer +
  *   screenshot-to-display coordinate conversion; stops batch on the first failed step.
+ * - Bounded multi-step look-act-look loop (step, wall-time and repeated-plan budgets); every
+ *   step re-captures, re-plans and reclassifies, and approvals never carry between steps.
  */
 import { persiDestinationById } from "@specweave-studio/shared/jarvis2/persiKnowledge";
 import type { Jarvis2TextParserId } from "@specweave-studio/shared/jarvis2/protocol";
 import {
   JARVIS2_INSTANT_REPEAT_WINDOW_MS,
+  JARVIS2_LOOP_MAX_IDENTICAL_PLANS,
+  JARVIS2_LOOP_MAX_STEPS,
+  JARVIS2_LOOP_MAX_WALL_MS,
   Jarvis2LayoutCache,
   classifyJarvis2Action,
   formatJarvis2ApprovalSummary,
@@ -27,6 +32,7 @@ import {
   type Jarvis2LayoutOrientation,
   type Jarvis2NativeElementInfo,
   type Jarvis2ProposedAction,
+  type Jarvis2StepHistoryEntry,
   type Jarvis2TakeoverReason,
 } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
 import type {
@@ -100,6 +106,52 @@ export interface Jarvis2TurnPlan {
   readonly actions: readonly Jarvis2ProposedAction[];
   readonly discoveredLayout?: Jarvis2LayoutOrientation | undefined;
   readonly planError?: string | undefined;
+  /** `false` asks for another look-act-look step; absent (legacy) or `true` ends the turn. */
+  readonly done?: boolean | undefined;
+  readonly progressNote?: string | undefined;
+}
+
+export type Jarvis2LoopBudgetReason = "max_steps" | "wall_time" | "repeated_plan";
+
+export interface Jarvis2LoopBudget {
+  readonly maxSteps?: number;
+  readonly maxWallMs?: number;
+  readonly maxIdenticalPlans?: number;
+}
+
+export interface Jarvis2StepProgress {
+  readonly step: number;
+  readonly maxSteps: number;
+  readonly actionCount: number;
+  readonly final: boolean;
+  readonly note: string;
+}
+
+export interface Jarvis2PlanRequestInput {
+  readonly transcript: string;
+  readonly look: Jarvis2ScreenLook;
+  readonly cachedLayout: Jarvis2LayoutOrientation | null;
+  readonly signal: AbortSignal;
+  /** 1-based loop step; prior steps' concise history (no screenshots). */
+  readonly stepIndex: number;
+  readonly stepHistory: readonly Jarvis2StepHistoryEntry[];
+}
+
+/** Ids are ignored so a planner that renumbers the same actions still counts as repeating. */
+export function jarvis2PlanSignature(plan: Jarvis2TurnPlan): string {
+  return JSON.stringify(
+    plan.actions.map((a) => [
+      a.kind,
+      a.targetApp ?? null,
+      a.label ?? null,
+      a.text ?? null,
+      a.hotkey ?? null,
+      a.x ?? null,
+      a.y ?? null,
+      a.deltaX ?? null,
+      a.deltaY ?? null,
+    ]),
+  );
 }
 
 export interface Jarvis2TurnOutcome {
@@ -113,11 +165,15 @@ export interface Jarvis2TurnOutcome {
     | "denied_approval"
     | "action_failed"
     | "planner_error"
-    | "cancelled_screen_changed";
+    | "cancelled_screen_changed"
+    | "budget_exhausted";
   readonly executedActionIds: readonly string[];
   readonly usedLayoutCache: boolean;
   readonly replyText: string;
   readonly takeoverReason?: Jarvis2TakeoverReason;
+  readonly budgetReason?: Jarvis2LoopBudgetReason;
+  /** Planner steps run when the turn used more than one step or stopped on a budget. */
+  readonly stepsRun?: number;
   readonly timingMs: {
     readonly captureMs: number;
     readonly plannerMs: number;
@@ -235,12 +291,11 @@ export class Jarvis2TurnEngine {
   private readonly onSessionStop:
     | ((reason: Jarvis2TakeoverReason) => Promise<void> | void)
     | undefined;
-  private readonly requestPlan: (input: {
-    readonly transcript: string;
-    readonly look: Jarvis2ScreenLook;
-    readonly cachedLayout: Jarvis2LayoutOrientation | null;
-    readonly signal: AbortSignal;
-  }) => Promise<Jarvis2TurnPlan>;
+  private readonly requestPlan: (input: Jarvis2PlanRequestInput) => Promise<Jarvis2TurnPlan>;
+  private readonly loopMaxSteps: number;
+  private readonly loopMaxWallMs: number;
+  private readonly loopMaxIdenticalPlans: number;
+  private readonly onStepProgress: ((progress: Jarvis2StepProgress) => void) | undefined;
   private readonly awaitPhysicalApproval: (
     action: Jarvis2ProposedAction,
     reason: string,
@@ -273,12 +328,9 @@ export class Jarvis2TurnEngine {
     readonly layoutCache?: Jarvis2LayoutCache;
     readonly nowMs: () => number;
     readonly onSessionStop?: (reason: Jarvis2TakeoverReason) => Promise<void> | void;
-    readonly requestPlan: (input: {
-      readonly transcript: string;
-      readonly look: Jarvis2ScreenLook;
-      readonly cachedLayout: Jarvis2LayoutOrientation | null;
-      readonly signal: AbortSignal;
-    }) => Promise<Jarvis2TurnPlan>;
+    readonly requestPlan: (input: Jarvis2PlanRequestInput) => Promise<Jarvis2TurnPlan>;
+    readonly loopBudget?: Jarvis2LoopBudget;
+    readonly onStepProgress?: (progress: Jarvis2StepProgress) => void;
     readonly awaitPhysicalApproval: (
       action: Jarvis2ProposedAction,
       reason: string,
@@ -307,6 +359,13 @@ export class Jarvis2TurnEngine {
     this.requestPlan = options.requestPlan;
     this.awaitPhysicalApproval = options.awaitPhysicalApproval;
     this.navigatePersi = options.navigatePersi;
+    this.loopMaxSteps = Math.max(1, options.loopBudget?.maxSteps ?? JARVIS2_LOOP_MAX_STEPS);
+    this.loopMaxWallMs = Math.max(1, options.loopBudget?.maxWallMs ?? JARVIS2_LOOP_MAX_WALL_MS);
+    this.loopMaxIdenticalPlans = Math.max(
+      2,
+      options.loopBudget?.maxIdenticalPlans ?? JARVIS2_LOOP_MAX_IDENTICAL_PLANS,
+    );
+    this.onStepProgress = options.onStepProgress;
   }
 
   get isStopped(): boolean {
@@ -653,13 +712,68 @@ export class Jarvis2TurnEngine {
       const transcriptForPlanner =
         instant.kind === "needs_planner" ? instant.transcript : rawTranscript.trim();
 
+      // Bounded look-act-look loop. Every step captures a fresh look, asks the planner again and
+      // reclassifies each returned action; nothing (approvals, baselines, switched-app
+      // expectations) carries over between steps. A plan without `done` is a single step.
+      const executedActionIds: string[] = [];
+      const stepHistory: Jarvis2StepHistoryEntry[] = [];
+      let usedLayoutCache = false;
+      let captureMs = 0;
+      let plannerMs = 0;
+      let previousPlanSignature: string | null = null;
+      let identicalPlanStreak = 0;
+
+      const budgetOutcome = async (
+        reason: Jarvis2LoopBudgetReason,
+        stepsRun: number,
+      ): Promise<Jarvis2TurnOutcome> => {
+        const msg =
+          reason === "max_steps"
+            ? `Stopped after ${stepsRun} steps; the task may not be finished.`
+            : reason === "wall_time"
+              ? "Stopped because the task ran out of time; it may not be finished."
+              : "Stopped because the plan kept repeating without progress.";
+        await this.maybeSpeak(msg, turnController.signal);
+        if (isAborted()) {
+          return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+        }
+        return {
+          status: "budget_exhausted",
+          executedActionIds,
+          usedLayoutCache,
+          replyText: msg,
+          budgetReason: reason,
+          stepsRun,
+          timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+        };
+      };
+
+      let stepsRun = 0;
+      // Checked before each capture, plan and action, and after every awaited helper or planner
+      // call: a result that arrives after Stop, takeover or the deadline is dropped.
+      const stopIfNeeded = async (): Promise<Jarvis2TurnOutcome | null> => {
+        if (isAborted()) {
+          return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+        }
+        if (this.nowMs() - startMs >= this.loopMaxWallMs) {
+          return await budgetOutcome("wall_time", stepsRun);
+        }
+        return null;
+      };
+
+      for (let step = 1; ; step++) {
+        if (step > this.loopMaxSteps) {
+          return await budgetOutcome("max_steps", stepsRun);
+        }
+        const beforeCapture = await stopIfNeeded();
+        if (beforeCapture !== null) return beforeCapture;
+
       const captureStart = this.nowMs();
       const look = await this.adapter.captureLook(true);
-      const captureMs = this.nowMs() - captureStart;
+        captureMs += this.nowMs() - captureStart;
 
-      if (isAborted()) {
-        return haltedOutcome([], false, captureMs, 0);
-      }
+        const afterCapture = await stopIfNeeded();
+        if (afterCapture !== null) return afterCapture;
 
       const cachedLayout =
         look.layoutOrientation ??
@@ -670,7 +784,7 @@ export class Jarvis2TurnEngine {
           look.viewportHeight,
           this.nowMs(),
         );
-      const usedLayoutCache = cachedLayout !== null;
+        if (cachedLayout !== null) usedLayoutCache = true;
 
       const plannerStart = this.nowMs();
       let plan: Jarvis2TurnPlan;
@@ -680,33 +794,60 @@ export class Jarvis2TurnEngine {
           look,
           cachedLayout,
           signal: turnController.signal,
+            stepIndex: step,
+            stepHistory: [...stepHistory],
         });
       } catch (err) {
         if (isAborted()) {
-          return haltedOutcome([], usedLayoutCache, captureMs, this.nowMs() - plannerStart);
+            return haltedOutcome(
+              executedActionIds,
+              usedLayoutCache,
+              captureMs,
+              plannerMs + (this.nowMs() - plannerStart),
+            );
         }
         throw err;
       }
-      const plannerMs = this.nowMs() - plannerStart;
+        plannerMs += this.nowMs() - plannerStart;
+        stepsRun = step;
 
-      if (isAborted()) {
-        return haltedOutcome([], usedLayoutCache, captureMs, plannerMs);
-      }
+        const afterPlan = await stopIfNeeded();
+        if (afterPlan !== null) return afterPlan;
 
-      if (plan.planError !== undefined && plan.planError.length > 0 && plan.actions.length === 0) {
+        if (
+          plan.planError !== undefined &&
+          plan.planError.length > 0 &&
+          plan.actions.length === 0
+        ) {
         const errReply = plan.replyText || plan.planError;
         await this.maybeSpeak(errReply, turnController.signal);
         if (isAborted()) {
-          return haltedOutcome([], usedLayoutCache, captureMs, plannerMs);
+            return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
         }
         return {
           status: "planner_error",
-          executedActionIds: [],
+            executedActionIds,
           usedLayoutCache,
           replyText: errReply,
           timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
         };
       }
+
+        const planSignature = jarvis2PlanSignature(plan);
+        identicalPlanStreak = planSignature === previousPlanSignature ? identicalPlanStreak + 1 : 1;
+        previousPlanSignature = planSignature;
+        if (identicalPlanStreak >= this.loopMaxIdenticalPlans) {
+          return await budgetOutcome("repeated_plan", stepsRun);
+        }
+
+        const isFinalStep = plan.done !== false;
+        this.onStepProgress?.({
+          step,
+          maxSteps: this.loopMaxSteps,
+          actionCount: plan.actions.length,
+          final: isFinalStep,
+          note: plan.progressNote ?? "",
+        });
 
       if (plan.discoveredLayout !== undefined) {
         this.layoutCache.put(plan.discoveredLayout, this.nowMs());
@@ -720,7 +861,7 @@ export class Jarvis2TurnEngine {
         baseHash: baseScreenHashOf(look.screenHash),
       };
       let expectedSwitchedApp: string | null = null;
-      const executedActionIds: string[] = [];
+        const stepRecord: Jarvis2StepHistoryEntry["actions"][number][] = [];
 
       const cancelForScreenChange = async (msg: string): Promise<Jarvis2TurnOutcome> => {
         if (this.adapter.cancelTurn !== undefined) {
@@ -739,9 +880,8 @@ export class Jarvis2TurnEngine {
       };
 
       for (const rawAction of plan.actions) {
-        if (isAborted()) {
-          return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
-        }
+          const beforeAction = await stopIfNeeded();
+          if (beforeAction !== null) return beforeAction;
 
         const action = scaleClickActionToDisplayPoints(rawAction, look);
 
@@ -750,9 +890,8 @@ export class Jarvis2TurnEngine {
         // unreadable.
         if (this.adapter.screenFingerprint !== undefined) {
           const current = await this.adapter.screenFingerprint();
-          if (isAborted()) {
-            return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
-          }
+            const afterFingerprint = await stopIfNeeded();
+            if (afterFingerprint !== null) return afterFingerprint;
           if (current === null) {
             return await cancelForScreenChange(
               "Cancelled remaining actions because screen state could not be verified.",
@@ -789,9 +928,8 @@ export class Jarvis2TurnEngine {
         ) {
           elementUnderPointerChecked = true;
           elementInfo = await this.adapter.elementAtPoint(action.x, action.y);
-          if (isAborted()) {
-            return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
-          }
+            const afterElement = await stopIfNeeded();
+            if (afterElement !== null) return afterElement;
         }
 
         const safetyContext: Jarvis2ActionSafetyContext = {
@@ -820,6 +958,7 @@ export class Jarvis2TurnEngine {
         }
 
         if (verdict.decision === "confirm_physical_click") {
+            // A physical-click approval covers only this one action in this one step.
           const approvalSummary = formatJarvis2ApprovalSummary(action, safetyContext);
           const decision = await this.awaitPhysicalApproval(
             action,
@@ -854,9 +993,8 @@ export class Jarvis2TurnEngine {
           }
         }
 
-        if (isAborted()) {
-          return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
-        }
+          const beforeDispatch = await stopIfNeeded();
+          if (beforeDispatch !== null) return beforeDispatch;
 
         // Moving within Persi ends the turn: once Persi is in front nothing else runs, so no
         // later step can click, type or scroll in Persi's windows.
@@ -906,6 +1044,14 @@ export class Jarvis2TurnEngine {
           };
         }
         executedActionIds.push(action.id);
+          stepRecord.push({
+            kind: action.kind,
+            ...(action.label !== undefined ? { label: action.label } : {}),
+            ...(action.targetApp !== undefined ? { targetApp: action.targetApp } : {}),
+            outcome: receipt.detail.trim().length > 0 ? receipt.detail.slice(0, 120) : "ok",
+          });
+          const afterDispatch = await stopIfNeeded();
+          if (afterDispatch !== null) return afterDispatch;
         if ((action.kind === "open_app" || action.kind === "focus_app") && action.targetApp) {
           expectedSwitchedApp = action.targetApp;
         } else if (this.adapter.screenFingerprint !== undefined) {
@@ -936,14 +1082,23 @@ export class Jarvis2TurnEngine {
         return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
       }
 
+        if (isFinalStep) {
       await this.maybeSpeak(plan.replyText, turnController.signal);
       return {
         status: "completed_planned",
         executedActionIds,
         usedLayoutCache,
         replyText: plan.replyText,
+            ...(step > 1 ? { stepsRun: step } : {}),
         timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
       };
+        }
+        stepHistory.push({
+          step,
+          ...(plan.progressNote ? { progressNote: plan.progressNote } : {}),
+          actions: stepRecord,
+        });
+      }
     } finally {
       if (this.activeTurnController === turnController) {
         this.activeTurnController = null;

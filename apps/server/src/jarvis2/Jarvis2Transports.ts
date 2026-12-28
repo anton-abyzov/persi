@@ -26,7 +26,7 @@ const PLANNER_TIMEOUT_MS = 20_000;
 const DEFAULT_LOCAL_BASE_URL = "http://127.0.0.1:11434/v1";
 
 const JSON_RESPONSE_FORMAT_INSTRUCTIONS = [
-  'Return strictly valid JSON with shape: {"replyText": "<under 15 words>", "actions": [{"id": "s1", "kind": "open_app|focus_app|click|type_text|hotkey|scroll|navigate_persi", "targetApp": "...", "label": "...", "text": "...", "hotkey": "...", "x": 0, "y": 0, "deltaX": 0, "deltaY": 0, "irreversibleHint": false, "destination": "<navigate_persi only: a destination id from the Persi list>"}]}',
+  'Return strictly valid JSON with shape: {"replyText": "<under 15 words>", "actions": [{"id": "s1", "kind": "open_app|focus_app|click|type_text|hotkey|scroll|navigate_persi", "targetApp": "...", "label": "...", "text": "...", "hotkey": "...", "x": 0, "y": 0, "deltaX": 0, "deltaY": 0, "irreversibleHint": false, "destination": "<navigate_persi only: a destination id from the Persi list>"}], "done": true, "progressNote": "<short note on progress>"}',
   "Only emit executable Mac primitives grounded in the visible screenshot or AX summary. Always include a descriptive label on clicks, and set irreversibleHint=true for sending, deleting, paying, submitting auth, or changing settings. If no action is needed, return an empty actions array.",
   "navigate_persi takes only destination (an id from the Persi destination list, never a path or link) and must be the last action.",
 ].join("\n");

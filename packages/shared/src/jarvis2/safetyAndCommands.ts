@@ -70,6 +70,10 @@ const Jarvis2ServerPlanResponseSchema = Schema.Struct({
   refusedReason: Schema.optional(Schema.String),
   replyText: Schema.optional(Schema.String),
   actions: Schema.optional(Schema.Array(Jarvis2CheckedActionSchema)),
+  // Multi-step loop: `done: false` asks for another look-act-look step. A plan without `done`
+  // (older servers and planners) is a single-step plan and ends the turn after its actions.
+  done: Schema.optional(Schema.Boolean),
+  progressNote: Schema.optional(Schema.String),
 });
 export type Jarvis2ServerPlanResponse = typeof Jarvis2ServerPlanResponseSchema.Type;
 
@@ -1498,6 +1502,8 @@ const VALID_ACTION_KINDS = new Set<Jarvis2ActionKind>([
 export interface Jarvis2ParsedPlannerOutput {
   readonly replyText: string;
   readonly actions: readonly Jarvis2ProposedAction[];
+  readonly done?: boolean;
+  readonly progressNote?: string;
 }
 
 /**
@@ -1552,5 +1558,60 @@ export function parseJarvis2PlannerJson(rawText: string): Jarvis2ParsedPlannerOu
     };
     actions.push(action);
   }
-  return { replyText, actions };
+  const progressNote =
+    typeof obj.progressNote === "string" ? obj.progressNote.trim().slice(0, 160) : "";
+  return {
+    replyText,
+    actions,
+    ...(typeof obj.done === "boolean" ? { done: obj.done } : {}),
+    ...(progressNote.length > 0 ? { progressNote } : {}),
+  };
+}
+
+/** Multi-step loop budgets (old live agent allowed 60 turns / 15 min; Jarvis 2 is tighter). */
+export const JARVIS2_LOOP_MAX_STEPS = 12;
+export const JARVIS2_LOOP_MAX_WALL_MS = 5 * 60_000;
+/** Stop when this many consecutive plans are identical (the planner is not making progress). */
+export const JARVIS2_LOOP_MAX_IDENTICAL_PLANS = 2;
+/** Prior steps sent back to the planner: the most recent ones only, never screenshots. */
+export const JARVIS2_LOOP_HISTORY_MAX_STEPS = 8;
+const JARVIS2_LOOP_HISTORY_MAX_ACTIONS = 12;
+
+export const Jarvis2StepHistoryEntrySchema = Schema.Struct({
+  step: Schema.Number,
+  progressNote: Schema.optional(Schema.String),
+  actions: Schema.Array(
+    Schema.Struct({
+      kind: Schema.String,
+      label: Schema.optional(Schema.String),
+      targetApp: Schema.optional(Schema.String),
+      outcome: Schema.String,
+    }),
+  ),
+});
+export type Jarvis2StepHistoryEntry = typeof Jarvis2StepHistoryEntrySchema.Type;
+
+function clipHistoryText(raw: string, max: number): string {
+  const flat = raw.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+/**
+ * Concise prior-step history for the planner prompt: step number, progress note and each
+ * action's kind, label, target app and outcome. Typed text and screenshots are never included.
+ */
+export function formatJarvis2StepHistory(history: readonly Jarvis2StepHistoryEntry[]): string {
+  const recent = history.slice(-JARVIS2_LOOP_HISTORY_MAX_STEPS);
+  const lines: string[] = [];
+  for (const entry of recent) {
+    const actions = entry.actions.slice(0, JARVIS2_LOOP_HISTORY_MAX_ACTIONS).map((a) => {
+      const target = a.targetApp ? ` ${clipHistoryText(a.targetApp, 40)}` : "";
+      const label = a.label ? ` "${clipHistoryText(a.label, 60)}"` : "";
+      return `${clipHistoryText(a.kind, 24)}${target}${label} -> ${clipHistoryText(a.outcome, 80)}`;
+    });
+    const note = entry.progressNote ? ` (${clipHistoryText(entry.progressNote, 160)})` : "";
+    const body = actions.length > 0 ? actions.join("; ") : "no actions";
+    lines.push(`Step ${Math.round(entry.step)}${note}: ${body}`);
+  }
+  return lines.join("\n");
 }
