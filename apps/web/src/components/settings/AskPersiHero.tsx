@@ -137,7 +137,7 @@ export function AskPersiHero({
   busy?: boolean;
   playing?: boolean;
   onMic?: () => void;
-  /** A phrase to try, shown under the character as a suggestion. Without it the hero has no microphone. */
+  /** A phrase to try, shown under the character only while the microphone is listening. */
   phrase?: string;
   /** A shorter hero for the access page. */
   compact?: boolean;
@@ -624,14 +624,9 @@ export function AskPersiHero({
           <circle data-planet="" r="4.5" fill="var(--ask-orbit)" />
         </svg>
       </div>
-      {phrase && (
-        <p
-          className={cn(
-            "absolute inset-x-0 top-32 z-10 text-center text-base leading-6 motion-safe:transition-colors",
-            listening ? "font-semibold text-foreground" : "font-medium text-muted-foreground",
-          )}
-        >
-          {/* A suggestion, labelled as one: what the person said is shown under "You said". */}
+      {phrase && listening && (
+        <p className="absolute inset-x-0 top-32 z-10 text-center text-base leading-6 font-semibold text-foreground motion-safe:transition-colors">
+          {/* Only shown once the microphone is actively listening; what the person said appears under "You said". */}
           <span className="me-1.5 text-compact font-normal text-muted-foreground">
             {tx("Try saying")}
           </span>

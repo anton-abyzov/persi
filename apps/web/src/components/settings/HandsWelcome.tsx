@@ -185,6 +185,8 @@ const OFFERED: readonly Preset[] = LIVE_AGENT_VISION_MODELS.filter((p) => !p.ret
 const PLAN = "codex-plan";
 /** How long a first setup waits for the plan check before it shows the model page. */
 const PLAN_SETUP_WAIT_MS = 5_000;
+/** How long "Getting ready…" waits for the microphone check to start before offering a retry. */
+export const VOICE_CHECK_START_TIMEOUT_MS = 15_000;
 const OPENAI_KEYS_URL = "https://platform.openai.com/api-keys";
 const FIRST_SHORTCUTS = ["Control+Alt+H", "Control+Alt+K", "Control+Alt+J"];
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -543,6 +545,7 @@ export function HandsSteps({
   const practiceTask = useRef<Promise<void> | null>(null);
   const [practicing, setPracticing] = useState(false);
   const practiceTicket = useRef(0);
+  const cancelStartTimeout = useRef<(() => void) | null>(null);
   // The task holding the lock, set with it: a Try the mic click during a passive read waits for it.
   const holder = useRef<{ kind: "working" | "recheck"; done: Promise<void> } | null>(null);
   // A voice check that is waiting for that read and has not opened the microphone.
@@ -991,6 +994,8 @@ export function HandsSteps({
     return () => {
       active.current = false;
       practiceTicket.current++;
+      cancelStartTimeout.current?.();
+      cancelStartTimeout.current = null;
     };
   }, [bridge]);
   useEffect(() => {
@@ -1149,6 +1154,7 @@ export function HandsSteps({
     if (waitingForRead.current && practiceTask.current) {
       const task = practiceTask.current;
       waitingForRead.current = false;
+      cancelStartTimeout.current?.();
       const ticket = ++practiceTicket.current;
       setPhase("stopping");
       setSaid("");
@@ -1167,6 +1173,7 @@ export function HandsSteps({
     // Reserve a single continuation synchronously, before React updates the footer.
     lock.current = true;
     setActivity("working");
+    cancelStartTimeout.current?.();
     const ticket = ++practiceTicket.current;
     voicePractice.stop();
     setPhase("stopping");
@@ -1318,16 +1325,46 @@ export function HandsSteps({
     if (lock.current && (action !== "voiceCheck" || read?.kind !== "recheck")) return;
     const ticket = ++practiceTicket.current;
     const current = () => active.current && practiceTicket.current === ticket;
+    let timeoutTicket: number | null = null;
+    let startTimer: ReturnType<typeof setTimeout> | null = null;
+    let rejectStart: (() => void) | null = null;
+    const startAborted = new Promise<never>((_, reject) => {
+      rejectStart = () => reject(new Error("voice-check-start-timeout"));
+    });
+    // Prevent an unhandled rejection if the timeout fires between awaits.
+    void startAborted.catch(() => undefined);
+    const clearStartTimer = () => {
+      if (startTimer !== null) {
+        clearTimeout(startTimer);
+        startTimer = null;
+      }
+    };
+    const armStartTimer = () => {
+      clearStartTimer();
+      startTimer = setTimeout(() => {
+        startTimer = null;
+        if (!current()) return;
+        timeoutTicket = ++practiceTicket.current;
+        waitingForRead.current = false;
+        voicePractice.stop();
+        rejectStart?.();
+      }, VOICE_CHECK_START_TIMEOUT_MS);
+    };
+    const raceStart = <T,>(pending: Promise<T>): Promise<T> =>
+      Promise.race([pending, startAborted]);
+    cancelStartTimeout.current = clearStartTimer;
     setPracticing(true);
     setError("");
     setPhase("preparing");
     setSaid("");
     level.current = 0;
+    armStartTimer();
     async function listen() {
       if (page === "welcome") {
-        const fresh = await bridge.permissions();
+        const fresh = await raceStart(bridge.permissions());
         if (!current()) return;
         if (!fresh.ok) {
+          clearStartTimer();
           fail(fresh.error);
           setPhase(null);
           return;
@@ -1337,6 +1374,7 @@ export function HandsSteps({
           fresh.value.permissions.microphone !== "granted" ||
           !voiceGrantMet(fresh.value.permissions.speech)
         ) {
+          clearStartTimer();
           // The try ends on its own result, with the rows that fix it below.
           setPhase("noPermission");
           setShowVoiceAccess(true);
@@ -1348,42 +1386,48 @@ export function HandsSteps({
       let failed = false;
       // Sound reached the helper: the level moved or words began to arrive.
       let sound = false;
-      const result = await voicePractice.start(action, () => {}, {
-        mode: reply ? "reply" : "silent",
-        onSignal: (signal) => {
-          if (!current()) return;
-          if (typeof signal === "number") {
-            level.current = signal / 100;
-            if (signal >= 15) sound = true;
-            return;
-          }
-          const words = practiceSaid(signal);
-          if (words !== null) {
-            // Only shown. Nothing here reads the words to decide anything.
-            if (!heard) setSaid(words);
-            return;
-          }
-          const next = practicePhase(signal);
-          if (next === null) return;
-          if (next === "playbackFailed") {
-            failed = true;
-            setPlaying(false);
-            setError(tx("I heard you, but couldn’t play the reply. Check your audio output."));
-            return;
-          }
-          if (heard) return;
-          const outcome = hearingOutcome(next);
-          heard = outcome === "words";
-          if (heard && reply) setPlaying(true);
-          if (next === "recognizing") sound = true;
-          // An ending without words keeps its own text: it is never restated as "no words".
-          if (outcome !== null && !heard) {
-            failed = true;
-            setSaid("");
-          }
-          setPhase(next);
-        },
-      });
+      const result = await raceStart(
+        voicePractice.start(action, () => {}, {
+          mode: reply ? "reply" : "silent",
+          onSignal: (signal) => {
+            if (!current()) return;
+            if (typeof signal === "number") {
+              level.current = signal / 100;
+              if (signal >= 15) sound = true;
+              return;
+            }
+            const words = practiceSaid(signal);
+            if (words !== null) {
+              // Only shown. Nothing here reads the words to decide anything.
+              if (!heard) setSaid(words);
+              return;
+            }
+            const next = practicePhase(signal);
+            if (next === null) return;
+            if (next === "playbackFailed") {
+              failed = true;
+              setPlaying(false);
+              setError(tx("I heard you, but couldn’t play the reply. Check your audio output."));
+              return;
+            }
+            // The microphone started listening or ended with an outcome: stop waiting to start.
+            clearStartTimer();
+            if (heard) return;
+            const outcome = hearingOutcome(next);
+            heard = outcome === "words";
+            if (heard && reply) setPlaying(true);
+            if (next === "recognizing") sound = true;
+            // An ending without words keeps its own text: it is never restated as "no words".
+            if (outcome !== null && !heard) {
+              failed = true;
+              setSaid("");
+            }
+            if (next === "noPermission") setShowVoiceAccess(true);
+            setPhase(next);
+          },
+        }),
+      );
+      clearStartTimer();
       if (!current() || !result) return;
       if (!result.ok) {
         setSaid("");
@@ -1391,7 +1435,9 @@ export function HandsSteps({
           // Still checking while macOS is read again: never the resting screen in between, and
           // never "Listening…" once the microphone is off.
           setPhase("preparing");
-          const latest = await bridge.permissions();
+          armStartTimer();
+          const latest = await raceStart(bridge.permissions());
+          clearStartTimer();
           if (!current()) return;
           if (latest.ok) {
             recordReport(latest.value);
@@ -1433,14 +1479,19 @@ export function HandsSteps({
     async function begin() {
       if (read) {
         waitingForRead.current = true;
-        await read.done;
+        await raceStart(read.done);
         if (!current()) return;
         waitingForRead.current = false;
       }
       await listen();
     }
-    practiceTask.current = begin()
+    const task = begin()
       .catch(() => {
+        if (timeoutTicket !== null && active.current && practiceTicket.current === timeoutTicket) {
+          setPhase("startTimeout");
+          setSaid("");
+          return;
+        }
         if (current()) {
           setPhase(null);
           setSaid("");
@@ -1448,7 +1499,9 @@ export function HandsSteps({
         }
       })
       .finally(() => {
-        practiceTask.current = null;
+        clearStartTimer();
+        if (cancelStartTimeout.current === clearStartTimer) cancelStartTimeout.current = null;
+        if (practiceTask.current === task) practiceTask.current = null;
         waitingForRead.current = false;
         // A try that ended with nothing to show says so, and Try again works.
         if (current())
@@ -1457,12 +1510,13 @@ export function HandsSteps({
               ? "unavailable"
               : now,
           );
-        if (active.current) {
+        if (active.current && practiceTask.current === null) {
           setPlaying(false);
           setPracticing(false);
           if (recheckQueued.current) recheckSoon();
         }
       });
+    practiceTask.current = task;
   }
   /** A saved model goes on to access, or back to the summary when it was opened from there. */
   async function afterSave(next: Setup | undefined) {
@@ -1887,7 +1941,7 @@ export function HandsSteps({
       phase,
       page: page === "sample" ? "sample" : "welcome",
       playing,
-      needsAccess: (showVoiceAccess || voiceRowsKept) && !voiceReady,
+      needsAccess: (page === "sample" ? !!report : showVoiceAccess || voiceRowsKept) && !voiceReady,
       localSpeech: localSpeechFlag && choosesLocalSpeech(config ?? null),
       speechBackupOnly,
       keys: config?.shortcut ? keysOf(config.shortcut) : "",

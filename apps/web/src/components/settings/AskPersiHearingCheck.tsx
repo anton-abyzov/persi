@@ -5,7 +5,7 @@ import { useTx } from "../../i18n";
 import { platformTx } from "./liveAgentBridge";
 
 /** Where the welcome window's voice check stands: a signal from the helper, or our own. */
-export type HearingPhase = PracticePhase | "preparing" | "stopping" | null;
+export type HearingPhase = PracticePhase | "preparing" | "stopping" | "startTimeout" | null;
 
 /**
  * How one voice check ended. `words`: speech was recognized. `noWords`: sound, but no words came
@@ -19,6 +19,7 @@ export type HearingOutcome =
   | "noPermission"
   | "noRecognizer"
   | "noMicrophone"
+  | "startTimeout"
   | "unavailable"
   | null;
 
@@ -35,6 +36,7 @@ export function hearingOutcome(phase: HearingPhase): HearingOutcome {
     case "noPermission":
     case "noRecognizer":
     case "noMicrophone":
+    case "startTimeout":
     case "unavailable":
       return phase;
     default:
@@ -109,11 +111,13 @@ export function hearingCheckCopy(
                     ? tx("Speech recognition isn’t ready on this Mac")
                     : outcome === "noMicrophone"
                       ? tx("No microphone found")
-                      : outcome === "unavailable"
-                        ? tx("Speech is unavailable")
-                        : at.page === "sample"
-                          ? tx("Hear a sample reply")
-                          : tx("Welcome to {name}", { name });
+                      : outcome === "startTimeout"
+                        ? tx("Microphone didn’t start in time")
+                        : outcome === "unavailable"
+                          ? tx("Speech is unavailable")
+                          : at.page === "sample"
+                            ? tx("Hear a sample reply")
+                            : tx("Welcome to {name}", { name });
   if (phase === "preparing")
     return {
       title,
@@ -196,6 +200,13 @@ export function hearingCheckCopy(
             "No microphone is sending sound. Connect one or choose it in System Settings > Sound > Input, then try again.",
           ),
     };
+  if (outcome === "startTimeout")
+    return {
+      title,
+      hint: tx(
+        "Starting the microphone on this Mac took too long. Check that no other app is using it, then try again.",
+      ),
+    };
   if (outcome === "unavailable")
     return {
       title,
@@ -211,7 +222,9 @@ export function hearingCheckCopy(
       hint:
         outcome === "words"
           ? tx("Your microphone is off. You can try another voice or go back.")
-          : tx("Choose a voice, then ask “Can you hear me?” This only plays a sample."),
+          : at.needsAccess
+            ? tx("Allow voice on this Mac to try a sample reply.")
+            : tx("Choose a voice, then ask “Can you hear me?” This only plays a sample."),
     };
   if (at.needsAccess)
     return { title, hint: tx("Allow voice on this Mac to try it, or continue without it.") };
