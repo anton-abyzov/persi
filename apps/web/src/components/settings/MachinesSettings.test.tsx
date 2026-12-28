@@ -257,6 +257,7 @@ function OpenCardsPanel() {
 }
 import { requestConfirmDialog } from "../../confirmDialog";
 import { toastManager } from "../ui/toast";
+import { teamRulesMachineLock } from "../../teamRules/teamRulesView";
 
 const machine = (
   environmentId: EnvironmentId,
@@ -656,8 +657,9 @@ describe("the access level on the outgoing line", () => {
     onConfirm: vi.fn(),
     ...extra,
   });
-  const mount = async (line: OutgoingAccessLine | null) => {
+  const mount = async (line: OutgoingAccessLine | null, arrange?: () => void) => {
     setUp();
+    arrange?.();
     runtime.nicknames = { [m4]: "Studio Mac", [m3]: "Work laptop" };
     runtime.fleet = {
       ...(runtime.fleet as object),
@@ -728,6 +730,27 @@ describe("the access level on the outgoing line", () => {
     expect(level(outgoing)!.hasAttribute("data-disabled")).toBe(true);
     expect(outgoing.querySelector("[data-direction-action]")).toBeNull();
     expect(outgoing.textContent).toContain("Changing this needs Manage access on this machine.");
+    await done();
+  });
+
+  it("says a team rule that stops both Connect and the level once, on the line", async () => {
+    const teamRules = {
+      status: "active",
+      owner: "Acme",
+      fingerprint: "aaaaaaaaaaaa",
+      reach: { machines: "same-rules" },
+    } as const;
+    const lock = teamRulesMachineLock(teamRules, { label: "MacBook Pro", fingerprint: undefined })!;
+    const { card, outgoing, done } = await mount(
+      access({ lock, lockMessage: lock.message }),
+      // Not saved in this browser, so the row has a Connect the same rule turns off.
+      () => {
+        runtime.environments = [{ ...environment(m4, "M4MAX"), serverConfig: { teamRules } }];
+      },
+    );
+    expect(card.querySelector("[data-team-rules-locked]")!.textContent).toMatch(/Connect/u);
+    expect(card.textContent!.split(lock.message)).toHaveLength(2);
+    expect(outgoing.textContent).toContain(lock.message);
     await done();
   });
 

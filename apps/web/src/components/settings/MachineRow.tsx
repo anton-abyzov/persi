@@ -476,13 +476,9 @@ export function MachineRow({
       : row.connect?.enabled
         ? tx(row.connect.label)
         : null;
-  // A lock message shows once: by Connect, on the outgoing line, or on its own.
-  const connectLocked = Boolean(row.connect && row.connectLock);
-  const lockMessage = connectLocked
-    ? row.connectLock?.message
-    : access?.lockMessage
-      ? null
-      : fleet?.lockMessage;
+  // A lock message shows once: on the outgoing line when that says it, else above the lines.
+  const connectLock = row.connect ? row.connectLock : null;
+  const lockMessage = access?.lockMessage ? null : (connectLock?.message ?? fleet?.lockMessage);
   // The header says it itself for a machine this window has not opened.
   const addressAttention =
     fleet?.addressAttention === true && row.seen.text !== ADDRESS_NEEDS_ATTENTION;
