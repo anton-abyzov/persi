@@ -146,7 +146,8 @@ private struct VideoPlayerScreen: View {
     .onDisappear {
       player?.pause()
       #if os(iOS)
-      if ownsAudio { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+      // A voice conversation that began meanwhile has the audio now.
+      if ownsAudio, !VoiceTalk.shared.isRunning { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
       #endif
     }
   }
