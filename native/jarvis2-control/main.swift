@@ -152,6 +152,155 @@ private func runSelfTest() -> Int32 {
         failures.append("FAIL approval text view missing layoutManager/textContainer")
     }
 
+    // 9. Explicit voice permission flow (pure-logic fake hooks; 0 real macOS TCC calls)
+    assertEq(
+        Jarvis2Permissions.declaresVoice([
+            "NSMicrophoneUsageDescription": "Mic access",
+            "NSSpeechRecognitionUsageDescription": "Speech access",
+        ]),
+        true,
+        "declaresVoice accepts both non-empty strings"
+    )
+    assertEq(
+        Jarvis2Permissions.declaresVoice(["NSMicrophoneUsageDescription": "Mic only"]),
+        false,
+        "declaresVoice rejects missing speech usage string"
+    )
+    assertEq(
+        Jarvis2Permissions.declaresVoice([
+            "NSMicrophoneUsageDescription": "   ",
+            "NSSpeechRecognitionUsageDescription": "Speech access",
+        ]),
+        false,
+        "declaresVoice rejects blank usage string"
+    )
+
+    func runFakeVoiceFlow(
+        initialMic: String,
+        initialSpeech: String,
+        hostDeclares: Bool,
+        includeSpeech: Bool = true,
+        micResponse: Bool = true,
+        speechResponse: String = "granted"
+    ) -> (Jarvis2VoicePermissionResult, [String]) {
+        var calls: [String] = []
+        var currentMic = initialMic
+        var currentSpeech = initialSpeech
+        var outcome: Jarvis2VoicePermissionResult?
+        let hooks = Jarvis2VoiceAuthHooks(
+            snapshot: {
+                Jarvis2PermissionSnapshot(
+                    accessibility: "denied",
+                    screenRecording: "denied",
+                    microphone: currentMic,
+                    speechRecognition: currentSpeech
+                )
+            },
+            hostDeclaresVoice: { hostDeclares },
+            requestMicrophone: { done in
+                calls.append("mic")
+                currentMic = micResponse ? "granted" : "denied"
+                done(micResponse)
+            },
+            requestSpeech: { done in
+                calls.append("speech")
+                currentSpeech = speechResponse
+                done(speechResponse)
+            }
+        )
+        Jarvis2Permissions.requestVoicePermissions(includeSpeech: includeSpeech, hooks: hooks) { res in
+            outcome = res
+        }
+        return (outcome!, calls)
+    }
+
+    let (grantedRes, grantedCalls) = runFakeVoiceFlow(
+        initialMic: "granted",
+        initialSpeech: "granted",
+        hostDeclares: false
+    )
+    assertEq(grantedRes.ok, true, "already granted returns ok")
+    assertEq(grantedCalls, [], "already granted never prompts")
+
+    let (missingUsageRes, missingUsageCalls) = runFakeVoiceFlow(
+        initialMic: "not_determined",
+        initialSpeech: "not_determined",
+        hostDeclares: false
+    )
+    assertEq(missingUsageRes.ok, false, "undeclared host refuses prompt")
+    assertEq(missingUsageRes.detail, "host_missing_voice_usage_description", "undeclared host detail")
+    assertEq(missingUsageCalls, [], "undeclared host makes 0 OS prompt calls")
+
+    let (bothAllowRes, bothAllowCalls) = runFakeVoiceFlow(
+        initialMic: "not_determined",
+        initialSpeech: "not_determined",
+        hostDeclares: true,
+        micResponse: true,
+        speechResponse: "granted"
+    )
+    assertEq(bothAllowRes.ok, true, "serial allow succeeds")
+    assertEq(bothAllowRes.detail, "voice_permissions_granted", "serial allow detail")
+    assertEq(bothAllowCalls, ["mic", "speech"], "prompts mic then speech serially")
+    assertEq(bothAllowRes.permissions.microphone, "granted", "merged snapshot mic granted")
+    assertEq(bothAllowRes.permissions.speechRecognition, "granted", "merged snapshot speech granted")
+
+    let (micDenyRes, micDenyCalls) = runFakeVoiceFlow(
+        initialMic: "not_determined",
+        initialSpeech: "not_determined",
+        hostDeclares: true,
+        micResponse: false
+    )
+    assertEq(micDenyRes.ok, false, "mic denial fails cleanly")
+    assertEq(micDenyRes.detail, "microphone_denied", "mic denial detail")
+    assertEq(micDenyCalls, ["mic"], "mic denial skips speech prompt")
+
+    let (speechDenyRes, speechDenyCalls) = runFakeVoiceFlow(
+        initialMic: "granted",
+        initialSpeech: "not_determined",
+        hostDeclares: true,
+        speechResponse: "denied"
+    )
+    assertEq(speechDenyRes.ok, false, "speech denial fails cleanly")
+    assertEq(speechDenyRes.detail, "speech_denied", "speech denial detail")
+    assertEq(speechDenyCalls, ["speech"], "granted mic only prompts speech")
+
+    let (preDeniedRes, preDeniedCalls) = runFakeVoiceFlow(
+        initialMic: "denied",
+        initialSpeech: "not_determined",
+        hostDeclares: true
+    )
+    assertEq(preDeniedRes.ok, false, "pre-denied mic fails without prompting")
+    assertEq(preDeniedRes.detail, "microphone_denied", "pre-denied mic detail")
+    assertEq(preDeniedCalls, [], "pre-denied mic makes 0 prompt calls")
+
+    let (restrictedRes, restrictedCalls) = runFakeVoiceFlow(
+        initialMic: "restricted",
+        initialSpeech: "not_determined",
+        hostDeclares: true
+    )
+    assertEq(restrictedRes.ok, false, "restricted mic fails without prompting")
+    assertEq(restrictedRes.detail, "microphone_restricted", "restricted mic detail")
+    assertEq(restrictedCalls, [], "restricted mic makes 0 prompt calls")
+
+    let (speechRestrictedRes, speechRestrictedCalls) = runFakeVoiceFlow(
+        initialMic: "granted",
+        initialSpeech: "restricted",
+        hostDeclares: true
+    )
+    assertEq(speechRestrictedRes.ok, false, "restricted speech fails without prompting")
+    assertEq(speechRestrictedRes.detail, "speech_restricted", "restricted speech detail")
+    assertEq(speechRestrictedCalls, [], "restricted speech makes 0 prompt calls")
+
+    let (micOnlyRes, micOnlyCalls) = runFakeVoiceFlow(
+        initialMic: "not_determined",
+        initialSpeech: "not_determined",
+        hostDeclares: true,
+        includeSpeech: false,
+        micResponse: true
+    )
+    assertEq(micOnlyRes.ok, true, "includeSpeech=false succeeds after mic allow")
+    assertEq(micOnlyCalls, ["mic"], "includeSpeech=false skips speech prompt")
+
     if failures.isEmpty {
         print("jarvis2-control self-test: PASS (all pure-logic checks green; 0 windows, 0 TCC prompts, 0 downloads)")
         return 0
@@ -168,6 +317,8 @@ private func runStdioLoop() -> Int32 {
     app.setActivationPolicy(.accessory)
     let voice = Jarvis2VoiceRuntime()
     let hud = Jarvis2LiveTakeoverAndHud()
+    let voiceAuthLock = NSLock()
+    var voiceAuthInFlight = false
 
     let handleTakeover: (Jarvis2TakeoverReason) -> Void = { reason in
         voice.stopListening()
@@ -194,6 +345,40 @@ private func runStdioLoop() -> Int32 {
             case "permissions":
                 let snap = Jarvis2Permissions.snapshot()
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "permissions", permissions: snap))
+            case "request_voice_permissions":
+                let includeSpeech = req.includeSpeech ?? true
+                voiceAuthLock.lock()
+                if voiceAuthInFlight {
+                    voiceAuthLock.unlock()
+                    let snap = Jarvis2Permissions.snapshot()
+                    Jarvis2Json.emit(
+                        Jarvis2NativeResponse(
+                            id: req.id,
+                            ok: false,
+                            detail: "voice_auth_in_progress",
+                            permissions: snap
+                        )
+                    )
+                    break
+                }
+                voiceAuthInFlight = true
+                voiceAuthLock.unlock()
+                let requestId = req.id
+                DispatchQueue.global(qos: .userInitiated).async {
+                    Jarvis2Permissions.requestVoicePermissions(includeSpeech: includeSpeech) { res in
+                        voiceAuthLock.lock()
+                        voiceAuthInFlight = false
+                        voiceAuthLock.unlock()
+                        Jarvis2Json.emit(
+                            Jarvis2NativeResponse(
+                                id: requestId,
+                                ok: res.ok,
+                                detail: res.detail,
+                                permissions: res.permissions
+                            )
+                        )
+                    }
+                }
             case "resolve_app":
                 let raw = req.appName ?? ""
                 if !Jarvis2InputAndApps.isSafeAppName(raw) {

@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import {
   JARVIS2_DEFAULT_CONFIG,
@@ -18,8 +19,11 @@ import {
   decodeJarvis2ServerPlanResponse,
   formatJarvis2ApprovalSummary,
   parseInstantMacCommand,
+  Jarvis2NativeRequestSchema,
   parseJarvis2PlannerJson,
 } from "./safetyAndCommands.ts";
+
+const decodeJarvis2NativeRequest = Schema.decodeUnknownSync(Jarvis2NativeRequestSchema);
 
 describe("Jarvis 2 shared protocol and provider contracts", () => {
   it("stays disabled by default until JARVIS_2_ENABLED is explicitly set", () => {
@@ -615,5 +619,16 @@ describe("Jarvis 2 safety gate, 0 ms instant Mac commands, and layout cache", ()
     );
     expect(parsed.replyText).toBe("Opening Notes");
     expect(parsed.actions).toEqual([{ id: "a1", kind: "open_app", targetApp: "Notes" }]);
+
+    const decodedVoiceReq = decodeJarvis2NativeRequest({
+      id: "v1",
+      op: "request_voice_permissions",
+      includeSpeech: true,
+    });
+    expect(decodedVoiceReq).toEqual({
+      id: "v1",
+      op: "request_voice_permissions",
+      includeSpeech: true,
+    });
   });
 });

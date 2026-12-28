@@ -34,14 +34,21 @@ function makeMockBridge(
     readonly recipients?: readonly string[];
     readonly running?: boolean;
     readonly runTurn?: () => Promise<{ readonly ok: true; readonly value: unknown }>;
+    readonly permissionsValue?: {
+      readonly accessibility: string;
+      readonly screenRecording: string;
+      readonly microphone: string;
+      readonly speechRecognition: string;
+    };
   },
 ) {
   let listener: ((event: DesktopJarvis2Event) => void) | null = null;
   const saveConfig = vi.fn(async () => ({ ok: true as const, value: {} }));
   const approveAction = vi.fn(async () => ({ ok: true as const, value: {} }));
+  const openPermissionSettings = vi.fn(async () => ({ ok: true as const, value: {} }));
   const permissions = vi.fn(async () => ({
     ok: true as const,
-    value: {
+    value: options?.permissionsValue ?? {
       accessibility: "granted",
       screenRecording: "granted",
       microphone: "not_determined",
@@ -83,6 +90,7 @@ function makeMockBridge(
     setKey: vi.fn(async () => ({ ok: true as const, value: {} })),
     capabilities: vi.fn(async () => ({ ok: true as const, value: {} })),
     permissions,
+    openPermissionSettings,
     start,
     stop,
     runTurn,
@@ -99,6 +107,8 @@ function makeMockBridge(
     saveConfig,
     approveAction,
     permissions,
+    openPermissionSettings,
+    start,
     stop,
     runTurn,
     emit: (ev: DesktopJarvis2Event) => listener?.(ev),
@@ -242,5 +252,68 @@ describe("Jarvis2PreviewCard", () => {
     await act(async () => {
       finishTurn?.({ ok: true, value: {} });
     });
+  });
+
+  it("shows System Settings recovery buttons when Microphone or Speech is denied and routes via openPermissionSettings", async () => {
+    const { bridge, openPermissionSettings, start, permissions } = makeMockBridge(true, {
+      permissionsValue: {
+        accessibility: "granted",
+        screenRecording: "granted",
+        microphone: "denied",
+        speechRecognition: "denied",
+      },
+    });
+    await act(async () => {
+      root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
+    });
+
+    expect(container.textContent).toContain("Open Microphone Settings");
+    expect(container.textContent).toContain("Open Speech Settings");
+    expect(container.textContent).toContain("text-turn mode stays available");
+
+    const micBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Open Microphone Settings"),
+    );
+    const speechBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Open Speech Settings"),
+    );
+    expect(micBtn).toBeDefined();
+    expect(speechBtn).toBeDefined();
+
+    await act(async () => {
+      micBtn!.click();
+      speechBtn!.click();
+    });
+    expect(openPermissionSettings).toHaveBeenCalledWith("microphone");
+    expect(openPermissionSettings).toHaveBeenCalledWith("speech-recognition");
+
+    const startMicBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Start with Mic"),
+    );
+    expect(startMicBtn).toBeDefined();
+    const permCallsBeforeStart = permissions.mock.calls.length;
+    await act(async () => {
+      startMicBtn!.click();
+    });
+    expect(start).toHaveBeenCalledWith({ listen: true });
+    expect(permissions.mock.calls.length).toBeGreaterThan(permCallsBeforeStart);
+  });
+
+  it("shows macOS policy note without System Settings buttons when voice permission is restricted", async () => {
+    const { bridge } = makeMockBridge(true, {
+      permissionsValue: {
+        accessibility: "granted",
+        screenRecording: "granted",
+        microphone: "restricted",
+        speechRecognition: "not_determined",
+      },
+    });
+    await act(async () => {
+      root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
+    });
+
+    expect(container.textContent).toContain("restricted by macOS policy");
+    expect(container.textContent).not.toContain("Open Microphone Settings");
+    expect(container.textContent).not.toContain("Open Speech Settings");
   });
 });

@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { Jarvis2LayoutCache } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
 import {
+  JARVIS2_VOICE_PERMISSION_PROMPT_TIMEOUT_MS,
   createMacHelperAdapter,
   createPlatformAdapterForHost,
 } from "./Jarvis2HelperPipe.ts";
@@ -18,6 +19,8 @@ import { Jarvis2VoiceCoordinator } from "./Jarvis2VoiceCoordinator.ts";
 import {
   createLiveControlGateLock,
   decodeServerTurnResultToPlan,
+  parseJarvis2PermissionSettingsPane,
+  resolveVoiceStartPermissions,
 } from "./Jarvis2DesktopService.ts";
 import { liveControlGate } from "../window/liveControlGate.ts";
 
@@ -764,6 +767,209 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
     expect(speakSignals[0]?.aborted).toBe(true);
     await turnPromise;
     expect(coordinator.state.mic).toBe("stopped");
+  });
+
+  it("sends request_voice_permissions with extended user-prompt timeout and handles every voice permission state via fakes", async () => {
+    const sent: Array<{ readonly op: string; readonly includeSpeech?: boolean; readonly timeoutMs?: number }> = [];
+    const adapter = createMacHelperAdapter({
+      send: async (req, opts) => {
+        sent.push({
+          op: req.op,
+          ...(req.op === "request_voice_permissions" && req.includeSpeech !== undefined ? { includeSpeech: req.includeSpeech } : {}),
+          ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+        });
+        return {
+          event: "response",
+          id: req.id,
+          ok: true,
+          detail: "voice_permissions_granted",
+          permissions: {
+            accessibility: "denied",
+            screenRecording: "denied",
+            microphone: "granted",
+            speechRecognition: "granted",
+          },
+        };
+      },
+    });
+    const reqRes = await adapter.requestVoicePermissions?.({ includeSpeech: true });
+    expect(reqRes?.ok).toBe(true);
+    expect(reqRes?.permissions?.microphone).toBe("granted");
+    expect(sent).toEqual([
+      {
+        op: "request_voice_permissions",
+        includeSpeech: true,
+        timeoutMs: JARVIS2_VOICE_PERMISSION_PROMPT_TIMEOUT_MS,
+      },
+    ]);
+
+    // 1. Already granted: starts listening with 0 prompt calls.
+    let promptCalls = 0;
+    const granted = await resolveVoiceStartPermissions({
+      readPermissions: async () => ({
+        accessibility: "denied",
+        screenRecording: "denied",
+        microphone: "granted",
+        speechRecognition: "granted",
+      }),
+      requestVoicePermissions: async () => {
+        promptCalls++;
+        return { ok: true, detail: "voice_permissions_granted", permissions: null };
+      },
+    });
+    expect(granted.canListen).toBe(true);
+    expect(granted.statusMessage).toBeNull();
+    expect(promptCalls).toBe(0);
+
+    // 2. not_determined -> user grants both via prompt callback.
+    let onPromptingCalls = 0;
+    const promptedGrant = await resolveVoiceStartPermissions({
+      readPermissions: async () => ({
+        accessibility: "denied",
+        screenRecording: "denied",
+        microphone: "not_determined",
+        speechRecognition: "not_determined",
+      }),
+      onPrompting: () => {
+        onPromptingCalls++;
+      },
+      requestVoicePermissions: async () => {
+        promptCalls++;
+        return {
+          ok: true,
+          detail: "voice_permissions_granted",
+          permissions: {
+            accessibility: "denied",
+            screenRecording: "denied",
+            microphone: "granted",
+            speechRecognition: "granted",
+          },
+        };
+      },
+    });
+    expect(promptedGrant.canListen).toBe(true);
+    expect(onPromptingCalls).toBe(1);
+    expect(promptCalls).toBe(1);
+
+    // 3. not_determined -> user denies mic -> text-turn fallback with System Settings guidance.
+    const promptedDeny = await resolveVoiceStartPermissions({
+      readPermissions: async () => ({
+        accessibility: "denied",
+        screenRecording: "denied",
+        microphone: "not_determined",
+        speechRecognition: "not_determined",
+      }),
+      requestVoicePermissions: async () => ({
+        ok: false,
+        detail: "microphone_denied",
+        permissions: {
+          accessibility: "denied",
+          screenRecording: "denied",
+          microphone: "denied",
+          speechRecognition: "not_determined",
+        },
+      }),
+    });
+    expect(promptedDeny.canListen).toBe(false);
+    expect(promptedDeny.detail).toBe("microphone_denied");
+    expect(promptedDeny.statusMessage).toContain("System Settings");
+    expect(promptedDeny.statusMessage).toContain("text-turn mode");
+
+    // 4. Mic granted, Speech not_determined -> user denies speech -> text-turn fallback.
+    const speechDeny = await resolveVoiceStartPermissions({
+      readPermissions: async () => ({
+        accessibility: "denied",
+        screenRecording: "denied",
+        microphone: "granted",
+        speechRecognition: "not_determined",
+      }),
+      requestVoicePermissions: async () => ({
+        ok: false,
+        detail: "speech_denied",
+        permissions: {
+          accessibility: "denied",
+          screenRecording: "denied",
+          microphone: "granted",
+          speechRecognition: "denied",
+        },
+      }),
+    });
+    expect(speechDeny.canListen).toBe(false);
+    expect(speechDeny.detail).toBe("speech_denied");
+    expect(speechDeny.statusMessage).toContain("Speech Recognition");
+
+    // 5. Already denied -> 0 prompt calls, keeps text-turn mode with System Settings guidance.
+    let deniedPromptCalls = 0;
+    const alreadyDenied = await resolveVoiceStartPermissions({
+      readPermissions: async () => ({
+        accessibility: "denied",
+        screenRecording: "denied",
+        microphone: "denied",
+        speechRecognition: "denied",
+      }),
+      requestVoicePermissions: async () => {
+        deniedPromptCalls++;
+        return { ok: false, detail: "microphone_denied", permissions: null };
+      },
+    });
+    expect(alreadyDenied.canListen).toBe(false);
+    expect(deniedPromptCalls).toBe(0);
+    expect(alreadyDenied.statusMessage).toContain("Microphone and Speech Recognition");
+
+    // 6. Restricted by policy -> 0 prompt calls, keeps text-turn mode with policy message.
+    let restrictedPromptCalls = 0;
+    const restricted = await resolveVoiceStartPermissions({
+      readPermissions: async () => ({
+        accessibility: "denied",
+        screenRecording: "denied",
+        microphone: "restricted",
+        speechRecognition: "not_determined",
+      }),
+      requestVoicePermissions: async () => {
+        restrictedPromptCalls++;
+        return { ok: false, detail: "microphone_restricted", permissions: null };
+      },
+    });
+    expect(restricted.canListen).toBe(false);
+    expect(restrictedPromptCalls).toBe(0);
+    expect(restricted.detail).toBe("microphone_restricted");
+    expect(restricted.statusMessage).toContain("restricted by macOS policy");
+
+    // 7. Undeclared host bundle -> refuses OS prompt safely, keeps text-turn mode.
+    const missingUsage = await resolveVoiceStartPermissions({
+      readPermissions: async () => ({
+        accessibility: "denied",
+        screenRecording: "denied",
+        microphone: "not_determined",
+        speechRecognition: "not_determined",
+      }),
+      requestVoicePermissions: async () => ({
+        ok: false,
+        detail: "host_missing_voice_usage_description",
+        permissions: {
+          accessibility: "denied",
+          screenRecording: "denied",
+          microphone: "not_determined",
+          speechRecognition: "not_determined",
+        },
+      }),
+    });
+    expect(missingUsage.canListen).toBe(false);
+    expect(missingUsage.detail).toBe("host_missing_voice_usage_description");
+    expect(missingUsage.statusMessage).toContain("usage descriptions");
+
+    // 8. System Settings pane allowlist accepts only Jarvis 2 permission panes.
+    expect(parseJarvis2PermissionSettingsPane({ pane: "microphone" })).toBe("microphone");
+    expect(parseJarvis2PermissionSettingsPane({ pane: "speech-recognition" })).toBe(
+      "speech-recognition",
+    );
+    expect(parseJarvis2PermissionSettingsPane({ pane: "screen-recording" })).toBe(
+      "screen-recording",
+    );
+    expect(parseJarvis2PermissionSettingsPane({ pane: "accessibility" })).toBe("accessibility");
+    expect(parseJarvis2PermissionSettingsPane({ pane: "full-disk-access" })).toBeNull();
+    expect(parseJarvis2PermissionSettingsPane({ pane: "file:///etc/passwd" })).toBeNull();
+    expect(parseJarvis2PermissionSettingsPane(null)).toBeNull();
   });
 
   it("keeps JARVIS2_SWIFT_SOURCES in sync with every Swift source file in native/jarvis2-control", () => {

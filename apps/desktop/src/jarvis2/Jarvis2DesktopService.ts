@@ -18,7 +18,11 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import type { DesktopJarvis2Event, DesktopJarvis2Result } from "@specweave-studio/contracts";
+import type {
+  DesktopJarvis2Event,
+  DesktopJarvis2Result,
+  SystemSettingsPane,
+} from "@specweave-studio/contracts";
 import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { DESKTOP_OWNER_PROOF_HEADER } from "@specweave-studio/shared/httpObservability";
 import {
@@ -46,10 +50,15 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { makeLocalPlace, type LocalServerPlace } from "../app/DesktopLooseFileGrant.ts";
 import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
 import { isThisMachineServiceUrl } from "../backend/desktopServiceCredential.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import { liveControlGate } from "../window/liveControlGate.ts";
-import { createMacHelperAdapter, type Jarvis2PlatformAdapter } from "./Jarvis2HelperPipe.ts";
+import {
+  createMacHelperAdapter,
+  type Jarvis2PlatformAdapter,
+  type Jarvis2VoicePermissionRequestResult,
+} from "./Jarvis2HelperPipe.ts";
 import { Jarvis2NativeProcess, resolveJarvis2NativeBinary } from "./Jarvis2NativeProcess.ts";
 import {
   Jarvis2TurnEngine,
@@ -276,6 +285,140 @@ async function callLocalServerJson(input: {
   }
 }
 
+const JARVIS2_PERMISSION_SETTINGS_PANES = new Set<SystemSettingsPane>([
+  "microphone",
+  "speech-recognition",
+  "screen-recording",
+  "accessibility",
+]);
+
+export function parseJarvis2PermissionSettingsPane(raw: unknown): SystemSettingsPane | null {
+  if (typeof raw !== "object" || raw === null || !("pane" in raw)) {
+    return null;
+  }
+  const pane = (raw as { pane?: unknown }).pane;
+  if (typeof pane !== "string") {
+    return null;
+  }
+  return JARVIS2_PERMISSION_SETTINGS_PANES.has(pane as SystemSettingsPane)
+    ? (pane as SystemSettingsPane)
+    : null;
+}
+
+export interface Jarvis2VoiceStartPermissionOutcome {
+  readonly canListen: boolean;
+  readonly permissions: Jarvis2PermissionSnapshot | null;
+  readonly detail: string;
+  readonly statusMessage: string | null;
+}
+
+/**
+ * Pure coordination for explicit user-initiated `Start with Mic`.
+ * Never prompts when already granted, denied, or restricted; prompts only when `not_determined`.
+ * Always falls back cleanly to text-turn mode when voice cannot start.
+ */
+export async function resolveVoiceStartPermissions(input: {
+  readonly readPermissions: () => Promise<Jarvis2PermissionSnapshot | null>;
+  readonly requestVoicePermissions?: (options?: {
+    readonly includeSpeech?: boolean;
+  }) => Promise<Jarvis2VoicePermissionRequestResult>;
+  readonly includeSpeech?: boolean;
+  readonly onPrompting?: () => void;
+}): Promise<Jarvis2VoiceStartPermissionOutcome> {
+  const includeSpeech = input.includeSpeech ?? true;
+  let perms = await input.readPermissions();
+  if (perms === null) {
+    return {
+      canListen: false,
+      permissions: null,
+      detail: "permissions_unavailable",
+      statusMessage: "Could not read macOS Microphone/Speech permissions; started in text-turn mode.",
+    };
+  }
+
+  const isGranted = (snapshot: Jarvis2PermissionSnapshot | null): boolean =>
+    snapshot !== null &&
+    snapshot.microphone === "granted" &&
+    (!includeSpeech || snapshot.speechRecognition === "granted");
+
+  if (isGranted(perms)) {
+    return {
+      canListen: true,
+      permissions: perms,
+      detail: "voice_permissions_granted",
+      statusMessage: null,
+    };
+  }
+
+  const shouldPrompt =
+    perms.microphone === "not_determined" ||
+    (includeSpeech && perms.microphone === "granted" && perms.speechRecognition === "not_determined");
+
+  if (shouldPrompt && input.requestVoicePermissions !== undefined) {
+    input.onPrompting?.();
+    const res = await input.requestVoicePermissions({ includeSpeech });
+    perms = res.permissions ?? (await input.readPermissions());
+    if (res.ok && isGranted(perms)) {
+      return {
+        canListen: true,
+        permissions: perms,
+        detail: res.detail,
+        statusMessage: null,
+      };
+    }
+    if (res.detail === "host_missing_voice_usage_description") {
+      return {
+        canListen: false,
+        permissions: perms,
+        detail: res.detail,
+        statusMessage:
+          "This app bundle is missing macOS Microphone/Speech usage descriptions; started in text-turn mode without prompting.",
+      };
+    }
+    if (res.detail === "voice_auth_in_progress") {
+      return {
+        canListen: false,
+        permissions: perms,
+        detail: res.detail,
+        statusMessage:
+          "A macOS Microphone/Speech permission prompt is already open; started in text-turn mode.",
+      };
+    }
+  }
+
+  if (perms?.microphone === "restricted" || (includeSpeech && perms?.speechRecognition === "restricted")) {
+    const which = perms?.microphone === "restricted" ? "Microphone" : "Speech Recognition";
+    return {
+      canListen: false,
+      permissions: perms,
+      detail: perms?.microphone === "restricted" ? "microphone_restricted" : "speech_restricted",
+      statusMessage: `${which} access is restricted by macOS policy on this Mac; started in text-turn mode.`,
+    };
+  }
+
+  if (perms?.microphone === "denied" || (includeSpeech && perms?.speechRecognition === "denied")) {
+    const which =
+      perms?.microphone === "denied" && includeSpeech && perms?.speechRecognition === "denied"
+        ? "Microphone and Speech Recognition"
+        : perms?.microphone === "denied"
+          ? "Microphone"
+          : "Speech Recognition";
+    return {
+      canListen: false,
+      permissions: perms,
+      detail: perms?.microphone === "denied" ? "microphone_denied" : "speech_denied",
+      statusMessage: `${which} access is denied on this Mac. Open System Settings > Privacy & Security to allow it; started in text-turn mode.`,
+    };
+  }
+
+  return {
+    canListen: false,
+    permissions: perms,
+    detail: "permission_not_granted",
+    statusMessage: "Microphone/Speech permission is not granted on this Mac; started in text-turn mode.",
+  };
+}
+
 class DesktopJarvis2 extends Context.Service<
   DesktopJarvis2,
   {
@@ -288,6 +431,7 @@ const make = Effect.gen(function* () {
   const hostPlatform = yield* HostProcessPlatform;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const ipc = yield* DesktopIpc.DesktopIpc;
+  const shell = yield* ElectronShell.ElectronShell;
   const place = yield* makeLocalPlace;
   const localAuth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
   const clock = yield* Clock.Clock;
@@ -899,6 +1043,25 @@ const make = Effect.gen(function* () {
     });
 
     yield* ipc.handle({
+      channel: IpcChannels.JARVIS2_OPEN_PERMISSION_SETTINGS_CHANNEL,
+      handler: (raw) =>
+        Effect.gen(function* () {
+          const { config } = yield* readConfigSnapshot();
+          if (!config.previewEnabled && !envEnabled) {
+            return { ok: false, error: "jarvis2_preview_disabled" } satisfies DesktopJarvis2Result;
+          }
+          const pane = parseJarvis2PermissionSettingsPane(raw);
+          if (pane === null) {
+            return { ok: false, error: "invalid_permission_pane" } satisfies DesktopJarvis2Result;
+          }
+          const opened = yield* shell.openSystemSettings(pane);
+          return opened
+            ? ({ ok: true, value: { pane } } satisfies DesktopJarvis2Result)
+            : ({ ok: false, error: "open_settings_failed" } satisfies DesktopJarvis2Result);
+        }),
+    });
+
+    yield* ipc.handle({
       channel: IpcChannels.JARVIS2_START_CHANNEL,
       handler: (raw) =>
         Effect.gen(function* () {
@@ -945,26 +1108,47 @@ const make = Effect.gen(function* () {
               await helperAdapter?.startTakeoverMonitor?.();
               let hudLabel = "Jarvis 2 Preview - Ready";
               if (listenRequested) {
-                const perms = await helperAdapter?.permissions?.();
-                // Strict rule: never trigger a macOS TCC prompt automatically.
-                if (perms?.microphone === "granted" && perms?.speechRecognition === "granted") {
+                // Only user-initiated `Start with Mic` may trigger macOS voice authorization,
+                // and only when status is `not_determined` on a host declaring usage strings.
+                const voicePerm = await resolveVoiceStartPermissions({
+                  readPermissions: async () => (await helperAdapter?.permissions?.()) ?? null,
+                  ...(helperAdapter?.requestVoicePermissions
+                    ? { requestVoicePermissions: helperAdapter.requestVoicePermissions }
+                    : {}),
+                  includeSpeech: true,
+                  onPrompting: () => {
+                    emitEvent(
+                      "status",
+                      "Requesting macOS Microphone and Speech Recognition permission...",
+                    );
+                  },
+                });
+                if (mySessionToken !== activeSessionToken || !sessionRunning || !previewEnabledCached) {
+                  if (mySessionToken === activeSessionToken) {
+                    await stopSessionAsync("Cancelled during startup.", {
+                      expectedSessionToken: mySessionToken,
+                    });
+                  }
+                  return { ok: false, error: "cancelled_during_startup" };
+                }
+                if (voicePerm.canListen) {
                   try {
                     await voiceCoordinator?.startSession();
                     hudLabel = "Jarvis 2 Preview - Listening";
                   } catch {
                     hudLabel = "Jarvis 2 Preview - Ready (mic unavailable)";
                   }
-                } else {
-                  emitEvent(
-                    "status",
-                    "Microphone/Speech permission not yet granted on this Mac; started in text-turn mode without prompting.",
-                  );
+                } else if (voicePerm.statusMessage) {
+                  emitEvent("status", voicePerm.statusMessage);
                 }
               }
               await helperAdapter?.showHud?.(hudLabel);
               emitEvent("status", "Jarvis 2 preview active.");
               return { ok: true, value: getStatusSync() };
             } catch (err) {
+              if (mySessionToken !== activeSessionToken) {
+                return { ok: false, error: "cancelled_during_startup" };
+              }
               await stopSessionAsync("Failed to start Jarvis 2 preview.", { expectedSessionToken: mySessionToken });
               return {
                 ok: false,

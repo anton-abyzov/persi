@@ -6,6 +6,7 @@ struct Jarvis2NativeRequest: Decodable {
     let appName: String?
     let includeAx: Bool?
     let includeScreenshot: Bool?
+    let includeSpeech: Bool?
     let text: String?
     let voiceName: String?
     let x: Double?
