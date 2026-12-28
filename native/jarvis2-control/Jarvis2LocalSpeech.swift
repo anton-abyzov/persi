@@ -301,6 +301,14 @@ enum Jarvis2LocalSpeechAvailability {
         }.joined(separator: "|") + "@" + directory
     }
 
+    /// Whether a start may reuse an earlier verification: the folder and every pinned file's size,
+    /// date and inode are unchanged since `verifiedFingerprint` was taken. A path alone is not
+    /// enough, since the weights can be replaced in place.
+    static func stillVerified(_ verifiedFingerprint: String?, directory: String) -> Bool {
+        guard let verifiedFingerprint else { return false }
+        return verifiedFingerprint == fingerprint(directory)
+    }
+
     /// A verification cut short by `shouldContinue` is not cached.
     static func verdict(directory: String, shouldContinue: @escaping () -> Bool = { true }) -> Jarvis2LocalSpeechWeights.Verdict? {
         let key = fingerprint(directory)

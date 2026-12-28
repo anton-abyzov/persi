@@ -68,7 +68,8 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
     /// to Apple's recognizer: when local speech cannot run, the mic stays off and the reason is reported.
     private var selectedEngine = "apple-speech"
     private var localDirectory: String?
-    private var localVerifiedDirectory: String?
+    /// `Jarvis2LocalSpeechAvailability.fingerprint` of the folder whose weights last verified.
+    private var localVerifiedFingerprint: String?
     private lazy var localGate = Jarvis2LocalStartGate(callbackQueue: queue)
     private var localSession: Jarvis2LocalListenSession?
     #if LIVE_LOCAL_SPEECH
@@ -192,7 +193,8 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
             return (false, "permission_required:microphone")
         }
         keepListening = true
-        if localVerifiedDirectory == directory {
+        if localDirectory == directory,
+           Jarvis2LocalSpeechAvailability.stillVerified(localVerifiedFingerprint, directory: directory) {
             let res = beginRecognitionLocked()
             if !res.ok {
                 keepListening = false
@@ -203,11 +205,15 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
             return res
         }
         localDirectory = directory
+        localVerifiedFingerprint = nil
+        // Taken before hashing: a file changed during verification no longer matches next time.
+        let fingerprint = Jarvis2LocalSpeechAvailability.fingerprint(directory)
         localGate.begin(directory: directory) { [weak self] outcome in
             guard let self else { return }
             switch outcome {
             case .ready:
-                self.localVerifiedDirectory = directory
+                guard self.localDirectory == directory else { return }
+                self.localVerifiedFingerprint = fingerprint
                 guard self.keepListening, !self.isSpeaking, self.selectedEngine == "parakeet-local" else { return }
                 let res = self.beginRecognitionLocked()
                 if !res.ok { self.keepListening = false }
@@ -245,7 +251,9 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
     /// Voice queue. Only after the weights for this folder were verified in this process.
     private func beginLocalRecognitionLocked() -> (ok: Bool, detail: String) {
         #if LIVE_LOCAL_SPEECH
-        guard let directory = localDirectory, localVerifiedDirectory == directory else {
+        guard let directory = localDirectory,
+              Jarvis2LocalSpeechAvailability.stillVerified(localVerifiedFingerprint, directory: directory)
+        else {
             return (false, "parakeet_unavailable:not_verified")
         }
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {

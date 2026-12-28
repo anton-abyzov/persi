@@ -56,6 +56,16 @@ try! fm.createSymbolicLink(atPath: (fileLink as NSString).appendingPathComponent
 check(Jarvis2LocalSpeechWeights.verify(directory: fileLink, pins: pins) == .refusedPath("not_a_file:a.onnx"), "weights: symlinked file refused")
 check(Jarvis2LocalSpeechWeights.sha256(of: (makeFolder("good", files: good) as NSString).appendingPathComponent("a.onnx"), shouldContinue: { false }) == nil, "weights: hashing stops when told to")
 
+// A start reuses an earlier verification only while the weights are unchanged, not by path alone.
+let realPinFile = Jarvis2LocalSpeechWeights.pinned[0].file
+let replaced = makeFolder("replaced", files: [realPinFile: "first weights"])
+let verifiedPrint = Jarvis2LocalSpeechAvailability.fingerprint(replaced)
+check(Jarvis2LocalSpeechAvailability.stillVerified(verifiedPrint, directory: replaced), "weights: an unchanged folder stays verified")
+check(!Jarvis2LocalSpeechAvailability.stillVerified(nil, directory: replaced), "weights: a folder never verified is not verified")
+Thread.sleep(forTimeInterval: 0.01)
+try! "other weights!".write(toFile: (replaced as NSString).appendingPathComponent(realPinFile), atomically: true, encoding: .utf8)
+check(!Jarvis2LocalSpeechAvailability.stillVerified(verifiedPrint, directory: replaced), "weights: weights replaced in place need verifying again")
+
 // MARK: probe states (fixture override stands in for a linked or unlinked build)
 
 Jarvis2LocalSpeechAvailability.engineLinkedOverride = false
