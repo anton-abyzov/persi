@@ -4804,6 +4804,14 @@ export const pt: PhraseCatalog = {
   Lasts: "Duração",
   "Let another of your machines run work here":
     "Permitir que outra das suas máquinas execute trabalho aqui",
+  "Let {machine} message this machine's threads":
+    "Permitir que {machine} envie mensagens às conversas desta máquina",
+  "Can message all threads": "Pode escrever a todas as conversas",
+  "Can message only its own threads": "Pode escrever só às próprias conversas",
+  "On: agents on {machine} may message and stop any thread on this machine, in the projects and with the sign-ins it may use, except this machine's coordinator. A thread that gets a message keeps its own access level, and Stop for {machine} does not end it.":
+    "Ativado: os agentes em {machine} podem enviar mensagens a qualquer conversa desta máquina e pará-la, nos projetos e com os logins que pode usar, exceto o coordenador desta máquina. Uma conversa que recebe uma mensagem mantém seu próprio nível de acesso, e Parar para {machine} não a encerra.",
+  "Off: agents on {machine} can read threads on this machine, but can message or stop only the ones they started here.":
+    "Desativado: os agentes em {machine} podem ler as conversas desta máquina, mas só podem enviar mensagens ou parar as que iniciaram aqui.",
   "Let {machine} manage scheduled routines": "Permitir que {machine} gerencie rotinas agendadas",
   Limits: "Limites",
   "Linked projects": "Projetos vinculados",

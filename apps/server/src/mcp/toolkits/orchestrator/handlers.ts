@@ -77,7 +77,7 @@ const assertPersonalAssistantProjectAccess = (caller: Caller, targetProjectId: P
  * Work another machine started here reaches only threads in the projects
  * its grant covers. A thread that does not exist is the handler's to report.
  */
-const guardThread = (threadId: string, access: "read" | "write" | "send" = "read") =>
+const guardThread = (threadId: string, access: "read" | "write" | "send" | "interrupt" = "read") =>
   Effect.gen(function* () {
     const caller = yield* loadCaller();
     const shell = yield* caller.threads
@@ -91,7 +91,7 @@ const guardThread = (threadId: string, access: "read" | "write" | "send" = "read
     if (shell === null) return;
     yield* assertThreadInGrant(work, shell);
     if (access === "read") return;
-    yield* assertThreadWritable(work, shell);
+    yield* assertThreadWritable(work, shell, access === "write" ? "change" : "message");
     // A message runs the thread on its own sign-in.
     if (access === "send") yield* assertThreadSignInInGrant(work, shell);
   });
@@ -431,6 +431,7 @@ const handlers = {
             }),
         );
       }),
+    "message",
   ),
   // A wait runs up to an hour, so a client whose sign-in is revoked meanwhile stops waiting.
   studio_thread_wait: McpToolAccess.reads((input) =>
@@ -491,7 +492,7 @@ const handlers = {
           input,
           (local) =>
             Effect.gen(function* () {
-              yield* guardThread(local.threadId, "write");
+              yield* guardThread(local.threadId, "interrupt");
               const scope = yield* McpInvocationContext.McpInvocationContext;
               const service = yield* OrchestratorMcpService.OrchestratorMcpService;
               return yield* service.interruptThread(scope, local);
@@ -499,6 +500,7 @@ const handlers = {
           interruptRemote,
         );
       }),
+    "message",
   ),
   studio_threads_stop_all: McpToolAccess.writes((input) =>
     Effect.gen(function* () {

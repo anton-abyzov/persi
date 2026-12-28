@@ -380,6 +380,23 @@ export function workGrantRoutinesNote(
       );
 }
 
+/** What the Messages switch does in its current position. */
+export function workGrantMessagesNote(
+  grant: Pick<StudioWorkGrant, "machineLabel" | "messageThreads">,
+  tx: TranslatePhrase = englishPhrase,
+): string {
+  const machine = grant.machineLabel;
+  return grant.messageThreads
+    ? tx(
+        "On: agents on {machine} may message and stop any thread on this machine, in the projects and with the sign-ins it may use, except this machine's coordinator. A thread that gets a message keeps its own access level, and Stop for {machine} does not end it.",
+        { machine },
+      )
+    : tx(
+        "Off: agents on {machine} can read threads on this machine, but can message or stop only the ones they started here.",
+        { machine },
+      );
+}
+
 /**
  * Where the access limit comes from and what it caps. It is read-only here:
  * the sending machine chose it when it allowed workers on this one.

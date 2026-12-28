@@ -18,6 +18,7 @@ import {
   workGrantAllowsNoProject,
   workGrantHopPath,
   workGrantNeedsRejoin,
+  workGrantMessagesNote,
   workGrantRoutinesNote,
   workGrantProjectsSummary,
   workGrantSummary,
@@ -549,6 +550,28 @@ export function MachineWorkGrantRow({
               hint={workGrantRoutinesNote(grant, tx)}
             />
           </dd>
+          {grant.messageThreads === undefined || grant.owner !== "self" ? null : (
+            <>
+              <dt className="text-muted-foreground">{tx("Messages")}</dt>
+              <dd className="flex min-w-0 items-center gap-2">
+                <Switch
+                  className="shrink-0"
+                  aria-label={tx("Let {machine} message this machine's threads", { machine })}
+                  checked={grant.messageThreads}
+                  disabled={busy}
+                  onCheckedChange={(checked) => update({ messageThreads: Boolean(checked) })}
+                />
+                <Hint
+                  label={
+                    grant.messageThreads
+                      ? tx("Can message all threads")
+                      : tx("Can message only its own threads")
+                  }
+                  hint={workGrantMessagesNote(grant, tx)}
+                />
+              </dd>
+            </>
+          )}
           <dt className="text-muted-foreground">{tx("Access")}</dt>
           <dd className="min-w-0" data-slot="grant-access-limit">
             <Hint

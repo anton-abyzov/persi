@@ -37,6 +37,9 @@ import * as Repositories from "../sourceControl/SourceControlRepositoryService.t
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
+import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
+import * as OrchestratorHandlers from "./toolkits/orchestrator/handlers.ts";
+import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import * as ProjectHandlers from "./toolkits/project/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as ProjectMemoryHandlers from "./toolkits/projectMemory/handlers.ts";
@@ -103,7 +106,7 @@ const linkedOwned = ThreadId.make("linked-owned");
 /** In a project the grant does not cover. */
 const unlinked = ThreadId.make("unlinked-thread");
 
-type Which = "thread" | "project" | "memory" | "plan" | "pullRequests";
+type Which = "orchestrator" | "thread" | "project" | "memory" | "plan" | "pullRequests";
 
 /** With `projections`, thread reads succeed, so a write goes on to its dispatch. */
 const setup = (prefix: string, options: { readonly projections?: boolean } = {}) => {
@@ -151,6 +154,10 @@ const setup = (prefix: string, options: { readonly projections?: boolean } = {})
           reach(
             `send:${input.mode}:${input.modelSelection?.instanceId}:${input.senderThreadId}:${input.text}`,
           ) as never,
+      }),
+      Layer.mock(OrchestratorMcpService.OrchestratorMcpService)({
+        sendToThread: (_scope, input) => reach(`message:${input.threadId}`) as never,
+        interruptThread: (_scope, input) => reach(`interrupt:${input.threadId}`) as never,
       }),
       Layer.mock(Orchestrator.OrchestratorV2)({
         getThreadShell: (id) => Effect.succeed(shells.get(id) ?? null),
@@ -238,6 +245,7 @@ const setup = (prefix: string, options: { readonly projections?: boolean } = {})
     capabilities,
   });
   const toolkits = {
+    orchestrator: [OrchestratorToolkit, OrchestratorHandlers.layer],
     thread: [ThreadToolkit, ThreadHandlers.layer],
     project: [ProjectToolkit, ProjectHandlers.layer],
     memory: [ProjectMemoryToolkit, ProjectMemoryHandlers.layer],
@@ -300,6 +308,71 @@ const setup = (prefix: string, options: { readonly projections?: boolean } = {})
 
 const refused = (result: Record<string, unknown>, label: string) =>
   expect(result, label).toMatchObject({ code: "outside_grant_scope" });
+
+describe("2087: messages to this machine's own threads", () => {
+  it.live("lets only a send and a stop through, once the owner turned Messages on", () => {
+    const world = setup("studio-grant-guard-messages-");
+    const send = { message: "Please also check the tests." };
+    return Effect.gen(function* () {
+      yield* world.ownedByM4;
+      const off = yield* world.call("orchestrator", "studio_thread_send", world.fromM4, {
+        threadId: linkedLocal,
+        ...send,
+      });
+      refused(off, "send while off");
+      expect(String(off.message)).toContain("turn on Messages in Settings > Machines");
+      refused(
+        yield* world.call("orchestrator", "studio_thread_interrupt", world.fromM4, {
+          threadId: linkedLocal,
+        }),
+        "interrupt while off",
+      );
+      expect(world.reached).toEqual([]);
+
+      yield* world.grants((service) =>
+        service.update({ coordinatorEnvironmentId: M4, messageThreads: true }),
+      );
+      yield* world.call("orchestrator", "studio_thread_send", world.fromM4, {
+        threadId: linkedLocal,
+        ...send,
+      });
+      yield* world.call("orchestrator", "studio_thread_interrupt", world.fromM4, {
+        threadId: linkedLocal,
+      });
+      expect(world.reached).toEqual([`message:${linkedLocal}`, `interrupt:${linkedLocal}`]);
+
+      // Outside the grant's projects it stays refused, and so does every other change.
+      refused(
+        yield* world.call("orchestrator", "studio_thread_send", world.fromM4, {
+          threadId: unlinked,
+          ...send,
+        }),
+        "send outside the grant",
+      );
+      for (const [tool, params] of [
+        ["studio_thread_organize", { action: "archive" }],
+        ["studio_queue_resume", {}],
+        ["studio_thread_configure", { modelSelection: selection(codex) }],
+      ] as const)
+        refused(
+          yield* world.call("thread", tool, world.fromM4, { threadId: linkedLocal, ...params }),
+          tool,
+        );
+
+      // A sign-in the grant does not allow is not run by a message either.
+      yield* world.grants((service) =>
+        service.update({ coordinatorEnvironmentId: M4, accounts: { kind: "none" } }),
+      );
+      expect(
+        yield* world.call("orchestrator", "studio_thread_send", world.fromM4, {
+          threadId: linkedLocal,
+          ...send,
+        }),
+      ).toMatchObject({ code: "account_not_allowed" });
+      expect(world.reached).toHaveLength(2);
+    }).pipe(Effect.provide(world.layer));
+  });
+});
 
 describe("M-01: thread reads and writes keep to the grant", () => {
   it.live("refuses reading a thread outside the grant through every read tool", () => {

@@ -4611,6 +4611,13 @@ export const zh: PhraseCatalog = {
     "它的工作不能使用这里的任何登录，因此每次启动都会被拒绝。",
   Lasts: "有效期",
   "Let another of your machines run work here": "让你的另一台电脑在这里运行工作",
+  "Let {machine} message this machine's threads": "允许 {machine} 向这台电脑的线程发送消息",
+  "Can message all threads": "可以向所有线程发送消息",
+  "Can message only its own threads": "只能向自己的线程发送消息",
+  "On: agents on {machine} may message and stop any thread on this machine, in the projects and with the sign-ins it may use, except this machine's coordinator. A thread that gets a message keeps its own access level, and Stop for {machine} does not end it.":
+    "开启：{machine} 上的智能体可以在其获准使用的项目和登录范围内，向这台电脑上的任何线程发送消息并停止它们，但这台电脑的协调者除外。收到消息的线程保持自己的访问级别，停止 {machine} 不会结束它。",
+  "Off: agents on {machine} can read threads on this machine, but can message or stop only the ones they started here.":
+    "关闭：{machine} 上的智能体可以读取这台电脑上的线程，但只能向它们在这里启动的线程发送消息或停止这些线程。",
   "Let {machine} manage scheduled routines": "允许 {machine} 管理定时例行任务",
   Limits: "限制",
   "Linked projects": "关联的项目",

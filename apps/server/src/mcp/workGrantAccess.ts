@@ -298,10 +298,17 @@ export const assertCoordinatorEpoch = Effect.fn("mcp.assertCoordinatorEpoch")(fu
  * here runs no coordinator of its own (it relinquished it at link time), the
  * project's coordinator keeps steering its threads. A legacy grant is held
  * only to the linked-project rule it had before grants were scoped.
+ *
+ * `message` access (a send or an interrupt) also reaches this machine's own
+ * threads when the owner turned that on for the grant. It covers only calls the
+ * other machine makes itself, never work it started here, and never this
+ * machine's coordinator thread. Every other change stays refused.
  */
+export type ThreadWriteAccess = "change" | "message";
 export const assertThreadWritable = Effect.fn("mcp.assertThreadWritable")(function* (
   work: WorkGrantContext | undefined,
   thread: Pick<OrchestrationV2ThreadShell, "id" | "projectId" | "lineage">,
+  access: ThreadWriteAccess = "change",
 ) {
   if (work === undefined) return;
   yield* refuseRevoked(work);
@@ -324,7 +331,15 @@ export const assertThreadWritable = Effect.fn("mcp.assertThreadWritable")(functi
     settings.coordinatorBinding.state !== "active"
   )
     return;
-  const owner = isProjectCoordinatorThreadId(thread.id, project)
+  const isCoordinator = isProjectCoordinatorThreadId(thread.id, project);
+  if (
+    access === "message" &&
+    work.grant.messageThreads === true &&
+    work.origin === undefined &&
+    !isCoordinator
+  )
+    return;
+  const owner = isCoordinator
     ? undefined
     : yield* WorkGrants.WorkGrants.pipe(
         Effect.flatMap((grants) => grants.originOf(thread)),
@@ -340,13 +355,28 @@ export const assertThreadWritable = Effect.fn("mcp.assertThreadWritable")(functi
       code: "outside_grant_scope",
       message: `This worker stays on ${hereOf(work)} and steers only the threads it started here, so it may read this thread but not send to, interrupt or change it.`,
     });
+  // Said only where turning it on would let this same call through.
+  const hint =
+    access === "message" &&
+    work.grant.messageThreads === false &&
+    work.grant.owner === "self" &&
+    work.origin === undefined &&
+    !isCoordinator
+      ? ` ${messageThreadsHint(hereOf(work))}`
+      : "";
   return yield* new OrchestratorMcpFailure({
     code: "outside_grant_scope",
-    message: linked
-      ? `This thread belongs to ${hereOf(work)}'s own coordinator for "${project.title}", so ${work.coordinatorLabel} may read it but not send to, interrupt or change it. A project coordinator reports to that coordinator with studio_coordinator_message, which informs and never steers a turn; any other thread puts it in its final reply.`
-      : `This thread is ${hereOf(work)}'s own work in "${project.title}", so ${work.coordinatorLabel} may read it but not send to, interrupt or change it. ${work.coordinatorLabel}'s work steers only the threads it started here.`,
+    message: `${
+      linked
+        ? `This thread belongs to ${hereOf(work)}'s own coordinator for "${project.title}", so ${work.coordinatorLabel} may read it but not send to, interrupt or change it. A project coordinator reports to that coordinator with studio_coordinator_message, which informs and never steers a turn; any other thread puts it in its final reply.`
+        : `This thread is ${hereOf(work)}'s own work in "${project.title}", so ${work.coordinatorLabel} may read it but not send to, interrupt or change it. ${work.coordinatorLabel}'s work steers only the threads it started here.`
+    }${hint}`,
   });
 });
+
+/** Where the user lets another machine's agents message this machine's own threads. */
+export const messageThreadsHint = (here: string) =>
+  `Only the user can allow it: on ${here}, turn on Messages in Settings > Machines > Who can run work here.`;
 
 /**
  * Sending to a thread runs it on its own sign-in, which must be one the grant
@@ -465,10 +495,11 @@ export const assertThreadReadable = Effect.fn("mcp.assertThreadReadable")(functi
 export const assertThreadChangeable = Effect.fn("mcp.assertThreadChangeable")(function* (
   context: GrantCaller,
   thread: Pick<OrchestrationV2ThreadShell, "id" | "projectId" | "lineage">,
+  access: ThreadWriteAccess = "change",
 ) {
   const work = yield* workGrantOf(context);
   yield* assertThreadInGrant(work, thread);
-  yield* assertThreadWritable(work, thread);
+  yield* assertThreadWritable(work, thread, access);
   return work;
 });
 

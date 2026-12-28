@@ -4791,6 +4791,14 @@ export const ru: PhraseCatalog = {
   Lasts: "Действует",
   "Let another of your machines run work here":
     "Разрешить другой вашей машине запускать здесь работу",
+  "Let {machine} message this machine's threads":
+    "Разрешить {machine} писать в потоки этого компьютера",
+  "Can message all threads": "Может писать во все потоки",
+  "Can message only its own threads": "Может писать только в свои потоки",
+  "On: agents on {machine} may message and stop any thread on this machine, in the projects and with the sign-ins it may use, except this machine's coordinator. A thread that gets a message keeps its own access level, and Stop for {machine} does not end it.":
+    "Включено: агенты на {machine} могут писать в любой поток на этом компьютере и останавливать его, в доступных проектах и с доступными учётными записями, кроме координатора этого компьютера. Поток, получивший сообщение, сохраняет свой уровень доступа, и остановка {machine} его не завершает.",
+  "Off: agents on {machine} can read threads on this machine, but can message or stop only the ones they started here.":
+    "Выключено: агенты на {machine} могут читать потоки на этом компьютере, но писать и останавливать могут только те, что запустили здесь сами.",
   "Let {machine} manage scheduled routines":
     "Разрешить {machine} управлять запланированными рутинами",
   Limits: "Ограничения",
