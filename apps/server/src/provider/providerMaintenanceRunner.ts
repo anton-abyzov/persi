@@ -393,18 +393,20 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         }
         return instanceIds;
       }),
-      Effect.flatMap((instanceIds) =>
-        instanceIds.length === 0
-          ? providerRegistry.refreshInstance(instanceId)
-          : Effect.forEach(
-              instanceIds,
-              (instanceId) => providerRegistry.refreshInstance(instanceId),
-              {
-                concurrency: "unbounded",
-                discard: true,
-              },
-            ).pipe(Effect.andThen(providerRegistry.getProviders)),
-      ),
+      Effect.flatMap((instanceIds) => {
+        // An in-place Claude update keeps the same probe key. Other drivers
+        // can also drop unrelated usage data on a fresh check.
+        const refresh = (id: ProviderInstanceId) =>
+          provider === "claudeAgent"
+            ? providerRegistry.refreshInstance(id, { fresh: true })
+            : providerRegistry.refreshInstance(id);
+        return instanceIds.length === 0
+          ? refresh(instanceId)
+          : Effect.forEach(instanceIds, refresh, {
+              concurrency: "unbounded",
+              discard: true,
+            }).pipe(Effect.andThen(providerRegistry.getProviders));
+      }),
       Effect.flatMap((providers) => {
         const refreshedProviders = providers.filter(
           (candidate) => candidate.driver === provider && candidate.instanceId === instanceId,
