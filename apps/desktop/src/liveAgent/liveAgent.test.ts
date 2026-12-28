@@ -1130,6 +1130,40 @@ describe("local Jarvis requests", () => {
     expect(setFontSizeInterface).not.toHaveBeenCalled();
   });
 
+  it("1964: a bare make it bigger changes Persi's font while Persi is in front, with no font question before it", async () => {
+    const setFontSizeInterface = vi.fn(async () => ({
+      transition: { status: "changed" as const, previous: 16, next: 17, reason: "bigger" as const },
+      effectiveSize: 17,
+    }));
+    const r = loopRig("act", {
+      appControl: {
+        readWindowContext: async () => ({ focused: true, fontSizeInterface: 16 }),
+        setFontSizeInterface,
+      },
+    });
+    // Partial speech never starts a plan for it: the window in front is read on the final.
+    r.loop.handle({ event: "partial", utterance: 1, revision: 1, text: "make it bigger here" });
+    r.advance(500);
+    await flush();
+    expect(r.turnRequests).toHaveLength(0);
+    r.loop.handle({ event: "final", utterance: 1, revision: 1, text: "make it bigger here" });
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(setFontSizeInterface).toHaveBeenCalledOnce();
+    expect(r.spoken.at(-1)).toMatchObject({ kind: "exact" });
+    expect(r.spoken.at(-1)?.text).toContain("16px to 17px");
+    expect(r.turnRequests).toHaveLength(0);
+  });
+
+  it("1964: answers who it is on this Mac with mixed closing marks or Persi's name in front", async () => {
+    const r = loopRig("act", {});
+    r.typed("Who are you!?");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    r.typed("Persi, who are you?");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+    expect(r.spoken.map((said) => said.kind)).toEqual(["exact", "exact"]);
+    expect(r.turnRequests).toHaveLength(0);
+  });
+
   it("1964: answers 'what is this window?' without yielding focus or refusing on persi_front / denied_app", async () => {
     for (const withheld of ["persi_front", "denied_app"] as const) {
       const r = loopRig("act", {
@@ -5532,6 +5566,34 @@ describe("pauses, memory and plans that do nothing", () => {
     });
     expect(says(r).join(" ")).not.toMatch(/identify/);
     expect(r.rows[0]).toMatchObject({ outcome: "done", verbs: ["click"], joined: 1 });
+  });
+
+  it("1964: answers a font question split by a pause on this Mac, with the joined words", async () => {
+    const thinking = Promise.withResolvers<void>();
+    const setFontSizeInterface = vi.fn(async () => ({
+      transition: { status: "changed" as const, previous: 16, next: 17, reason: "bigger" as const },
+      effectiveSize: 17,
+    }));
+    const r = loopRig("act", {
+      turns: [gated(thinking.promise, 'say "Make what?"\ndone\n')],
+      appControl: {
+        readWindowContext: async () => ({ focused: true, fontSizeInterface: 16 }),
+        setFontSizeInterface,
+      },
+    });
+    final(r, 1, "how do I make the");
+    await vi.waitFor(() => expect(r.turnRequests).toHaveLength(1));
+    r.advance(900);
+    partial(r, 2, "font");
+    final(r, 2, "font bigger?");
+    thinking.resolve();
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    // The joined question is answered here: no second plan, nothing said for the fragment.
+    expect(r.turnRequests).toHaveLength(1);
+    expect(r.spoken.at(-1)).toMatchObject({ kind: "exact" });
+    expect(r.spoken.at(-1)?.text).toContain("Settings > App > Appearance > Typography");
+    expect(says(r).join(" ")).not.toMatch(/Make what/);
+    expect(setFontSizeInterface).not.toHaveBeenCalled();
   });
 
   it("holds the fragment's first step while new speech is open, and goes on when it is dropped", async () => {

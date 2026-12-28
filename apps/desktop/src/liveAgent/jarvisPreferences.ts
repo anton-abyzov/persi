@@ -29,8 +29,10 @@ export function jarvisIntent(text: string): Intent | null {
     .trim()
     .toLowerCase()
     .replace(/\s+/g, " ")
-    .replace(/^(?:hey )?(?:persi )?jarvis[, ]+/, "")
+    .replace(/^(?:hey )?(?:(?:persi )?jarvis|persi)[, ]+/, "")
     .replace(/^please /, "")
+    // "Who are you!?" is still a question: any closing marks with a "?" count as one "?".
+    .replace(/[.!?]*\?[.!?]*$/, "?")
     .replace(/[.!]+$/, "")
     .replace(/,? please$/, "");
   if (/^(?:who are you|what(?: is|'s|’s) your name|are you (?:persi )?jarvis)\??$/.test(words))

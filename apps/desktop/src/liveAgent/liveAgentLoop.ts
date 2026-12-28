@@ -2915,12 +2915,29 @@ export class LiveAgentLoop {
     return intent;
   }
 
+  // Any words the shared parser knows wait for the final, a bare "make it bigger" too: whether
+  // it means Persi's font is settled then, against the window in front.
   #isLocalJarvisRequest(text: string): boolean {
+    return (
+      projectRequest(text) !== null ||
+      jarvisIntent(text) !== null ||
+      parseJarvisAssistantIntent(text) !== null
+    );
+  }
+
+  /** Words answered on this Mac as they stand: a bare "make it bigger" only after a font question. */
+  #answersOnThisMac(text: string): boolean {
     return (
       projectRequest(text) !== null ||
       jarvisIntent(text) !== null ||
       this.#jarvisAssistantIntent(text) !== null
     );
+  }
+
+  /** A bare "make it bigger" with no font question before it: Persi's font only when Persi is in front. */
+  #bareFontIntent(text: string): JarvisAssistantIntent | null {
+    const intent = parseJarvisAssistantIntent(text);
+    return intent?.kind === "font_change" && intent.bare ? intent : null;
   }
 
   #voiceActions(actions: readonly VoiceAction[]): void {
@@ -3447,6 +3464,13 @@ export class LiveAgentLoop {
     } else if (previous) this.#discard(previous);
     const now = this.#deps.now();
     const final = !bound && !carry && !this.#finalCapped;
+    // Final words that finish an earlier sentence: the joined sentence is complete, so the
+    // answers of this Mac read it too. Only the checks on the new words alone need `final`.
+    // Not once the earlier words were answered aloud or drawn for: a second answer would repeat it.
+    const settled =
+      !bound &&
+      !this.#finalCapped &&
+      (!carry || (!carry.source.drew && carry.source.said.length === 0));
     // Read before the questions of this Mac are taken: the last question asked is the one answered.
     const answers = final && !busy ? this.#openAsk(text) : null;
     // "No" opened an answer, and its question ran out since: then it only stops.
@@ -3619,7 +3643,7 @@ export class LiveAgentLoop {
       return;
     }
     if (answers) return this.#answerAssistant(task, answers, gen);
-    const nativeRequest = final && !split ? projectRequest(instruction) : null;
+    const nativeRequest = settled && !split ? projectRequest(instruction) : null;
     if (nativeRequest) {
       await this.#awaitSpeech(task, gen);
       if (this.#stale(gen) || task.finished || !(await this.#grantOk(task, gen))) return;
@@ -3688,7 +3712,7 @@ export class LiveAgentLoop {
         this.#finish(task, permitted && route ? "done" : "refused");
       return;
     }
-    const intent = final && !split ? jarvisIntent(instruction) : null;
+    const intent = settled && !split ? jarvisIntent(instruction) : null;
     if (intent) {
       await this.#awaitSpeech(task, gen);
       if (this.#stale(gen) || task.finished || !(await this.#grantOk(task, gen))) return;
@@ -3722,9 +3746,20 @@ export class LiveAgentLoop {
       this.#finish(task, reply.failed ? "failed" : "done");
       return;
     }
-    const assistantIntent = final && !split ? this.#jarvisAssistantIntent(instruction) : null;
-    const barePersiContext = assistantIntent ? this.#hasRecentFontTopic() : false;
+    let assistantIntent = settled && !split ? this.#jarvisAssistantIntent(instruction) : null;
+    let barePersiContext = assistantIntent ? this.#hasRecentFontTopic() : false;
+    const bareFont = !assistantIntent && settled && !split ? this.#bareFontIntent(instruction) : null;
+    if (bareFont) {
+      // No font question came before it: it means Persi's font only while Persi is in front.
+      const ctx = await this.#deps.appControl?.readWindowContext?.().catch(() => null);
+      if (this.#stale(gen) || task.finished) return;
+      if (ctx?.focused === true) {
+        assistantIntent = bareFont;
+        barePersiContext = true;
+      }
+    }
     if (assistantIntent) {
+      const assistant = assistantIntent;
       await this.#awaitSpeech(task, gen);
       if (this.#stale(gen) || task.finished || !(await this.#grantOk(task, gen))) return;
       const grant = this.#deps.grants.grant;
@@ -3738,7 +3773,7 @@ export class LiveAgentLoop {
         (this.#mode === "act" || this.#mode === "guide") && (await stillAllowed());
       const canMutate = async () => this.#mode === "act" && (await stillAllowed());
       const reply = await answerJarvisAssistant({
-        intent: assistantIntent,
+        intent: assistant,
         grant,
         ...(this.#deps.appControl ? { appControl: this.#deps.appControl } : {}),
         ...(this.#deps.openSettings ? { openSettings: this.#deps.openSettings } : {}),
@@ -3768,7 +3803,7 @@ export class LiveAgentLoop {
           : {}),
       }).catch(() => {
         const path =
-          assistantIntent.kind === "open_jarvis_settings"
+          assistant.kind === "open_jarvis_settings"
             ? JARVIS_SETTINGS_PATH
             : APPEARANCE_SETTINGS_PATH;
         return {
@@ -8466,7 +8501,7 @@ export class LiveAgentLoop {
       this.#deps.now() - asked.at < ASSISTANT_ASK_TTL_MS &&
       this.#deps.grants.grant?.session === asked.session &&
       !this.#askedSince(asked.at) &&
-      !this.#isLocalJarvisRequest(text) &&
+      !this.#answersOnThisMac(text) &&
       !showBar(text) &&
       parseRunTests(text) === null &&
       !(this.#can("windowTargets") && windowRequest(text) !== null)
