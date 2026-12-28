@@ -6200,6 +6200,9 @@ export const ko: PhraseCatalog = {
   "Existing copies on {machine} have not been checked yet.":
     "{machine}의 기존 복사본을 아직 확인하지 않았습니다.",
   "Screen sharing:": "화면 공유:",
+  "View screen": "화면 보기",
+  "Screen is off": "화면 공유 꺼짐",
+  "Can't view yet": "아직 볼 수 없음",
   "You can't view {machine}'s screen yet": "아직 {machine}의 화면을 볼 수 없습니다",
   "Remind me on {machine}": "{machine}에 알림 남기기",
   "Screen sharing is off there. It is turned on at {machine}, with Touch ID or the password.":

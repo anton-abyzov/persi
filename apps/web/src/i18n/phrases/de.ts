@@ -6316,6 +6316,9 @@ export const de: PhraseCatalog = {
   "Existing copies on {machine} have not been checked yet.":
     "Vorhandene Kopien auf {machine} wurden noch nicht geprüft.",
   "Screen sharing:": "Bildschirmfreigabe:",
+  "View screen": "Bildschirm ansehen",
+  "Screen is off": "Freigabe ist aus",
+  "Can't view yet": "Noch nicht sichtbar",
   "You can't view {machine}'s screen yet":
     "Du kannst den Bildschirm von {machine} noch nicht ansehen",
   "Remind me on {machine}": "Auf {machine} daran erinnern",

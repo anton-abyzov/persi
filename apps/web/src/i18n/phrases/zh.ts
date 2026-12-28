@@ -6006,6 +6006,9 @@ export const zh: PhraseCatalog = {
   "Permission required": "需要权限",
   "Existing copies on {machine} have not been checked yet.": "尚未检查 {machine} 上的现有副本。",
   "Screen sharing:": "屏幕共享：",
+  "View screen": "查看屏幕",
+  "Screen is off": "屏幕共享已关闭",
+  "Can't view yet": "暂时无法查看",
   "You can't view {machine}'s screen yet": "还不能查看 {machine} 的屏幕",
   "Remind me on {machine}": "在 {machine} 上提醒",
   "Screen sharing is off there. It is turned on at {machine}, with Touch ID or the password.":

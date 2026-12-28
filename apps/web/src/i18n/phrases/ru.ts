@@ -6265,6 +6265,9 @@ export const ru: PhraseCatalog = {
   "Existing copies on {machine} have not been checked yet.":
     "Существующие копии на {machine} ещё не проверены.",
   "Screen sharing:": "Общий экран:",
+  "View screen": "Смотреть экран",
+  "Screen is off": "Общий экран выключен",
+  "Can't view yet": "Пока не посмотреть",
   "You can't view {machine}'s screen yet": "Пока нельзя посмотреть экран {machine}",
   "Remind me on {machine}": "Напомнить на {machine}",
   "Screen sharing is off there. It is turned on at {machine}, with Touch ID or the password.":

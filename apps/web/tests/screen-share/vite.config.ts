@@ -14,10 +14,15 @@ const stubs = new Set(
     "components/screenShare/screenShareBrowser",
     "components/ui/toast",
     "state/entities",
+    "state/environments",
   ].map((path) => NodePath.resolve(appSource, path)),
 );
-// Only the line's own file reads the stand-ins; anything else it pulls in stays real.
-const container = NodePath.resolve(appSource, "components/screenShare/MachineScreenReadiness.tsx");
+// Only the line's own files read the stand-ins; anything else they pull in stays real.
+const containers = new Set(
+  ["MachineScreenReadiness.tsx", "useMachineReadiness.ts"].map((file) =>
+    NodePath.resolve(appSource, "components/screenShare", file),
+  ),
+);
 export default defineConfig({
   root: fixture,
   plugins: [
@@ -25,7 +30,7 @@ export default defineConfig({
       name: "isolated-screen-share",
       enforce: "pre",
       resolveId(source, importer) {
-        if (!importer || importer.split("?")[0] !== container) return;
+        if (!importer || !containers.has(importer.split("?")[0]!)) return;
         const target = source.startsWith("~/")
           ? NodePath.resolve(appSource, source.slice(2))
           : source.startsWith(".")

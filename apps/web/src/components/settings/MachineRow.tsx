@@ -21,6 +21,7 @@ import {
 } from "../../studio/machineIdentity";
 import { useMachineNickname } from "../../studio/machineNickname";
 import { MachineDot } from "../MachineDot";
+import { OpenScreenLine } from "../screenShare/useMachineReadiness";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -450,6 +451,19 @@ export function MachineRow({
   const forcedOpen = Boolean(message?.alert) || Boolean(access?.error);
   const expanded = !foldable || open || detailsOpen || forcedOpen;
   const bodyId = `${panelIds}-body`;
+  // The screen button of a machine that cannot be viewed now opens the card at the line that
+  // says why. The line itself takes the focus, not its Remind me on button, which would send.
+  const screenLineRef = useRef<HTMLDivElement>(null);
+  const [screenLinePresses, setScreenLinePresses] = useState(0);
+  const openScreenLine = () => {
+    setOpen(true);
+    setScreenLinePresses((presses) => presses + 1);
+  };
+  useEffect(() => {
+    if (screenLinePresses === 0) return;
+    screenLineRef.current?.scrollIntoView?.({ block: "nearest" });
+    screenLineRef.current?.focus({ preventScroll: true });
+  }, [screenLinePresses]);
   // One Connect on the card: the row's, or the fleet's Approve again for a refused sign-in.
   const connectSource = cardConnectSource(row.connect, fleet?.connect ?? null);
   const connectLabel =
@@ -554,7 +568,7 @@ export function MachineRow({
         />
         {remoteControl || connectSource ? (
           <div className="flex w-full flex-wrap items-center gap-2 pl-7 sm:w-auto sm:pl-0">
-            {remoteControl}
+            <OpenScreenLine value={openScreenLine}>{remoteControl}</OpenScreenLine>
             {connectSource === "fleet" ? (
               fleet?.connect?.node
             ) : row.connect && row.fleetMachine ? (
@@ -650,7 +664,16 @@ export function MachineRow({
               {lockMessage ? <p className="text-xs text-muted-foreground">{lockMessage}</p> : null}
             </div>
           ) : null}
-          {screenReadiness ? <div className="pl-7">{screenReadiness}</div> : null}
+          {screenReadiness ? (
+            <div
+              ref={screenLineRef}
+              tabIndex={-1}
+              className="ml-7 min-w-0 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+              data-machine-screen-line=""
+            >
+              {screenReadiness}
+            </div>
+          ) : null}
 
           {thisMachine ? null : (
             <div className="flex min-w-0 flex-col gap-1.5 pl-7" data-slot="machine-directions">

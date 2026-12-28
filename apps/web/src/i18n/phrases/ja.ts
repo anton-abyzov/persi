@@ -6277,6 +6277,9 @@ export const ja: PhraseCatalog = {
   "Existing copies on {machine} have not been checked yet.":
     "{machine} 上の既存のコピーはまだ確認されていません。",
   "Screen sharing:": "画面共有:",
+  "View screen": "画面を表示",
+  "Screen is off": "画面共有はオフ",
+  "Can't view yet": "まだ表示できません",
   "You can't view {machine}'s screen yet": "{machine} の画面はまだ表示できません",
   "Remind me on {machine}": "{machine} でリマインド",
   "Screen sharing is off there. It is turned on at {machine}, with Touch ID or the password.":
