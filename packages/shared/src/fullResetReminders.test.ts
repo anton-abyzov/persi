@@ -101,6 +101,13 @@ describe("fullResetReminderText (1558 AC-02)", () => {
   it("gives no advice without a weekly reading", () => {
     expect(body(null)).toBe("Codex: it expires November 30 at 3:15 PM. Use it on the Usage page.");
   });
+
+  it("starts with a capital letter when it names no account, as on the desktop", () => {
+    expect(
+      fullResetReminderText({ expiresAt, stage: "24h" }, null, { timeZone: "America/New_York" })
+        .body,
+    ).toBe("It expires November 30 at 3:15 PM. Use it on the Usage page.");
+  });
 });
 
 describe("fullResetWeekly", () => {
