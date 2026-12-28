@@ -1,0 +1,160 @@
+import { describe, expect, it } from "vitest";
+
+import { classifyJarvis2Action, classifyJarvis2OpenUrl } from "./safetyAndCommands.ts";
+
+const SAFARI = { frontmostApp: "Safari", frontmostBundleId: "com.apple.Safari" };
+const XCODE = { frontmostApp: "Xcode", frontmostBundleId: "com.apple.dt.Xcode" };
+const VSCODE = { frontmostApp: "Code", frontmostBundleId: "com.microsoft.VSCode" };
+const FINDER = { frontmostApp: "Finder", frontmostBundleId: "com.apple.finder" };
+
+const hotkey = (chord: string, context?: Parameters<typeof classifyJarvis2Action>[1], targetApp?: string) =>
+  classifyJarvis2Action(
+    { id: "h", kind: "hotkey", hotkey: chord, ...(targetApp === undefined ? {} : { targetApp }) },
+    context,
+  );
+
+describe("Jarvis 2 browser-only navigation hotkeys", () => {
+  it("runs reload, back, forward and address-bar chords at once only in a known web browser", () => {
+    const browsers = [
+      SAFARI,
+      { frontmostApp: "Google Chrome", frontmostBundleId: "com.google.Chrome" },
+      { frontmostApp: "Firefox", frontmostBundleId: "org.mozilla.firefox" },
+      { frontmostApp: "Arc", frontmostBundleId: "company.thebrowser.Browser" },
+      { frontmostApp: "Microsoft Edge", frontmostBundleId: "com.microsoft.edgemac" },
+      { frontmostApp: "Brave Browser", frontmostBundleId: "com.brave.Browser" },
+      { frontmostApp: "Opera", frontmostBundleId: "com.operasoftware.Opera" },
+      { frontmostApp: "Vivaldi", frontmostBundleId: "com.vivaldi.Vivaldi" },
+      { frontmostApp: "Orion", frontmostBundleId: "com.kagi.kagimacOS" },
+      { frontmostApp: "DuckDuckGo", frontmostBundleId: "com.duckduckgo.macos.browser" },
+      { frontmostApp: "Safari" },
+    ];
+    for (const context of browsers) {
+      for (const chord of ["cmd+r", "cmd+[", "cmd+]", "cmd+l", "command+R"]) {
+        expect(hotkey(chord, context).decision, `${chord} in ${context.frontmostApp}`).toBe(
+          "harmless_immediate",
+        );
+      }
+    }
+  });
+
+  it("needs a physical click for those chords in Xcode, editors, Finder or an unknown app", () => {
+    const others = [XCODE, VSCODE, FINDER, { frontmostApp: "Notes" }, undefined];
+    for (const context of others) {
+      for (const chord of ["cmd+r", "cmd+[", "cmd+]", "cmd+l"]) {
+        expect(hotkey(chord, context), `${chord} in ${context?.frontmostApp ?? "unknown"}`).toMatchObject({
+          decision: "confirm_physical_click",
+          voiceApprovalAllowed: false,
+        });
+      }
+    }
+    // A forged browser target or a browser-like name cannot override the real frontmost app.
+    expect(hotkey("cmd+r", XCODE, "Safari").decision).toBe("confirm_physical_click");
+    expect(hotkey("cmd+r", SAFARI, "Xcode").decision).toBe("confirm_physical_click");
+    expect(hotkey("cmd+r", { frontmostApp: "Safari", frontmostBundleId: "com.evil.safari" }).decision).toBe(
+      "confirm_physical_click",
+    );
+  });
+
+  it("keeps the app-independent chords harmless and every earlier guard in place", () => {
+    for (const chord of ["cmd+c", "cmd+f", "cmd+t", "cmd+0", "cmd+=", "escape", "tab", "down"]) {
+      expect(hotkey(chord, XCODE).decision, chord).toBe("harmless_immediate");
+    }
+    expect(hotkey("cmd+r", { frontmostApp: "Persi", frontmostBundleId: "com.specweave.studio" }).decision).toBe(
+      "blocked",
+    );
+    expect(hotkey("cmd+r", { frontmostApp: "Terminal", frontmostBundleId: "com.apple.Terminal" }).decision).toBe(
+      "confirm_physical_click",
+    );
+    expect(hotkey("cmd+q", SAFARI).decision).toBe("confirm_physical_click");
+  });
+});
+
+describe("Jarvis 2 type_text control characters", () => {
+  const typed = (text: string) =>
+    classifyJarvis2Action({ id: "t", kind: "type_text", text, targetApp: "Notes" }, {
+      frontmostApp: "Notes",
+      frontmostBundleId: "com.apple.Notes",
+    });
+
+  it("needs a physical click for any C0, DEL, C1 or Unicode line-separator character", () => {
+    const controls = [
+      "\u0000",
+      "\t",
+      "\n",
+      "\r",
+      "\u001b",
+      "\u001f",
+      "\u007f",
+      "\u0080",
+      "\u0085",
+      "\u009f",
+      "\u2028",
+      "\u2029",
+    ];
+    for (const ch of controls) {
+      const verdict = typed(`hello${ch}world`);
+      const code = ch.codePointAt(0)?.toString(16);
+      expect(verdict, code).toMatchObject({
+        decision: "confirm_physical_click",
+        voiceApprovalAllowed: false,
+      });
+      expect(verdict.reason, code).toContain("control characters");
+    }
+  });
+
+  it("still types plain text, accents and emoji at once", () => {
+    for (const text of ["hello world", "café ñ", "Grüße 👋", "a\u00a0b"]) {
+      expect(typed(text).decision, text).toBe("harmless_immediate");
+    }
+  });
+});
+
+describe("Jarvis 2 open_url rebinding hosts", () => {
+  const decision = (url: string) => classifyJarvis2OpenUrl(url).decision;
+
+  it("blocks wildcard rebinding DNS services and localhost-prefixed names", () => {
+    for (const url of [
+      "https://127.0.0.1.nip.io/",
+      "https://app.nip.io/",
+      "https://nip.io/",
+      "http://10.0.0.1.sslip.io/",
+      "http://anything.xip.io/",
+      "http://persi.traefik.me/",
+      "http://lvh.me:3773/",
+      "http://a.lvh.me/",
+      "http://localtest.me/",
+      "http://x.vcap.me/",
+      "http://www.lacolhost.com/",
+      "http://persi.localhost/",
+      "http://localhost.example.com/",
+      "http://LVH.ME./",
+    ]) {
+      expect(decision(url), url).toBe("blocked");
+    }
+  });
+
+  it("blocks names that embed a loopback or private IPv4 address in dotted or dashed form", () => {
+    for (const url of [
+      "http://127-0-0-1.example.com/",
+      "http://app-127-0-0-1.example.com/",
+      "http://10.0.0.1.example.com/",
+      "http://x.192.168.1.20.rebind.example/",
+      "http://172-16-4-2.example.net/",
+      "http://169-254-169-254.example.org/",
+      "http://100-64-0-1.example.org/",
+      "http://0-0-0-0.example.org/",
+    ]) {
+      expect(decision(url), url).toBe("blocked");
+    }
+  });
+
+  it("keeps public names with public numbers open and LAN literals behind a physical click", () => {
+    expect(decision("https://ec2-54-12-3-4.compute-1.amazonaws.com/")).toBe("harmless_immediate");
+    expect(decision("https://example.com/")).toBe("harmless_immediate");
+    expect(decision("https://web3-1-2.example.com/")).toBe("harmless_immediate");
+    expect(decision("https://172-32-0-1.example.com/")).toBe("harmless_immediate");
+    expect(decision("http://192.168.1.20/")).toBe("confirm_physical_click");
+    expect(decision("http://10.0.0.1/")).toBe("confirm_physical_click");
+    expect(decision("http://127.0.0.1/")).toBe("blocked");
+  });
+});

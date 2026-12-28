@@ -263,6 +263,95 @@ const SAFE_NAVIGATION_HOTKEYS = new Set<string>([
   "pagedown",
 ]);
 
+/**
+ * Chords that are navigation only in a web browser. Elsewhere they act: in Xcode cmd+r builds and
+ * runs code, cmd+[ and cmd+] shift lines in code editors, and in Finder cmd+l makes an alias (a new
+ * file). Outside a known browser they need a physical click.
+ *
+ * The rest of SAFE_NAVIGATION_HOTKEYS stays app-independent: cmd+c only copies, cmd+f opens find,
+ * cmd+t opens a tab or the Fonts panel, cmd+0, cmd+= and cmd+- change zoom or a panel, escape
+ * cancels, and tab, arrows and page keys move focus or the caret.
+ */
+const BROWSER_ONLY_HOTKEYS = new Set<string>(["cmd+r", "cmd+[", "cmd+]", "cmd+l"]);
+
+/** Exact lowercase bundle ids of known web browsers (frontmostBundleId decides when present). */
+const WEB_BROWSER_BUNDLE_IDS = new Set<string>([
+  "com.apple.safari",
+  "com.apple.safaritechnologypreview",
+  "com.google.chrome",
+  "com.google.chrome.beta",
+  "com.google.chrome.dev",
+  "com.google.chrome.canary",
+  "org.chromium.chromium",
+  "org.mozilla.firefox",
+  "org.mozilla.firefoxdeveloperedition",
+  "org.mozilla.nightly",
+  "company.thebrowser.browser",
+  "com.microsoft.edgemac",
+  "com.microsoft.edgemac.beta",
+  "com.microsoft.edgemac.dev",
+  "com.microsoft.edgemac.canary",
+  "com.brave.browser",
+  "com.brave.browser.beta",
+  "com.brave.browser.nightly",
+  "com.operasoftware.opera",
+  "com.operasoftware.operagx",
+  "com.vivaldi.vivaldi",
+  "com.kagi.kagimacos",
+  "com.duckduckgo.macos.browser",
+]);
+
+/** Exact lowercase app names of known web browsers, used only when no bundle id is known. */
+const WEB_BROWSER_APP_NAMES = new Set<string>([
+  "safari",
+  "safari technology preview",
+  "google chrome",
+  "google chrome beta",
+  "google chrome dev",
+  "google chrome canary",
+  "chrome",
+  "chromium",
+  "firefox",
+  "firefox developer edition",
+  "firefox nightly",
+  "arc",
+  "microsoft edge",
+  "microsoft edge beta",
+  "microsoft edge dev",
+  "microsoft edge canary",
+  "edge",
+  "brave browser",
+  "brave browser beta",
+  "brave browser nightly",
+  "brave",
+  "opera",
+  "opera gx",
+  "vivaldi",
+  "orion",
+  "duckduckgo",
+]);
+
+/**
+ * True only when the app that receives the chord is a known web browser: the frontmost bundle id
+ * decides when known, otherwise the frontmost app name. A declared target app that is not a
+ * browser also fails, and an unknown frontmost app is never a browser.
+ */
+function isFrontmostWebBrowser(
+  frontBundleLower: string,
+  frontAppLower: string,
+  targetAppLower: string,
+): boolean {
+  if (targetAppLower.length > 0 && !WEB_BROWSER_APP_NAMES.has(targetAppLower)) return false;
+  if (frontBundleLower.length > 0) return WEB_BROWSER_BUNDLE_IDS.has(frontBundleLower);
+  return frontAppLower.length > 0 && WEB_BROWSER_APP_NAMES.has(frontAppLower);
+}
+
+/**
+ * Typed control characters can submit, execute or reorder text: C0 (Return, Tab, Escape, NUL),
+ * DEL, C1 (including NEL U+0085) and the Unicode line and paragraph separators.
+ */
+const TYPE_TEXT_CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
 const BARE_AX_ROLE_PATTERN = /^AX[A-Z][A-Za-z0-9]*$/;
 
 const SAFE_FOCUS_ONLY_ROLES = new Set<string>([
@@ -548,8 +637,54 @@ const BLOCKED_URL_HOSTS = new Set<string>([
   "instance-data",
 ]);
 
+/** Public wildcard DNS names that resolve to the address written in the name, often 127.0.0.1. */
+const REBINDING_DNS_SUFFIXES = [
+  "nip.io",
+  "sslip.io",
+  "xip.io",
+  "traefik.me",
+  "lvh.me",
+  "localtest.me",
+  "vcap.me",
+  "lacolhost.com",
+] as const;
+
+function isLoopbackOrPrivateIpv4(octets: readonly number[]): boolean {
+  const [a = -1, b = -1] = octets;
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168)
+  );
+}
+
+/**
+ * True when a host name (not itself an IPv4 literal) carries a loopback, private, link-local or
+ * carrier-grade NAT IPv4 address in dotted or dashed form, such as `127-0-0-1.example` or
+ * `app.10.0.0.1.example`: wildcard DNS services resolve such names to that address.
+ */
+function hostEmbedsPrivateIpv4(host: string): boolean {
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) return false;
+  const tokens = host.split(/[.-]/);
+  for (let i = 0; i + 4 <= tokens.length; i += 1) {
+    const quad = tokens.slice(i, i + 4);
+    if (!quad.every((t) => /^\d{1,3}$/.test(t) && Number(t) <= 255)) continue;
+    if (isLoopbackOrPrivateIpv4(quad.map(Number))) return true;
+  }
+  return false;
+}
+
 function isBlockedUrlHost(host: string): boolean {
   if (BLOCKED_URL_HOSTS.has(host) || host.endsWith(".localhost")) return true;
+  if (host.startsWith("localhost.")) return true;
+  if (REBINDING_DNS_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`))) {
+    return true;
+  }
+  if (hostEmbedsPrivateIpv4(host)) return true;
   if (/^(?:127|0)\.\d+\.\d+\.\d+$/.test(host) || /^169\.254\.\d+\.\d+$/.test(host)) {
     return true;
   }
@@ -569,6 +704,10 @@ function isPrivateOrLocalUrlHost(host: string): boolean {
  * open_url: public http and https pages open at once; mailto needs a physical click; Persi deep
  * links, file, javascript, data and every other scheme, credentials in the address, loopback,
  * link-local and cloud metadata hosts are blocked. LAN and IP-literal hosts need a physical click.
+ * Names under wildcard rebinding DNS services (nip.io, sslip.io, lvh.me and the like),
+ * `localhost.*`, and names that embed a loopback or private IPv4 address are blocked too. This is a
+ * name check only: any other public name can still resolve to a private address, so the native
+ * helper also resolves DNS and refuses private answers before it opens the address.
  */
 export function classifyJarvis2OpenUrl(raw: string | undefined): Jarvis2SafetyVerdict {
   const value = raw ?? "";
@@ -913,6 +1052,16 @@ export function classifyJarvis2Action(
           voiceApprovalAllowed: false,
         };
       }
+      if (
+        BROWSER_ONLY_HOTKEYS.has(normalized) &&
+        !isFrontmostWebBrowser(frontBundleLower, frontAppLower, targetAppLower)
+      ) {
+        return {
+          decision: "confirm_physical_click",
+          reason: `Hotkey (${normalized}) is browser navigation only in a web browser; in other apps it can build, run or edit, so physical click required.`,
+          voiceApprovalAllowed: false,
+        };
+      }
       return {
         decision: "harmless_immediate",
         reason: `Allowlisted navigation hotkey (${normalized}).`,
@@ -921,11 +1070,11 @@ export function classifyJarvis2Action(
 
     case "type_text": {
       const text = action.text ?? "";
-      if (/[\r\n]/.test(text)) {
+      if (TYPE_TEXT_CONTROL_CHAR_PATTERN.test(text)) {
         return {
           decision: "confirm_physical_click",
           reason:
-            "Text containing Return/newline can submit or execute commands; physical click required.",
+            "Text containing control characters (Return, newline, Tab, Escape or line separators) can submit or execute commands; physical click required.",
           voiceApprovalAllowed: false,
         };
       }
