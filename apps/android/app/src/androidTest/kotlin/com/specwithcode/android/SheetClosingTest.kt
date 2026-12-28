@@ -421,9 +421,9 @@ class SheetClosingTest {
         check(waitFor(10_000) { windows() > 1 }) { "the sheet did not open" }
         if (settle) {
             SystemClock.sleep(OPENING_MILLIS)
-            check(windows() > 1) { "the sheet closed by itself as it opened" }
+            check(onMain { windows() > 1 }) { "the sheet closed by itself as it opened" }
             // Without the focus, Back goes elsewhere and the screen reads as another window.
-            check(waitFor(FOCUS_MILLIS) { sheetWindow().hasWindowFocus() }) { "the sheet does not have the focus: ${focus()}" }
+            check(waitFor(FOCUS_MILLIS) { windows() > 1 && sheetWindow().hasWindowFocus() }) { "the sheet is gone or does not have the focus: ${focus()}" }
         }
         return onMain { sheetWindow() }
     }
