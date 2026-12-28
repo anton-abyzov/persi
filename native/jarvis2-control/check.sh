@@ -5,6 +5,17 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 OUT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/jarvis2-control.XXXXXX")"
 trap 'rm -rf "$OUT_DIR"' EXIT
 
+# `check.sh speech`: headless local-speech checks only (no mic, no permission prompt, no window,
+# no download). Pass a model folder as $2 to also verify and time real, already downloaded weights.
+if [ "${1:-}" = "speech" ]; then
+  cp "$DIR/tests/LocalSpeechTests.swift" "$OUT_DIR/main.swift"
+  xcrun --sdk macosx swiftc -swift-version 5 -D JARVIS2_SPEECH_FIXTURE -o "$OUT_DIR/jarvis2-speech-tests" \
+    "$DIR/Jarvis2LocalSpeechSeams.swift" "$DIR/../live-control/LiveLocalSpeech.swift" \
+    "$DIR/Jarvis2LocalSpeech.swift" "$OUT_DIR/main.swift"
+  if [ -n "${2:-}" ]; then "$OUT_DIR/jarvis2-speech-tests" --real-weights "$2"; else "$OUT_DIR/jarvis2-speech-tests"; fi
+  exit $?
+fi
+
 BIN="$OUT_DIR/persi-jarvis2-control"
 SOURCES=(
   "$DIR/Jarvis2Protocol.swift"
@@ -14,6 +25,9 @@ SOURCES=(
   "$DIR/Jarvis2CaptureAndAX.swift"
   "$DIR/Jarvis2InputAndApps.swift"
   "$DIR/Jarvis2Takeover.swift"
+  "$DIR/Jarvis2LocalSpeechSeams.swift"
+  "$DIR/../live-control/LiveLocalSpeech.swift"
+  "$DIR/Jarvis2LocalSpeech.swift"
   "$DIR/Jarvis2VoiceBridge.swift"
   "$DIR/main.swift"
 )

@@ -44,9 +44,22 @@ export const MAC_JARVIS2_CONTROL_SOURCES = [
   "Jarvis2CaptureAndAX.swift",
   "Jarvis2InputAndApps.swift",
   "Jarvis2Takeover.swift",
+  // Local Parakeet speech: the engine file shared with persi-live-control (empty unless built
+  // with -D LIVE_LOCAL_SPEECH), its seams, and the Jarvis 2 session around it.
+  "Jarvis2LocalSpeechSeams.swift",
+  "../live-control/LiveLocalSpeech.swift",
+  "Jarvis2LocalSpeech.swift",
   "Jarvis2VoiceBridge.swift",
   "main.swift",
-].map((name) => `native/jarvis2-control/${name}`);
+  // "../live-control/LiveLocalSpeech.swift" becomes "native/live-control/LiveLocalSpeech.swift".
+].map((name) =>
+  name.startsWith("../") ? `native/${name.slice(3)}` : `native/jarvis2-control/${name}`,
+);
+
+/** The helpers that link the local speech engine when it is staged: both Jarvis helpers. */
+export function macHelperLinksLocalSpeech(name: string): boolean {
+  return name === MAC_LIVE_CONTROL_NAME || name === MAC_JARVIS2_CONTROL_NAME;
+}
 
 export function macVoicePrograms(voiceExecutable: string) {
   return [

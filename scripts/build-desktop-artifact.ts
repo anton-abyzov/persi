@@ -57,6 +57,7 @@ import {
   MAC_LIVE_CONTROL_NAME,
   MAC_LOCAL_SPEECH_CPU,
   MAC_LOCAL_SPEECH_PINS,
+  macHelperLinksLocalSpeech,
   macLocalSpeechBuildEnabled,
   macLocalSpeechFlags,
   macVoicePrograms,
@@ -2708,7 +2709,8 @@ export const stageMacVoiceHelper = Effect.fn("stageMacVoiceHelper")(function* (i
     });
   }
   const targets = resolveMacVoiceHelperTargets(input.arch);
-  // The local speech engine links into the arm64 slice of persi-live-control only, and
+  // The local speech engine links into the arm64 slices of persi-live-control and
+  // persi-jarvis2-control (the same LiveLocalSpeech.swift in both), and
   // only while the feature is on or PERSI_LOCAL_SPEECH_BUILD=1: otherwise nothing is
   // downloaded and the helper builds as without it. Its library stays in .build, which is
   // removed below, and never reaches voice/. A hash mismatch fails the build.
@@ -2741,7 +2743,7 @@ export const stageMacVoiceHelper = Effect.fn("stageMacVoiceHelper")(function* (i
     for (const target of targets) {
       const output = path.join(buildDirectory, `${name}-${target}`);
       const extra =
-        name === MAC_LIVE_CONTROL_NAME && localSpeech
+        macHelperLinksLocalSpeech(name) && localSpeech
           ? macLocalSpeechFlags({
               enabled: localSpeechEnabled,
               target,

@@ -34,6 +34,7 @@ import {
   platformRolloutFor,
   type Jarvis2Config,
   type Jarvis2PlatformRollout,
+  type Jarvis2SpeechInputId,
 } from "@specweave-studio/shared/jarvis2/protocol";
 import {
   decodeJarvis2ServerPlanResponse,
@@ -53,6 +54,7 @@ import { isThisMachineServiceUrl } from "../backend/desktopServiceCredential.ts"
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as IpcChannels from "../ipc/channels.ts";
+import { localSpeechModelFolder } from "../liveAgent/localSpeechModel.ts";
 import { liveControlGate } from "../window/liveControlGate.ts";
 import {
   createMacHelperAdapter,
@@ -310,6 +312,57 @@ export interface Jarvis2VoiceStartPermissionOutcome {
   readonly permissions: Jarvis2PermissionSnapshot | null;
   readonly detail: string;
   readonly statusMessage: string | null;
+}
+
+/** Speech inputs this Mac helper can listen with. Cloud and Whisper stay unwired. */
+export function isJarvis2WiredSpeechInput(engineId: Jarvis2SpeechInputId): boolean {
+  return engineId === "apple-speech" || engineId === "parakeet-local";
+}
+
+/**
+ * What `start_listening` carries for the chosen engine. "parakeet-local" names the model folder the
+ * server downloaded to; the helper verifies every file against its pinned hash before listening,
+ * and never falls back to Apple Speech when it cannot.
+ */
+export function jarvis2ListenRequest(
+  engineId: Jarvis2SpeechInputId,
+  modelFolder: () => string,
+):
+  | {
+      readonly ok: true;
+      readonly fields: {
+        readonly engine?: "parakeet-local";
+        readonly modelDirectory?: string;
+      };
+    }
+  | { readonly ok: false; readonly message: string } {
+  if (engineId === "apple-speech") return { ok: true, fields: {} };
+  if (engineId === "parakeet-local") {
+    return { ok: true, fields: { engine: "parakeet-local", modelDirectory: modelFolder() } };
+  }
+  return {
+    ok: false,
+    message: `Speech input engine "${engineId}" is not wired on this Mac yet. Switch Speech Input to Apple Speech in Jarvis 2 Settings.`,
+  };
+}
+
+/** The status line when the helper closes the microphone. */
+export function describeJarvis2MicClosed(reason: string | null): string {
+  if (reason !== null && reason.startsWith("parakeet_unavailable:")) {
+    const why = reason.slice("parakeet_unavailable:".length);
+    const plain =
+      why === "engine_not_linked"
+        ? "this build has no local speech engine"
+        : why.startsWith("weights_missing") || why === "weights_path_missing"
+          ? "the Parakeet model is not downloaded"
+          : why.startsWith("weights_wrong")
+            ? "the Parakeet model files do not match their pinned checksums"
+            : why === "load_failed"
+              ? "the Parakeet model could not load"
+              : why;
+    return `Local Parakeet speech is not available: ${plain}. The microphone stays off; Jarvis 2 does not switch to Apple Speech by itself. Type a request, or choose Apple Speech in Jarvis 2 Settings.`;
+  }
+  return `Microphone closed (${reason ?? "stopped"}).`;
 }
 
 /**
@@ -730,12 +783,18 @@ const make = Effect.gen(function* () {
     const voice = new Jarvis2VoiceCoordinator({
       transport: {
         startListening: async (engineId) => {
-          if (engineId !== "apple-speech") {
-            const msg = `Speech input engine "${engineId}" is not wired on this Mac yet. Switch Speech Input to Apple Speech in Jarvis 2 Settings.`;
-            emitEvent("error", msg);
+          const listen = jarvis2ListenRequest(engineId, () =>
+            localSpeechModelFolder(environment.baseDir),
+          );
+          if (!listen.ok) {
+            emitEvent("error", listen.message);
             throw new Error(`speech_input_unavailable:${engineId}`);
           }
-          const res = await proc.send({ id: `listen-on-${nowMs()}`, op: "start_listening" });
+          const res = await proc.send({
+            id: `listen-on-${nowMs()}`,
+            op: "start_listening",
+            ...listen.fields,
+          });
           if (res.event === "response" && !res.ok) {
             throw new Error(res.detail);
           }
@@ -931,7 +990,7 @@ const make = Effect.gen(function* () {
           "status",
           nativeEvent.listening
             ? "Microphone listening."
-            : `Microphone closed (${nativeEvent.reason ?? "stopped"}).`,
+            : describeJarvis2MicClosed(nativeEvent.reason ?? null),
         );
         return;
       }
@@ -1159,7 +1218,7 @@ const make = Effect.gen(function* () {
               let hudLabel = "Jarvis 2 Preview - Ready";
               let startListeningAfterMonitor = false;
               if (listenRequested) {
-                if (config.speechInput !== "apple-speech") {
+                if (!isJarvis2WiredSpeechInput(config.speechInput)) {
                   emitEvent(
                     "status",
                     `Speech input engine "${config.speechInput}" is not wired on this Mac yet. Switch Speech Input to Apple Speech in Jarvis 2 Settings; started in text-turn mode.`,
@@ -1175,7 +1234,8 @@ const make = Effect.gen(function* () {
                     ...(helperAdapter?.requestVoicePermissions
                       ? { requestVoicePermissions: helperAdapter.requestVoicePermissions }
                       : {}),
-                    includeSpeech: true,
+                    // Local Parakeet needs only the microphone, never Speech Recognition.
+                    includeSpeech: config.speechInput === "apple-speech",
                     onPrompting: () => {
                       emitEvent(
                         "status",

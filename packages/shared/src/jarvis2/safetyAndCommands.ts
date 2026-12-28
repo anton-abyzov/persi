@@ -994,7 +994,14 @@ export const Jarvis2NativeRequestSchema = Schema.Union([
     deltaX: Schema.Number,
     deltaY: Schema.Number,
   }),
-  Schema.Struct({ id: Schema.String, op: Schema.Literal("start_listening") }),
+  Schema.Struct({
+    id: Schema.String,
+    op: Schema.Literal("start_listening"),
+    /** Omitted means Apple Speech, as before. */
+    engine: Schema.optional(Schema.Literals(["apple-speech", "parakeet-local"])),
+    /** For "parakeet-local": the model folder the server downloaded to. */
+    modelDirectory: Schema.optional(Schema.String),
+  }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("stop_listening") }),
   Schema.Struct({
     id: Schema.String,

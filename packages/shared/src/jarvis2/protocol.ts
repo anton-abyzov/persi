@@ -283,7 +283,7 @@ export const JARVIS2_SPEECH_INPUT_CATALOG: Readonly<
     macosBuiltIn: false,
     status: "not_installed",
     notes:
-      "Replaceable local ASR slot. Uses pre-installed local weights only; no automatic downloads during local build.",
+      "Runs on this Mac only: audio never leaves it. Uses the Parakeet model Persi Jarvis downloads (Settings > Persi Jarvis) and checks every file against its pinned checksum before listening; Jarvis 2 never downloads it and never switches to Apple Speech by itself.",
   },
   "whisper-local": {
     id: "whisper-local",
@@ -604,7 +604,7 @@ export function applyJarvis2ConfigPatch(
   }
   if (candidate.speechInput === "parakeet-local" && candidate.speechModelPath === null) {
     warnings.push(
-      "Parakeet local weights path is not set; local build does not download model weights automatically.",
+      "Parakeet uses the model Persi Jarvis downloads (Settings > Persi Jarvis). Jarvis 2 does not download it; when it is missing or fails its checksum, the microphone stays off.",
     );
   }
   if (candidate.voiceOutput === "local-neural-tts" && candidate.voiceModelPath === null) {

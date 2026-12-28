@@ -80,7 +80,11 @@ private func runSelfTest() -> Int32 {
 
     // 4. Real non-prompting voice capability probe
     let speech = Jarvis2VoiceBridge.probeSpeechInputEngines()
-    assertEq(speech["parakeet-local"], "not_installed", "parakeet reports not_installed without download")
+    assertEq(
+        speech["parakeet-local"],
+        Jarvis2LocalSpeechAvailability.engineLinked ? "not_installed" : "engine_not_linked",
+        "parakeet without a model folder: not_installed when linked, engine_not_linked otherwise"
+    )
     let tts = Jarvis2VoiceBridge.probeVoiceOutputEngines()
     assertEq(tts["macos-avspeech"], "built_in_ready", "macos avspeech built-in")
     assertEq(tts["local-neural-tts"], "not_installed", "local neural tts reports not_installed without download")
@@ -469,7 +473,7 @@ private func runStdioLoop() -> Int32 {
                 let res = Jarvis2InputAndApps.scroll(deltaX: req.deltaX ?? 0, deltaY: req.deltaY ?? 0)
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
             case "start_listening":
-                let res = voice.startListening()
+                let res = voice.startListening(engine: req.engine, modelDirectory: req.modelDirectory)
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
             case "stop_listening":
                 voice.stopListening()

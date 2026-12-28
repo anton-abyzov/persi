@@ -20,10 +20,14 @@ import { Jarvis2VoiceCoordinator } from "./Jarvis2VoiceCoordinator.ts";
 import {
   createLiveControlGateLock,
   decodeServerTurnResultToPlan,
+  describeJarvis2MicClosed,
+  isJarvis2WiredSpeechInput,
+  jarvis2ListenRequest,
   parseJarvis2PermissionSettingsPane,
   resolveVoiceStartPermissions,
 } from "./Jarvis2DesktopService.ts";
 import { liveControlGate } from "../window/liveControlGate.ts";
+import { MAC_JARVIS2_CONTROL_SOURCES } from "../../../../scripts/lib/mac-live-control.ts";
 
 function makeVoiceHarness() {
   const log: string[] = [];
@@ -1195,6 +1199,100 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
     const diskSwiftFiles = NodeFS.readdirSync(nativeDir)
       .filter((name) => name.endsWith(".swift"))
       .sort();
-    expect([...JARVIS2_SWIFT_SOURCES].sort()).toEqual(diskSwiftFiles);
+    // Plus the one engine file shared with persi-live-control, and nothing else from outside.
+    expect([...JARVIS2_SWIFT_SOURCES].sort()).toEqual(
+      [...diskSwiftFiles, "../live-control/LiveLocalSpeech.swift"].sort(),
+    );
+    expect(MAC_JARVIS2_CONTROL_SOURCES).toEqual(
+      JARVIS2_SWIFT_SOURCES.map((file) =>
+        file.startsWith("../") ? `native/${file.slice(3)}` : `native/jarvis2-control/${file}`,
+      ),
+    );
+  });
+
+  it("pins the same four Parakeet files, sizes and SHA-256 as the server download", () => {
+    const repo = NodePath.resolve(import.meta.dirname, "../../../..");
+    const swift = NodeFS.readFileSync(
+      NodePath.join(repo, "native/jarvis2-control/Jarvis2LocalSpeech.swift"),
+      "utf8",
+    );
+    const server = NodeFS.readFileSync(
+      NodePath.join(repo, "apps/server/src/speechModel/speechModelDownload.ts"),
+      "utf8",
+    );
+    const swiftPins = [...swift.matchAll(/\("([a-z0-9.]+)", ([0-9_]+), "([0-9a-f]{64})"\)/g)].map(
+      (m) => `${m[1]}|${m[2]!.replaceAll("_", "")}|${m[3]}`,
+    );
+    const serverPins = [
+      ...server.matchAll(
+        /parakeetAsset\(\s*"([a-z0-9.]+)",\s*([0-9_]+),\s*"([0-9a-f]{64})",?\s*\)/g,
+      ),
+    ].map((m) => `${m[1]}|${m[2]!.replaceAll("_", "")}|${m[3]}`);
+    expect(swiftPins).toHaveLength(4);
+    expect(swiftPins).toEqual(serverPins);
+    expect(swift).toContain('static let folderName = "parakeet-tdt-0.6b-v3-int8"');
+    expect(server).toContain('PARAKEET_V3_FOLDER = "parakeet-tdt-0.6b-v3-int8"');
+  });
+
+  it("starts the chosen speech engine only, and never turns a local choice into Apple Speech", () => {
+    const folder = "/Users/someone/.specwithcode/voice/parakeet-tdt-0.6b-v3-int8";
+    expect(
+      jarvis2ListenRequest("apple-speech", () => {
+        throw new Error("Apple Speech needs no model folder");
+      }),
+    ).toEqual({ ok: true, fields: {} });
+    expect(jarvis2ListenRequest("parakeet-local", () => folder)).toEqual({
+      ok: true,
+      fields: { engine: "parakeet-local", modelDirectory: folder },
+    });
+    for (const unwired of ["whisper-local", "openai-transcribe"] as const) {
+      const listen = jarvis2ListenRequest(unwired, () => folder);
+      expect(listen.ok).toBe(false);
+      expect(isJarvis2WiredSpeechInput(unwired)).toBe(false);
+    }
+    expect(isJarvis2WiredSpeechInput("apple-speech")).toBe(true);
+    expect(isJarvis2WiredSpeechInput("parakeet-local")).toBe(true);
+    for (const reason of [
+      "parakeet_unavailable:engine_not_linked",
+      "parakeet_unavailable:weights_missing:encoder.int8.onnx",
+      "parakeet_unavailable:weights_wrong_hash:encoder.int8.onnx",
+      "parakeet_unavailable:load_failed",
+    ]) {
+      const line = describeJarvis2MicClosed(reason);
+      expect(line).toContain("Local Parakeet speech is not available");
+      expect(line).toContain("does not switch to Apple Speech");
+    }
+    expect(describeJarvis2MicClosed("parakeet_unavailable:engine_not_linked")).toContain(
+      "this build has no local speech engine",
+    );
+    expect(
+      describeJarvis2MicClosed("parakeet_unavailable:weights_wrong_hash:joiner.int8.onnx"),
+    ).toContain("do not match their pinned checksums");
+    expect(describeJarvis2MicClosed("muted_for_tts")).toBe("Microphone closed (muted_for_tts).");
+    expect(describeJarvis2MicClosed(null)).toBe("Microphone closed (stopped).");
+  });
+
+  it("sends the engine and model folder to the helper only for local speech", async () => {
+    const sent: unknown[] = [];
+    const proc = {
+      send: async (req: { readonly id: string }) => {
+        sent.push(req);
+        return { event: "response" as const, id: req.id, ok: true, detail: "ok" };
+      },
+    };
+    const folder = "/home/x/.specwithcode/voice/parakeet-tdt-0.6b-v3-int8";
+    for (const engine of ["apple-speech", "parakeet-local"] as const) {
+      const listen = jarvis2ListenRequest(engine, () => folder);
+      if (listen.ok) await proc.send({ id: engine, op: "start_listening", ...listen.fields });
+    }
+    expect(sent).toEqual([
+      { id: "apple-speech", op: "start_listening" },
+      {
+        id: "parakeet-local",
+        op: "start_listening",
+        engine: "parakeet-local",
+        modelDirectory: folder,
+      },
+    ]);
   });
 });

@@ -64,6 +64,16 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
     private var keepListening = false
     private var resumeListeningAfterSpeech = false
     private var micOpen = false
+    /// "apple-speech" (the default) or "parakeet-local". An explicit local choice never falls back
+    /// to Apple's recognizer: when local speech cannot run, the mic stays off and the reason is reported.
+    private var selectedEngine = "apple-speech"
+    private var localDirectory: String?
+    private var localVerifiedDirectory: String?
+    private lazy var localGate = Jarvis2LocalStartGate(callbackQueue: queue)
+    private var localSession: Jarvis2LocalListenSession?
+    #if LIVE_LOCAL_SPEECH
+    private var localBackend: LocalSpeechBackend?
+    #endif
 
     override init() {
         super.init()
@@ -143,10 +153,19 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
         }
     }
 
-    func startListening() -> (ok: Bool, detail: String) {
+    func startListening(engine: String? = nil, modelDirectory: String? = nil) -> (ok: Bool, detail: String) {
         return queue.sync {
             resumeListeningAfterSpeech = false
             restartPolicy.reset()
+            let chosen = engine ?? "apple-speech"
+            guard chosen == "apple-speech" || chosen == "parakeet-local" else {
+                return (false, "speech_input_unavailable:\(chosen)")
+            }
+            selectedEngine = chosen
+            if chosen == "parakeet-local" {
+                return startLocalLocked(directory: modelDirectory)
+            }
+            localGate.cancel()
             keepListening = true
             let res = beginRecognitionLocked()
             if !res.ok {
@@ -159,8 +178,51 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
         }
     }
 
+    /// Voice queue. Answers at once; the weights are verified on another queue and listening starts
+    /// when they pass, unless a stop came first.
+    private func startLocalLocked(directory: String?) -> (ok: Bool, detail: String) {
+        guard Jarvis2LocalSpeechAvailability.engineLinked else {
+            return (false, "parakeet_unavailable:engine_not_linked")
+        }
+        guard let directory, !directory.isEmpty else { return (false, "parakeet_unavailable:weights_path_missing") }
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            return (false, "permission_required:microphone")
+        }
+        keepListening = true
+        if localVerifiedDirectory == directory {
+            let res = beginRecognitionLocked()
+            if !res.ok {
+                keepListening = false
+                Jarvis2Json.emit(Jarvis2MicStateEvent(listening: false, reason: res.detail))
+            } else {
+                Jarvis2Json.emit(Jarvis2MicStateEvent(listening: true, reason: "started"))
+            }
+            return res
+        }
+        localDirectory = directory
+        localGate.begin(directory: directory) { [weak self] outcome in
+            guard let self else { return }
+            switch outcome {
+            case .ready:
+                self.localVerifiedDirectory = directory
+                guard self.keepListening, !self.isSpeaking, self.selectedEngine == "parakeet-local" else { return }
+                let res = self.beginRecognitionLocked()
+                if !res.ok { self.keepListening = false }
+                Jarvis2Json.emit(Jarvis2MicStateEvent(listening: res.ok, reason: res.ok ? "started" : res.detail))
+            case .failed(let reason):
+                self.keepListening = false
+                self.resumeListeningAfterSpeech = false
+                Jarvis2Json.emit(Jarvis2MicStateEvent(listening: false, reason: "parakeet_unavailable:\(reason)"))
+            case .cancelled:
+                return
+            }
+        }
+        return (true, "verifying:parakeet-local")
+    }
+
     func stopListening() {
         queue.sync {
+            localGate.cancel()
             let wasActive = keepListening || micOpen || resumeListeningAfterSpeech
             keepListening = false
             resumeListeningAfterSpeech = false
@@ -173,6 +235,96 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
     }
 
     private func beginRecognitionLocked() -> (ok: Bool, detail: String) {
+        if selectedEngine == "parakeet-local" { return beginLocalRecognitionLocked() }
+        return beginAppleRecognitionLocked()
+    }
+
+    /// Voice queue. Only after the weights for this folder were verified in this process.
+    private func beginLocalRecognitionLocked() -> (ok: Bool, detail: String) {
+        #if LIVE_LOCAL_SPEECH
+        guard let directory = localDirectory, localVerifiedDirectory == directory else {
+            return (false, "parakeet_unavailable:not_verified")
+        }
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            return (false, "permission_required:microphone")
+        }
+        teardownRecognitionLocked()
+        let generation = listenGeneration
+        let backend: LocalSpeechBackend
+        if let existing = localBackend, existing.directory == directory, existing.state != .failed {
+            backend = existing
+        } else {
+            backend = LocalSpeechBackend(directory: directory)
+            backend.onFailed = { [weak self] in
+                self?.queue.async {
+                    guard let self, self.selectedEngine == "parakeet-local" else { return }
+                    self.keepListening = false
+                    self.teardownRecognitionLocked()
+                    Jarvis2Json.emit(Jarvis2MicStateEvent(listening: false, reason: "parakeet_unavailable:load_failed"))
+                }
+            }
+            localBackend = backend
+        }
+        // Loading is main-thread only and returns at once; the model loads on its own queue.
+        DispatchQueue.main.async { backend.prepare() }
+        let session = Jarvis2LocalListenSession(
+            backend: backend,
+            queue: queue,
+            output: .init(
+                partial: { text in Jarvis2Json.emit(Jarvis2TranscriptEvent(isFinal: false, text: text)) },
+                final: { text in Jarvis2Json.emit(Jarvis2TranscriptEvent(isFinal: true, text: text)) },
+                failed: { [weak self] _ in
+                    guard let self else { return }
+                    self.keepListening = false
+                    self.teardownRecognitionLocked()
+                    Jarvis2Json.emit(Jarvis2MicStateEvent(listening: false, reason: "parakeet_unavailable:recognizer_failed"))
+                }
+            )
+        )
+        guard session.start() else { return (false, "parakeet_unavailable:segment_failed") }
+        let engine = AVAudioEngine()
+        let inputNode = engine.inputNode
+        let format = inputNode.outputFormat(forBus: 0)
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            guard let copy = Jarvis2VoiceRuntime.copy(buffer) else { return }
+            self?.queue.async {
+                guard let self, self.listenGeneration == generation else { return }
+                self.localSession?.append(copy)
+            }
+        }
+        do {
+            engine.prepare()
+            try engine.start()
+        } catch {
+            inputNode.removeTap(onBus: 0)
+            session.cancel()
+            return (false, "audio_engine_start_failed:\(error.localizedDescription)")
+        }
+        audioEngine = engine
+        localSession = session
+        micOpen = true
+        sessionStartedAt = Date()
+        return (true, "listening:parakeet-local")
+        #else
+        return (false, "parakeet_unavailable:engine_not_linked")
+        #endif
+    }
+
+    /// The tap reuses its buffer, so each one is copied before it leaves the audio thread.
+    static func copy(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard let out = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else { return nil }
+        out.frameLength = buffer.frameLength
+        let channels = Int(buffer.format.channelCount)
+        if let src = buffer.floatChannelData, let dst = out.floatChannelData {
+            for channel in 0..<channels {
+                dst[channel].update(from: src[channel], count: Int(buffer.frameLength))
+            }
+            return out
+        }
+        return nil
+    }
+
+    private func beginAppleRecognitionLocked() -> (ok: Bool, detail: String) {
         // Never trigger macOS TCC permission prompts automatically.
         let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
         guard micStatus == .authorized else {
@@ -287,6 +439,8 @@ final class Jarvis2VoiceRuntime: NSObject, AVSpeechSynthesizerDelegate, @uncheck
 
     private func teardownRecognitionLocked() {
         listenGeneration &+= 1
+        localSession?.cancel()
+        localSession = nil
         silenceTimer?.cancel()
         silenceTimer = nil
         restartTimer?.cancel()
@@ -312,12 +466,7 @@ enum Jarvis2VoiceBridge {
         let appleAvail = (SFSpeechRecognizer(locale: Locale(identifier: "en-US"))?.isAvailable ?? false)
             ? Jarvis2SpeechProbeState.builtInReady.rawValue
             : Jarvis2SpeechProbeState.unavailable.rawValue
-        let parakeetState: Jarvis2SpeechProbeState = {
-            guard let path = parakeetPath, !path.isEmpty, fm.fileExists(atPath: path) else {
-                return .notInstalled
-            }
-            return .weightsPresent
-        }()
+        let parakeetState = Jarvis2LocalSpeechAvailability.probe(directory: parakeetPath)
         let whisperState: Jarvis2SpeechProbeState = {
             guard let path = whisperPath, !path.isEmpty, fm.fileExists(atPath: path) else {
                 return .notInstalled
@@ -326,7 +475,7 @@ enum Jarvis2VoiceBridge {
         }()
         return [
             "apple-speech": appleAvail,
-            "parakeet-local": parakeetState.rawValue,
+            "parakeet-local": parakeetState,
             "whisper-local": whisperState.rawValue,
             "openai-transcribe": "cloud_api_key_required",
         ]

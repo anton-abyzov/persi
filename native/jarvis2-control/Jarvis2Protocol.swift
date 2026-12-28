@@ -18,6 +18,10 @@ struct Jarvis2NativeRequest: Decodable {
     let approvalId: String?
     let summary: String?
     let reason: String?
+    /// start_listening: "apple-speech" (default) or "parakeet-local".
+    let engine: String?
+    /// start_listening with "parakeet-local": the model folder the server downloaded to.
+    let modelDirectory: String?
 }
 
 struct Jarvis2PermissionSnapshot: Encodable {
