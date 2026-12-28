@@ -167,6 +167,7 @@ import * as ModApprovalRequests from "./mods/ModApprovalRequests.ts";
 import * as ModsRpc from "./mods/ModsRpc.ts";
 import * as ProjectMods from "./mods/ProjectMods.ts";
 import * as ModApprovalGate from "./mods/ModApprovalGate.ts";
+import * as ModInstallLink from "./mods/ModInstallLink.ts";
 import * as StudioMods from "./mods/StudioMods.ts";
 import * as ComposerDrafts from "./composerDrafts/ComposerDrafts.ts";
 import * as StatusMonitor from "./statusPage/StatusMonitor.ts";
@@ -4394,6 +4395,9 @@ const inferredWebSocketLayer = Layer.unwrap(
                   designLayers.layerRpcHandlers(session),
                   UsageLimitHistory.layerRpcHandlers,
                   ModGitSummary.layerRpcHandlers,
+                  ModInstallLink.layerRpcHandlers(
+                    answerProvenanceOf(session, client.arrivedFromThisMachine),
+                  ),
                   UsageResetLedger.layerRpcHandlers,
                   ResetAnnouncementMonitor.layerRpcHandlers,
                   skillsActionsHandlers,

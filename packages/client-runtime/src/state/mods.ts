@@ -59,5 +59,10 @@ export function createModsEnvironmentAtoms<R, E>(
       label: "environment-data:mods:disable",
       tag: WS_METHODS.modsDisable,
     }),
+    /** Downloads the catalog mod a `studio://install-mod` link names; it approves nothing. */
+    installModFromLink: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:mods:installFromLink",
+      tag: WS_METHODS.modsInstallFromLink,
+    }),
   };
 }

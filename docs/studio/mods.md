@@ -28,6 +28,27 @@ An agent cannot propose a mod under a starter's name: the proposal is refused be
 
 The tool returns to the agent at once and never reports an approval; your answer reaches the agent as its next message. `scope` is `"machine"` unless the agent passes `"project"`; see [Share a mod with your team](#share-a-mod-with-your-team).
 
+## Install from a link
+
+A mod's page in the catalog on [verified-skill.com/mods](https://verified-skill.com/mods) can open the desktop app with a link of this form:
+
+```
+studio://install-mod?slug=<name>&sha256=<hash>
+```
+
+The link holds the mod's name and the SHA-256 the page showed, and nothing else. Every other parameter is ignored.
+
+1. The machine downloads the mod from `https://verified-skill.com/api/v1/mods/<name>` and from nowhere else. It follows no redirect, stops after 15 seconds and stops reading once the answer is larger than a mod can be.
+2. It saves nothing unless the files hash to exactly the link's hash, pass the same rules as `specweave-studio mods validate`, and are named as the link says.
+3. The mod is then saved as pending in `<studio home>/userdata/mods/<name>/`, and a notice shows its approval card: description, permissions in plain words, the SHA-256 and, folded, the source. No thread is needed.
+4. Press **Approve**. As with any mod, only a person's own session can approve, and only the hash on the card. Closing the notice approves nothing; the mod stays pending in **Settings > Mods**.
+
+Anything else ends with one plain sentence and writes nothing: a name the catalog does not list, an answer from another address, a download over the limits (16 KB for `mod.json`, 256 KB for the module), an answer that is not a mod, or files that are not the ones the link names.
+
+A link never replaces your own files unasked. If the mods folder already holds a mod of that name with other contents, the notice shows both hashes and waits for **Replace and review**. If it holds exactly the link's contents, nothing is written and the card is for the files that are there.
+
+For a starter that is built into Persi, nothing is downloaded. When the link names the built-in contents, the app opens **Settings > Mods** at that starter so you approve it there. When it names other contents, the app says so; update Persi to get the newer starter.
+
 ## Install a mod by hand
 
 1. Check it: `specweave-studio mods validate path/to/my-mod`. It prints the mod's permissions and a content hash, or what is wrong.
@@ -354,3 +375,5 @@ An agent can write a pending mod with `mod_propose`, and nothing more. The appro
 `node scripts/studio-mods/verify.mjs <report-dir>` checks all of this headless against a freshly built server in a private home, including a probe mod that tries to reach the network and to navigate.
 
 `node scripts/studio-mods/verify-live.mjs <report-dir>` walks a mod made from chat, headless, with a scripted stand-in agent and one window that loads once: the agent calls `mod_propose`, a proposal that replaces another closes the earlier card, an edit under a waiting card turns Approve off, a session that is not a person's is refused in Settings, on the card and when it answers the card itself, the person approves on the card, the mod runs and its pane opens as a tab, an edit pauses it, and the edited contents run again once they are proposed and approved. It records how long approval to running and edit to paused take (targets: 2 s and 5 s). It then walks a project mod in the same window: committed in the thread's project it is pending and the thread says so, a session that is not a person's cannot approve it, the person's approval in Settings runs it with a pane that names the project, a checkout with other contents pauses it, a `scope: "project"` proposal lands in the project with a card that names it, and a second private home that has the same project folder still lists both mods as pending.
+
+A `studio://install-mod` link can write a pending mod too, and nothing more; see [Install from a link](#install-from-a-link). The link and the catalog's answer are both treated as untrusted: the name is checked before any address or path is built from it, the download has one fixed address, and the files are saved only at the hash the link names. The machine acts on a link only for a person's own session, and the approval that follows is the same one as everywhere else. `apps/server/src/mods/ModInstallLink.test.ts` and `apps/desktop/src/mods/ModInstallUrl.test.ts` hold each refusal, against a stand-in catalog.

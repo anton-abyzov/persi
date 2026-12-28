@@ -1,0 +1,111 @@
+/**
+ * What the window shows for a `studio://install-mod` link (1627), once the
+ * machine answered. The machine downloaded and checked the mod; nothing here
+ * decides whether it is safe, and nothing here approves it.
+ */
+import {
+  MOD_APPROVE_DECLINE,
+  MOD_APPROVE_LABEL,
+  MOD_APPROVE_QUESTION_ID,
+  modApproveRequestId,
+  type ModInstallLinkResult,
+  RuntimeRequestId,
+} from "@specweave-studio/contracts";
+
+import type { ModCardItem } from "./ModApprovalCard";
+
+export type ModInstallView =
+  /** The approval card of the mod at exactly the link's hash. */
+  | { readonly kind: "card"; readonly name: string; readonly sha256: string }
+  /** Another mod of this name is in the mods folder; the person chooses. */
+  | {
+      readonly kind: "replace";
+      readonly name: string;
+      readonly sha256: string;
+      readonly existingSha256: string;
+    }
+  /** Nothing to decide: a plain sentence, and for a starter the place to turn it on. */
+  | {
+      readonly kind: "message";
+      readonly tone: "error" | "info";
+      readonly title: string;
+      readonly text: string;
+      /** The mod to show in Settings > Mods. */
+      readonly showInSettings?: string;
+    };
+
+export function modInstallView(result: ModInstallLinkResult): ModInstallView {
+  switch (result.status) {
+    case "review":
+      return { kind: "card", name: result.name, sha256: result.sha256 };
+    case "replace":
+      return {
+        kind: "replace",
+        name: result.name,
+        sha256: result.sha256,
+        existingSha256: result.existingSha256,
+      };
+    case "approved":
+      return {
+        kind: "message",
+        tone: "info",
+        title: `${result.name} is already approved`,
+        text: "You approved exactly these contents before, so nothing changed.",
+      };
+    case "starter":
+      return {
+        kind: "message",
+        tone: "info",
+        title: result.hidden
+          ? `${result.name} is in your mods folder`
+          : `${result.name} comes with Persi`,
+        text: result.hidden
+          ? "A folder of that name in your mods folder takes the place of the one that comes with Persi. Nothing was downloaded. Review it here in Settings > Mods."
+          : "Nothing was downloaded. Review and approve it here in Settings > Mods.",
+        showInSettings: result.name,
+      };
+    case "refused":
+      return {
+        kind: "message",
+        tone: "error",
+        title: "The mod was not installed",
+        text: result.message,
+      };
+  }
+}
+
+/** How the person answered the notice's card. */
+export type ModInstallAnswer = "approved" | "declined" | null;
+
+/**
+ * The card's item for a mod no thread proposed. Its id carries the name and
+ * the hash, like a thread's card, so the card reads and approves exactly them.
+ * An answer is recorded in the words a thread's card is resolved with.
+ */
+export function modInstallCardItem(
+  mod: { readonly name: string; readonly sha256: string },
+  nonce: string,
+  answer: ModInstallAnswer,
+): ModCardItem {
+  const requestId = RuntimeRequestId.make(modApproveRequestId(mod.name, mod.sha256, nonce));
+  const text =
+    answer === "approved"
+      ? `${MOD_APPROVE_LABEL}.`
+      : answer === "declined"
+        ? `${MOD_APPROVE_DECLINE}.`
+        : null;
+  return {
+    requestId,
+    status: text === null ? "waiting" : "completed",
+    questions: [],
+    ...(text === null
+      ? {}
+      : {
+          questionAnswer: {
+            requestId,
+            answers: { [MOD_APPROVE_QUESTION_ID]: text },
+            attachmentsByQuestionId: {},
+          },
+        }),
+  };
+}

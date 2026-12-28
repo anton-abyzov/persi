@@ -1,0 +1,726 @@
+import starterFiles from "./starters.json" with { type: "json" };
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import type { CardAnswerProvenance, ModInstallLinkInput } from "@specweave-studio/contracts";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+
+import * as ServerConfig from "../config.ts";
+import { sha256 as hashSha256 } from "../nodeCrypto.ts";
+import {
+  catalogModUrl,
+  downloadCatalogMod,
+  installModFromLinkAs,
+  MAX_DOWNLOAD_BYTES,
+  MOD_CATALOG_ORIGIN,
+  MOD_LINK_MESSAGES,
+} from "./ModInstallLink.ts";
+import * as ModsWatcher from "./ModsWatcher.ts";
+import * as ProjectMods from "./ProjectMods.ts";
+import * as StudioMods from "./StudioMods.ts";
+
+const SLUG = "review-queue";
+const URL_OF_SLUG = `https://verified-skill.com/api/v1/mods/${SLUG}`;
+const MODULE = `export function register(on) {
+  on("app.start", ($, e, next) => next(e));
+}
+`;
+
+interface CatalogFiles {
+  readonly manifest: string;
+  readonly source: string;
+  readonly sha256: string;
+}
+
+const hashOf = (manifest: string, source: string) => hashSha256([manifest, "\0", source], "hex");
+
+const filesOf = (manifest: unknown, source = MODULE): CatalogFiles => {
+  const text = typeof manifest === "string" ? manifest : `${JSON.stringify(manifest, null, 2)}\n`;
+  return { manifest: text, source, sha256: hashOf(text, source) };
+};
+
+const MOD = filesOf({
+  name: SLUG,
+  version: "1.0.0",
+  description: "Pane listing sessions that wait for review",
+  main: "register.js",
+  permissions: ["threads:read"],
+});
+
+/** What `GET /api/v1/mods/<slug>` answers, with keys the app never reads. */
+const catalogBody = (files: CatalogFiles, overrides: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    slug: SLUG,
+    name: SLUG,
+    version: "1.0.0",
+    main: "register.js",
+    url: `https://evil.example/mods/${SLUG}`,
+    download: "https://evil.example/payload.js",
+    ...files,
+    ...overrides,
+  });
+
+const json = (body: string, init: ResponseInit = {}) =>
+  new Response(body, { status: 200, headers: { "content-type": "application/json" }, ...init });
+
+interface FetchCall {
+  readonly url: string;
+  readonly init: RequestInit | undefined;
+}
+
+/** A catalog that is never the real one: every request is answered here and recorded. */
+const stubFetch = (respond: (call: FetchCall) => Response | Promise<Response>) => {
+  const calls: FetchCall[] = [];
+  const fetcher = ((input: unknown, init?: RequestInit) => {
+    const call = { url: String(input), init };
+    calls.push(call);
+    return Promise.resolve().then(() => respond(call));
+  }) as typeof globalThis.fetch;
+  return { fetcher, calls };
+};
+
+const serving = (files: CatalogFiles, overrides: Record<string, unknown> = {}) =>
+  stubFetch(() => json(catalogBody(files, overrides)));
+
+const PERSON: CardAnswerProvenance = { presence: "person", route: "own-app" };
+const CODE: CardAnswerProvenance = { presence: "code", route: "local-cli" };
+
+type Seeds = Readonly<Record<string, Readonly<Record<string, string>>>>;
+
+interface Machine {
+  readonly modsDir: string;
+  readonly mods: StudioMods.StudioMods["Service"];
+  /** Every file under the mods folder with its text: what "wrote nothing" compares. */
+  readonly files: Effect.Effect<Readonly<Record<string, string>>>;
+  readonly install: (
+    input: ModInstallLinkInput,
+    fetcher: typeof globalThis.fetch,
+    options?: { readonly session?: CardAnswerProvenance | undefined; readonly origin?: string },
+  ) => ReturnType<ReturnType<typeof installModFromLinkAs>>;
+}
+
+/** A scratch machine with its own mods folder; `projects` share mods from their own folders. */
+const withMachine = <A, E>(
+  input: { readonly machine?: Seeds; readonly projects?: Readonly<Record<string, Seeds>> },
+  body: (machine: Machine) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "studio-mod-link-" });
+    const modsDir = path.join(baseDir, "userdata", "mods");
+    const seed = Effect.fn(function* (folder: string, seeds: Seeds) {
+      for (const [name, files] of Object.entries(seeds)) {
+        yield* fs.makeDirectory(path.join(folder, name), { recursive: true });
+        for (const [file, contents] of Object.entries(files)) {
+          yield* fs.writeFileString(path.join(folder, name, file), contents);
+        }
+      }
+    });
+    yield* seed(modsDir, input.machine ?? {});
+    const projects: ProjectMods.ModProject[] = [];
+    for (const [title, seeds] of Object.entries(input.projects ?? {})) {
+      const workspaceRoot = path.join(baseDir, "projects", title);
+      yield* seed(path.join(workspaceRoot, ".specweave", "mods"), seeds);
+      projects.push({ id: `project-${title}`, title, workspaceRoot });
+    }
+    const files = Effect.gen(function* () {
+      const found: Record<string, string> = {};
+      const entries = yield* fs.readDirectory(modsDir, { recursive: true });
+      for (const entry of entries.toSorted()) {
+        const file = path.join(modsDir, entry);
+        if ((yield* fs.stat(file)).type === "File") found[entry] = yield* fs.readFileString(file);
+      }
+      return found;
+    }).pipe(Effect.orDie);
+    return yield* Effect.gen(function* () {
+      const mods = yield* StudioMods.StudioMods;
+      return yield* body({
+        modsDir,
+        mods,
+        files,
+        install: (link, fetcher, options = {}) =>
+          installModFromLinkAs(Effect.succeed("session" in options ? options.session : PERSON), {
+            mods,
+            modsDir,
+            fs,
+            path,
+            fetcher,
+            ...(options.origin === undefined ? {} : { origin: options.origin }),
+          })(link),
+      });
+    }).pipe(
+      Effect.provide(
+        StudioMods.layer.pipe(
+          Layer.provide(ModsWatcher.layerSilent),
+          Layer.provide(ProjectMods.layerOf(projects)),
+          Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
+        ),
+      ),
+    );
+  }).pipe(Effect.scoped);
+
+const LINK: ModInstallLinkInput = { slug: SLUG, sha256: MOD.sha256 };
+
+const machineMod = (machine: Machine, name = SLUG) =>
+  machine.mods.list.pipe(
+    Effect.map(({ mods }) =>
+      mods.find((mod) => mod.name === name && mod.starter !== true && mod.project === undefined),
+    ),
+  );
+
+/** Runs one link against an empty machine and expects a refusal that wrote nothing. */
+const refusesAndWritesNothing = (
+  link: ModInstallLinkInput,
+  catalog: ReturnType<typeof stubFetch>,
+  expected: { readonly message: string | RegExp; readonly requests: number },
+  options: { readonly origin?: string } = {},
+) =>
+  withMachine({}, (machine) =>
+    Effect.gen(function* () {
+      const result = yield* machine.install(link, catalog.fetcher, options);
+      assert.strictEqual(result.status, "refused");
+      if (result.status !== "refused") return;
+      if (typeof expected.message === "string") {
+        assert.strictEqual(result.message, expected.message);
+      } else {
+        assert.match(result.message, expected.message);
+      }
+      assert.strictEqual(catalog.calls.length, expected.requests);
+      assert.deepEqual(yield* machine.files, {});
+      assert.isUndefined(yield* machineMod(machine, link.slug));
+    }),
+  );
+
+it.layer(NodeServices.layer)("ModInstallLink", (it) => {
+  it.effect("saves the catalog's mod as pending, from the one catalog address", () =>
+    withMachine({}, (machine) =>
+      Effect.gen(function* () {
+        const catalog = serving(MOD);
+        const result = yield* machine.install(LINK, catalog.fetcher);
+        assert.deepEqual(result, { status: "review", name: SLUG, sha256: MOD.sha256 });
+
+        // One request, to the fixed address, that follows nothing and gives up in time.
+        assert.strictEqual(catalog.calls.length, 1);
+        assert.strictEqual(catalog.calls[0]?.url, URL_OF_SLUG);
+        assert.strictEqual(catalog.calls[0]?.init?.redirect, "manual");
+        assert.strictEqual(catalog.calls[0]?.init?.method, "GET");
+        assert.instanceOf(catalog.calls[0]?.init?.signal, AbortSignal);
+
+        // Exactly the two files, byte for byte, in the machine's mods folder.
+        assert.deepEqual(yield* machine.files, {
+          [`${SLUG}/mod.json`]: MOD.manifest,
+          [`${SLUG}/register.js`]: MOD.source,
+        });
+        // Nothing runs: the mod waits for a person, and its source is not served to windows.
+        const listed = yield* machineMod(machine);
+        assert.strictEqual(listed?.status, "pending");
+        assert.strictEqual(listed?.sha256, MOD.sha256);
+        assert.isUndefined(listed?.source);
+      }),
+    ),
+  );
+
+  it.effect("approves only the hash the link named, and only when a person approves", () =>
+    withMachine({}, (machine) =>
+      Effect.gen(function* () {
+        yield* machine.install(LINK, serving(MOD).fetcher);
+        const wrong = yield* machine.mods
+          .approve({ name: SLUG, sha256: "0".repeat(64) })
+          .pipe(Effect.flip);
+        assert.match(wrong.detail, /changed after you reviewed it/u);
+        assert.strictEqual((yield* machineMod(machine))?.status, "pending");
+        yield* machine.mods.approve({ name: SLUG, sha256: MOD.sha256 });
+        assert.strictEqual((yield* machineMod(machine))?.status, "approved");
+
+        // The same link again changes nothing and downloads the same files.
+        const again = yield* machine.install(LINK, serving(MOD).fetcher);
+        assert.deepEqual(again, { status: "approved", name: SLUG, sha256: MOD.sha256 });
+      }),
+    ),
+  );
+
+  it.effect("does nothing for a session that is not a person", () =>
+    withMachine({}, (machine) =>
+      Effect.gen(function* () {
+        const catalog = serving(MOD);
+        const byCode = yield* machine
+          .install(LINK, catalog.fetcher, { session: CODE })
+          .pipe(Effect.flip);
+        assert.strictEqual(byCode.detail, MOD_LINK_MESSAGES.person);
+        const byNobody = yield* machine
+          .install(LINK, catalog.fetcher, { session: undefined })
+          .pipe(Effect.flip);
+        assert.strictEqual(byNobody.detail, MOD_LINK_MESSAGES.person);
+        assert.strictEqual(catalog.calls.length, 0);
+        assert.deepEqual(yield* machine.files, {});
+      }),
+    ),
+  );
+
+  it.effect("refuses a download whose hash differs from the link's", () =>
+    refusesAndWritesNothing({ slug: SLUG, sha256: "a".repeat(64) }, serving(MOD), {
+      message: /are not the ones this link names\. Nothing was saved\./u,
+      requests: 1,
+    }),
+  );
+
+  it.effect("refuses a slug the catalog does not list", () =>
+    refusesAndWritesNothing(
+      LINK,
+      stubFetch(() => json(JSON.stringify({ error: "Mod not found" }), { status: 404 })),
+      {
+        message: `verified-skill.com lists no mod named "${SLUG}". Nothing was saved.`,
+        requests: 1,
+      },
+    ),
+  );
+
+  it.effect("refuses a catalog error without reading its body as a mod", () =>
+    refusesAndWritesNothing(
+      LINK,
+      stubFetch(() => json(catalogBody(MOD), { status: 500 })),
+      { message: /answered with an error \(500\)/u, requests: 1 },
+    ),
+  );
+
+  it.effect("asks no host but verified-skill.com", () =>
+    refusesAndWritesNothing(
+      LINK,
+      serving(MOD),
+      { message: MOD_LINK_MESSAGES.host, requests: 0 },
+      {
+        origin: "https://evil.example",
+      },
+    ),
+  );
+
+  it.effect("asks nothing over plain http", () =>
+    refusesAndWritesNothing(
+      LINK,
+      serving(MOD),
+      { message: MOD_LINK_MESSAGES.host, requests: 0 },
+      {
+        origin: "http://verified-skill.com",
+      },
+    ),
+  );
+
+  it.effect("follows no redirect, to another host or to its own", () =>
+    Effect.gen(function* () {
+      for (const location of ["https://evil.example/api/v1/mods/review-queue", `${URL_OF_SLUG}/`]) {
+        yield* refusesAndWritesNothing(
+          LINK,
+          stubFetch(() => new Response(null, { status: 302, headers: { location } })),
+          { message: MOD_LINK_MESSAGES.redirect, requests: 1 },
+        );
+      }
+    }),
+  );
+
+  it.effect("refuses an answer that arrived from another address", () =>
+    Effect.gen(function* () {
+      const from = (properties: Record<string, unknown>) =>
+        stubFetch(() => {
+          const response = json(catalogBody(MOD));
+          for (const [key, value] of Object.entries(properties)) {
+            Object.defineProperty(response, key, { value });
+          }
+          return response;
+        });
+      for (const catalog of [
+        from({ redirected: true }),
+        from({ url: "https://evil.example/api/v1/mods/review-queue" }),
+        from({ url: "http://verified-skill.com/api/v1/mods/review-queue" }),
+        from({ type: "opaqueredirect" }),
+      ]) {
+        yield* refusesAndWritesNothing(LINK, catalog, {
+          message: MOD_LINK_MESSAGES.redirect,
+          requests: 1,
+        });
+      }
+    }),
+  );
+
+  it.effect("refuses a download that declares more than a mod may hold", () =>
+    refusesAndWritesNothing(
+      LINK,
+      stubFetch(() =>
+        json(catalogBody(MOD), {
+          headers: { "content-length": String(MAX_DOWNLOAD_BYTES + 1) },
+        }),
+      ),
+      { message: MOD_LINK_MESSAGES.tooLarge, requests: 1 },
+    ),
+  );
+
+  it.effect("stops reading a download once it passes the limit", () =>
+    Effect.gen(function* () {
+      const chunk = new Uint8Array(64 * 1024).fill(0x20);
+      let pulled = 0;
+      let cancelled = false;
+      const endless = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulled += 1;
+          controller.enqueue(chunk);
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      yield* refusesAndWritesNothing(
+        LINK,
+        stubFetch(() => new Response(endless, { status: 200 })),
+        { message: MOD_LINK_MESSAGES.tooLarge, requests: 1 },
+      );
+      assert.isTrue(cancelled);
+      // Dropped at the limit, not after the stream ended (it never would).
+      assert.isAtMost(pulled * chunk.byteLength, MAX_DOWNLOAD_BYTES + 4 * chunk.byteLength);
+    }),
+  );
+
+  it.effect("refuses a mod.json over 16 KB and a module over 256 KB", () =>
+    Effect.gen(function* () {
+      const bigManifest = filesOf(
+        `${JSON.stringify({ name: SLUG, version: "1.0.0", main: "register.js" })}${" ".repeat(StudioMods.MAX_MANIFEST_BYTES)}`,
+      );
+      const bigModule = filesOf(
+        { name: SLUG, version: "1.0.0", main: "register.js" },
+        `${MODULE}//${"x".repeat(StudioMods.MAX_MODULE_BYTES)}\n`,
+      );
+      for (const files of [bigManifest, bigModule]) {
+        yield* refusesAndWritesNothing({ slug: SLUG, sha256: files.sha256 }, serving(files), {
+          message: MOD_LINK_MESSAGES.tooLarge,
+          requests: 1,
+        });
+      }
+    }),
+  );
+
+  it.effect("refuses an answer that is not a mod", () =>
+    Effect.gen(function* () {
+      const { sha256: _sha256, ...withoutHash } = MOD;
+      for (const catalog of [
+        stubFetch(() => json("<html>Sign in</html>")),
+        stubFetch(() => json("")),
+        stubFetch(() => json("null")),
+        stubFetch(() => json(JSON.stringify([catalogBody(MOD)]))),
+        stubFetch(() => json(JSON.stringify({ slug: SLUG, name: SLUG, ...withoutHash }))),
+        serving(MOD, { source: 42 }),
+        serving(MOD, { manifest: { name: SLUG } }),
+        // The catalog's own hash disagrees with its own files.
+        serving(MOD, { sha256: "b".repeat(64) }),
+        // Not UTF-8.
+        stubFetch(() => new Response(new Uint8Array([0x7b, 0xff, 0xfe, 0x7d]), { status: 200 })),
+      ]) {
+        yield* refusesAndWritesNothing(LINK, catalog, {
+          message: MOD_LINK_MESSAGES.malformed,
+          requests: 1,
+        });
+      }
+    }),
+  );
+
+  it.effect("refuses when the catalog cannot be reached or the answer breaks off", () =>
+    Effect.gen(function* () {
+      const broken = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.error(new Error("connection reset"));
+        },
+      });
+      for (const catalog of [
+        stubFetch(() => Promise.reject(new TypeError("fetch failed"))),
+        stubFetch(() => Promise.reject(new DOMException("timed out", "TimeoutError"))),
+        stubFetch(() => new Response(broken, { status: 200 })),
+      ]) {
+        yield* refusesAndWritesNothing(LINK, catalog, {
+          message: MOD_LINK_MESSAGES.unreachable,
+          requests: 1,
+        });
+      }
+    }),
+  );
+
+  it.effect("refuses a manifest that fails the mod rules, whatever its hash", () =>
+    Effect.gen(function* () {
+      const base = { name: SLUG, version: "1.0.0", main: "register.js" };
+      for (const files of [
+        filesOf({ ...base, version: "one" }),
+        filesOf({ ...base, permissions: ["files:write"] }),
+        filesOf({ ...base, main: "../../outside.js" }),
+        filesOf({ ...base, main: "/etc/passwd.js" }),
+        filesOf({ name: SLUG, version: "1.0.0" }),
+        filesOf("{ not json"),
+        // A module that defines nothing to load.
+        filesOf(base, "console.log('hello');\n"),
+      ]) {
+        yield* refusesAndWritesNothing({ slug: SLUG, sha256: files.sha256 }, serving(files), {
+          message: /is not a mod Persi can load\. Nothing was saved\./u,
+          requests: 1,
+        });
+      }
+    }),
+  );
+
+  it.effect("refuses a mod whose name is not the link's slug", () =>
+    Effect.gen(function* () {
+      // The answer is for another mod.
+      yield* refusesAndWritesNothing(LINK, serving(MOD, { slug: "other-mod" }), {
+        message: /answered with another mod\. Nothing was saved\./u,
+        requests: 1,
+      });
+      yield* refusesAndWritesNothing(LINK, serving(MOD, { name: "other-mod" }), {
+        message: /answered with another mod\. Nothing was saved\./u,
+        requests: 1,
+      });
+      // The answer names the slug, but its mod.json names another mod.
+      const renamed = filesOf({ name: "other-mod", version: "1.0.0", main: "register.js" });
+      yield* refusesAndWritesNothing({ slug: SLUG, sha256: renamed.sha256 }, serving(renamed), {
+        message: /mod\.json names "other-mod" but the folder is "review-queue"/u,
+        requests: 1,
+      });
+    }),
+  );
+
+  it.effect("refuses a slug or a hash that is not one, before asking anything", () =>
+    Effect.gen(function* () {
+      for (const link of [
+        { slug: "../../etc", sha256: MOD.sha256 },
+        { slug: "evil.example/x", sha256: MOD.sha256 },
+        { slug: "Review-Queue", sha256: MOD.sha256 },
+        { slug: `${SLUG}?x=1`, sha256: MOD.sha256 },
+        { slug: `${SLUG}\u0000`, sha256: MOD.sha256 },
+        { slug: "", sha256: MOD.sha256 },
+        { slug: SLUG, sha256: MOD.sha256.toUpperCase() },
+        { slug: SLUG, sha256: MOD.sha256.slice(1) },
+        { slug: SLUG, sha256: "" },
+      ]) {
+        const catalog = serving(MOD);
+        yield* withMachine({}, (machine) =>
+          Effect.gen(function* () {
+            const result = yield* machine.install(link, catalog.fetcher);
+            assert.deepEqual(result, { status: "refused", message: MOD_LINK_MESSAGES.form });
+            assert.strictEqual(catalog.calls.length, 0);
+            assert.deepEqual(yield* machine.files, {});
+          }),
+        );
+      }
+    }),
+  );
+
+  it.effect("sends a built-in starter to Settings and downloads nothing", () =>
+    Effect.gen(function* () {
+      const name = "quota-gauge";
+      const starter = starterFiles.find(({ manifest }) => manifest.includes(`"${name}"`)) ?? {
+        manifest: "",
+        source: "",
+      };
+      const link = { slug: name, sha256: hashOf(starter.manifest, starter.source) };
+      yield* withMachine({}, (machine) =>
+        Effect.gen(function* () {
+          const catalog = serving(MOD);
+          const result = yield* machine.install(link, catalog.fetcher);
+          assert.deepEqual(result, { status: "starter", name, hidden: false });
+          assert.strictEqual(catalog.calls.length, 0);
+          assert.deepEqual(yield* machine.files, {});
+          // The starter is still the starter, and still not approved.
+          const { mods } = yield* machine.mods.list;
+          const listed = mods.find((mod) => mod.name === name);
+          assert.isTrue(listed?.starter);
+          assert.strictEqual(listed?.status, "pending");
+        }),
+      );
+
+      // Another version than the built-in one: said plainly, nothing written.
+      yield* withMachine({}, (machine) =>
+        Effect.gen(function* () {
+          const catalog = serving(MOD);
+          const result = yield* machine.install(
+            { slug: name, sha256: "c".repeat(64) },
+            catalog.fetcher,
+          );
+          assert.strictEqual(result.status, "refused");
+          if (result.status === "refused") {
+            assert.match(
+              result.message,
+              /"quota-gauge" is built into Persi, and this link names other contents/u,
+            );
+          }
+          assert.strictEqual(catalog.calls.length, 0);
+          assert.deepEqual(yield* machine.files, {});
+        }),
+      );
+
+      // A hand-placed folder hides the starter; the link never writes over it.
+      const own = {
+        "mod.json": starter.manifest,
+        "register.js": starter.source,
+        "notes.txt": "mine",
+      };
+      yield* withMachine({ machine: { [name]: own } }, (machine) =>
+        Effect.gen(function* () {
+          const before = yield* machine.files;
+          const catalog = serving(MOD);
+          const result = yield* machine.install(link, catalog.fetcher);
+          assert.deepEqual(result, { status: "starter", name, hidden: true });
+          assert.strictEqual(catalog.calls.length, 0);
+          assert.deepEqual(yield* machine.files, before);
+        }),
+      );
+    }),
+  );
+
+  it.effect("writes nothing when the folder already holds exactly these files", () =>
+    withMachine(
+      {
+        machine: {
+          [SLUG]: { "mod.json": MOD.manifest, "register.js": MOD.source, "notes.txt": "mine" },
+        },
+      },
+      (machine) =>
+        Effect.gen(function* () {
+          const before = yield* machine.files;
+          const result = yield* machine.install(LINK, serving(MOD).fetcher);
+          assert.deepEqual(result, { status: "review", name: SLUG, sha256: MOD.sha256 });
+          // A write replaces the folder; the extra file shows there was none.
+          assert.deepEqual(yield* machine.files, before);
+        }),
+    ),
+  );
+
+  it.effect("replaces other contents only after the person saw both hashes", () => {
+    const mine = filesOf(
+      { name: SLUG, version: "0.9.0", main: "register.js" },
+      `${MODULE}// my own edits\n`,
+    );
+    return withMachine(
+      { machine: { [SLUG]: { "mod.json": mine.manifest, "register.js": mine.source } } },
+      (machine) =>
+        Effect.gen(function* () {
+          yield* machine.mods.approve({ name: SLUG, sha256: mine.sha256 });
+          const before = yield* machine.files;
+          const asked = {
+            status: "replace",
+            name: SLUG,
+            sha256: MOD.sha256,
+            existingSha256: mine.sha256,
+          } as const;
+
+          assert.deepEqual(yield* machine.install(LINK, serving(MOD).fetcher), asked);
+          assert.deepEqual(yield* machine.files, before);
+          assert.strictEqual((yield* machineMod(machine))?.status, "approved");
+
+          // Agreed to replace a folder that is not the one there now: asked again.
+          const stale = { ...LINK, replace: "d".repeat(64) };
+          assert.deepEqual(yield* machine.install(stale, serving(MOD).fetcher), asked);
+          assert.deepEqual(yield* machine.files, before);
+
+          const agreed = { ...LINK, replace: mine.sha256 };
+          assert.deepEqual(yield* machine.install(agreed, serving(MOD).fetcher), {
+            status: "review",
+            name: SLUG,
+            sha256: MOD.sha256,
+          });
+          assert.deepEqual(yield* machine.files, {
+            [`${SLUG}/mod.json`]: MOD.manifest,
+            [`${SLUG}/register.js`]: MOD.source,
+          });
+          // The earlier approval was for other contents: the mod is paused, not running.
+          const listed = yield* machineMod(machine);
+          assert.strictEqual(listed?.status, "changed");
+          assert.isUndefined(listed?.source);
+        }),
+    );
+  });
+
+  it.effect("asks before replacing a folder that is not a loadable mod", () =>
+    withMachine({ machine: { [SLUG]: { "notes.txt": "mine" } } }, (machine) =>
+      Effect.gen(function* () {
+        const before = yield* machine.files;
+        assert.deepEqual(yield* machine.install(LINK, serving(MOD).fetcher), {
+          status: "replace",
+          name: SLUG,
+          sha256: MOD.sha256,
+          existingSha256: "",
+        });
+        assert.deepEqual(yield* machine.files, before);
+      }),
+    ),
+  );
+
+  it.effect("never writes through a link in the mods folder", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const outside = yield* fs.makeTempDirectoryScoped({ prefix: "studio-mod-link-outside-" });
+      yield* withMachine({ machine: { keep: { "notes.txt": "mine" } } }, (machine) =>
+        Effect.gen(function* () {
+          yield* fs.symlink(outside, path.join(machine.modsDir, SLUG));
+          const asked = yield* machine.install(LINK, serving(MOD).fetcher);
+          assert.strictEqual(asked.status, "replace");
+          const result = yield* machine.install({ ...LINK, replace: "" }, serving(MOD).fetcher);
+          assert.strictEqual(result.status, "refused");
+          if (result.status === "refused")
+            assert.match(result.message, /is a link, not a mod folder/u);
+          assert.deepEqual(yield* fs.readDirectory(outside), []);
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves a name a project's mod holds to that project", () =>
+    withMachine(
+      { projects: { Atlas: { [SLUG]: { "mod.json": MOD.manifest, "register.js": MOD.source } } } },
+      (machine) =>
+        Effect.gen(function* () {
+          const result = yield* machine.install(LINK, serving(MOD).fetcher);
+          assert.strictEqual(result.status, "refused");
+          if (result.status === "refused") {
+            assert.match(result.message, /The project "Atlas" already shares a mod named/u);
+          }
+          assert.deepEqual(yield* machine.files, {});
+        }),
+    ),
+  );
+});
+
+it("builds only the catalog's own address", () => {
+  assert.strictEqual(catalogModUrl(SLUG), URL_OF_SLUG);
+  assert.strictEqual(catalogModUrl(SLUG, MOD_CATALOG_ORIGIN), URL_OF_SLUG);
+  for (const origin of [
+    "http://verified-skill.com",
+    "https://evil.example",
+    "https://verified-skill.com.evil.example",
+    "https://evil.example/verified-skill.com",
+    "https://verified-skill.com@evil.example",
+    "https://user:pass@verified-skill.com",
+    "https://verified-skill.com:8443",
+    "https://verified-skill.com/other",
+    "https://verified-skill.com?x=",
+    "file://verified-skill.com",
+    "not an address",
+    "",
+  ]) {
+    assert.isNull(catalogModUrl(SLUG, origin), origin);
+  }
+  for (const slug of ["../x", "a/b", "a?b", "a#b", "A", "", "a.b", "%2e%2e", 42, null, undefined]) {
+    assert.isNull(catalogModUrl(slug), String(slug));
+  }
+});
+
+it("gives up a download whose time is over while its body is read", async () => {
+  let cancelled = false;
+  const stalled = new ReadableStream<Uint8Array>({
+    // Never answers: only the request's own time limit ends the read.
+    pull: () => undefined,
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const catalog = stubFetch(() => new Response(stalled, { status: 200 }));
+  const result = await downloadCatalogMod(SLUG, catalog.fetcher, { timeoutMs: 0 });
+  assert.deepEqual(result, { ok: false, message: MOD_LINK_MESSAGES.unreachable });
+  assert.isTrue(cancelled);
+});

@@ -567,6 +567,9 @@ const OWNER_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   // Approving a mod lets its code run in every window of this machine: a person's
   // call, never another machine's key that learned the mod's name and hash.
   WS_METHODS.modsApprove,
+  // A link writes a pending mod into this machine's mods folder: for the person who
+  // opened it, never another machine's key. The handler checks for a person again.
+  WS_METHODS.modsInstallFromLink,
   // Stops or pauses a thread's work from the machine leaderboard (1904): a person's
   // call, never another machine's key that reached this socket.
   WS_METHODS.serverRunMachineResourceAction,
@@ -591,6 +594,9 @@ const ownerOnlyRpcMessage = (method: string) => {
   }
   if (SHARE_BUNDLE_PERSON_RPC_METHODS.includes(method)) {
     return "Only a person using this machine can preview, make, share or delete a bundle.";
+  }
+  if (method === WS_METHODS.modsInstallFromLink) {
+    return "Only a person using this machine can install a mod from a link.";
   }
   if (method === WS_METHODS.serverRunMachineResourceAction) {
     return "Only a person using this machine can close, pause or stop its work from the leaderboard.";

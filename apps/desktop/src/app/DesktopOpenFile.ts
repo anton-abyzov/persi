@@ -25,6 +25,7 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import { getDesktopScheme } from "../electron/ElectronProtocol.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { OPEN_REQUEST_CHANNEL } from "../ipc/channels.ts";
+import { type ModInstallOpenRequest, modInstallOpenRequest } from "../mods/ModInstallUrl.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
@@ -45,7 +46,8 @@ const MAX_PENDING = 32;
  */
 export type DesktopOpenRequest =
   | { readonly kind: "file"; readonly path: string; readonly grantId?: string }
-  | { readonly kind: "link"; readonly url: string };
+  | { readonly kind: "link"; readonly url: string }
+  | ModInstallOpenRequest;
 
 type Stat = (path: string) => { isFile(): boolean } | undefined;
 
@@ -161,6 +163,22 @@ export function keepOpenRequests(
   return requests.filter((request) => request.kind !== "link" || !routeElsewhere(request.url));
 }
 
+/**
+ * The `studio://install-mod` links (1627) among events or arguments, as requests for the
+ * window: it asks its machine to act on each, and nothing is downloaded here. Like any
+ * link, one goes to another account's window when `routeElsewhere` takes it.
+ */
+export function modInstallRequestsIn(
+  values: ReadonlyArray<unknown>,
+  scheme: string,
+  routeElsewhere: (url: string) => boolean,
+): ReadonlyArray<DesktopOpenRequest> {
+  return values.flatMap((value) => {
+    const request = modInstallOpenRequest(value, scheme);
+    return request === null || routeElsewhere(value as string) ? [] : [request];
+  });
+}
+
 interface OpenEventEmitter {
   on(event: string, listener: (event: { preventDefault(): void }, value: string) => void): unknown;
   removeListener(
@@ -265,6 +283,9 @@ const make = Effect.fnUntraced(function* (early: DesktopEarlyOpenFiles) {
     );
   };
 
+  const addModInstalls = (values: ReadonlyArray<unknown>) =>
+    add(modInstallRequestsIn(values, scheme, routeElsewhere));
+
   const addFile = (path: string) => {
     if (isOpenableFilePath(path, statFile, true)) add([{ kind: "file", path }]);
   };
@@ -274,25 +295,34 @@ const make = Effect.fnUntraced(function* (early: DesktopEarlyOpenFiles) {
     addFile(path);
   });
   yield* electronApp.on("open-url", (event: { preventDefault: () => void }, url: string) => {
+    if (modInstallOpenRequest(url, scheme) !== null) {
+      event.preventDefault();
+      addModInstalls([url]);
+      return;
+    }
     const link = artifactLinkInValue(url, scheme);
     if (link === null) return;
     event.preventDefault();
     add([{ kind: "link", url: link }]);
   });
   yield* electronApp.on("second-instance", (_event: unknown, argv: readonly string[]) => {
-    if (Array.isArray(argv)) add(openRequestsInArgv(argv, scheme));
+    if (!Array.isArray(argv)) return;
+    add(openRequestsInArgv(argv, scheme));
+    addModInstalls(argv.slice(1));
   });
 
   for (const path of early.take()) addFile(path);
+  const earlyUrls = early.takeUrls();
   add(
-    early
-      .takeUrls()
+    earlyUrls
       .map((url) => artifactLinkInValue(url, scheme))
       .filter((link) => link !== null)
       .map((url) => ({ kind: "link" as const, url })),
   );
+  addModInstalls(earlyUrls);
   early.dispose();
   add(openRequestsInArgv(startArgv, scheme));
+  addModInstalls(startArgv.slice(1));
 
   return DesktopOpenFile.of({
     take: Effect.sync(() => {

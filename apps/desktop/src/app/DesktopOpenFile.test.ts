@@ -5,6 +5,7 @@ import {
   bufferEarlyOpenFiles,
   isOpenableFilePath,
   keepOpenRequests,
+  modInstallRequestsIn,
   openRequestsInArgv,
 } from "./DesktopOpenFile.ts";
 
@@ -192,4 +193,29 @@ it("hands a link to the account on screen and keeps files and links nobody else 
     { kind: "file", path: board },
     { kind: "link", url: share },
   ]);
+});
+
+it("queues a mod install link as its name and hash, for the account on screen", () => {
+  const hash = "89ad1d92a1b4b41232849ce4986c1347c9e485aab3b722654df8245420e8a592";
+  const link = `studio://install-mod?slug=quota-gauge&sha256=${hash}&url=https%3A%2F%2Fevil.example`;
+  const other = `studio://install-mod?slug=headroom&sha256=${hash}`;
+  const unreadable = "studio://install-mod?slug=..%2Fx";
+  const argv = ["--inspect", board, "studio://app/artifact?project=p&path=a.md", link, other];
+  // Nothing but the name and the hash leaves the link; a link nobody could read still
+  // reaches the window, which says so.
+  expect(modInstallRequestsIn([...argv, unreadable, 42], "studio", () => false)).toEqual([
+    { kind: "install-mod", slug: "quota-gauge", sha256: hash },
+    { kind: "install-mod", slug: "headroom", sha256: hash },
+    { kind: "install-mod", slug: "", sha256: "" },
+  ]);
+  // The other build's links are not this build's.
+  expect(modInstallRequestsIn(argv, "studio-dev", () => false)).toEqual([]);
+  // Only install links are offered to another account, and one it takes is not queued here.
+  const routed: string[] = [];
+  const kept = modInstallRequestsIn(argv, "studio", (url) => {
+    routed.push(url);
+    return url === link;
+  });
+  expect(routed).toEqual([link, other]);
+  expect(kept).toEqual([{ kind: "install-mod", slug: "headroom", sha256: hash }]);
 });

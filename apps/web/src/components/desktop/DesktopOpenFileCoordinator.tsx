@@ -54,6 +54,10 @@ const ReceiveLinkDialog = lazyFeature(() =>
   import("../shareBundles/ReceiveLinkDialog").then((module) => module.ReceiveLinkDialog),
 );
 
+const ModInstallNotice = lazyFeature(() =>
+  import("../../mods/ModInstallNotice").then((module) => module.ModInstallNotice),
+);
+
 const LibraryFileViewer = lazyFeature(() =>
   import("../studio/shell/LibraryFileViewer").then((module) => module.LibraryFileViewer),
 );
@@ -82,6 +86,10 @@ export function DesktopOpenFileCoordinator() {
   // A later OS event must not replace the host awaiting confirmation.
   const [incoming, setIncoming] = useState<
     readonly { machine: EnvironmentId; link: string; id: number }[]
+  >([]);
+  // `studio://install-mod` links (1627), one notice at a time.
+  const [modLinks, setModLinks] = useState<
+    readonly { machine: EnvironmentId; slug: string; sha256: string; id: number }[]
   >([]);
   const nextId = useRef(0);
   const queueRef = useRef(Promise.resolve());
@@ -176,7 +184,10 @@ export function DesktopOpenFileCoordinator() {
     if (environmentId === null) return;
     if (request.kind === "file")
       await openFile(environmentId, request.path, request.grantId ?? null);
-    else openLink(environmentId, request.url);
+    else if (request.kind === "install-mod") {
+      const item = { ...request, machine: environmentId, id: ++nextId.current };
+      setModLinks((queue) => (queue.length < 8 ? [...queue, item] : queue));
+    } else openLink(environmentId, request.url);
   });
 
   useEffect(() => {
@@ -201,8 +212,21 @@ export function DesktopOpenFileCoordinator() {
   }, [environmentId, subscribe, take]);
 
   const next = incoming.find((item) => item.machine === primaryEnvironment?.environmentId);
+  const modLink = modLinks.find((item) => item.machine === primaryEnvironment?.environmentId);
+  const closeModLink = () => setModLinks((queue) => queue.filter((item) => item !== modLink));
   return (
     <>
+      {modLink && (
+        <FeatureSlot feature={ModInstallNotice} placement="overlay" onDismiss={closeModLink}>
+          <ModInstallNotice
+            key={modLink.id}
+            environmentId={modLink.machine}
+            slug={modLink.slug}
+            sha256={modLink.sha256}
+            onClose={closeModLink}
+          />
+        </FeatureSlot>
+      )}
       {loose && (
         <LooseFile
           key={loose.path}
