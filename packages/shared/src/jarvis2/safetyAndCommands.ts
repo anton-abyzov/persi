@@ -706,7 +706,8 @@ function isPrivateOrLocalUrlHost(host: string): boolean {
 }
 
 /**
- * open_url: public http and https pages open at once; mailto needs a physical click; Persi deep
+ * open_url: public http and https pages open at once; mailto, and a query or fragment outside the
+ * search-page allowlist, need a physical click; Persi deep
  * links, file, javascript, data and every other scheme, credentials in the address, loopback,
  * link-local and cloud metadata hosts are blocked. LAN and IP-literal hosts need a physical click.
  * Names under wildcard rebinding DNS services (nip.io, sslip.io, lvh.me and the like),
@@ -769,10 +770,48 @@ export function classifyJarvis2OpenUrl(raw: string | undefined): Jarvis2SafetyVe
       voiceApprovalAllowed: false,
     };
   }
+  if ((parsed.search.length > 1 || parsed.hash.length > 1) && !isQueryAllowlistedSearchPage(host, parsed.pathname)) {
+    // A query or fragment can carry what is on screen to any site under prompt injection.
+    return {
+      decision: "confirm_physical_click",
+      reason: `An address with a query or fragment on ${host} requires physical click approval.`,
+      voiceApprovalAllowed: false,
+    };
+  }
   return {
     decision: "harmless_immediate",
     reason: `Opens a public web page (${host}) in the default browser.`,
   };
+}
+
+/**
+ * Search pages whose queries open at once: the query goes to the search engine only. Exact paths,
+ * so redirectors on the same host (google.com/url?q=...) still need a click.
+ */
+const QUERY_ALLOWLISTED_SEARCH_PAGES = new Map<string, readonly string[]>([
+  ["google.com", ["/search"]],
+  ["www.google.com", ["/search"]],
+  ["duckduckgo.com", ["/"]],
+  ["bing.com", ["/search"]],
+  ["www.bing.com", ["/search"]],
+  ["youtube.com", ["/results"]],
+  ["www.youtube.com", ["/results"]],
+]);
+
+function isQueryAllowlistedSearchPage(host: string, pathname: string): boolean {
+  return QUERY_ALLOWLISTED_SEARCH_PAGES.get(host)?.includes(pathname) === true;
+}
+
+/** True for a LAN or IP-literal web address: the only open_url a physical click unlocks locally. */
+export function isJarvis2LocalNetworkOpenUrl(raw: string | undefined): boolean {
+  try {
+    const parsed = new URL(raw ?? "");
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+    return host.length > 0 && isPrivateOrLocalUrlHost(host);
+  } catch {
+    return false;
+  }
 }
 
 /** Never opened from open_path: apps, installers, scripts, links and other things that run. */
@@ -2200,6 +2239,44 @@ export interface Jarvis2ParsedPlannerOutput {
   readonly progressNote?: string;
 }
 
+/** Spoken when a planner reply is broken JSON: raw JSON is never read aloud. */
+export const JARVIS2_UNREADABLE_PLAN_REPLY = "I could not read that plan. Please try again.";
+const PLANNER_MAX_ID_LENGTH = 64;
+const PLANNER_MAX_NAME_LENGTH = 200;
+const PLANNER_MAX_HOTKEY_LENGTH = 64;
+const PLANNER_MAX_TYPED_TEXT_LENGTH = 4_000;
+
+function capPlannerText(raw: string, max: number): string {
+  return raw.trim().slice(0, max);
+}
+
+function tryParseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The planner object from a reply: the whole reply, then the widest fenced block (so triple
+ * backticks inside a JSON string do not cut it short), then the outermost braces.
+ */
+function parsePlannerJsonCandidate(trimmed: string): unknown {
+  const whole = tryParseJson(trimmed);
+  if (whole !== undefined) return whole;
+  const open = /```(?:json)?\s*/i.exec(trimmed);
+  const close = trimmed.lastIndexOf("```");
+  if (open !== null && close > open.index + open[0].length - 1) {
+    const fenced = tryParseJson(trimmed.slice(open.index + open[0].length, close).trim());
+    if (fenced !== undefined) return fenced;
+  }
+  const first = trimmed.indexOf("{");
+  const last = trimmed.lastIndexOf("}");
+  if (first >= 0 && last > first) return tryParseJson(trimmed.slice(first, last + 1));
+  return undefined;
+}
+
 /**
  * Safely parses JSON planner replies from any model provider (Codex, OpenAI API, OpenRouter,
  * Anthropic API, or local Ollama/MLX). Never executes arbitrary fields; unknown action kinds
@@ -2208,19 +2285,20 @@ export interface Jarvis2ParsedPlannerOutput {
 export function parseJarvis2PlannerJson(rawText: string): Jarvis2ParsedPlannerOutput {
   const trimmed = rawText.trim();
   if (trimmed.length === 0) return { replyText: "", actions: [] };
-  const fenceMatch = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
-  const candidate = (fenceMatch?.[1] ?? trimmed).trim();
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(candidate);
-  } catch {
-    return { replyText: trimmed.slice(0, 300), actions: [] };
+  const parsed = parsePlannerJsonCandidate(trimmed);
+  if (parsed === undefined) {
+    // Plain prose is spoken as is; a broken JSON or fenced reply is never read aloud.
+    const looksLikeJson = /^[[{]/.test(trimmed) || trimmed.includes("```") || /"replyText"\s*:/.test(trimmed);
+    return {
+      replyText: looksLikeJson ? JARVIS2_UNREADABLE_PLAN_REPLY : capPlannerText(trimmed, 300),
+      actions: [],
+    };
   }
   if (typeof parsed !== "object" || parsed === null) {
     return { replyText: "", actions: [] };
   }
   const obj = parsed as Record<string, unknown>;
-  const replyText = typeof obj.replyText === "string" ? obj.replyText.trim().slice(0, 400) : "";
+  const replyText = typeof obj.replyText === "string" ? capPlannerText(obj.replyText, 400) : "";
   const rawActions = Array.isArray(obj.actions) ? obj.actions : [];
   const actions: Jarvis2ProposedAction[] = [];
   for (let i = 0; i < rawActions.length && actions.length < 12; i++) {
@@ -2231,12 +2309,20 @@ export function parseJarvis2PlannerJson(rawText: string): Jarvis2ParsedPlannerOu
       continue;
     }
     const action: Jarvis2ProposedAction = {
-      id: typeof rec.id === "string" && rec.id.trim().length > 0 ? rec.id.trim() : `step-${i + 1}`,
+      id:
+        typeof rec.id === "string" && rec.id.trim().length > 0
+          ? rec.id.trim().slice(0, PLANNER_MAX_ID_LENGTH)
+          : `step-${i + 1}`,
       kind: rec.kind as Jarvis2ActionKind,
-      ...(typeof rec.targetApp === "string" ? { targetApp: rec.targetApp } : {}),
-      ...(typeof rec.label === "string" ? { label: rec.label } : {}),
-      ...(typeof rec.text === "string" ? { text: rec.text } : {}),
-      ...(typeof rec.hotkey === "string" ? { hotkey: rec.hotkey } : {}),
+      ...(typeof rec.targetApp === "string"
+        ? { targetApp: rec.targetApp.slice(0, PLANNER_MAX_NAME_LENGTH) }
+        : {}),
+      ...(typeof rec.label === "string" ? { label: rec.label.slice(0, PLANNER_MAX_NAME_LENGTH) } : {}),
+      // Typed text is never cut short (a partial entry is worse than none): too long drops it.
+      ...(typeof rec.text === "string" && rec.text.length <= PLANNER_MAX_TYPED_TEXT_LENGTH
+        ? { text: rec.text }
+        : {}),
+      ...(typeof rec.hotkey === "string" ? { hotkey: rec.hotkey.slice(0, PLANNER_MAX_HOTKEY_LENGTH) } : {}),
       ...(typeof rec.x === "number" && Number.isFinite(rec.x) ? { x: rec.x } : {}),
       ...(typeof rec.y === "number" && Number.isFinite(rec.y) ? { y: rec.y } : {}),
       ...(typeof rec.deltaX === "number" && Number.isFinite(rec.deltaX)
@@ -2248,7 +2334,9 @@ export function parseJarvis2PlannerJson(rawText: string): Jarvis2ParsedPlannerOu
       ...(typeof rec.irreversibleHint === "boolean"
         ? { irreversibleHint: rec.irreversibleHint }
         : {}),
-      ...(typeof rec.destination === "string" ? { destination: rec.destination } : {}),
+      ...(typeof rec.destination === "string"
+        ? { destination: rec.destination.slice(0, PLANNER_MAX_NAME_LENGTH) }
+        : {}),
       ...(typeof rec.toX === "number" && Number.isFinite(rec.toX) ? { toX: rec.toX } : {}),
       ...(typeof rec.toY === "number" && Number.isFinite(rec.toY) ? { toY: rec.toY } : {}),
       ...(rec.kind === "draw" && parsePlannerPoints(rec.points) !== undefined
@@ -2264,7 +2352,7 @@ export function parseJarvis2PlannerJson(rawText: string): Jarvis2ParsedPlannerOu
     actions.push(action);
   }
   const progressNote =
-    typeof obj.progressNote === "string" ? obj.progressNote.trim().slice(0, 160) : "";
+    typeof obj.progressNote === "string" ? capPlannerText(obj.progressNote, 160) : "";
   return {
     replyText,
     actions,

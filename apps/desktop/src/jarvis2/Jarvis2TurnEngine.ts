@@ -31,6 +31,7 @@ import {
   Jarvis2LayoutCache,
   classifyJarvis2Action,
   formatJarvis2ApprovalSummary,
+  isJarvis2LocalNetworkOpenUrl,
   jarvis2GestureEndpoints,
   parseInstantMacCommand,
   type Jarvis2ActionSafetyContext,
@@ -1419,14 +1420,18 @@ export class Jarvis2TurnEngine {
   }
 
   /**
-   * Runs one action. Only an open_url the user approved with a physical click tells the helper
-   * so (`approvedLocal`); a harmless_immediate open_url never does.
+   * Runs one action. Only a LAN open_url the user approved with a physical click tells the helper
+   * so (`approvedLocal`); a public address approved for its query, or a harmless one, never does.
    */
   private dispatchApprovedAware(
     action: Jarvis2ProposedAction,
     decision: Jarvis2SafetyVerdict["decision"],
   ): Promise<Jarvis2ExecutionReceipt> {
-    if (action.kind === "open_url" && decision === "confirm_physical_click") {
+    if (
+      action.kind === "open_url" &&
+      decision === "confirm_physical_click" &&
+      isJarvis2LocalNetworkOpenUrl(action.url)
+    ) {
       return this.adapter.executeAction(action, { approvedLocal: true });
     }
     return this.adapter.executeAction(action);

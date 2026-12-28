@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { classifyJarvis2Action, classifyJarvis2OpenUrl } from "./safetyAndCommands.ts";
+import {
+  JARVIS2_UNREADABLE_PLAN_REPLY,
+  classifyJarvis2Action,
+  classifyJarvis2OpenUrl,
+  isJarvis2LocalNetworkOpenUrl,
+  parseJarvis2PlannerJson,
+} from "./safetyAndCommands.ts";
 
 const SAFARI = { frontmostApp: "Safari", frontmostBundleId: "com.apple.Safari" };
 const XCODE = { frontmostApp: "Xcode", frontmostBundleId: "com.apple.dt.Xcode" };
@@ -156,5 +162,92 @@ describe("Jarvis 2 open_url rebinding hosts", () => {
     expect(decision("http://192.168.1.20/")).toBe("confirm_physical_click");
     expect(decision("http://10.0.0.1/")).toBe("confirm_physical_click");
     expect(decision("http://127.0.0.1/")).toBe("blocked");
+  });
+});
+
+describe("Jarvis 2 open_url query and fragment exfiltration", () => {
+  const verdict = (url: string) => classifyJarvis2OpenUrl(url);
+
+  it("asks for a physical click when a query or fragment goes to a non-allowlisted host", () => {
+    for (const url of [
+      "https://attacker.example/collect?d=secret",
+      "https://attacker.example/#secret",
+      "https://example.com/docs?q=1",
+      "https://www.google.com/url?q=https://attacker.example/?d=secret",
+      "https://www.youtube.com/watch?v=abc",
+    ]) {
+      const v = verdict(url);
+      expect(v.decision, url).toBe("confirm_physical_click");
+      expect(v.voiceApprovalAllowed, url).toBe(false);
+    }
+  });
+
+  it("opens plain pages and allowlisted search pages at once", () => {
+    for (const url of [
+      "https://example.com/docs",
+      "https://example.com/?",
+      "https://www.google.com/search?q=weather",
+      "https://duckduckgo.com/?q=weather",
+      "https://www.youtube.com/results?search_query=cats",
+      "https://www.bing.com/search?q=weather",
+    ]) {
+      expect(verdict(url).decision, url).toBe("harmless_immediate");
+    }
+  });
+
+  it("marks only LAN addresses as local for the helper", () => {
+    expect(isJarvis2LocalNetworkOpenUrl("http://192.168.1.20/")).toBe(true);
+    expect(isJarvis2LocalNetworkOpenUrl("https://example.com/?q=1")).toBe(false);
+    expect(isJarvis2LocalNetworkOpenUrl("mailto:a@example.com")).toBe(false);
+    expect(isJarvis2LocalNetworkOpenUrl(undefined)).toBe(false);
+  });
+});
+
+describe("Jarvis 2 planner JSON parsing", () => {
+  it("keeps a fenced plan whose strings contain triple backticks", () => {
+    const body = JSON.stringify({
+      replyText: "Typing the snippet",
+      actions: [{ id: "t", kind: "type_text", text: "```js\nconsole.log(1)\n```" }],
+    });
+    const parsed = parseJarvis2PlannerJson(`Here you go:\n\`\`\`json\n${body}\n\`\`\``);
+    expect(parsed.replyText).toBe("Typing the snippet");
+    expect(parsed.actions).toEqual([{ id: "t", kind: "type_text", text: "```js\nconsole.log(1)\n```" }]);
+    const bare = parseJarvis2PlannerJson(body);
+    expect(bare.actions).toHaveLength(1);
+  });
+
+  it("never speaks broken JSON and keeps plain prose", () => {
+    expect(parseJarvis2PlannerJson('{"replyText": "hi", "actions": [').replyText).toBe(
+      JARVIS2_UNREADABLE_PLAN_REPLY,
+    );
+    expect(parseJarvis2PlannerJson('```json\n{"replyText": oops}\n```').replyText).toBe(
+      JARVIS2_UNREADABLE_PLAN_REPLY,
+    );
+    expect(parseJarvis2PlannerJson("Sure, I can help with that.").replyText).toBe(
+      "Sure, I can help with that.",
+    );
+  });
+
+  it("caps planner string fields and drops oversized typed text", () => {
+    const long = "x".repeat(10_000);
+    const parsed = parseJarvis2PlannerJson(
+      JSON.stringify({
+        replyText: long,
+        progressNote: long,
+        actions: [
+          { id: long, kind: "click", label: long, targetApp: long, hotkey: long, destination: long },
+          { id: "t", kind: "type_text", text: long },
+        ],
+      }),
+    );
+    expect(parsed.replyText).toHaveLength(400);
+    expect(parsed.progressNote).toHaveLength(160);
+    const [click, typed] = parsed.actions;
+    expect(click?.id).toHaveLength(64);
+    expect(click?.label).toHaveLength(200);
+    expect(click?.targetApp).toHaveLength(200);
+    expect(click?.hotkey).toHaveLength(64);
+    expect(click?.destination).toHaveLength(200);
+    expect(typed?.text).toBeUndefined();
   });
 });
