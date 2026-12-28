@@ -40,7 +40,7 @@ nonisolated final class AdaptiveDrawerTests: XCTestCase {
       XCTAssertTrue(waitUntil { self.findField(in: host.view) != nil })
       let field = try XCTUnwrap(findField(in: host.view))
       field.text = "Draft survives folding"
-      for width in [1000.0, 669.0, 540.0, 1100.0, 400.0] {
+      for width in [1000.0, 669.0, 744.0, 743.0, 540.0, 1100.0, 400.0] {
         host.view.frame.size.width = width
         host.view.setNeedsLayout()
         host.view.layoutIfNeeded()

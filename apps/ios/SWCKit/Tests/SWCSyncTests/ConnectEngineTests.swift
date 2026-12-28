@@ -16,13 +16,24 @@ final class FakeAccount: ConnectAccount {
     currentUser = signedIn ? ConnectUser(id: "user_1", displayName: "Anton", email: "anton@example.com") : nil
   }
 
-  func load() async {}
+  /// Restoring the saved session goes on until the test ends it.
+  var isRestoring = false
+  func load() async {
+    while isRestoring { try? await Task.sleep(for: .milliseconds(2)) }
+  }
   func signIn(with method: ConnectSignInMethod) async throws {
     currentUser = ConnectUser(id: "user_1", displayName: "Anton", email: "anton@example.com")
   }
   private(set) var signOutCount = 0
   func signOut() async throws { currentUser = nil; signOutCount += 1 }
-  func sessionToken(refresh: Bool) async throws -> String? { currentUser == nil || sessionEnded ? nil : "clerk-jwt" }
+  /// Clerk could not be reached, or has no token for its session yet.
+  var tokenError: (any Error)?
+  private(set) var tokenRequests = 0
+  func sessionToken(refresh: Bool) async throws -> String? {
+    tokenRequests += 1
+    if let tokenError { throw tokenError }
+    return currentUser == nil || sessionEnded ? nil : "clerk-jwt"
+  }
   /// What Clerk's servers say when asked again: false means the session is over there.
   var serverSessionAlive = true
   private(set) var confirmCount = 0

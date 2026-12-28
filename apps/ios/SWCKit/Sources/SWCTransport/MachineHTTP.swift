@@ -84,17 +84,21 @@ public struct MachineHTTP: Sendable {
   public let descriptorTimeout: Duration
   public let requestTimeout: Duration
   let now: @Sendable () -> Date
+  /// The kind of device a computer is told it paired with.
+  let device: DeviceKind
 
   public init(
     transport: any HTTPTransport = URLSessionHTTPTransport(),
     descriptorTimeout: Duration = .seconds(5),
     requestTimeout: Duration = .seconds(15),
-    now: @escaping @Sendable () -> Date = { Date() }
+    now: @escaping @Sendable () -> Date = { Date() },
+    device: DeviceKind = .current
   ) {
     self.transport = transport
     self.descriptorTimeout = descriptorTimeout
     self.requestTimeout = requestTimeout
     self.now = now
+    self.device = device
   }
 
   /// Fetches the descriptor and requires protocol 2. With `expectedEnvironmentId`,
@@ -124,7 +128,7 @@ public struct MachineHTTP: Sendable {
     var request = try makeRequest(httpBase, "/oauth/token", timeout: requestTimeout)
     request.httpMethod = "POST"
     request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-    request.httpBody = Data(Self.tokenExchangeBody(code: code, clientLabel: clientLabel).utf8)
+    request.httpBody = Data(Self.tokenExchangeBody(code: code, clientLabel: clientLabel, device: device).utf8)
     let data: Data
     do {
       data = try await perform(request, timeout: requestTimeout, authenticated: false)
@@ -140,13 +144,14 @@ public struct MachineHTTP: Sendable {
   }
 
   /// The form body for `POST /oauth/token`, encoded like `URLSearchParams`.
-  public static func tokenExchangeBody(code: String, clientLabel: String) -> String {
+  /// `client_os` stays "iOS" on an iPad: a computer reads the two together to say "iPad".
+  public static func tokenExchangeBody(code: String, clientLabel: String, device: DeviceKind = .current) -> String {
     FormQuery.encode([
       ("grant_type", tokenExchangeGrantType),
       ("subject_token", code),
       ("subject_token_type", bootstrapTokenType),
       ("requested_token_type", accessTokenType),
-      ("client_device_type", "mobile"),
+      ("client_device_type", device.tokenDeviceType),
       ("client_os", "iOS"),
       ("client_label", clientLabel),
     ])
@@ -181,7 +186,7 @@ public struct MachineHTTP: Sendable {
     request.httpMethod = "POST"
     request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
     request.setValue(try DpopProof.make(key: key, method: "POST", url: request.url!, now: now()), forHTTPHeaderField: "DPoP")
-    request.httpBody = Data(Self.tokenExchangeBody(code: credential, clientLabel: clientLabel).utf8)
+    request.httpBody = Data(Self.tokenExchangeBody(code: credential, clientLabel: clientLabel, device: device).utf8)
     let data: Data
     do {
       data = try await perform(request, timeout: requestTimeout, authenticated: false)

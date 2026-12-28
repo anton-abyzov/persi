@@ -65,7 +65,9 @@ final class ClerkConnectAccount: ConnectAccount {
 
   func sessionToken(refresh: Bool) async throws -> String? {
     guard let session = Clerk.shared.session else { return nil }
-    return try await session.getToken(.init(template: config.jwtTemplate, skipCache: refresh))
+    let token = try await session.getToken(.init(template: config.jwtTemplate, skipCache: refresh))
+    // Asked again: the session may have ended while Clerk answered.
+    return try ConnectSessionToken.checked(token, holdsSession: Clerk.shared.session != nil)
   }
 }
 

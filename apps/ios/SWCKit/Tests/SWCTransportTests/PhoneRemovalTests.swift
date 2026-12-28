@@ -76,10 +76,14 @@ import Testing
     #expect(TransportError.connect(error).isPermanent)
     #expect(TransportError.connect(error).localizedDescription == error.localizedDescription)
 
-    let expired = ConnectError.relay(status: 401, code: "auth_invalid", reason: "invalid_dpop")
-    #expect(!expired.isDeviceRemoved)
-    #expect(!expired.isPermanent)
-    #expect(expired.isRenewable)
+    let unproven = ConnectError.relay(status: 401, code: "auth_invalid", reason: "invalid_dpop")
+    #expect(!unproven.isDeviceRemoved)
+    #expect(!unproven.isPermanent)
+    #expect(unproven.isRenewable)
+    // The proof failed, not the sign-in, so signing in again would not help.
+    #expect(unproven.localizedDescription == "Persi couldn't verify this device. Check that its date and time are correct.")
+
+    let expired = ConnectError.relay(status: 401, code: "auth_invalid", reason: "invalid_bearer")
     #expect(expired.localizedDescription == "Your sign-in expired. Sign in again.")
   }
 

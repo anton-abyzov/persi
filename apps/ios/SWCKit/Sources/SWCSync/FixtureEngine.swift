@@ -275,7 +275,7 @@ public final class FixtureEngine: AppEngine {
         model.machines[i].approvalReachable = model.machines[i].id != FixtureSample.travel
         unreachable.insert(model.machines[i].id)
       }
-      model.thisPhoneName = "iPhone 16 Pro"
+      model.thisPhoneName = DeviceKind.current == .tablet ? "iPad Pro 11-inch (M5)" : "iPhone 16 Pro"
       model.thisPhoneShortID = "7KQ2"
     }
     if scenario == .offlineRecovery || scenario == .offlineStartup {
@@ -1219,7 +1219,7 @@ enum FixtureSample {
 
   static func phones(now: Date) -> [ConnectPhone] {
     [
-      ConnectPhone(id: "phone-this", label: "Anton's iPhone", model: "iPhone 17 Pro", appVersion: "0.2.0", lastSeen: now, isThisPhone: true),
+      ConnectPhone(id: "phone-this", label: DeviceKind.current == .tablet ? "Studio iPad" : "Anton's iPhone", model: DeviceKind.current == .tablet ? "iPad Pro 11-inch (M5)" : "iPhone 17 Pro", appVersion: "0.2.0", lastSeen: now, isThisPhone: true),
       ConnectPhone(id: "phone-old", label: "Old iPhone", model: "iPhone 13 mini", appVersion: "0.1.1", lastSeen: now.addingTimeInterval(-9 * 86_400)),
       ConnectPhone(id: "phone-work", label: "Work iPhone", model: "iPhone 16", appVersion: "0.2.0", lastSeen: now.addingTimeInterval(-2 * 3600)),
     ]

@@ -33,6 +33,7 @@ struct AddDeviceView: View {
           WeaveRow("Pair with a link or QR code", symbol: "qrcode", showsChevron: true) { nav.push(.pair) }
         }
       }
+      .readableWidth(WeaveSize.readableForm)
       .padding(.horizontal, WeaveSpacing.gutter)
       .padding(.top, WeaveSpacing.s4)
       .padding(.bottom, WeaveSpacing.s8)

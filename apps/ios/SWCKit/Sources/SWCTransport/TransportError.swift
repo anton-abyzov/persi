@@ -51,7 +51,7 @@ extension TransportError: LocalizedError {
     case .invalidAddress:
       "That computer address is not valid."
     case .unreachable:
-      "The computer could not be reached. Check that it is awake and on the same network or tailnet."
+      "The computer could not be reached. Check that it is awake and Persi is running on it. Persi keeps trying."
     case .timedOut:
       "The computer took too long to answer."
     case .closed:

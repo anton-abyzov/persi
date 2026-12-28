@@ -24,6 +24,12 @@ public struct RootView: View {
     }
   }
 
+  /// With nothing paired the list has no rows, so the welcome screen takes the
+  /// whole width. The person's own choice to hide the sidebar is not touched.
+  /// While the saved machines load the column stays, or it would slide in on
+  /// every launch.
+  static func hidesEmptyColumn(machines: Int, isLoading: Bool) -> Bool { machines == 0 && !isLoading }
+
   private func exploreSample() {
     withAnimation(.easeInOut(duration: 0.25)) { sample = AppBootstrap.makeSampleModel(beside: model) }
   }
@@ -108,7 +114,7 @@ private struct AppScreens: View {
     .onChange(of: router.root) { router.pinAideSeatBesideThread(in: model) }
   }
 
-  /// The drawer and the main stack. At regular width with room for both,
+  /// The drawer and the main stack. From `WeaveSize.sidebarBreakpoint` wide
   /// the drawer becomes a persistent column holding the native sidebar;
   /// otherwise it is the modal drawer. The main stack is the same subtree in
   /// both, so a fold or rotation keeps its navigation, draft, focus and
@@ -125,7 +131,9 @@ private struct AppScreens: View {
         bottom: max(proxy.safeAreaInsets.bottom, keyboardInset), trailing: proxy.safeAreaInsets.trailing
       )
       let chatColumn = router.besideCoordinator(in: model) != nil
-      DrawerContainer(isOpen: $router.isDrawerOpen, isCollapsed: $router.isSidebarCollapsed, isChatColumn: chatColumn, isContentCollapsed: router.showsColumnOnly(in: model), edgeSwipeEnabled: main.path.isEmpty && !model.machines.isEmpty, sceneInsets: insets) {
+      let nothingPaired = RootView.hidesEmptyColumn(machines: model.machines.count, isLoading: model.isLoading)
+      let collapsed = Binding(get: { nothingPaired || router.isSidebarCollapsed }, set: { router.isSidebarCollapsed = $0 })
+      DrawerContainer(isOpen: $router.isDrawerOpen, isCollapsed: collapsed, isChatColumn: chatColumn, isContentCollapsed: router.showsColumnOnly(in: model), edgeSwipeEnabled: main.path.isEmpty && !model.machines.isEmpty, sceneInsets: insets) {
         NavigationColumn()
       } content: {
         NavigationStack(path: $main.path) {

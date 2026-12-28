@@ -137,14 +137,16 @@ private struct ChatScreen: View {
       .onGeometryChange(for: CGFloat.self) { max(0, $0.size.height - $0.safeAreaInsets.top - $0.safeAreaInsets.bottom).rounded() } action: { availableHeight = $0 }
       .sheet(isPresented: $showingPersonalContinuation) {
         PersonalContinuationSheet(target: target, session: session) { next in nav.push(.chat(.thread(next))) }
+          .presentationSizing(.form)
       }
       .sheet(isPresented: $showingHandoff) {
         if let thread = target.threadRef {
           HandoffSheet(thread: thread) { next in nav.push(.chat(.thread(next))) }
+            .presentationSizing(.form)
         }
       }
-      .sheet(isPresented: $showingChecklist) { ProviderChecklistSheet(session: session) }
-      .sheet(isPresented: $showingIncrement) { IncrementSheet(target: target) }
+      .sheet(isPresented: $showingChecklist) { ProviderChecklistSheet(session: session).presentationSizing(.form) }
+      .sheet(isPresented: $showingIncrement) { IncrementSheet(target: target).presentationSizing(.form) }
       .sheet(isPresented: $showingModelPicker, onDismiss: {
         if let destination, let project = target.projectRef {
           self.destination = nil
@@ -153,6 +155,7 @@ private struct ChatScreen: View {
       }) {
         if let project = target.projectRef {
           CoordinatorSheet(project: project, session: session, saving: $savingModel, destination: $destination)
+            .presentationSizing(.form)
         } else {
           ModelPickerSheet(
             models: threadSummary?.modelChoices ?? [],
@@ -162,6 +165,7 @@ private struct ChatScreen: View {
             machine: target.threadRef.flatMap { model.machine($0.environmentId)?.displayName },
             onPick: setModel
           )
+          .presentationSizing(.form)
         }
       }
       .sheet(item: $hostFile) { file in
@@ -170,6 +174,7 @@ private struct ChatScreen: View {
           openThreadLink(url, markdown: nil)
         }
           .presentationDragIndicator(.visible)
+          .presentationSizing(.page)
       }
       .environment(\.markdownImageLoader, imageLoader)
       .deviceViewer($deviceViewer)
@@ -361,7 +366,7 @@ private struct ChatScreen: View {
     // Empty content can align to the top without changing the initial
     // scroll offset before the first replies and the app appearance load.
     .defaultScrollAnchor(.bottom)
-    .defaultScrollAnchor(rows.isEmpty ? .top : .bottom, for: .alignment)
+    .defaultScrollAnchor(TranscriptAlignment.anchor(isEmpty: rows.isEmpty, wide: wide, showsStatusCard: showsStatusCard), for: .alignment)
     .scrollDismissesKeyboard(.interactively)
     // A tap on the conversation puts the keyboard away, even when there is
     // too little to scroll.
@@ -459,6 +464,13 @@ private struct ChatScreen: View {
     return !session.machineOnline
   }
 
+  /// The transcript holds a `ChatStatusCard` and nothing else.
+  private var showsStatusCard: Bool {
+    if showsOfflineTranscript { return true }
+    guard session.isLoaded, let error = session.loadError else { return false }
+    return CoordinatorRecovery.limitMessage(error, limited: false, resetAt: nil) == nil
+  }
+
   @ViewBuilder private var offlineTranscript: some View {
     let machineId = target.environmentId
     if let machine = model.machine(machineId) {
@@ -469,22 +481,24 @@ private struct ChatScreen: View {
           title: "Machine unavailable",
           message: asleepMessage,
           actionTitle: "Continue on \(other.machineLabel)'s coordinator",
-          action: { showOrchestrator(other.ref) }
+          action: { showOrchestrator(other.ref) },
+          footer: { recoveryButton }
         )
       } else {
         transcriptPlaceholder(
           title: machine.recoveryTitle,
-          message: target.projectRef != nil && machine.canRetryConnection && !machine.needsSignIn && machine.teamRulesRefusal == nil && !machine.isRefusingSignIns ? asleepMessage : machine.recoveryMessage,
+          message: target.projectRef != nil && machine.canRetryConnection && !machine.needsSignIn && !machine.signInUnconfirmed && machine.teamRulesRefusal == nil && !machine.isRefusingSignIns ? asleepMessage : machine.recoveryMessage,
           actionTitle: model.connect != nil && (!machine.viaConnect || machine.needsSignIn) ? "Persi" : machine.canRetryConnection ? "Reconnect" : nil,
           action: model.connect != nil && (!machine.viaConnect || machine.needsSignIn)
             ? { router.sheet = .globalSettings }
-            : machine.canRetryConnection ? { model.engine.reconnect(machineId: machineId) } : nil
+            : machine.canRetryConnection ? { model.engine.reconnect(machineId: machineId) } : nil,
+          footer: { recoveryButton }
         )
       }
-      if machine.deviceApprovalCode == nil || machine.isDisconnected { recoveryButton }
     } else {
-      transcriptPlaceholder(title: "Machine unavailable", message: "Choose a machine or pair again.")
-      WeaveButton("Machines", kind: .secondary) { nav.push(.machines) }
+      transcriptPlaceholder(title: "Machine unavailable", message: "Choose a machine or pair again.", footer: {
+        WeaveButton("Machines", kind: .secondary) { nav.push(.machines) }
+      })
     }
   }
 
@@ -493,16 +507,16 @@ private struct ChatScreen: View {
   /// the phone keeps asking by itself (1408; the list and phone line are 1406).
   private func approvalTranscript(_ machine: MachineSummary, code: String) -> some View {
     let waiting = model.machinesAwaitingApproval(first: machine.id)
-    return VStack(spacing: WeaveSpacing.s3) {
+    return ChatStatusCard {
       Text(machine.approvalTitle)
         .weaveFont(.title)
         .foregroundStyle(Color.weave.ink)
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityAddTraits(.isHeader)
-      approvalRow(machine, code: code)
+      ApprovalCodeRow(machine: machine, code: code)
       let others = waiting.filter { $0.id != machine.id }
-      if !others.isEmpty { approvalOthers(others) }
+      if !others.isEmpty { ApprovalOtherMachines(machines: others) }
       HStack(spacing: WeaveSpacing.s2) {
         ProgressView().controlSize(.small)
         Text(machine.approvalProgress)
@@ -522,85 +536,7 @@ private struct ChatScreen: View {
       }
       recoveryButton
     }
-    .frame(maxWidth: .infinity)
-    .padding(.horizontal, WeaveSpacing.s6)
-    .padding(.top, WeaveSpacing.s8 * 3)
     .accessibilityIdentifier("chat.approval-wait")
-  }
-
-  /// Other machines waiting for this phone, smaller than this chat's code so
-  /// it is clear which code goes where: "linux-mini  BWQ35F" per row (1406).
-  private func approvalOthers(_ others: [MachineSummary]) -> some View {
-    VStack(spacing: 0) {
-      Text(MachineSummary.approvalOthersHeader)
-        .weaveFont(.caption)
-        .foregroundStyle(Color.weave.muted)
-        .multilineTextAlignment(.center)
-        .fixedSize(horizontal: false, vertical: true)
-      ForEach(others) { other in
-        if let code = other.deviceApprovalCode {
-          Button { WeaveClipboard.copyAnnounced(code) } label: {
-            VStack(spacing: 2) {
-              HStack(spacing: WeaveSpacing.s2) {
-                Text(other.displayName)
-                  .weaveFont(.callout)
-                  .foregroundStyle(Color.weave.muted)
-                Text(code)
-                  .font(Font.weave(.headline).monospaced())
-                  .tracking(2)
-                  .foregroundStyle(other.approvalReachable ? Color.weave.ink : Color.weave.muted)
-                Image(systemName: "doc.on.doc")
-                  .font(.weave(.caption))
-                  .foregroundStyle(Color.weave.muted)
-                  .accessibilityHidden(true)
-              }
-              if !other.approvalReachable {
-                Text(other.approvalUnreachableNote)
-                  .weaveFont(.footnote)
-                  .foregroundStyle(Color.weave.muted)
-              }
-            }
-            .frame(maxWidth: .infinity, minHeight: WeaveSize.minTap)
-            .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel("\(other.displayName) code \(code.map(String.init).joined(separator: " ")). Copy\(other.approvalReachable ? "" : ". \(other.approvalUnreachableNote)")")
-          .accessibilityIdentifier("chat.approval-code.\(other.id)")
-        }
-      }
-    }
-    .padding(.top, WeaveSpacing.s2)
-  }
-
-  /// "Open Persi on m1 and type this code:" over the code, which copies on tap.
-  private func approvalRow(_ machine: MachineSummary, code: String) -> some View {
-    VStack(spacing: WeaveSpacing.s1) {
-      Text(machine.approvalInstruction)
-        .weaveFont(.callout)
-        .foregroundStyle(Color.weave.muted)
-        .multilineTextAlignment(.center)
-        .fixedSize(horizontal: false, vertical: true)
-      Button { WeaveClipboard.copyAnnounced(code) } label: {
-        HStack(spacing: WeaveSpacing.s2) {
-          Text(code)
-            .font(Font.weave(.display).monospaced())
-            .tracking(4)
-            .foregroundStyle(Color.weave.ink)
-          Image(systemName: "doc.on.doc")
-            .foregroundStyle(Color.weave.muted)
-            .accessibilityHidden(true)
-        }
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel("\(machine.displayName) code \(code.map(String.init).joined(separator: " ")). Copy")
-      .accessibilityIdentifier("chat.approval-code.\(machine.id)")
-      if !machine.approvalReachable {
-        Text(machine.approvalUnreachableNote)
-          .weaveFont(.caption)
-          .foregroundStyle(Color.weave.muted)
-      }
-    }
-    .padding(.vertical, WeaveSpacing.s1)
   }
 
   private var recoveryButton: some View {
@@ -623,8 +559,8 @@ private struct ChatScreen: View {
     return model.project(ref)?.members.first { $0.ref != ref && $0.machineOnline }
   }
 
-  private func transcriptPlaceholder(title: String, message: String, actionTitle: String? = nil, action: (() -> Void)? = nil) -> some View {
-    VStack(spacing: WeaveSpacing.s3) {
+  private func transcriptPlaceholder(title: String, message: String, actionTitle: String? = nil, action: (() -> Void)? = nil, @ViewBuilder footer: () -> some View = { EmptyView() }) -> some View {
+    ChatStatusCard {
       Text(title)
         .weaveFont(.title)
         .foregroundStyle(Color.weave.ink)
@@ -640,10 +576,8 @@ private struct ChatScreen: View {
         WeaveButton(actionTitle, kind: .secondary, action: action)
           .padding(.top, WeaveSpacing.s2)
       }
+      footer()
     }
-    .frame(maxWidth: .infinity)
-    .padding(.horizontal, WeaveSpacing.s6)
-    .padding(.top, WeaveSpacing.s8 * 3)
   }
 
   private var emptyTitle: String {
@@ -908,7 +842,7 @@ private struct ChatScreen: View {
   /// Opens the simulator or emulator this thread has open; a menu when it has several.
   @ViewBuilder private func deviceButton(_ ref: ThreadRef) -> some View {
     let sessions = model.deviceSessions(for: ref)
-    let label = Image(systemName: sessions.first?.isAndroid == true && sessions.count == 1 ? "candybarphone" : "iphone")
+    let label = Image(systemName: sessions.count == 1 ? sessions[0].symbol : "iphone")
       .font(.system(size: 17, weight: .semibold))
       .foregroundStyle(Color.weave.ink)
       .frame(width: WeaveSize.minTap, height: WeaveSize.minTap)
@@ -927,7 +861,7 @@ private struct ChatScreen: View {
           Button {
             deviceViewer = DeviceViewerRoute(machineId: ref.environmentId, key: session.id)
           } label: {
-            Label(session.detail.isEmpty ? session.name : "\(session.name) · \(session.detail)", systemImage: session.isAndroid ? "candybarphone" : "iphone")
+            Label(session.detail.isEmpty ? session.name : "\(session.name) · \(session.detail)", systemImage: session.symbol)
           }
         }
       } label: { label }
@@ -1213,6 +1147,7 @@ private struct ChatScreen: View {
             RecordedMemo(engine: engine, target: target) { words in
               draft.wrappedValue += (draft.wrappedValue.isEmpty ? "" : "\n") + words
             }
+            .presentationSizing(.form)
           }
         }
         #endif

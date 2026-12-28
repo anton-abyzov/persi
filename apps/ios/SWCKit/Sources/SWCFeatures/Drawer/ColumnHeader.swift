@@ -22,6 +22,7 @@ struct ColumnHeader<Actions: View, ModeTrailing: View>: View {
           WeaveIconButton("sidebar.left", label: "Hide sidebar") {
             router.isSidebarCollapsed = true
           }
+          .keyboardShortcut("s", modifiers: [.control, .command])
           .accessibilityIdentifier("sidebar.collapse")
         }
         title
@@ -190,7 +191,9 @@ struct ColumnActions: View {
       action("magnifyingglass", label: "Search projects and threads") {
         withAnimation(reduceMotion ? nil : .snappy) { router.isDrawerSearching = true }
       }
+      .keyboardShortcut("f")
       action("plus", label: "New chat") { router.startNewChat(in: model) }
+        .keyboardShortcut("n")
         .disabled(model.machines.isEmpty)
     }
     .padding(.horizontal, 2)

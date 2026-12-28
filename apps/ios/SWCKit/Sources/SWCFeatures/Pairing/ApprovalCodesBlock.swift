@@ -81,6 +81,7 @@ struct ApprovalCodesBlock: View {
       }
       .foregroundStyle(Color.weave.irisStrong)
       .padding(.horizontal, WeaveSpacing.gutter)
+      .readableWidth()
       .frame(maxWidth: .infinity, minHeight: WeaveSize.minTap)
       .contentShape(Rectangle())
     }
@@ -142,6 +143,8 @@ struct ApprovalCodesBlock: View {
     }
     .padding(.horizontal, WeaveSpacing.gutter)
     .padding(.vertical, WeaveSpacing.s2)
+    // The tint behind it still spans the window.
+    .readableWidth()
   }
 
   /// "linux-mini  BWQ35F" copying on tap, like the chat's rows (1406).

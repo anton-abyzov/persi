@@ -92,7 +92,7 @@ public struct ConnectState: Sendable, Hashable {
   }
 
   /// Shown while signed out after this phone was removed from the account.
-  public static let removedMessage = ConnectError.deviceRemovedMessage
+  public static var removedMessage: String { ConnectError.deviceRemovedMessage }
 }
 
 /// A phone on the signed-in account, for "Your phones".

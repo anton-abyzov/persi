@@ -19,6 +19,16 @@ public final class LiveEngine: AppEngine {
     public var loadingTimeout: Duration
     /// How long a command waits for a machine to come online.
     public var socketWait: Duration
+    /// The same for a message or its photos: one good reconnect can take
+    /// longer than `socketWait`. Time in the background does not count.
+    public var sendWait: Duration
+    /// The longest one send may wait in all, over its photos and retries.
+    public var sendWaitLimit: Duration
+    /// The longest one send may stay open by the clock, time in the background
+    /// included, so a message never goes out long after it was written.
+    public var sendAgeLimit: Duration
+    /// How often a waiting command cuts the machine's backoff short.
+    public var nudgeInterval: Duration
     /// Retries of a command after a transient failure, with the same ids.
     public var retryLimit: Int
     public var retryDelay: Duration
@@ -47,14 +57,18 @@ public final class LiveEngine: AppEngine {
     /// steps each stop at 15 seconds. This is above their sum, so it only
     /// bounds an attempt that never reports either.
     public var verdictLimit: Duration
-    /// The engine's clock, for the connecting grace.
+    /// The engine's clock, for the connecting grace and a send's wait.
     public var now: @Sendable () -> ContinuousClock.Instant
 
     public init(
-      clientLabel: @escaping @Sendable @MainActor () -> String = { "iPhone" },
+      clientLabel: @escaping @Sendable @MainActor () -> String = { DeviceKind.current.noun },
       publishInterval: Duration = .milliseconds(50),
       loadingTimeout: Duration = .seconds(15),
       socketWait: Duration = .seconds(10),
+      sendWait: Duration = .seconds(45),
+      sendWaitLimit: Duration = .seconds(180),
+      sendAgeLimit: Duration = .seconds(600),
+      nudgeInterval: Duration = .seconds(10),
       retryLimit: Int = 3,
       retryDelay: Duration = .milliseconds(500),
       connection: MachineConnection.Configuration = MachineConnection.Configuration(),
@@ -73,6 +87,10 @@ public final class LiveEngine: AppEngine {
       self.publishInterval = publishInterval
       self.loadingTimeout = loadingTimeout
       self.socketWait = socketWait
+      self.sendWait = sendWait
+      self.sendWaitLimit = sendWaitLimit
+      self.sendAgeLimit = sendAgeLimit
+      self.nudgeInterval = nudgeInterval
       self.retryLimit = retryLimit
       self.retryDelay = retryDelay
       self.connection = connection
@@ -114,6 +132,9 @@ public final class LiveEngine: AppEngine {
   var retainedOrder: [ChatTarget] = []
   static let retainedThreadLimit = 8
   var active = true
+  /// Goes up each time the app comes back to the front. A wait that slept
+  /// through the background sees it here, not in `active`.
+  var activations = 0
   var lastResync: ContinuousClock.Instant?
   var started = false
   var loadingDeadlinePassed = false
@@ -193,7 +214,7 @@ public final class LiveEngine: AppEngine {
     started = true
     self.model = model
     if options.monitorsNetwork { startPathMonitor() }
-    if let connect { model.connect = ConnectState(methods: ConnectSignInMethod.offered(by: connect.account.config), wasRemoved: connect.wasRemoved) }
+    if let connect { model.connect = ConnectState(methods: ConnectSignInMethod.offered(by: connect.account.config), user: connect.account.currentUser, wasRemoved: connect.wasRemoved) }
     Task {
       await bootstrap()
       await startConnect()
@@ -239,6 +260,7 @@ public final class LiveEngine: AppEngine {
   public func setActive(_ value: Bool) {
     let wasActive = active
     active = value
+    if value, !wasActive { activations += 1 }
     if !value { saveFleetCache() }
     if value { refreshConnectIfStale() }
     // Back in front, every connection starts again: each machine not yet
@@ -365,8 +387,8 @@ public final class LiveEngine: AppEngine {
     entry.noteApproval(status)
     if case let .connect(error)? = status.lastError, error.isDeviceRemoved {
       Task { await connectHandleRemoval(error) }
-    } else if status.lastError == .connect(.signedOut) {
-      // A computer reached through Connect found the session gone: the
+    } else if status.state == .needsRepair, status.lastError == .connect(.signedOut) {
+      // Only an attempt that ended this way is a refusal. A computer reached through Connect found the session gone: the
       // account card must say so too, not keep showing Clerk's cached user.
       Task { await connectSessionRejected() }
     }
@@ -375,6 +397,9 @@ public final class LiveEngine: AppEngine {
     if status.state == .connected, let connect, connect.lastUnconfirmed != nil {
       connect.lastUnconfirmed = nil
       updateConnect { if $0.lastError == ConnectState.relayRefusedMessage { $0.lastError = nil } }
+    }
+    if status.state == .connected {
+      for session in model?.cachedSessions(on: env) ?? [] { session.clearOfflineError() }
     }
     // Connected, or the attempt really failed: the grace is over for good.
     if status.state == .connected || MachineEntry.isFailure(status) {
@@ -686,6 +711,11 @@ public final class LiveEngine: AppEngine {
   func summary(_ entry: MachineEntry, nicknames: [String: String]? = nil, now: ContinuousClock.Instant? = nil) -> MachineSummary {
     let settling = entry.isSettling(at: now ?? options.now())
     var status: MachineStatus = entry.record.enabled ? (MachineStatus(rawValue: entry.status.state.rawValue) ?? .offline) : .offline
+    let refusedSignIn = entry.stoppedOnSignIn
+    let holdsUser = model?.connect?.user != nil
+    // Signed in, so there is nothing to sign in to: the machine is out of
+    // reach for now, and the engine keeps trying.
+    if refusedSignIn, holdsUser, entry.record.enabled { status = .offline }
     // Waiting for the owner to type the code: each retry, a return to the app
     // or a Reconnect would otherwise flash "Connecting" over the code.
     if entry.approvalCode != nil, status != .connected { status = .offline }
@@ -703,11 +733,12 @@ public final class LiveEngine: AppEngine {
       tokenDaysLeft: entry.record.routes.isEmpty || entry.status.route?.issuer == ConnectAuthorizer.issuer ? nil : entry.tokenDaysLeft,
       isStale: entry.isOnline && entry.snapshot != nil && !entry.isSynchronized,
       viaConnect: entry.record.connectRoute != nil,
-      needsSignIn: entry.status.lastError == .connect(.signedOut),
+      needsSignIn: refusedSignIn && !holdsUser,
       checkedAt: entry.isOnline ? nil : connect?.checkedAt[entry.environmentId],
       hasDirectPairing: !entry.record.routes.isEmpty
     )
     result.isDisconnected = !entry.record.enabled
+    result.signInUnconfirmed = refusedSignIn && holdsUser
     result.isSettling = settling
     result.caughtUpAt = entry.isOnline ? entry.caughtUpAt : nil
     if case .http(status: 429, code: _)? = entry.status.lastError { result.isRefusingSignIns = true }
@@ -848,6 +879,8 @@ final class MachineEntry {
 
   var label: String { record.label }
   var isOnline: Bool { record.enabled && status.state == .connected }
+  /// Its connection stopped because the relay, or the account, had no sign-in to accept.
+  var stoppedOnSignIn: Bool { status.lastError == .connect(.signedOut) }
 
   /// Not connected yet and its first attempt has neither failed nor run past
   /// the connecting grace.

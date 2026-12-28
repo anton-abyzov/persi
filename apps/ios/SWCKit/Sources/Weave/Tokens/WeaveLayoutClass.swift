@@ -11,7 +11,7 @@ public nonisolated enum WeaveLayoutClass: Int, Comparable, Sendable, CaseIterabl
   case compact
   /// 375 to 429 points: iPhone SE (2nd and 3rd), mini, 16e, 16, 17, Pro.
   case regular
-  /// 430 to 759 points: Plus, Pro Max, Air, a phone in landscape short of
+  /// 430 to 743 points: Plus, Pro Max, Air, a phone in landscape short of
   /// the sidebar, an unfolded Duo held upright.
   case large
   /// From `WeaveSize.sidebarBreakpoint`: navigation sits beside the detail.

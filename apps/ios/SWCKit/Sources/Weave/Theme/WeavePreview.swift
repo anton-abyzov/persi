@@ -22,5 +22,6 @@ struct WeavePressStyle: ButtonStyle {
       .scaleEffect(configuration.isPressed ? scale : 1)
       .opacity(configuration.isPressed ? 0.8 : 1)
       .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+      .pointerHighlight()
   }
 }

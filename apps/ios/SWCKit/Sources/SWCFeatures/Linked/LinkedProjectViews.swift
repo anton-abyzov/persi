@@ -69,7 +69,7 @@ private struct LinkedProjectMachinesCardContent: View {
   @ViewBuilder private func switchedOffRow(_ copies: [LinkedProjectResolver.Copy]) -> some View {
     let off = LinkedProjectResolver.switchedOffMachines(copies)
     if !off.isEmpty {
-      WeaveRow(off.count == 1 ? "\(off[0].machineLabel) is switched off on this phone" : "\(off.count) linked machines are switched off",
+      WeaveRow(off.count == 1 ? "\(off[0].machineLabel) is switched off on this \(DeviceKind.current.generic)" : "\(off.count) linked machines are switched off",
                symbol: "power", symbolTint: Color.weave.muted, trailingText: turningOn ? "Turning on" : "Turn all on") {
         guard !turningOn else { return }
         turningOn = true

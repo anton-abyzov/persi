@@ -52,6 +52,7 @@ struct HostFileViewer: View {
     .task(id: attempt) { await load() }
     .sheet(item: $linked) { file in
       HostFileViewer(file: file, target: target, onOpenThread: onOpenThread)
+        .presentationSizing(.page)
     }
   }
 

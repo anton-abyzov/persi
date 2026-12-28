@@ -5,15 +5,55 @@ import SWCSync
 
 /// The real root view on fixture data, resized through the Duo's folded,
 /// unfolded portrait and unfolded landscape geometry. Hinge poses themselves
-/// need the Duo simulator or the phone.
+/// need the Duo simulator or the phone. The iPad sizes cover every full-screen
+/// iPad in both orientations and the Split View and window widths below the
+/// sidebar.
 nonisolated final class AdaptiveSplitTests: XCTestCase {
   @MainActor func testFoldAndUnfoldKeepTheChatDraftAndSwitchNavigation() throws {
+    // Folded, unfolded portrait, unfolded landscape (regular and compact
+    // classes), narrow Split View, folded.
+    try resize(through: [
+      (CGSize(width: 466, height: 678), .compact, false),
+      // Upright, the chat keeps the whole width; the sidebar would crowd it.
+      (CGSize(width: 669, height: 951), .regular, false),
+      (CGSize(width: 951, height: 669), .regular, true),
+      // The Duo can report a compact class unfolded; width alone decides.
+      (CGSize(width: 951, height: 669), .compact, true),
+      (CGSize(width: 540, height: 669), .regular, false),
+      (CGSize(width: 466, height: 678), .compact, false),
+    ])
+  }
+
+  @MainActor func testEveryIPadSizeAndSplitViewWidthKeepsTheDraft() throws {
+    try resize(through: [
+      (CGSize(width: 744, height: 1133), .regular, true),
+      (CGSize(width: 1133, height: 744), .regular, true),
+      (CGSize(width: 320, height: 744), .compact, false),
+      (CGSize(width: 820, height: 1180), .regular, true),
+      (CGSize(width: 1180, height: 820), .regular, true),
+      (CGSize(width: 507, height: 820), .compact, false),
+      (CGSize(width: 834, height: 1210), .regular, true),
+      (CGSize(width: 1210, height: 834), .regular, true),
+      (CGSize(width: 678, height: 1032), .regular, false),
+      (CGSize(width: 1032, height: 1376), .regular, true),
+      (CGSize(width: 1376, height: 1032), .regular, true),
+    ])
+  }
+
+  /// One root view and one draft through every size, in order. Each entry says
+  /// whether the list sits beside the chat there.
+  @MainActor private func resize(through postures: [(CGSize, UIUserInterfaceSizeClass, Bool)]) throws {
     let engine = FixtureEngine(scenario: .long)
     engine.latency = .zero
     engine.streamDelay = .zero
     // A sidebar hidden on this simulator earlier must not change the layout under test.
-    UserDefaults.standard.removeObject(forKey: "swc.sidebarCollapsed")
-    UserDefaults.standard.removeObject(forKey: "swc.listColumnWidth")
+    for key in ["swc.sidebarCollapsed", "swc.listColumnWidth", "swc.detailCollapsed"] {
+      UserDefaults.standard.removeObject(forKey: key)
+    }
+    // The column holds the project list, not the coordinator's chat, so the
+    // one composer is the detail's.
+    UserDefaults.standard.set(false, forKey: "swc.coordinatorBeside")
+    defer { UserDefaults.standard.removeObject(forKey: "swc.coordinatorBeside") }
     let host = UIHostingController(rootView: RootView(model: AppModel(engine: engine)))
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
     let previous = scene.windows.first(where: \.isKeyWindow)
@@ -26,18 +66,6 @@ nonisolated final class AdaptiveSplitTests: XCTestCase {
       previous?.makeKey()
     }
 
-    // Folded, unfolded portrait, unfolded landscape (regular and compact
-    // classes), narrow Split View, folded.
-    let postures: [(CGSize, UIUserInterfaceSizeClass, Bool)] = [
-      (CGSize(width: 466, height: 678), .compact, false),
-      // Upright, the chat keeps the whole width; the sidebar would crowd it.
-      (CGSize(width: 669, height: 951), .regular, false),
-      (CGSize(width: 951, height: 669), .regular, true),
-      // The Duo can report a compact class unfolded; width alone decides.
-      (CGSize(width: 951, height: 669), .compact, true),
-      (CGSize(width: 540, height: 669), .regular, false),
-      (CGSize(width: 466, height: 678), .compact, false),
-    ]
     var composer: UITextView?
     for (size, sizeClass, expanded) in postures {
       host.traitOverrides.horizontalSizeClass = sizeClass
@@ -63,6 +91,7 @@ nonisolated final class AdaptiveSplitTests: XCTestCase {
       }, "Navigation at \(context) should be \(expanded ? "a sidebar beside the chat" : "the modal drawer"): composer \(current.convert(current.bounds, to: host.view)), lists \(debugLists(in: host.view))")
       let frame = current.convert(current.bounds, to: host.view)
       XCTAssertLessThanOrEqual(frame.maxX, size.width + 1, context)
+      XCTAssertLessThanOrEqual(frame.width, 720 + 1, "The composer left the readable column at \(context)")
       XCTAssertFalse(hiddenFromAccessibility(current), "Composer hidden from accessibility at \(context)")
       let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
         host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)

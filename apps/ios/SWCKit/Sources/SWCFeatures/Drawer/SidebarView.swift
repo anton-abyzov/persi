@@ -525,6 +525,7 @@ struct SidebarView: View {
       WeaveIconButton("gearshape", label: "Settings", size: 44) {
         router.sheet = .globalSettings
       }
+      .keyboardShortcut(",")
       Spacer(minLength: 0)
     }
     .dynamicTypeSize(...DynamicTypeSize.xxLarge)
@@ -564,7 +565,7 @@ private struct SidebarItemRow: ViewModifier {
 
   func body(content: Content) -> some View {
     let selected = router.sidebarSelection(in: model) == item
-    Button { router.select(item) } label: { content }
+    Button { router.select(item) } label: { content.pointerHighlight() }
       .buttonStyle(.plain)
       .accessibilityAddTraits(selected ? .isSelected : [])
       .sidebarRowStyle(selected: selected)

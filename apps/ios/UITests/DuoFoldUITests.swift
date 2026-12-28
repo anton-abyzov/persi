@@ -156,7 +156,7 @@ final class DuoFoldUITests: SWCUITestCase {
     let wantsWide = name == "open"
     let applied = waitUntil(timeout: 30) {
       let size = self.sceneBounds.size
-      return wantsWide ? size.width >= 760 : size.width < 600
+      return wantsWide ? size.width >= Self.sidebarBreakpoint : size.width < 600
     }
     XCTAssertTrue(applied, "Scene did not change for \(name): was \(before), now \(sceneBounds.size)")
     settle(1.5)

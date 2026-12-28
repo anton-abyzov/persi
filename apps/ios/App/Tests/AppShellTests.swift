@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import SWCSync
 import Testing
 @testable import SpecWithCode
 
@@ -40,8 +41,18 @@ struct DeviceLabelTests {
     #expect(DeviceLabel.resolve(stored: "   ", deviceName: "Anton's iPhone") == "Anton's iPhone")
   }
 
-  @Test func emptySystemNameFallsBackToIPhone() {
+  @Test func emptySystemNameFallsBackToTheKindOfDevice() {
     #expect(DeviceLabel.resolve(stored: nil, deviceName: " ") == DeviceLabel.fallback)
+    #expect(DeviceLabel.resolve(stored: nil, deviceName: " ", on: .phone) == "iPhone")
+    #expect(DeviceLabel.resolve(stored: nil, deviceName: " ", on: .tablet) == "iPad")
+  }
+
+  @Test func anIPadIsNamedByItsModel() {
+    #expect(DeviceLabel.resolve(stored: nil, deviceName: "iPad", model: "iPad Pro 11-inch (M5)", on: .tablet) == "iPad Pro 11-inch (M5)")
+    // A model newer than the table arrives as its identifier.
+    #expect(DeviceLabel.resolve(stored: nil, deviceName: "iPad", model: "iPad99,1", on: .tablet) == "iPad (iPad99,1)")
+    #expect(DeviceLabel.resolve(stored: nil, deviceName: "", model: "iPad99,1", on: .tablet) == "iPad (iPad99,1)")
+    #expect(DeviceLabel.resolve(stored: "Studio iPad", deviceName: "iPad", model: "iPad Pro 11-inch (M5)", on: .tablet) == "Studio iPad")
   }
 
   @Test func aGenericSystemNameGivesWayToTheModel() {

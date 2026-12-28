@@ -88,7 +88,10 @@ public final class LockedPercyLink: PercyVoiceLink {
   }
 
   /// Said when the answer did not come within the link's looks.
-  public static let stillWorking = "No answer yet. Persi is still working; ask again in a moment or check your phone."
+  public static var stillWorking: String { stillWorking(on: .current) }
+  public static func stillWorking(on kind: DeviceKind) -> String {
+    "No answer yet. Persi is still working; ask again in a moment or check your \(kind.generic)."
+  }
 
   private func picture(running: Bool, replyId: String? = nil, reply: String? = nil, problem: String? = nil) -> WatchConversation {
     // Numbered as `WatchBridge` numbers them, so a watch that saw the full
@@ -107,18 +110,18 @@ public final class LockedPercyLink: PercyVoiceLink {
 
   /// What the person hears when a locked turn cannot go on, and why, so a
   /// refused login is dropped. Each notice says what to do next.
-  public static func refusal(_ error: Error) -> (notice: String, cause: LiveUnavailable?) {
+  public static func refusal(_ error: Error, on kind: DeviceKind = .current) -> (notice: String, cause: LiveUnavailable?) {
     if let server = error as? ServerError {
-      if VoiceLockedPhone.isSwitchedOff(server) { return (VoiceLockedPhone.switchedOffNotice, .lockedOff) }
+      if VoiceLockedPhone.isSwitchedOff(server) { return (VoiceLockedPhone.switchedOffNotice(on: kind), .lockedOff) }
       // The machine's own fixed words: Persi off, missing, busy or updating.
       if let refusal = VoiceConverseError(server) { return (refusal.message, nil) }
-      if case .authorization = server.kind { return (VoiceLockedPhone.renewNotice, .needsUnlock) }
+      if case .authorization = server.kind { return (VoiceLockedPhone.renewNotice(on: kind), .needsUnlock) }
       return (VoiceLockedPhone.retryNotice, .unreachable)
     }
     switch error as? TransportError {
     case .needsRepair?, .pairingCodeRejected?, .awaitingApproval?:
       // No login saved, or the machine refused it (expired, revoked, a removed phone).
-      return (VoiceLockedPhone.renewNotice, .needsUnlock)
+      return (VoiceLockedPhone.renewNotice(on: kind), .needsUnlock)
     default: break
     }
     return (VoiceLockedPhone.retryNotice, .unreachable)

@@ -74,6 +74,7 @@ struct PairMachineView: View {
         WeaveButton(connecting ? "Connecting" : "Connect", kind: .primary, fullWidth: true, isLoading: connecting, action: connect)
           .disabled(trimmed.isEmpty || sampleData.isActive)
       }
+      .readableWidth(WeaveSize.readableForm)
       .padding(.horizontal, WeaveSpacing.gutter)
       .padding(.top, WeaveSpacing.s4)
       .padding(.bottom, WeaveSpacing.s8)
@@ -108,6 +109,7 @@ struct PairMachineView: View {
         connect()
       }
       .weaveTheme(appearance: (router.appearanceOverride ?? model.appearance).rawValue)
+      .presentationSizing(.page)
     }
   }
 
@@ -181,6 +183,7 @@ private struct QRScannerSheet: View {
         .weaveFont(.callout)
         .foregroundStyle(Color.weave.ink)
         .multilineTextAlignment(.center)
+        .frame(maxWidth: WeaveSize.readableMessage)
         .padding(.horizontal, WeaveSpacing.s4)
         .padding(.vertical, WeaveSpacing.s3)
         .weaveGlass(in: RoundedRectangle(cornerRadius: WeaveRadius.lg, style: .continuous))

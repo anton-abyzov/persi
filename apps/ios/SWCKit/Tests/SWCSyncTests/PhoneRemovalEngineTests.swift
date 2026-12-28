@@ -28,6 +28,17 @@ import SWCWire
       get { state.withLock { $0.refusal } }
       set { state.withLock { $0.refusal = newValue } }
     }
+    /// What the status check says about the computer, and whether listing
+    /// computers hangs. Neither changes what a connection attempt gets.
+    private let listing = Mutex<(online: Bool, held: Bool)>((true, false))
+    var isOnline: Bool {
+      get { listing.withLock { $0.online } }
+      set { listing.withLock { $0.online = newValue } }
+    }
+    var holdsListing: Bool {
+      get { listing.withLock { $0.held } }
+      set { listing.withLock { $0.held = newValue } }
+    }
     var removeCurrent: Bool {
       get { state.withLock { $0.removeCurrent } }
       set { state.withLock { $0.removeCurrent = newValue } }
@@ -45,7 +56,7 @@ import SWCWire
     let registry: MachineRegistry
   }
 
-  func harness(signedIn: Bool = true, refusal: RelayRules.Refusal = .none, push: Bool = false, defaults: UserDefaults? = nil, directory: URL? = nil, removalStatus: RelayRules.RemovalStatus = .notRemoved) async throws -> Harness {
+  func harness(signedIn: Bool = true, refusal: RelayRules.Refusal = .none, push: Bool = false, defaults: UserDefaults? = nil, directory: URL? = nil, removalStatus: RelayRules.RemovalStatus = .notRemoved, account: FakeAccount? = nil) async throws -> Harness {
     let directory = directory ?? FileManager.default.temporaryDirectory.appendingPathComponent("swcremoval-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let registry = MachineRegistry(fileURL: directory.appendingPathComponent("machines.json"))
@@ -69,9 +80,10 @@ import SWCWire
       case "/v1/client/dpop-token":
         return refusal == .tokenExchange ? (401, Self.removed) : (200, #"{"access_token":"relay-at","token_type":"DPoP","expires_in":300}"#)
       case "/v1/environments":
+        while rules.holdsListing { try await Task.sleep(for: .milliseconds(2)) }
         return (200, #"{"environments":[{"environmentId":"env-1","label":"Anton's MacBook","endpoint":{"httpBaseUrl":"\#(Self.tunnel)","wsBaseUrl":"wss://env-1.tunnels.example.com"}}]}"#)
       case "/v1/environments/env-1/status":
-        return (200, #"{"environmentId":"env-1","status":"online","checkedAt":"2026-10-31T10:00:00.000Z"}"#)
+        return (200, #"{"environmentId":"env-1","status":"\#(rules.isOnline ? "online" : "offline")","checkedAt":"2026-10-31T10:00:00.000Z"}"#)
       case "/v1/environments/env-1/connect":
         return refusal == .connect
           ? (401, Self.removed)
@@ -96,7 +108,7 @@ import SWCWire
         return (404, "{}")
       }
     }
-    let account = FakeAccount(signedIn: signedIn)
+    let account = account ?? FakeAccount(signedIn: signedIn)
     let http = MachineHTTP(transport: machineHTTP)
     let suite = try #require(defaults ?? UserDefaults(suiteName: "swcremoval-\(UUID().uuidString)"))
     suite.set(Self.deviceId, forKey: ConnectRuntime.deviceIdKey)

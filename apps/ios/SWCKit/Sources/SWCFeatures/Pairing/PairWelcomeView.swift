@@ -81,8 +81,7 @@ struct PairWelcomeView: View {
       }
       .padding(.horizontal, WeaveSpacing.gutter)
       .padding(.bottom, WeaveSpacing.s8)
-      .frame(maxWidth: 560)
-      .frame(maxWidth: .infinity)
+      .readableWidth(WeaveSize.readableForm, alignment: .center)
     }
     .edgeBar(.bottom) {
       if !isShort {
@@ -100,6 +99,8 @@ struct PairWelcomeView: View {
         }
         .padding(.horizontal, WeaveSpacing.gutter)
         .padding(.vertical, WeaveSpacing.s3)
+        // As wide as the content above, so both share their edges.
+        .readableWidth(WeaveSize.readableForm, alignment: .center)
       }
     }
   }

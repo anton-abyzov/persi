@@ -102,7 +102,7 @@ private struct GlobalSettingsRoot: View {
   /// The language the composer's mic hears. Kept on this phone, like the
   /// same setting on each computer.
   private var dictationSection: some View {
-    GroupedCard(label: "Dictation", footer: "Tap the mic in any chat. Words appear in the message unsent. Recognition stays on this iPhone when your language allows. Keyboard dictation, Wispr Flow included, works too.") {
+    GroupedCard(label: "Dictation", footer: "Tap the mic in any chat. Words appear in the message unsent. Recognition stays on this \(DeviceKind.current.noun) when your language allows. Keyboard dictation, Wispr Flow included, works too.") {
       WeaveRow("Language", stacksTrailing: true) {
         WeaveRowSymbol("mic")
       } trailing: {
@@ -131,7 +131,7 @@ private struct GlobalSettingsRoot: View {
   /// every thread on this phone, apart from the same setting on each computer;
   /// a thread can have its own from its menu.
   private var conversations: some View {
-    GroupedCard(label: "Conversations", footer: model.timelineDetail.summary + ". The default for every thread on this phone; a thread can have its own from its menu. Tap a turn's folded row to see its steps.") {
+    GroupedCard(label: "Conversations", footer: model.timelineDetail.summary + ". The default for every thread on this \(DeviceKind.current.generic); a thread can have its own from its menu. Tap a turn's folded row to see its steps.") {
       WeaveRow("Show", stacksTrailing: true) {
         WeaveRowSymbol("list.bullet.indent")
       } trailing: {
@@ -160,9 +160,9 @@ private struct GlobalSettingsRoot: View {
   /// the name the person gave the phone only with a special entitlement.
   private var deviceName: some View {
     VStack(alignment: .leading, spacing: WeaveSpacing.s2) {
-      WeaveTextField("My iPhone", text: $deviceLabel, label: "Name of this iPhone")
+      WeaveTextField("My \(DeviceKind.current.noun)", text: $deviceLabel, label: "Name of this \(DeviceKind.current.noun)")
         .nameInput()
-      Text("Your computers list this phone by this name. It applies the next time this app opens.")
+      Text("Your computers list this \(DeviceKind.current.generic) by this name. It applies the next time this app opens.")
         .font(.weave(.caption))
         .foregroundStyle(Color.weave.muted)
         .padding(.horizontal, WeaveSpacing.s4)
@@ -172,7 +172,7 @@ private struct GlobalSettingsRoot: View {
 
   private var about: some View {
     GroupedCard(label: "About", footer: aboutFooter) {
-      WeaveRow("This iPhone", symbol: "iphone", trailingText: Self.thisPhone)
+      WeaveRow("This \(DeviceKind.current.noun)", symbol: DeviceKind.current.symbol, trailingText: ConnectDevice.current().summary())
       WeaveRow("Version", symbol: "info.circle", trailingText: Self.version)
       WeaveRow("Privacy policy", subtitle: model.connect == nil ? "Nothing goes through a Persi server." : nil, symbol: "hand.raised", showsChevron: true) {
         openURL(AppLinks.privacyPolicy)
@@ -183,14 +183,9 @@ private struct GlobalSettingsRoot: View {
 
   private var aboutFooter: String {
     guard model.connect != nil else {
-      return "Your phone talks straight to the machines you pair. They pass your messages to the AI tools you set up on them."
+      return "Your \(DeviceKind.current.generic) talks straight to the machines you pair. They pass your messages to the AI tools you set up on them."
     }
     return "Persi signs you in and finds your Macs. Your threads travel over an encrypted connection to your Mac, which passes your messages to the AI tools you set up on it."
-  }
-
-  private static var thisPhone: String {
-    let device = ConnectDevice.current()
-    return "\(device.model ?? "iPhone") · iOS \(device.iosMajorVersion)"
   }
 
   private static var version: String {
@@ -413,9 +408,9 @@ struct VoiceSettingsCard: View {
       .accessibilityIdentifier("settings.voice.scribe")
       WeaveToggleRow(
         "Talk while locked",
-        subtitle: [checking ? "Checking your Mac…" : nil, VoiceSettings.lockedSubtitle, VoiceSettings.watchPauseLine]
-          .compactMap { $0 }.joined(separator: "\n"),
-        symbol: "iphone",
+        subtitle: ((checking ? ["Checking your Mac…"] : []) + VoiceSettings.lockedLines())
+          .joined(separator: "\n"),
+        symbol: DeviceKind.current.symbol,
         isOn: Binding(get: { settings.worksWhenLocked }, set: { wanted in
           guidance = nil
           if !wanted {
@@ -476,6 +471,7 @@ private struct ReplyVoiceRow: View {
     .accessibilityIdentifier("settings.voice.elevenLabsReplies")
     .sheet(isPresented: $showing) {
       ReplyVoiceEditor(machineName: machine.displayName, rpc: rpc)
+        .presentationSizing(.form)
     }
   }
 }

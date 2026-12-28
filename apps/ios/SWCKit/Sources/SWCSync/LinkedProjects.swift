@@ -197,8 +197,8 @@ public enum LinkedProjectResolver {
   }
 
   /// "M4 is switched off on this phone", shown where "unreachable" would be.
-  public static func switchedOffCoordinatorLabel(machine: String) -> String {
-    "\(machine) is switched off on this phone. Turn it on to check its coordinator."
+  public static func switchedOffCoordinatorLabel(machine: String, on kind: DeviceKind = .current) -> String {
+    "\(machine) is switched off on this \(kind.generic). Turn it on to check its coordinator."
   }
 
   // MARK: - Takeover
@@ -415,10 +415,10 @@ public enum LinkedProjectResolver {
     return "Turn on \(list)?"
   }
 
-  public static func switchedOffPromptMessage(_ machines: [Copy], project: String) -> String {
+  public static func switchedOffPromptMessage(_ machines: [Copy], project: String, on kind: DeviceKind = .current) -> String {
     if machines.count == 1 {
-      return "\(machines[0].machineLabel) has \(project) and is switched off on this phone. Turn it on to see its threads and coordinator."
+      return "\(machines[0].machineLabel) has \(project) and is switched off on this \(kind.generic). Turn it on to see its threads and coordinator."
     }
-    return "\(machines.count) machines with \(project) are switched off on this phone. Turn them on to see their threads and coordinators."
+    return "\(machines.count) machines with \(project) are switched off on this \(kind.generic). Turn them on to see their threads and coordinators."
   }
 }

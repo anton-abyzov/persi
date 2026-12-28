@@ -2,6 +2,12 @@ import Foundation
 import os
 import SWCTransport
 
+/// Whether the account finished restoring a saved sign-in.
+@MainActor
+final class SignInRestore {
+  var isFinished = false
+}
+
 /// The relay client and credentials behind Persi Connect.
 @MainActor
 public final class ConnectRuntime {
@@ -20,6 +26,11 @@ public final class ConnectRuntime {
   var checkedAt: [String: Date] = [:]
   var lastRefresh: Date?
   var refreshTask: Task<Void, Never>?
+  /// Which refresh `refreshTask` is; a sign-in starts a new one over an older one.
+  var refreshRun = 0
+  /// The saved sign-in is still being restored, so a missing session means
+  /// nothing yet. Ends with `ConnectAccount.load()`, which is bounded.
+  let restore = SignInRestore()
   /// What the relay is told about this phone for notifications.
   let device: ConnectDevice
   /// The APNs token in hex, once the system handed one over.
@@ -103,7 +114,17 @@ public final class ConnectRuntime {
     self.device = device
     self.defaults = defaults
     self.clientLabel = clientLabel
-    let bridge = ConnectSessionBridge { [account] refresh in try await account.sessionToken(refresh: refresh) }
+    let wasSignedIn = { defaults.bool(forKey: Self.signedInKey) }
+    let bridge = ConnectSessionBridge { [account, restore] refresh in
+      let token = try await account.sessionToken(refresh: refresh)
+      // Dialed before the saved sign-in was back. Only a device that was signed
+      // in waits for it, and only until the restore ends: then no session is
+      // signed out, whether or not the provider ever finished loading.
+      if token?.isEmpty ?? true, !restore.isFinished, wasSignedIn() {
+        throw ConnectError.unreachable("The saved sign-in is not restored yet")
+      }
+      return token
+    }
     let deviceId = Self.deviceId(defaults)
     self.deviceId = deviceId
     self.phoneIdentityStore = phoneIdentityStore
@@ -141,10 +162,14 @@ extension LiveEngine {
   func startConnect() async {
     guard let connect else { return }
     await connect.account.load()
+    connect.restore.isFinished = true
     updateConnect { $0.user = connect.account.currentUser }
     if connect.account.currentUser != nil {
       connect.wasSignedIn = true
+      retrySignedOutMachines()
       await connectRefresh()
+      // The refresh may have found out that this device was removed.
+      guard !connect.wasRemoved else { return }
       await connectAfterSignIn()
     } else {
       await connectSessionEnded()
@@ -166,8 +191,23 @@ extension LiveEngine {
     connect.wasSignedIn = true
     connect.sessionEndedElsewhere = false
     updateConnect { $0.user = connect.account.currentUser; $0.wasRemoved = false }
-    await connectRefresh()
+    // Not after the refresh: the machines must come back even when the relay
+    // cannot list them or calls them offline.
+    await connect.relay.reset()
+    retrySignedOutMachines()
+    // A refresh already running asked for the earlier sign-in.
+    await connectRefresh(fresh: true)
     await connectAfterSignIn()
+  }
+
+  /// A sign-in is there: every machine that stopped for lack of one tries
+  /// once. The connection itself knows whether it stopped, so one that is
+  /// dialing or connected is not disturbed.
+  func retrySignedOutMachines() {
+    for entry in machines.values {
+      let connection = entry.connection
+      Task { await connection.signInRestored() }
+    }
   }
 
   public func connectSignOut() async {
@@ -344,10 +384,7 @@ extension LiveEngine {
     }
     connect.lastRejectionRetry = Date()
     await connect.relay.reset()
-    for entry in machines.values where entry.status.lastError == .connect(.signedOut) {
-      let connection = entry.connection
-      Task { await connection.reconnect() }
-    }
+    retrySignedOutMachines()
   }
 
   public func connectDeleteAccount() async throws {
@@ -378,12 +415,21 @@ extension LiveEngine {
   }
 
   public func connectRefresh() async {
+    await connectRefresh(fresh: false)
+  }
+
+  /// Joins a refresh in flight, unless `fresh`. A replaced refresh is not
+  /// waited for: it may itself be waiting on the sign-in that asks. It finds
+  /// its sign-in outdated and drops its answer.
+  private func connectRefresh(fresh: Bool) async {
     guard let connect else { return }
-    if let running = connect.refreshTask { return await running.value }
-    let task = Task { await performConnectRefresh(connect) }
+    if !fresh, let running = connect.refreshTask { return await running.value }
+    connect.refreshRun += 1
+    let run = connect.refreshRun
+    let task = Task { await performConnectRefresh(connect, run: run) }
     connect.refreshTask = task
     await task.value
-    connect.refreshTask = nil
+    if connect.refreshRun == run { connect.refreshTask = nil }
   }
 
   /// Lists the computers again when the app returns after a minute or more.
@@ -400,13 +446,15 @@ extension LiveEngine {
   }
 
   /// Clerk is signed out though this phone still counted as signed in and
-  /// the person did not sign out here.
+  /// the person did not sign out here. Not while the saved sign-in is still
+  /// being restored.
   func connectSessionDropped(_ connect: ConnectRuntime) -> Bool {
-    connect.account.currentUser == nil && !connect.signingOut && !connect.handlingRemoval && !connect.wasRemoved
+    connect.account.currentUser == nil && connect.restore.isFinished && !connect.signingOut && !connect.handlingRemoval && !connect.wasRemoved
       && (connect.wasSignedIn || model?.connect?.user != nil)
   }
 
-  private func performConnectRefresh(_ connect: ConnectRuntime) async {
+  private func performConnectRefresh(_ connect: ConnectRuntime, run: Int) async {
+    let generation = connect.signInGeneration
     guard connect.account.currentUser != nil else {
       guard connectSessionDropped(connect) else { return }
       Self.log.info("Connect session ended while running")
@@ -418,11 +466,13 @@ extension LiveEngine {
       return
     }
     updateConnect { $0.isBusy = $0.macs.isEmpty }
-    defer { updateConnect { $0.isBusy = false } }
+    defer { if connect.refreshRun == run { updateConnect { $0.isBusy = false } } }
     let environments: [ConnectEnvironment]
     do {
       environments = try await connect.relay.environments()
     } catch {
+      // Signed in or out meanwhile: this answer is about the earlier session.
+      guard generation == connect.signInGeneration else { return }
       if Self.isDeviceRemoved(error) {
         await connectHandleRemoval(error)
         return
@@ -434,8 +484,18 @@ extension LiveEngine {
       }
       return
     }
+    guard generation == connect.signInGeneration else { return }
     connect.lastRefresh = Date()
+    // The relay just accepted this session, so its person is signed in, also
+    // when the sign-in was restored too late for `startConnect` to see it.
+    let restored = model?.connect?.user == nil
+    if !connect.signingOut, !connect.handlingRemoval, !connect.wasRemoved, let user = connect.account.currentUser {
+      connect.wasSignedIn = true
+      connect.sessionEndedElsewhere = false
+      updateConnect { $0.user = user }
+    }
     await adoptConnectEnvironments(environments)
+    guard generation == connect.signInGeneration else { return }
     updateConnect { state in
       let known = Dictionary(state.macs.map { ($0.id, $0.isOnline) }, uniquingKeysWith: { first, _ in first })
       state.lastError = nil
@@ -444,7 +504,10 @@ extension LiveEngine {
       }
     }
     publishNow()
+    retrySignedOutMachines()
     await refreshConnectStatuses(environments.map(\.environmentId))
+    // A sign-in seen here first has not registered this device yet.
+    if restored, generation == connect.signInGeneration, !connect.wasRemoved { await connectAfterSignIn() }
   }
 
   /// Adds the account's computers and stops reaching removed ones through Connect.
@@ -478,6 +541,7 @@ extension LiveEngine {
 
   private func refreshConnectStatuses(_ ids: [String]) async {
     guard let connect else { return }
+    let generation = connect.signInGeneration
     let relay = connect.relay
     // One task per computer, each awaited here. Not a task group: on the
     // iPhone a main-actor task group let this function return while a status
@@ -500,16 +564,18 @@ extension LiveEngine {
     } onCancel: {
       for (_, check) in checks { check.cancel() }
     }
+    guard generation == connect.signInGeneration else { return }
     if let removal {
       await connectHandleRemoval(removal)
       return
     }
     for (id, status) in results {
       connect.checkedAt[id] = Self.parseDate(status.checkedAt) ?? Date()
-      // An online computer reconnects now instead of after its backoff.
+      // An online computer reconnects now instead of after its backoff. An
+      // attempt under way is not cut off for it.
       if status.isOnline, let entry = machines[id], entry.status.state != .connected {
         let connection = entry.connection
-        Task { await connection.reconnect() }
+        Task { await connection.machineIsOnline() }
       }
     }
     updateConnect { state in
@@ -556,8 +622,11 @@ extension LiveEngine {
 
   func updateConnect(_ change: (inout ConnectState) -> Void) {
     guard let model, var state = model.connect else { return }
+    let user = state.user
     change(&state)
     if state != model.connect { model.connect = state }
+    // Whether a machine asks for a sign-in depends on the user.
+    if state.user != user { schedulePublish() }
   }
 
   static func isSignedOut(_ error: any Error) -> Bool {

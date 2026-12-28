@@ -174,15 +174,18 @@ extension View {
     #endif
   }
 
-  /// A sheet with the Weave sheet corners and canvas background.
+  /// A sheet with the Weave sheet corners and canvas background. On an iPad
+  /// it is a centered card of form size; a phone keeps the detents.
   func weaveSheetStyle(appearance: String, detents: Set<PresentationDetent> = [.large]) -> some View {
     self
       .weaveTheme(appearance: appearance)
       .presentationDetents(detents)
+      .presentationSizing(.form)
       .presentationCornerRadius(WeaveRadius.sheet)
       .presentationBackground(Color.weave.canvas)
       .presentationDragIndicator(.hidden)
       .environment(\.headerTopPadding, WeaveSpacing.s4)
+      .environment(\.capsReadableWidth, false)
   }
 }
 
@@ -272,6 +275,7 @@ struct PressableStyle: ButtonStyle {
       .scaleEffect(configuration.isPressed ? scale : 1)
       .opacity(configuration.isPressed ? 0.8 : 1)
       .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+      .pointerHighlight()
   }
 }
 
@@ -289,6 +293,7 @@ struct CloseButton: View {
 
   var body: some View {
     WeaveIconButton("xmark", label: "Close") { dismiss() }
+      .keyboardShortcut(.cancelAction)
   }
 }
 
@@ -305,6 +310,7 @@ struct MenuButton: View {
     } else if wide {
       // The column is collapsed: bring it back rather than cover the chat.
       WeaveIconButton("sidebar.left", label: "Show sidebar") { router.isSidebarCollapsed = false }
+        .keyboardShortcut("s", modifiers: [.control, .command])
         .accessibilityIdentifier("chrome.show-sidebar")
     } else {
       WeaveIconButton("line.3.horizontal", label: "Menu") { router.isDrawerOpen = true }

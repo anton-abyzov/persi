@@ -33,7 +33,7 @@ final class HitTargetAuditUITests: SWCUITestCase {
   }
 
   private func waitForRoot(showNavigation: Bool = false) {
-    if sceneBounds.width >= 760 {
+    if showsSidebar {
       // The unfolded phone already shows navigation alongside the chat.
       visibleControl(button("Search projects and threads"))
       waitFor(composer)
