@@ -254,4 +254,18 @@ describe("Jarvis 2 talk toggle", () => {
     expect(await first).toBe("stopped");
     expect(h.calls).toEqual(["start", "stop"]);
   });
+
+  it("a second press whose stop ran before the start came up still ends stopped", async () => {
+    const h = toggleHarness({ enabled: true, consentValid: true });
+    const start = deferred<DesktopJarvis2Result>();
+    h.setStart(() => start.promise);
+    const first = h.toggle.toggle();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(await h.toggle.toggle()).toBe("stopped");
+    // The start handler had not taken the session yet, so it came up anyway.
+    start.resolve({ ok: true, value: {} });
+    expect(await first).toBe("stopped");
+    expect(h.calls).toEqual(["start", "stop", "stop"]);
+  });
 });

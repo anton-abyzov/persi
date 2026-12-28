@@ -242,9 +242,15 @@ export function makeJarvis2TalkToggle(deps: Jarvis2TalkToggleDeps) {
           return "consent_required";
         }
         const res = await deps.start();
-        if (stopRequestedDuringStart) return "stopped";
+        if (stopRequestedDuringStart) {
+          // The stop may have run before the start took the session, so a start that still
+          // came up is stopped here: a double tap never leaves Persi Jarvis listening.
+          if (res.ok) await deps.stop();
+          return "stopped";
+        }
         if (!res.ok) {
-          if (res.error !== "cancelled_during_startup") {
+          // The held-input prompt is already on screen for `input_may_be_held`.
+          if (res.error !== "cancelled_during_startup" && res.error !== "input_may_be_held") {
             deps.notify(
               "error",
               res.error === "old_jarvis_running"
