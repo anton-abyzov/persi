@@ -37,6 +37,7 @@ describe("process owner", () => {
     const env: NodeJS.ProcessEnv = {
       [PROCESS_OWNER_ENV]: "another-copy",
       SPECWEAVE_STUDIO_THREAD_ID: "thread-of-the-shell",
+      PERSI_KEEP_PROCESS: "1",
       PATH: "/bin",
     };
     applyProcessOwner(NodePath.join(root, "one"), env);

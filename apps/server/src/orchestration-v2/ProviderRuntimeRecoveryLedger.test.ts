@@ -160,9 +160,10 @@ it.effect(
       track: () =>
         Effect.succeed({
           updateDescendants: () => Effect.void,
-          refreshDescendants: Effect.void,
+          refreshDescendants: () => Effect.void,
           forgetIfStopped: Effect.void,
         }),
+      readProcessTable: Effect.succeed(undefined),
       reapBeforeRecovery: (input) =>
         Effect.sync(() => {
           order.push(`reap:${input.recoveringThreadIds.join(",")}`);
@@ -253,9 +254,10 @@ it.effect(
       track: () =>
         Effect.succeed({
           updateDescendants: () => Effect.void,
-          refreshDescendants: Effect.void,
+          refreshDescendants: () => Effect.void,
           forgetIfStopped: Effect.void,
         }),
+      readProcessTable: Effect.succeed(undefined),
       reapBeforeRecovery: () =>
         Effect.succeed({
           inspectedEntries: 1,
@@ -347,9 +349,10 @@ it.effect(
             track: () =>
               Effect.succeed({
                 updateDescendants: () => Effect.void,
-                refreshDescendants: Effect.void,
+                refreshDescendants: () => Effect.void,
                 forgetIfStopped: Effect.void,
               }),
+            readProcessTable: Effect.succeed(undefined),
             reapBeforeRecovery: reapSpy,
             isThreadBlocked: () => false,
             ensureClearedForThread: () => Effect.succeed({ cleared: true }),
@@ -448,9 +451,10 @@ it.effect(
       track: () =>
         Effect.succeed({
           updateDescendants: () => Effect.void,
-          refreshDescendants: Effect.void,
+          refreshDescendants: () => Effect.void,
           forgetIfStopped: Effect.void,
         }),
+      readProcessTable: Effect.succeed(undefined),
       reapBeforeRecovery: () =>
         Effect.succeed({
           inspectedEntries: 3,
@@ -615,9 +619,10 @@ it.effect(
       track: () =>
         Effect.succeed({
           updateDescendants: () => Effect.void,
-          refreshDescendants: Effect.void,
+          refreshDescendants: () => Effect.void,
           forgetIfStopped: Effect.void,
         }),
+      readProcessTable: Effect.succeed(undefined),
       reapBeforeRecovery: () =>
         Effect.succeed({
           inspectedEntries: 0,
@@ -759,9 +764,10 @@ it.effect(
       track: () =>
         Effect.succeed({
           updateDescendants: () => Effect.void,
-          refreshDescendants: Effect.void,
+          refreshDescendants: () => Effect.void,
           forgetIfStopped: Effect.void,
         }),
+      readProcessTable: Effect.succeed(undefined),
       reapBeforeRecovery: () =>
         Effect.succeed({
           inspectedEntries: 0,
@@ -823,6 +829,180 @@ it.effect(
       yield* recovery.reconcile("startup");
 
       // Clean shutdown/update restart with no surviving process must NOT rotate the thread's MCP token.
+      assert.isDefined(yield* mcpRegistry.resolve(existingToken));
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect(
+  "rotates MCP bearer tokens after an abrupt crash even when reapBeforeRecovery reports zero surviving processes",
+  () => {
+    const crashedThreadId = ThreadId.make("thread-crash-no-survivors");
+    const crashedProjection = makeRunningProjection({ threadId: crashedThreadId });
+    const mcpLayer = makeMcpRegistryLayer();
+    const ledgerMock: ProviderProcessLedger.ProviderProcessLedgerShape = {
+      track: () =>
+        Effect.succeed({
+          updateDescendants: () => Effect.void,
+          refreshDescendants: () => Effect.void,
+          forgetIfStopped: Effect.void,
+        }),
+      readProcessTable: Effect.succeed(undefined),
+      reapBeforeRecovery: () =>
+        Effect.succeed({
+          inspectedEntries: 0,
+          clearedEntries: 0,
+          skippedLiveOwnerEntries: 0,
+          stoppedPids: [],
+          stoppedThreadIds: [],
+          blocked: [],
+          isBlocked: () => false,
+          blockedReasonFor: () => undefined,
+        }),
+      isThreadBlocked: () => false,
+      ensureClearedForThread: () => Effect.succeed({ cleared: true }),
+    };
+
+    const layer = Layer.mergeAll(
+      mcpLayer,
+      ProviderRuntimeRecovery.layer.pipe(
+        Layer.provide(ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true })),
+        Layer.provide(Layer.succeed(ProviderProcessLedger.ProviderProcessLedger, ledgerMock)),
+        Layer.provide(mcpLayer),
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getRecoveryThreadIds: () => Effect.succeed([crashedThreadId]),
+              getRuntimeRecoveryProjection: () => Effect.succeed(crashedProjection),
+            }),
+            Layer.mock(EventSink.EventSinkV2)({
+              commitCommand: () =>
+                Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never),
+            }),
+            IdAllocator.layer,
+            Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
+              runRecoveryOnce: Effect.succeed(false),
+            }),
+            Layer.mock(EffectOutbox.EffectOutboxV2)({
+              listByCommandId: () => Effect.succeed([]),
+              cancelUnsettled: () => Effect.succeed([]),
+              signalCancellations: () => Effect.void,
+              reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
+            }),
+          ),
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const mcpRegistry = yield* McpSessionRegistry.McpSessionRegistry;
+      const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+
+      const preCrashToken = extractBearerToken(
+        yield* mcpRegistry.issue({
+          threadId: crashedThreadId,
+          providerInstanceId: CLAUDE_INSTANCE,
+        }),
+      );
+      assert.isDefined(yield* mcpRegistry.resolve(preCrashToken));
+
+      const summary = yield* recovery.reconcile("startup");
+      assert.isAbove(summary.terminalizedRuns, 0);
+      assert.isUndefined(yield* mcpRegistry.resolve(preCrashToken));
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect(
+  "preserves MCP bearer tokens on a clean restart when a thread only has a waiting checkpoint-capture run",
+  () => {
+    const waitingThreadId = ThreadId.make("thread-clean-waiting-checkpoint");
+    const baseProjection = makeRunningProjection({ threadId: waitingThreadId });
+    const waitingRun = baseProjection.runs[0]!;
+    const waitingProjection: ProjectionStore.ProjectionRuntimeRecoveryState = {
+      ...baseProjection,
+      runs: [{ ...waitingRun, status: "waiting" as const }],
+      providerSessions: baseProjection.providerSessions.map((session) => ({
+        ...session,
+        status: "stopped" as const,
+      })),
+    };
+    const mcpLayer = makeMcpRegistryLayer();
+    const ledgerMock: ProviderProcessLedger.ProviderProcessLedgerShape = {
+      track: () =>
+        Effect.succeed({
+          updateDescendants: () => Effect.void,
+          refreshDescendants: () => Effect.void,
+          forgetIfStopped: Effect.void,
+        }),
+      readProcessTable: Effect.succeed(undefined),
+      reapBeforeRecovery: () =>
+        Effect.succeed({
+          inspectedEntries: 0,
+          clearedEntries: 0,
+          skippedLiveOwnerEntries: 0,
+          stoppedPids: [],
+          stoppedThreadIds: [],
+          blocked: [],
+          isBlocked: () => false,
+          blockedReasonFor: () => undefined,
+        }),
+      isThreadBlocked: () => false,
+      ensureClearedForThread: () => Effect.succeed({ cleared: true }),
+    };
+
+    const layer = Layer.mergeAll(
+      mcpLayer,
+      ProviderRuntimeRecovery.layer.pipe(
+        Layer.provide(ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true })),
+        Layer.provide(Layer.succeed(ProviderProcessLedger.ProviderProcessLedger, ledgerMock)),
+        Layer.provide(mcpLayer),
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getRecoveryThreadIds: () => Effect.succeed([waitingThreadId]),
+              getRuntimeRecoveryProjection: () => Effect.succeed(waitingProjection),
+            }),
+            Layer.mock(EventSink.EventSinkV2)({
+              commitCommand: () =>
+                Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never),
+            }),
+            IdAllocator.layer,
+            Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
+              runRecoveryOnce: Effect.succeed(false),
+            }),
+            Layer.mock(EffectOutbox.EffectOutboxV2)({
+              listByCommandId: () =>
+                Effect.succeed([
+                  {
+                    status: "pending",
+                    request: { type: "checkpoint.capture", runId: waitingRun.id },
+                  } as never,
+                ]),
+              cancelUnsettled: () => Effect.succeed([]),
+              signalCancellations: () => Effect.void,
+              reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
+            }),
+          ),
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const mcpRegistry = yield* McpSessionRegistry.McpSessionRegistry;
+      const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+
+      const existingToken = extractBearerToken(
+        yield* mcpRegistry.issue({
+          threadId: waitingThreadId,
+          providerInstanceId: CLAUDE_INSTANCE,
+        }),
+      );
+      assert.isDefined(yield* mcpRegistry.resolve(existingToken));
+
+      const summary = yield* recovery.reconcile("startup");
+      assert.equal(summary.terminalizedRuns, 0);
+      assert.equal(summary.stoppedSessions, 0);
       assert.isDefined(yield* mcpRegistry.resolve(existingToken));
     }).pipe(Effect.provide(layer));
   },
@@ -1007,9 +1187,10 @@ if (isPosix) {
 
             yield* recovery.reconcile("startup");
 
-            // 1. Old detached SIGTERM-ignoring provider is confirmed dead (ESRCH) so it cannot mutate files.
+            // 1. Old detached SIGTERM-ignoring provider is confirmed dead (ESRCH) and stops mutating files.
             assert.isFalse(pidAlive(spawned!.providerPid));
-            assert.isAbove(NodeFS.readFileSync(heartbeatFile, "utf8").length, writesBefore);
+            const writesAfterReap = NodeFS.readFileSync(heartbeatFile, "utf8").length;
+            assert.isAbove(writesAfterReap, writesBefore);
 
             // 2. Old MCP bearer token is permanently retired even after replacement issues a new one.
             assert.isUndefined(yield* mcpRegistry.resolve(oldToken));
@@ -1037,6 +1218,8 @@ if (isPosix) {
               }),
               { cleared: true },
             );
+            // File size remains frozen after recovery + follow-up clearance I/O.
+            assert.equal(NodeFS.readFileSync(heartbeatFile, "utf8").length, writesAfterReap);
           }).pipe(Effect.provide(recoveryLayer));
         } finally {
           if (spawned !== undefined) {

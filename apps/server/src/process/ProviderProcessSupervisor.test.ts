@@ -183,14 +183,19 @@ it.effect(
                     `update:${input.pid}:pids=${[...pids].sort((a, b) => a - b).join(",")}:groups=${[...groups].sort((a, b) => a - b).join(",")}`,
                   );
                 }),
-              refreshDescendants: Effect.sync(() => {
-                events.push(`refresh:${input.pid}`);
-              }),
+              refreshDescendants: (table) =>
+                Effect.sync(() => {
+                  events.push(`refresh:${input.pid}:rows=${table?.length ?? "none"}`);
+                }),
               forgetIfStopped: Effect.sync(() => {
                 events.push(`forget:${input.pid}`);
               }),
             };
           }),
+        readProcessTable: Effect.sync(() => {
+          events.push("readTable");
+          return [];
+        }),
         reapBeforeRecovery: () =>
           Effect.succeed({
             inspectedEntries: 0,
@@ -223,7 +228,7 @@ it.effect(
       posix.state.table = [...host];
       yield* closeRuntime(posixScope);
 
-      // Windows path (recordingOnly): tracks, samples descendants via refreshDescendants, and forgets on close.
+      // Windows path (recordingOnly): tracks multiple providers, shares ONE readProcessTable per tick, and forgets on close.
       const win = makeFakeHost("win32");
       const winSupervisor = yield* make(win.fake, { sampleInterval: "1 second" });
       const winScope = yield* Scope.make();
@@ -236,6 +241,7 @@ it.effect(
         shared: true,
         providerInstanceId: "codex-main",
       });
+      yield* superviseWin(301, { threadId: "t-win-2" });
       yield* TestClock.adjust("1 second");
       yield* Scope.close(winScope, Exit.void);
 
@@ -243,8 +249,16 @@ it.effect(
       assert.isTrue(events.some((e) => e.startsWith("update:200:pids=200,201:groups=200,201")));
       assert.include(events, "forget:200");
       assert.include(events, "track:300:t-win:codex-main:true");
-      assert.include(events, "refresh:300");
+      assert.include(events, "track:301:t-win-2::false");
+      const readTableCount = events.filter((e) => e === "readTable").length;
+      const refresh300Count = events.filter((e) => e === "refresh:300:rows=0").length;
+      const refresh301Count = events.filter((e) => e === "refresh:301:rows=0").length;
+      assert.isAbove(readTableCount, 0);
+      // Shared table read: 1 readProcessTable per tick across both active Windows providers (not 2 per tick).
+      assert.equal(readTableCount, refresh300Count);
+      assert.equal(refresh300Count, refresh301Count);
       assert.include(events, "forget:300");
+      assert.include(events, "forget:301");
     }).pipe(Effect.scoped),
 );
 
@@ -260,10 +274,11 @@ it.effect(
             Effect.andThen(Deferred.await(gate)),
             Effect.as({
               updateDescendants: () => Effect.void,
-              refreshDescendants: Effect.void,
+              refreshDescendants: () => Effect.void,
               forgetIfStopped: Effect.void,
             }),
           ),
+        readProcessTable: Effect.succeed(undefined),
         reapBeforeRecovery: () =>
           Effect.succeed({
             inspectedEntries: 0,

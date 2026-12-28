@@ -27,6 +27,11 @@ const writeRawEntry = (stateDir: string, entry: ProviderProcessEntry) => {
   return filePath;
 };
 
+const readEntryFile = (stateDir: string, fileName: string): ProviderProcessEntry =>
+  JSON.parse(
+    NodeFS.readFileSync(NodePath.join(stateDir, "provider-processes", fileName), "utf8"),
+  ) as ProviderProcessEntry;
+
 const listEntryFiles = (stateDir: string): string[] => {
   const dir = NodePath.join(stateDir, "provider-processes");
   if (!NodeFS.existsSync(dir)) return [];
@@ -809,7 +814,7 @@ describe("ProviderProcessLedger fail-closed and edge-case guarantees", () => {
               command: "python.exe long-tool.py",
             },
           ]);
-          yield* handle.refreshDescendants;
+          yield* handle.refreshDescendants();
 
           // Old server 1000 crashes AND root 4000 exits on closed stdio, leaving tool 4001 alive.
           winSim.setTable([
@@ -847,6 +852,432 @@ describe("ProviderProcessLedger fail-closed and edge-case guarantees", () => {
           expect(winSim.winKills[0]).toEqual([{ pid: 4001, startTime: childStart }]);
           expect(winSim.getTable().map((row) => row.pid)).toEqual([2000]);
           expect(listEntryFiles(stateDir)).toEqual([]);
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+  it.effect(
+    "persists walked unrecorded child survivors into descendants when blocking so subsequent checks and restarts still stop them",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir();
+        try {
+          const realStateDir = NodeFS.realpathSync(stateDir);
+          writeRawEntry(realStateDir, {
+            version: 1,
+            id: "200-1-walked-survivor",
+            stateDir: realStateDir,
+            owner: { pid: 100, startTime: "Sun Dec 27 23:00:00 2026" },
+            root: {
+              pid: 200,
+              startTime: START,
+              pgid: 200,
+              command: "claude --stdio",
+              uid: 501,
+            },
+            ownsRootGroup: true,
+            groups: [],
+            descendants: [],
+            threadId: "t-walked-survivor",
+            shared: false,
+            recordedAtMs: 1_000,
+          });
+
+          const childRow: ObservedProcess = {
+            pid: 201,
+            ppid: 200,
+            pgid: 201,
+            uid: 501,
+            zombie: false,
+            startTime: "Sun Dec 27 23:06:00 2026",
+            command: "python3 stubborn-child.py",
+          };
+          let stubborn = true;
+          const sim = makeSim({
+            initialTable: [
+              SERVER_ROW,
+              {
+                pid: 200,
+                ppid: 1,
+                pgid: 200,
+                uid: 501,
+                zombie: false,
+                startTime: START,
+                command: "claude --stdio",
+              },
+              childRow,
+            ],
+            onSignal: (target, _signal, table) => {
+              for (let i = table.length - 1; i >= 0; i -= 1) {
+                const row = table[i]!;
+                if (row.pid === 201 && stubborn) continue;
+                if (
+                  (target.kind === "group" && row.pgid === target.pgid) ||
+                  (target.kind === "process" && row.pid === target.pid)
+                ) {
+                  table.splice(i, 1);
+                }
+              }
+            },
+          });
+
+          const ledger = yield* ProviderProcessLedger.make({
+            stateDir: realStateDir,
+            host: sim.host,
+            options: { graceMs: 50, confirmMs: 50, pollIntervalMs: 25 },
+          });
+          const startup = yield* ledger.reapBeforeRecovery({
+            recoveringThreadIds: ["t-walked-survivor"],
+          });
+          expect(startup.isBlocked("t-walked-survivor")).toBe(true);
+          // Root 200 exited, child 201 survived and was persisted into descendants on disk.
+          expect(sim.getTable().map((r) => r.pid)).toEqual([900, 201]);
+
+          // Still stubborn on ensureClearedForThread -> stays blocked (never forgets child 201!).
+          const stillBlocked = yield* ledger.ensureClearedForThread({
+            threadId: "t-walked-survivor",
+          });
+          expect(stillBlocked.cleared).toBe(false);
+
+          // Even after a restart (fresh ledger reading disk), child 201 is found and stopped!
+          stubborn = false;
+          const restartedLedger = yield* ProviderProcessLedger.make({
+            stateDir: realStateDir,
+            host: { ...sim.host, serverPid: 901 },
+            options: { graceMs: 50, confirmMs: 50, pollIntervalMs: 25 },
+          });
+          sim.setTable([{ ...SERVER_ROW, pid: 901, pgid: 901 }, childRow]);
+          const restartResult = yield* restartedLedger.reapBeforeRecovery({
+            recoveringThreadIds: ["t-walked-survivor"],
+          });
+          expect(restartResult.clearedEntries).toBe(1);
+          expect(restartResult.stoppedPids).toContain(201);
+          expect(sim.getTable().map((r) => r.pid)).toEqual([901]);
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "ignores PERSI_KEEP_PROCESS=1 on the recorded provider root so a live root is never judged gone",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir();
+        try {
+          const realStateDir = NodeFS.realpathSync(stateDir);
+          writeRawEntry(realStateDir, {
+            version: 1,
+            id: "220-1-keep-root",
+            stateDir: realStateDir,
+            owner: { pid: 100, startTime: "Sun Dec 27 23:00:00 2026" },
+            root: {
+              pid: 220,
+              startTime: START,
+              pgid: 220,
+              command: "claude --stdio",
+              uid: 501,
+            },
+            ownsRootGroup: true,
+            groups: [],
+            descendants: [],
+            threadId: "t-keep-root",
+            shared: false,
+            recordedAtMs: 1_000,
+          });
+
+          const sim = makeSim({
+            initialTable: [
+              SERVER_ROW,
+              {
+                pid: 220,
+                ppid: 1,
+                pgid: 220,
+                uid: 501,
+                zombie: false,
+                startTime: START,
+                command: "claude --stdio",
+              },
+            ],
+            envMap: new Map([[220, { keep: true, ownerId: "owner-fc", threadId: "t-keep-root" }]]),
+            onSignal: (target, _signal, table) => {
+              for (let i = table.length - 1; i >= 0; i -= 1) {
+                const row = table[i]!;
+                if (
+                  (target.kind === "group" && row.pgid === target.pgid) ||
+                  (target.kind === "process" && row.pid === target.pid)
+                ) {
+                  table.splice(i, 1);
+                }
+              }
+            },
+          });
+
+          const ledger = yield* ProviderProcessLedger.make({
+            stateDir: realStateDir,
+            host: sim.host,
+            options: { graceMs: 50, confirmMs: 50, pollIntervalMs: 25 },
+          });
+          const result = yield* ledger.reapBeforeRecovery({
+            recoveringThreadIds: ["t-keep-root"],
+          });
+          expect(result.clearedEntries).toBe(1);
+          expect(result.stoppedPids).toContain(220);
+          expect(sim.getTable().map((r) => r.pid)).toEqual([900]);
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "skips a second Persi server launched from an agent shell and its foreign-owner agents during env scan and child walks",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir();
+        try {
+          const sim = makeSim({
+            ownerId: "owner-A",
+            initialTable: [
+              SERVER_ROW,
+              // Second Persi server started from an agent's shell still has owner-A in ps -E launch env.
+              {
+                pid: 300,
+                ppid: 1,
+                pgid: 300,
+                uid: 501,
+                zombie: false,
+                startTime: START,
+                command: "node second-persi-server.mjs",
+              },
+              // Second server's own agent carries owner-B.
+              {
+                pid: 301,
+                ppid: 300,
+                pgid: 301,
+                uid: 501,
+                zombie: false,
+                startTime: "Sun Dec 27 23:06:00 2026",
+                command: "claude --stdio",
+              },
+              // Actual orphan of owner-A must still be stopped.
+              {
+                pid: 302,
+                ppid: 1,
+                pgid: 302,
+                uid: 501,
+                zombie: false,
+                startTime: START,
+                command: "claude --stdio",
+              },
+            ],
+            envMap: new Map([
+              [300, { ownerId: "owner-A", threadId: "t-agent" }],
+              [301, { ownerId: "owner-B", threadId: "t-other" }],
+              [302, { ownerId: "owner-A", threadId: "t-agent" }],
+            ]),
+            onSignal: (target, _signal, table) => {
+              for (let i = table.length - 1; i >= 0; i -= 1) {
+                const row = table[i]!;
+                if (
+                  (target.kind === "group" && row.pgid === target.pgid) ||
+                  (target.kind === "process" && row.pid === target.pid)
+                ) {
+                  table.splice(i, 1);
+                }
+              }
+            },
+          });
+
+          const ledger = yield* ProviderProcessLedger.make({
+            stateDir,
+            host: sim.host,
+            options: { graceMs: 50, confirmMs: 50, pollIntervalMs: 25 },
+          });
+          const result = yield* ledger.reapBeforeRecovery({ recoveringThreadIds: ["t-agent"] });
+          expect(result.stoppedPids).toEqual([302]);
+          expect(sim.getTable().map((r) => r.pid)).toEqual([900, 300, 301]);
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "Windows refreshDescendants excludes installed GUI apps while still recording Program Files CLI runtimes",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir();
+        try {
+          const ownerStart = "134000000000000000";
+          const rootStart = "134000000010000000";
+          const childStart = "134000000020000000";
+          const winSim = makeSim({
+            platform: "win32",
+            serverPid: 1000,
+            initialTable: [
+              {
+                pid: 1000,
+                ppid: 4,
+                pgid: null,
+                uid: null,
+                zombie: false,
+                startTime: ownerStart,
+                command: "node.exe server.mjs",
+              },
+              {
+                pid: 4100,
+                ppid: 1000,
+                pgid: null,
+                uid: null,
+                zombie: false,
+                startTime: rootStart,
+                command: "cmd.exe /c claude",
+              },
+              {
+                pid: 4101,
+                ppid: 4100,
+                pgid: null,
+                uid: null,
+                zombie: false,
+                startTime: childStart,
+                command:
+                  '"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --new-window',
+              },
+              {
+                pid: 4102,
+                ppid: 4100,
+                pgid: null,
+                uid: null,
+                zombie: false,
+                startTime: childStart,
+                command: '"C:\\Program Files\\nodejs\\node.exe" worker.js',
+              },
+            ],
+          });
+
+          const ledger = yield* ProviderProcessLedger.make({ stateDir, host: winSim.host });
+          const handle = yield* ledger.track({ pid: 4100, threadId: "t-win-apps" });
+          yield* handle.refreshDescendants(winSim.getTable());
+
+          const files = listEntryFiles(stateDir);
+          expect(files).toHaveLength(1);
+          const stored = readEntryFile(stateDir, files[0]!);
+          expect(stored.descendants.map((d) => d.pid)).toEqual([4102]);
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "quarantines corrupt ledger files once no owner-tagged process runs, preserves version-2 files, and recovers unreadable folders",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir();
+        try {
+          const dir = NodePath.join(stateDir, "provider-processes");
+          NodeFS.mkdirSync(dir, { recursive: true });
+          const corruptPath = NodePath.join(dir, "corrupt.json");
+          NodeFS.writeFileSync(corruptPath, "{broken", "utf8");
+
+          let envMap = new Map<number, ProcessEnvTags>([
+            [500, { ownerId: "owner-fc", threadId: "t-corrupt" }],
+          ]);
+          const sim = makeSim({
+            initialTable: [
+              SERVER_ROW,
+              {
+                pid: 500,
+                ppid: 1,
+                pgid: 500,
+                uid: 501,
+                zombie: false,
+                startTime: START,
+                command: "claude --stdio",
+              },
+            ],
+          });
+          const hostWithDynamicEnv: ProviderProcessLedgerHost = {
+            ...sim.host,
+            readProcessEnvironment: () => Effect.sync(() => envMap),
+          };
+          const ledger = yield* ProviderProcessLedger.make({
+            stateDir,
+            host: hostWithDynamicEnv,
+          });
+          const startup = yield* ledger.reapBeforeRecovery({ recoveringThreadIds: ["t-corrupt"] });
+          expect(startup.isBlocked("t-corrupt")).toBe(true);
+          expect(startup.blocked[0]?.reason).toContain(corruptPath);
+
+          // While an owner-tagged process is still running, corrupt file stays blocked (and env scan did not kill it).
+          expect(sim.signals).toEqual([]);
+          const blockedCheck = yield* ledger.ensureClearedForThread({ threadId: "t-corrupt" });
+          expect(blockedCheck.cleared).toBe(false);
+          expect(NodeFS.existsSync(corruptPath)).toBe(true);
+
+          // Once no owner-tagged process runs, ensureClearedForThread quarantines the corrupt file and clears.
+          sim.setTable([SERVER_ROW]);
+          envMap = new Map();
+          const clearedCheck = yield* ledger.ensureClearedForThread({ threadId: "t-corrupt" });
+          expect(clearedCheck).toEqual({ cleared: true });
+          expect(NodeFS.existsSync(corruptPath)).toBe(false);
+          expect(NodeFS.existsSync(`${corruptPath}.corrupt`)).toBe(true);
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "blocks a live unobserved pid at close and clears once that pid exits or is reused with a new startTime",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir();
+        try {
+          const sim = makeSim({
+            initialTable: [
+              SERVER_ROW,
+              {
+                pid: 260,
+                ppid: 900,
+                pgid: 260,
+                uid: 501,
+                zombie: false,
+                startTime: START,
+                command: "claude --stdio",
+              },
+            ],
+          });
+          sim.setUnavailable(true);
+          const ledger = yield* ProviderProcessLedger.make({ stateDir, host: sim.host });
+          const handle = yield* ledger.track({ pid: 260, threadId: "t-unobs-live" });
+
+          // Table becomes readable at close, and unobserved pid 260 is still running!
+          sim.setUnavailable(false);
+          yield* handle.forgetIfStopped;
+          expect(ledger.isThreadBlocked("t-unobs-live")).toBe(true);
+          expect((yield* ledger.ensureClearedForThread({ threadId: "t-unobs-live" })).cleared).toBe(
+            false,
+          );
+
+          // PID 260 is reused by an unrelated process with a different startTime -> clears cleanly!
+          sim.setTable([
+            SERVER_ROW,
+            {
+              pid: 260,
+              ppid: 1,
+              pgid: 260,
+              uid: 501,
+              zombie: false,
+              startTime: "Sun Dec 27 23:20:00 2026",
+              command: "unrelated-tool",
+            },
+          ]);
+          expect(yield* ledger.ensureClearedForThread({ threadId: "t-unobs-live" })).toEqual({
+            cleared: true,
+          });
         } finally {
           NodeFS.rmSync(stateDir, { recursive: true, force: true });
         }

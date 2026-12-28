@@ -34,6 +34,11 @@ const writeRawEntry = (stateDir: string, entry: ProviderProcessEntry) => {
   return filePath;
 };
 
+const readEntryFile = (stateDir: string, fileName: string): ProviderProcessEntry =>
+  JSON.parse(
+    NodeFS.readFileSync(NodePath.join(stateDir, "provider-processes", fileName), "utf8"),
+  ) as ProviderProcessEntry;
+
 const listEntryFiles = (stateDir: string): string[] => {
   const dir = NodePath.join(stateDir, "provider-processes");
   if (!NodeFS.existsSync(dir)) return [];
@@ -708,6 +713,116 @@ describe("ProviderProcessLedger simulated crash recovery", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect(
+    "matches and stops recorded /Applications/ toolchains and app-bundled CLIs while still excluding unrecorded GUI apps",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir();
+        try {
+          const realStateDir = NodeFS.realpathSync(stateDir);
+          const start = "Sun Dec 27 23:05:00 2026";
+          const xcodePython =
+            "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python script.py";
+          const bundledCli = "/Applications/ChatGPT.app/Contents/Resources/codex --stdio";
+          writeRawEntry(realStateDir, {
+            version: 1,
+            id: "410-1-xcode-python",
+            stateDir: realStateDir,
+            owner: { pid: 100, startTime: "Sun Dec 27 23:00:00 2026" },
+            root: { pid: 410, startTime: start, pgid: 410, command: bundledCli, uid: 501 },
+            ownsRootGroup: true,
+            groups: [],
+            descendants: [
+              { pid: 411, startTime: start, pgid: 411, command: xcodePython, uid: 501 },
+            ],
+            threadId: "thread-apps-recorded",
+            shared: false,
+            recordedAtMs: 1_000,
+          });
+
+          const sim = makeSimulatedHost({
+            serverPid: 900,
+            initialTable: [
+              {
+                pid: 900,
+                ppid: 1,
+                pgid: 900,
+                uid: 501,
+                zombie: false,
+                startTime: "Sun Dec 27 23:09:00 2026",
+                command: "node server.mjs",
+              },
+              {
+                pid: 410,
+                ppid: 1,
+                pgid: 410,
+                uid: 501,
+                zombie: false,
+                startTime: start,
+                command: bundledCli,
+              },
+              {
+                pid: 411,
+                ppid: 410,
+                pgid: 411,
+                uid: 501,
+                zombie: false,
+                startTime: start,
+                command: xcodePython,
+              },
+              // Unrecorded Xcode toolchain child (e.g. xcodebuild) IS stopped.
+              {
+                pid: 412,
+                ppid: 410,
+                pgid: 412,
+                uid: 501,
+                zombie: false,
+                startTime: start,
+                command: "/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild test",
+              },
+              // Unrecorded installed GUI app child (Chrome) is NEVER stopped.
+              {
+                pid: 413,
+                ppid: 410,
+                pgid: 413,
+                uid: 501,
+                zombie: false,
+                startTime: start,
+                command: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+              },
+            ],
+            onSignal: (target, _signal, table) => {
+              for (let i = table.length - 1; i >= 0; i -= 1) {
+                const row = table[i]!;
+                if (
+                  (target.kind === "group" && row.pgid === target.pgid) ||
+                  (target.kind === "process" && row.pid === target.pid)
+                ) {
+                  table.splice(i, 1);
+                }
+              }
+            },
+          });
+
+          const ledger = yield* ProviderProcessLedger.make({
+            stateDir: realStateDir,
+            host: sim.host,
+            options: { graceMs: 100, confirmMs: 100, pollIntervalMs: 50 },
+          });
+          const result = yield* ledger.reapBeforeRecovery({
+            recoveringThreadIds: ["thread-apps-recorded"],
+          });
+
+          expect(result.clearedEntries).toBe(1);
+          expect(result.blocked).toEqual([]);
+          expect([...result.stoppedPids].sort((a, b) => a - b)).toEqual([410, 411, 412]);
+          expect(sim.getTable().map((r) => r.pid)).toEqual([900, 413]);
+        } finally {
+          NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("fails closed when dead-owner entries exist and OS process table is unreadable", () =>
     Effect.gen(function* () {
       const stateDir = makeTempDir();
@@ -1248,7 +1363,10 @@ livePosixDescribe("ProviderProcessLedger live synthetic parent-loss reproduction
             pid: launcher.pid!,
             threadId: "thread-live-exec",
           });
-          expect(listEntryFiles(realStateDir)).toHaveLength(1);
+          const entryFiles = listEntryFiles(realStateDir);
+          expect(entryFiles).toHaveLength(1);
+          const recordedEntry = readEntryFile(realStateDir, entryFiles[0]!);
+          expect(recordedEntry.root.command).toContain("/bin/sh");
 
           // Wait until `/bin/sh` has exec()d into `node` (same PID, new command line).
           yield* Effect.promise(() => waitForCondition(() => NodeFS.existsSync(readyFile), 5_000));

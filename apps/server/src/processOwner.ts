@@ -15,6 +15,7 @@ import * as NodePath from "node:path";
 
 export const PROCESS_OWNER_ENV = "SPECWEAVE_STUDIO_PROCESS_OWNER";
 const THREAD_ID_ENV = "SPECWEAVE_STUDIO_THREAD_ID";
+const KEEP_PROCESS_ENV = "PERSI_KEEP_PROCESS";
 
 /**
  * A digest of the data folder's real path: the same through a symlink and across restarts,
@@ -34,13 +35,14 @@ let own: string | undefined;
 
 /**
  * Called once, before the server starts any process. A server opened from an agent's shell
- * inherits that agent's thread and owner. They are dropped, so a terminal of this server is
- * never taken for that thread's work; only agent environments carry the two, together.
+ * inherits that agent's thread, owner, and keep flag. They are dropped, so a terminal of this
+ * server is never taken for that thread's work and provider roots never inherit `PERSI_KEEP_PROCESS`.
  */
 export function applyProcessOwner(stateDir: string, env: NodeJS.ProcessEnv = process.env): void {
   own = processOwnerId(stateDir);
   delete env[PROCESS_OWNER_ENV];
   delete env[THREAD_ID_ENV];
+  delete env[KEEP_PROCESS_ENV];
 }
 
 /** This server's owner id; undefined until applyProcessOwner ran. Never an inherited value. */

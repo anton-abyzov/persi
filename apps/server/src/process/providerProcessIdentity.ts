@@ -276,6 +276,24 @@ const GENERIC_INTERPRETERS = new Set([
   "cmd.exe",
 ]);
 
+const WINDOWS_CLI_RUNTIME_BASENAMES = new Set([
+  "node.exe",
+  "bun.exe",
+  "deno.exe",
+  "python.exe",
+  "python3.exe",
+  "git.exe",
+  "bash.exe",
+  "sh.exe",
+  "pwsh.exe",
+  "powershell.exe",
+  "cmd.exe",
+  "codex.exe",
+  "claude.exe",
+  "opencode.exe",
+  "pi.exe",
+]);
+
 function splitCommandTokens(command: string): ReadonlyArray<string> {
   const tokens: Array<string> = [];
   let index = 0;
@@ -341,18 +359,50 @@ export function commandsCompatible(recordedCommand: string, liveCommand: string)
   return false;
 }
 
+/** Core OS daemons that must never be signalled even if somehow recorded. */
+export function isOsCoreSystemCommand(command: string, platform: NodeJS.Platform): boolean {
+  if (platform !== "darwin") return false;
+  const executable = splitCommandTokens(command)[0] ?? command.trim();
+  return executable.startsWith("/System/");
+}
+
 /**
- * Excludes OS system daemons and installed GUI apps (e.g. Chrome, another
- * Persi.app instance) matching `resourceTelemetry/LeftoverProcesses.ts`.
+ * Installed GUI applications (e.g. Chrome, another Persi.app instance) that unrecorded
+ * descendant walks and environment scans must not signal. Toolchains inside
+ * `Xcode.app/Contents/Developer/` and CLI runtimes under Windows `Program Files`
+ * (such as `node.exe`, `python.exe`, `git.exe`) are intentionally NOT excluded.
+ */
+export function isInstalledAppCommand(command: string, platform: NodeJS.Platform): boolean {
+  const executable = splitCommandTokens(command)[0] ?? command.trim();
+  if (executable.length === 0) return false;
+  if (platform === "darwin") {
+    const inApps =
+      executable.startsWith("/Applications/") ||
+      /^\/Users\/[^/]+\/Applications\//u.test(executable);
+    if (!inApps) return false;
+    return !executable.includes("/Contents/Developer/");
+  }
+  if (platform === "win32") {
+    if (WINDOWS_CLI_RUNTIME_BASENAMES.has(commandBasename(executable))) return false;
+    const normalized = executable.replaceAll("\\", "/").toLowerCase();
+    return (
+      /^[a-z]:\/program files(?: \(x86\))?\//u.test(normalized) ||
+      /^[a-z]:\/users\/[^/]+\/appdata\/local\/(?:programs|google|microsoft\/edge|discord|slack|spotify|brave-browser|vivaldi)\//u.test(
+        normalized,
+      ) ||
+      /^[a-z]:\/users\/[^/]+\/appdata\/local\/[^/]+\/app-[^/]+\//u.test(normalized)
+    );
+  }
+  return false;
+}
+
+/**
+ * Excludes OS system daemons and installed GUI apps for unrecorded descendant discovery
+ * and environment scans. Recorded identity matches use `isOsCoreSystemCommand` only so
+ * tracked binaries under `/Applications/` or `Program Files` are never judged gone.
  */
 export function isSystemProtectedCommand(command: string, platform: NodeJS.Platform): boolean {
-  const trimmed = command.trim();
-  if (platform !== "darwin") return false;
-  return (
-    trimmed.startsWith("/System/") ||
-    trimmed.startsWith("/Applications/") ||
-    /^\/Users\/[^/]+\/Applications\//u.test(trimmed)
-  );
+  return isOsCoreSystemCommand(command, platform) || isInstalledAppCommand(command, platform);
 }
 
 /**
@@ -374,7 +424,7 @@ export function matchesRecordedProcess(
     if (recorded.uid !== undefined && live.uid !== null && live.uid !== recorded.uid) return false;
     if (myUid !== null && live.uid !== null && live.uid !== myUid) return false;
   }
-  return !isSystemProtectedCommand(live.command, platform);
+  return !isOsCoreSystemCommand(live.command, platform);
 }
 
 export function computeProtectedPids(
@@ -416,6 +466,121 @@ export function computeServerDescendants(
     }
   }
   return descendants;
+}
+
+/**
+ * Computes PIDs whose entire live subtrees must be excluded from recovery:
+ * 1. Processes carrying `PERSI_KEEP_PROCESS=1` (never applied to `neverExcludePid`,
+ *    so a keep flag on a recorded provider root cannot trick recovery into treating
+ *    the live provider as exited).
+ * 2. Processes carrying a different `SPECWEAVE_STUDIO_PROCESS_OWNER` than
+ *    `expectedOwnerId` (plus their direct parent when it is not `neverExcludePid`
+ *    or PID 1, protecting a second Persi server started from an agent's shell).
+ */
+export function computeExcludedSubtreePids(input: {
+  readonly table: ReadonlyArray<ObservedProcess>;
+  readonly envMap: ReadonlyMap<number, ProcessEnvTags> | undefined;
+  readonly expectedOwnerId?: string;
+  readonly protectedPids: ReadonlySet<number>;
+  readonly neverExcludePid?: number;
+  readonly byPid?: ReadonlyMap<number, ObservedProcess>;
+  readonly childrenByPpid?: ReadonlyMap<number, ReadonlyArray<ObservedProcess>>;
+}): ReadonlySet<number> {
+  const excluded = new Set<number>();
+  const { envMap, expectedOwnerId, protectedPids, neverExcludePid } = input;
+  if (envMap === undefined) return excluded;
+
+  const byPid = input.byPid ?? new Map(input.table.map((row) => [row.pid, row]));
+  let childrenByPpid = input.childrenByPpid;
+  if (childrenByPpid === undefined) {
+    const built = new Map<number, Array<ObservedProcess>>();
+    for (const row of input.table) {
+      if (row.pid === row.ppid) continue;
+      const list = built.get(row.ppid);
+      if (list === undefined) built.set(row.ppid, [row]);
+      else list.push(row);
+    }
+    childrenByPpid = built;
+  }
+
+  const queue: Array<number> = [];
+  const mark = (pid: number) => {
+    if (pid <= 1 || pid === neverExcludePid || excluded.has(pid)) return;
+    excluded.add(pid);
+    queue.push(pid);
+  };
+
+  for (const [pid, tags] of envMap) {
+    if (tags.keep === true && pid !== neverExcludePid) {
+      mark(pid);
+    }
+    if (
+      expectedOwnerId !== undefined &&
+      tags.ownerId !== undefined &&
+      tags.ownerId !== expectedOwnerId
+    ) {
+      mark(pid);
+      const row = byPid.get(pid);
+      if (
+        row !== undefined &&
+        row.ppid > 1 &&
+        row.ppid !== neverExcludePid &&
+        !protectedPids.has(row.ppid)
+      ) {
+        mark(row.ppid);
+      }
+    }
+  }
+
+  while (queue.length > 0) {
+    const parentPid = queue.pop()!;
+    for (const child of childrenByPpid.get(parentPid) ?? []) {
+      mark(child.pid);
+    }
+  }
+  return excluded;
+}
+
+export function mergeEntryDescendants(
+  entry: ProviderProcessEntry,
+  remembered: ReadonlyMap<number, RecordedProcess> | undefined,
+  maxDescendants: number,
+): ProviderProcessEntry {
+  if (remembered === undefined || remembered.size === 0) return entry;
+  const byPid = new Map<number, RecordedProcess>();
+  for (const desc of entry.descendants) {
+    if (desc.pid !== entry.root.pid) byPid.set(desc.pid, desc);
+  }
+  let changed = false;
+  for (const [pid, rec] of remembered) {
+    if (pid === entry.root.pid) continue;
+    const prev = byPid.get(pid);
+    if (prev === undefined && byPid.size >= maxDescendants) continue;
+    if (prev === undefined || prev.startTime !== rec.startTime || prev.command !== rec.command) {
+      byPid.set(pid, rec);
+      changed = true;
+    }
+  }
+  if (!changed) return entry;
+  return {
+    ...entry,
+    descendants: [...byPid.values()],
+  };
+}
+
+/**
+ * Returns true only when `raw` parses as a JSON object with an integer `version > 1`.
+ * Used to distinguish corrupt ledger files from files written by a newer Persi version.
+ */
+export function isNewerSchemaVersionJson(raw: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return false;
+    const version = (parsed as { version?: unknown }).version;
+    return typeof version === "number" && Number.isInteger(version) && version > 1;
+  } catch {
+    return false;
+  }
 }
 
 export function childStartedAfterParent(
@@ -465,6 +630,7 @@ export function resolveLiveTargetsForEntry(input: {
   readonly protectedPids: ReadonlySet<number>;
   readonly extraMatched?: ReadonlyMap<number, RecordedProcess>;
   readonly envMap?: ReadonlyMap<number, ProcessEnvTags>;
+  readonly expectedOwnerId?: string;
 }): MatchedTargets {
   const { entry, table, platform, serverPid, serverPgid, myUid, protectedPids, envMap } = input;
   const byPid = new Map<number, ObservedProcess>();
@@ -485,33 +651,33 @@ export function resolveLiveTargetsForEntry(input: {
     }
   }
 
-  // Any process marked PERSI_KEEP_PROCESS=1 and its entire live subtree are excluded.
-  const keptPids = new Set<number>();
-  if (envMap !== undefined) {
-    const keptQueue: Array<number> = [];
-    for (const [pid, tags] of envMap) {
-      if (tags.keep === true && !keptPids.has(pid)) {
-        keptPids.add(pid);
-        keptQueue.push(pid);
-      }
-    }
-    while (keptQueue.length > 0) {
-      const parentPid = keptQueue.pop()!;
-      for (const child of childrenByPpid.get(parentPid) ?? []) {
-        if (!keptPids.has(child.pid)) {
-          keptPids.add(child.pid);
-          keptQueue.push(child.pid);
-        }
-      }
-    }
-  }
+  const expectedOwnerId = input.expectedOwnerId ?? entry.ownerId;
+  const excludedPids = computeExcludedSubtreePids({
+    table,
+    envMap,
+    ...(expectedOwnerId !== undefined ? { expectedOwnerId } : {}),
+    protectedPids,
+    neverExcludePid: entry.root.pid,
+    byPid,
+    childrenByPpid,
+  });
 
   const matched = new Map<number, ObservedProcess>();
+  const recordedPids = new Set<number>();
   const queue: Array<ObservedProcess> = [];
-  const admit = (row: ObservedProcess) => {
-    if (row.zombie || row.pid <= 1 || protectedPids.has(row.pid) || keptPids.has(row.pid)) return;
+  const admit = (row: ObservedProcess, isRecorded: boolean) => {
+    if (row.zombie || row.pid <= 1 || protectedPids.has(row.pid) || excludedPids.has(row.pid)) {
+      return;
+    }
     if (platform !== "win32" && myUid !== null && row.uid !== null && row.uid !== myUid) return;
-    if (isSystemProtectedCommand(row.command, platform)) return;
+    if (
+      isRecorded
+        ? isOsCoreSystemCommand(row.command, platform)
+        : isSystemProtectedCommand(row.command, platform)
+    ) {
+      return;
+    }
+    if (isRecorded) recordedPids.add(row.pid);
     if (matched.has(row.pid)) return;
     matched.set(row.pid, row);
     queue.push(row);
@@ -525,7 +691,7 @@ export function resolveLiveTargetsForEntry(input: {
   for (const recorded of recordedCandidates) {
     const live = byPid.get(recorded.pid);
     if (matchesRecordedProcess(recorded, live, platform, myUid)) {
-      admit(live!);
+      admit(live!, true);
     }
   }
 
@@ -533,9 +699,9 @@ export function resolveLiveTargetsForEntry(input: {
     while (queue.length > 0) {
       const parent = queue.shift()!;
       for (const child of childrenByPpid.get(parent.pid) ?? []) {
-        if (child.zombie || matched.has(child.pid) || keptPids.has(child.pid)) continue;
+        if (child.zombie || matched.has(child.pid) || excludedPids.has(child.pid)) continue;
         if (!childStartedAfterParent(parent, child, platform)) continue;
-        admit(child);
+        admit(child, false);
       }
     }
   };
@@ -556,13 +722,16 @@ export function resolveLiveTargetsForEntry(input: {
         continue;
       }
       if (!members.some((member) => matched.has(member.pid))) continue;
-      const hasKeptOrProtectedMember = members.some(
-        (member) => keptPids.has(member.pid) || isSystemProtectedCommand(member.command, platform),
+      const hasExcludedOrProtectedMember = members.some(
+        (member) =>
+          excludedPids.has(member.pid) ||
+          isOsCoreSystemCommand(member.command, platform) ||
+          (!recordedPids.has(member.pid) && isSystemProtectedCommand(member.command, platform)),
       );
-      if (!hasKeptOrProtectedMember) {
+      if (!hasExcludedOrProtectedMember) {
         eligibleGroups.add(pgid);
       }
-      for (const member of members) admit(member);
+      for (const member of members) admit(member, recordedPids.has(member.pid));
     }
     walkChildren();
   }
@@ -592,6 +761,241 @@ export function blockedMatchesThread(
     return providerInstanceId === undefined;
   }
   return true;
+}
+
+export function makeEntryBlockedRecord(
+  entry: ProviderProcessEntry,
+  survivingPids: ReadonlyArray<number>,
+  reason: string,
+): BlockedProviderProcess {
+  return {
+    entryId: entry.id,
+    rootPid: entry.root.pid,
+    survivingPids,
+    ...(entry.threadId !== undefined ? { threadId: entry.threadId } : {}),
+    shared: entry.shared,
+    ...(entry.providerInstanceId !== undefined
+      ? { providerInstanceId: entry.providerInstanceId }
+      : {}),
+    reason,
+  };
+}
+
+export function discoverLiveDescendants(input: {
+  readonly entry: ProviderProcessEntry;
+  readonly recordedDescendants: ReadonlyMap<number, RecordedProcess>;
+  readonly table: ReadonlyArray<ObservedProcess>;
+  readonly byPid: ReadonlyMap<number, ObservedProcess>;
+  readonly platform: NodeJS.Platform;
+  readonly serverPid: number;
+  readonly uid: number | null;
+  readonly maxDescendants: number;
+}): {
+  readonly nextRoot: RecordedProcess;
+  readonly descendants: Map<number, RecordedProcess>;
+  readonly changed: boolean;
+} {
+  const { entry, recordedDescendants, table, byPid, platform, serverPid, uid, maxDescendants } =
+    input;
+  const protectedPids = computeProtectedPids(table, serverPid);
+  const childrenByPpid = new Map<number, Array<ObservedProcess>>();
+  for (const row of table) {
+    if (row.pid === row.ppid) continue;
+    const list = childrenByPpid.get(row.ppid);
+    if (list === undefined) childrenByPpid.set(row.ppid, [row]);
+    else list.push(row);
+  }
+
+  let nextRoot = entry.root;
+  let changed = false;
+  const queue: Array<ObservedProcess> = [];
+  const liveDescendantMap = new Map<number, RecordedProcess>();
+
+  const liveRoot = byPid.get(entry.root.pid);
+  if (matchesRecordedProcess(entry.root, liveRoot, platform, uid)) {
+    if (liveRoot!.command !== entry.root.command) {
+      nextRoot = toRecordedProcess(liveRoot!);
+      changed = true;
+    }
+    queue.push(liveRoot!);
+  }
+
+  for (const rec of recordedDescendants.values()) {
+    const live = byPid.get(rec.pid);
+    if (matchesRecordedProcess(rec, live, platform, uid)) {
+      liveDescendantMap.set(live!.pid, toRecordedProcess(live!));
+      queue.push(live!);
+    }
+  }
+
+  while (queue.length > 0 && liveDescendantMap.size < maxDescendants) {
+    const parent = queue.shift()!;
+    for (const child of childrenByPpid.get(parent.pid) ?? []) {
+      if (
+        child.zombie ||
+        child.pid <= 1 ||
+        child.pid === entry.root.pid ||
+        protectedPids.has(child.pid) ||
+        liveDescendantMap.has(child.pid)
+      ) {
+        continue;
+      }
+      if (platform !== "win32" && uid !== null && child.uid !== null && child.uid !== uid) {
+        continue;
+      }
+      if (isSystemProtectedCommand(child.command, platform)) continue;
+      if (!childStartedAfterParent(parent, child, platform)) continue;
+      liveDescendantMap.set(child.pid, toRecordedProcess(child));
+      queue.push(child);
+      if (liveDescendantMap.size >= maxDescendants) break;
+    }
+  }
+
+  if (liveDescendantMap.size !== recordedDescendants.size) {
+    changed = true;
+  } else {
+    for (const [pid, nextRec] of liveDescendantMap) {
+      const prev = recordedDescendants.get(pid);
+      if (
+        prev === undefined ||
+        prev.startTime !== nextRec.startTime ||
+        prev.command !== nextRec.command
+      ) {
+        changed = true;
+        break;
+      }
+    }
+  }
+
+  return { nextRoot, descendants: liveDescendantMap, changed };
+}
+
+export function hasLiveOwnOwnerProcess(input: {
+  readonly table: ReadonlyArray<ObservedProcess>;
+  readonly envMap: ReadonlyMap<number, ProcessEnvTags>;
+  readonly ownerId: string | undefined;
+  readonly serverPid: number;
+  readonly uid: number | null;
+}): boolean {
+  const { table, envMap, ownerId, serverPid, uid } = input;
+  if (ownerId === undefined) return true;
+  const protectedPids = computeProtectedPids(table, serverPid);
+  const serverDescendants = computeServerDescendants(table, serverPid);
+  for (const proc of table) {
+    if (
+      proc.zombie ||
+      proc.pid <= 1 ||
+      protectedPids.has(proc.pid) ||
+      serverDescendants.has(proc.pid)
+    ) {
+      continue;
+    }
+    if (uid !== null && proc.uid !== null && proc.uid !== uid) continue;
+    const tags = envMap.get(proc.pid);
+    if (tags !== undefined && tags.ownerId === ownerId && tags.keep !== true) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function collectEnvOrphanCandidates(input: {
+  readonly table: ReadonlyArray<ObservedProcess>;
+  readonly envMap: ReadonlyMap<number, ProcessEnvTags>;
+  readonly deadOwnerEntries: ReadonlyArray<{ readonly entry: ProviderProcessEntry }>;
+  readonly recoveringThreadSet: ReadonlySet<string>;
+  readonly realStateDir: string;
+  readonly ownerId: string;
+  readonly platform: NodeJS.Platform;
+  readonly serverPid: number;
+  readonly serverPgid: number | null;
+  readonly uid: number | null;
+  readonly recordedAtMs: number;
+}): Array<{ readonly entry: ProviderProcessEntry; readonly filePath: null }> {
+  const {
+    table,
+    envMap,
+    deadOwnerEntries,
+    recoveringThreadSet,
+    realStateDir,
+    ownerId,
+    platform,
+    serverPid,
+    serverPgid,
+    uid,
+    recordedAtMs,
+  } = input;
+  const protectedPids = computeProtectedPids(table, serverPid);
+  const serverDescendants = computeServerDescendants(table, serverPid);
+  const envExcludedPids = computeExcludedSubtreePids({
+    table,
+    envMap,
+    expectedOwnerId: ownerId,
+    protectedPids,
+  });
+
+  const alreadyCoveredPids = new Set<number>();
+  for (const candidate of deadOwnerEntries) {
+    const matched = resolveLiveTargetsForEntry({
+      entry: candidate.entry,
+      table,
+      platform,
+      serverPid,
+      serverPgid,
+      myUid: uid,
+      protectedPids,
+      envMap,
+      expectedOwnerId: candidate.entry.ownerId ?? ownerId,
+    });
+    for (const pid of matched.processes.keys()) alreadyCoveredPids.add(pid);
+  }
+
+  const results: Array<{ readonly entry: ProviderProcessEntry; readonly filePath: null }> = [];
+  for (const proc of table) {
+    if (
+      proc.zombie ||
+      proc.pid <= 1 ||
+      protectedPids.has(proc.pid) ||
+      serverDescendants.has(proc.pid) ||
+      envExcludedPids.has(proc.pid) ||
+      alreadyCoveredPids.has(proc.pid)
+    ) {
+      continue;
+    }
+    if (uid !== null && proc.uid !== null && proc.uid !== uid) continue;
+    if (isSystemProtectedCommand(proc.command, platform)) continue;
+    const tags = envMap.get(proc.pid);
+    if (
+      tags === undefined ||
+      tags.keep === true ||
+      tags.ownerId !== ownerId ||
+      tags.threadId === undefined ||
+      !recoveringThreadSet.has(tags.threadId)
+    ) {
+      continue;
+    }
+    results.push({
+      filePath: null,
+      entry: {
+        version: 1,
+        id: `env-orphan-${proc.pid}-${proc.startTime.replace(/[^A-Za-z0-9]/gu, "")}`,
+        stateDir: realStateDir,
+        ownerId,
+        owner: { pid: 0, startTime: "" },
+        root: toRecordedProcess(proc),
+        ownsRootGroup:
+          proc.pgid !== null &&
+          proc.pgid === proc.pid &&
+          (serverPgid === null || proc.pgid !== serverPgid),
+        groups: [],
+        descendants: [],
+        threadId: tags.threadId,
+        shared: false,
+        recordedAtMs,
+      },
+    });
+  }
+  return results;
 }
 
 // ---------------------------------------------------------------------------
@@ -629,17 +1033,41 @@ export const makeDefaultHost = Effect.gen(function* () {
   const uid =
     platform !== "win32" && typeof process.getuid === "function" ? process.getuid() : null;
 
-  const observeLinuxPid = (pid: number): Effect.Effect<ObservedProcess | undefined> =>
+  const observeLinuxPidResult = (
+    pid: number,
+  ): Effect.Effect<
+    | { readonly kind: "ok"; readonly process: ObservedProcess }
+    | { readonly kind: "missing" }
+    | { readonly kind: "unreadable" }
+  > =>
     Effect.gen(function* () {
-      const stat = yield* fs.readFileString(`/proc/${pid}/stat`);
+      const stat = yield* fs.readFileString(`/proc/${pid}/stat`).pipe(
+        Effect.map((content) => ({ kind: "ok" as const, content })),
+        Effect.catch((error) =>
+          Effect.succeed(
+            error.reason._tag === "NotFound" || error.reason._tag === "PermissionDenied"
+              ? ({ kind: "missing" as const } as const)
+              : ({ kind: "unreadable" as const } as const),
+          ),
+        ),
+      );
+      if (stat.kind !== "ok") return stat;
       const status = yield* fs
         .readFileString(`/proc/${pid}/status`)
         .pipe(Effect.orElseSucceed(() => undefined));
       const cmdline = yield* fs
         .readFileString(`/proc/${pid}/cmdline`)
         .pipe(Effect.orElseSucceed(() => undefined));
-      return parseLinuxProcStat(pid, stat, status, cmdline);
-    }).pipe(Effect.orElseSucceed(() => undefined));
+      const parsed = parseLinuxProcStat(pid, stat.content, status, cmdline);
+      return parsed !== undefined
+        ? { kind: "ok" as const, process: parsed }
+        : { kind: "missing" as const };
+    });
+
+  const observeLinuxPid = (pid: number): Effect.Effect<ObservedProcess | undefined> =>
+    observeLinuxPidResult(pid).pipe(
+      Effect.map((res) => (res.kind === "ok" ? res.process : undefined)),
+    );
 
   const readDarwinPs = (
     selection: ReadonlyArray<string>,
@@ -702,12 +1130,16 @@ export const makeDefaultHost = Effect.gen(function* () {
           Effect.flatMap((names) =>
             Effect.forEach(
               names.filter((name) => /^\d+$/.test(name)),
-              (name) => observeLinuxPid(Number(name)),
+              (name) => observeLinuxPidResult(Number(name)),
               { concurrency: 16 },
             ),
           ),
-          Effect.map((rows) => {
-            const valid = rows.filter((row): row is ObservedProcess => row !== undefined);
+          Effect.map((results) => {
+            if (results.some((res) => res.kind === "unreadable")) return undefined;
+            const valid: Array<ObservedProcess> = [];
+            for (const res of results) {
+              if (res.kind === "ok") valid.push(res.process);
+            }
             return valid.some((row) => row.pid === serverPid) ? valid : undefined;
           }),
           Effect.orElseSucceed(() => undefined),

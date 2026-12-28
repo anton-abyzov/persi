@@ -688,19 +688,6 @@ export const make = Effect.gen(function* () {
         );
         const providerInstanceId = recoveryProviderInstanceId(projection);
         const blockedReason = reapResult?.blockedReasonFor(threadId, providerInstanceId);
-        const hadUncleanRuntime =
-          nonterminalRuns(projection).length > 0 ||
-          projection.providerSessions.some(
-            (candidate) => candidate.status !== "stopped" && candidate.status !== "error",
-          );
-        if (
-          trigger === "startup" &&
-          (hadUncleanRuntime || blockedReason !== undefined) &&
-          !invalidatedThreadIds.has(threadId)
-        ) {
-          invalidatedThreadIds.add(threadId);
-          yield* invalidateThreadMcpCredentials(threadId);
-        }
         if (blockedReason !== undefined) {
           yield* Effect.logWarning(
             "Withholding thread auto-resume until prior provider process exit is confirmed",
@@ -713,6 +700,16 @@ export const make = Effect.gen(function* () {
           resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings
             .continueThreadsAfterServerUpdate;
         const result = yield* reconcileProjection(projection, trigger, enabled, blockedReason);
+        if (
+          trigger === "startup" &&
+          (blockedReason !== undefined ||
+            result.terminalizedRuns > 0 ||
+            result.stoppedSessions > 0) &&
+          !invalidatedThreadIds.has(threadId)
+        ) {
+          invalidatedThreadIds.add(threadId);
+          yield* invalidateThreadMcpCredentials(threadId);
+        }
         terminalizedRuns += result.terminalizedRuns;
         stoppedSessions += result.stoppedSessions;
         closedRequests += result.closedRequests;
