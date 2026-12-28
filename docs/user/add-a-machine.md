@@ -47,6 +47,22 @@ other one. If either machine has ever held an OpenAI key for live voice, first r
 [what pairing does to it](#the-openai-key-for-live-voice). Then choose **Set up…** on that
 machine's card, then **Add** and **Allow**.
 
+### Change or extend the access
+
+Once Studio Mac allows Work Laptop, its card on Work Laptop has the access on the line "Work Laptop
+can start work on Studio Mac".
+
+- **Change it.** Pick another access in that list, then choose **Change access**. Nothing changes
+  until you do.
+- **Extend it.** When Work Laptop cannot renew the access by itself, the line shows the day it ends.
+  Choose **Extend** to allow it again at the same access.
+- **If it asks for a code**, Work Laptop cannot renew its access by itself any more. Without a code
+  from Studio Mac, choose Work Laptop again there, under **Let another of your machines run work
+  here**.
+
+You need **Manage access** on Work Laptop to change it. If a change does not take, the line says why
+and shows the access still in force.
+
 ### What Allow gives
 
 - **Work.** The other machine's agents may start threads here, up to the access you chose, until you
@@ -110,6 +126,22 @@ Open **Set up and repair** on the machine's card and choose **Terminal**. It ope
 machine's home folder over the connection you already have. Your connection needs terminal access
 there. **Close terminal** ends it.
 
+### What is on a machine's card
+
+A folded card shows the machine's name and status, how many projects it has and who can start work
+where. The arrow opens it:
+
+- **Two work lines**, one for each direction, with **Stop** or **Allow…** on one and the access on
+  the other.
+- **A screen line** while the machine is connected. It says whether you can view its screen and, if
+  not, what is missing. See [Use your computer's screen](./shared-desktop.md#use-it).
+- **Set up and repair**, closed at first: **Check readiness**, **Install tools** and **Terminal**,
+  the address the machine was last reached at, and how many providers are signed in there.
+- **Projects** on that machine.
+
+The **…** menu at the top has **Rename…**, **Stop Work Laptop's workers on Studio Mac** and
+**Remove machine**. It is the card's only menu.
+
 ### See it in this app and give it a name
 
 - **Connect automatically**, under your other machines in **Settings > Machines**, connects this app
@@ -168,7 +200,8 @@ run work here** there. Each machine has a row with a summary, a time limit, **St
   assistant's own project stays closed to all of them.
 - **Sign-ins:** **All**, **Chosen** or **None**. With **None**, nothing can start.
 - **Routines:** whether its agents may create, change, run and delete routines here. Off at first.
-- **Access:** the most its threads may do. The sending machine chooses it; here you only see it.
+- **Access:** the most its threads may do. The sending machine
+  [chooses it on its card](#change-or-extend-the-access); here you only see it.
 
 **Stop** refuses new work at once. Threads it already started here stop after 2 minutes. Their
 worktrees, changes and history stay. **Allow again** lets it back in. The **Allow…** button on a

@@ -4131,7 +4131,7 @@
       "name": "Remind a machine to set up screen sharing",
       "benefit": "See what another computer still needs for screen sharing and leave a reminder in Persi there, then see whether it was seen.",
       "area": "your-machines-and-remote-access",
-      "where": "Settings > Machines > Other machines > a machine's card > Remind me on <machine> (shown when something is missing)",
+      "where": "Settings > Machines > Other machines > a machine's card > the arrow that opens it > Remind me on <machine> (shown when something is missing)",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "shared-desktop#use-it"
     },

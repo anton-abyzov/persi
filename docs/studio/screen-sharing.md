@@ -40,14 +40,19 @@ Open **Ready while away** under that device on the Mac. The checks are read-only
 Only a person at the Mac can turn sharing on and grant macOS permissions. Another device can see
 what is missing and ask that person, nothing more.
 
-- **On another device**, each Mac's card in Settings > Machines has a "Screen sharing:" line
-  before any view starts: "Ready to view and control", or what is missing, such as "Viewing ready ·
-  control needs Device Control and Data Access on Mac Studio". Below it are the steps in the order
-  they are done, each starting "On Mac Studio: ...". The line reads again every 30 seconds while the
-  page is visible and when the window comes back to the front. A Mac whose app is older than this
-  reads "Update Persi on Mac Studio to see what screen sharing needs there".
-- **Remind me on Mac Studio** leaves a reminder in Persi on that Mac. The next time its main
-  window is in front, a banner reads "Work laptop wants to view this Mac's screen", says what is
+- **On another device**, open the Mac's card in Settings > Machines. Under its two lines about
+  starting work is a screen line, before any view starts. While the screen cannot be viewed it reads
+  "You can't view Mac Studio's screen yet". One missing step follows as a sentence; two or more are
+  a list in the order they are done, each starting "On Mac Studio: ...". Otherwise it reads "Screen
+  sharing: Ready to view and control", or what control still needs, such as "Screen sharing: Viewing
+  ready · control needs Device Control and Data Access on Mac Studio". The line reads again every 30
+  seconds while the page is visible and when the window comes back to the front. A Mac whose app is
+  older than this reads "Update Persi on Mac Studio to see what screen sharing needs there". A
+  machine this window is not connected to has no such line: the top of its card says it is offline.
+- **The button at the top of the card says the same in short**, also while the card is folded.
+  See [View a machine](#view-a-machine).
+- **Remind me on Mac Studio**, at the end of the screen line, leaves a reminder in Persi on that
+  Mac. The next time its main window is in front, a banner reads "Work laptop wants to view this Mac's screen", says what is
   missing, and has one action: **Turn on…** when sharing is off (the same Touch ID or password check
   as the switch; cancelling it changes nothing), or **Open Screen sharing** when a macOS permission
   is missing. **Not now** closes it for that ask, also after a restart; a later ask shows it again.
@@ -97,7 +102,18 @@ else: no names, paths, devices or history. Only a person's approved device can r
 ## View a machine
 
 On another of your devices that is signed in to Persi and on that machine's approved
-list, open Settings > Machines and press "View screen" on the machine's card.
+list, open Settings > Machines and press "View screen" on the machine's card. The button is there
+on a folded card too, and says when there is nothing to view:
+
+| The button          | When                                                                                                                | A press                                                   |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| View screen         | The screen can be viewed, or the machine has not said. A device that is not approved there is refused in the viewer | Opens the viewer                                          |
+| Screen is off       | Screen sharing is off there                                                                                         | Opens the card at its screen line. No viewer, no reminder |
+| Can't view yet      | Something else is missing, such as Screen Recording, or Persi is not open there                                     | Opens the card at its screen line. No viewer, no reminder |
+| View screen, dimmed | This window is not connected to the machine                                                                         | Nothing                                                   |
+
+"Screen is off" and "Can't view yet" have no border, because they tell a state. Point at one to read
+why.
 
 In the desktop app the screen opens in a window of its own, titled "Screen of <machine>". Each
 machine gets one window, which remembers its size and place, so you can watch several machines side
