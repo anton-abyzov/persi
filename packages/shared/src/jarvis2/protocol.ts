@@ -13,8 +13,11 @@ export const JARVIS2_CONFIG_FILE = "jarvis2-config.json";
 export const JARVIS2_SPEND_FILE = "jarvis2-spend.json";
 /** Content-free per-turn stage timings (ids, kinds, decisions and milliseconds only). */
 export const JARVIS2_TIMINGS_FILE = "jarvis2-timings.jsonl";
-/** Default monthly cap on estimated per-token planner spend, in USD. 0 sends no per-token call. */
-export const JARVIS2_DEFAULT_MONTHLY_SPEND_CAP_USD = 5;
+/**
+ * Default monthly cap on estimated per-token planner spend, in USD. 0 sends no per-token call:
+ * per-token spending stays off until the owner sets a cap in Settings > Persi Jarvis.
+ */
+export const JARVIS2_DEFAULT_MONTHLY_SPEND_CAP_USD = 0;
 /** Highest cap Settings accepts, in USD. */
 export const JARVIS2_MAX_MONTHLY_SPEND_CAP_USD = 1000;
 const JARVIS2_CONSENT_VERSION = 1;
@@ -131,7 +134,7 @@ export function resolveJarvis2Enabled(input: {
   if (stored?.enabledChoice !== undefined) {
     return { enabled: stored.enabledChoice === "on", source: "explicit_choice" };
   }
-  if (stored !== null && (stored.previewEnabled || stored.version > 1)) {
+  if (stored !== null && stored.enabledDefault === undefined && (stored.previewEnabled || stored.version > 1)) {
     return { enabled: stored.previewEnabled, source: "legacy_saved" };
   }
   return {
@@ -489,11 +492,24 @@ export const Jarvis2ConfigSchema = Schema.Struct({
   allowPaidFallback: Schema.Literal(false),
   consent: Schema.NullOr(Jarvis2ConsentSchema),
   // Additive and optional, so an older build still decodes a file this build wrote.
+  //
+  // Downgrade: an older build decodes this file, drops the fields it does not know
+  // (`enabledChoice`, `enabledChoiceAtMs`, `enabledDefault`, `talkShortcut`, `monthlySpendCapUsd`)
+  // and writes the file back without them on its next save. Back on this build, a file without
+  // those fields decodes to no explicit on/off choice and a $0 cap, so per-token spending stays
+  // off until the owner sets a cap again; the on/off state then follows the saved
+  // `previewEnabled` and `version` like any older file.
   enabledChoice: Schema.optional(Jarvis2EnabledChoiceSchema),
   enabledChoiceAtMs: Schema.optional(Schema.Number),
+  /**
+   * Set while the user has made no on/off choice and the file is not an older saved one: the
+   * on/off state keeps following the platform default (on for macOS) after unrelated settings
+   * are saved, instead of the saved `previewEnabled`.
+   */
+  enabledDefault: Schema.optional(Schema.Literal("platform")),
   /** Explicit Jarvis 2 talk shortcut. Absent or null: keep Persi Jarvis's, else the default. */
   talkShortcut: Schema.optional(Schema.NullOr(Schema.String)),
-  /** Older config files have no cap: they decode to the default rather than resetting. */
+  /** Older config files have no cap: they decode to the default ($0, no per-token calls). */
   monthlySpendCapUsd: Schema.Number.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(JARVIS2_DEFAULT_MONTHLY_SPEND_CAP_USD)),
   ),
@@ -694,6 +710,7 @@ export function applyJarvis2ConfigPatch(
           ...(current.enabledChoiceAtMs !== undefined
             ? { enabledChoiceAtMs: current.enabledChoiceAtMs }
             : {}),
+          ...(current.enabledDefault !== undefined ? { enabledDefault: current.enabledDefault } : {}),
         }),
     ...(nextTalkShortcut !== undefined ? { talkShortcut: nextTalkShortcut } : {}),
     monthlySpendCapUsd: Math.round(nextCap * 100) / 100,

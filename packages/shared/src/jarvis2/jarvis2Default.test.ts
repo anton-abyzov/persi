@@ -123,4 +123,48 @@ describe("Jarvis 2 default on for macOS", () => {
     const fromOld = Schema.decodeUnknownSync(Schema.fromJsonString(Jarvis2ConfigSchema))(oldFile);
     expect(fromOld.enabledChoice).toBeUndefined();
   });
+
+  it("reads a file an older build rewrote as no choice and a $0 cap (per-token spending off)", () => {
+    const capped = applyJarvis2ConfigPatch(
+      { ...JARVIS2_DEFAULT_CONFIG, enabledDefault: "platform" },
+      { monthlySpendCapUsd: 25, previewEnabled: true },
+      7_000,
+    );
+    expect(capped.ok).toBe(true);
+    if (!capped.ok) return;
+    const json = Schema.encodeSync(Schema.fromJsonString(Jarvis2ConfigSchema))(capped.config);
+    // The older build decodes and saves it back, dropping every field it does not know.
+    const asOld = Schema.decodeUnknownSync(Schema.fromJsonString(OldJarvis2ConfigSchema))(json);
+    const rewritten = JSON.stringify(Schema.encodeSync(OldJarvis2ConfigSchema)(asOld));
+    expect(JSON.parse(rewritten)).not.toHaveProperty("monthlySpendCapUsd");
+    const back = Schema.decodeUnknownSync(Schema.fromJsonString(Jarvis2ConfigSchema))(rewritten);
+    expect(back.monthlySpendCapUsd).toBe(0);
+    expect(back.enabledChoice).toBeUndefined();
+    expect(back.enabledChoiceAtMs).toBeUndefined();
+    expect(back.enabledDefault).toBeUndefined();
+  });
+
+  it("keeps following the platform default after an unrelated patch of a marked file", () => {
+    const marked: Jarvis2Config = { ...JARVIS2_DEFAULT_CONFIG, enabledDefault: "platform" };
+    const patched = applyJarvis2ConfigPatch(marked, { speedMode: "ultra-fast" }, 1);
+    expect(patched.ok).toBe(true);
+    if (!patched.ok) return;
+    expect(patched.config.version).toBe(2);
+    expect(patched.config.previewEnabled).toBe(false);
+    expect(patched.config.enabledDefault).toBe("platform");
+    expect("enabledChoice" in patched.config).toBe(false);
+    expect(resolveJarvis2Enabled({ stored: patched.config, env: {}, nodePlatform: "darwin" })).toEqual({
+      enabled: true,
+      source: "platform_default",
+    });
+    // An unmarked older file with the same version stays a saved off.
+    const { enabledDefault: _drop, ...unmarked } = patched.config;
+    expect(resolveJarvis2Enabled({ stored: unmarked, env: {}, nodePlatform: "darwin" }).source).toBe(
+      "legacy_saved",
+    );
+    // Naming the switch replaces the marker with an explicit choice.
+    const off = applyJarvis2ConfigPatch(patched.config, { previewEnabled: false }, 2);
+    expect(off.ok && off.config.enabledChoice).toBe("off");
+    expect(off.ok && "enabledDefault" in off.config).toBe(false);
+  });
 });

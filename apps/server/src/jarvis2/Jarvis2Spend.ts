@@ -5,15 +5,17 @@
  *
  * - Only per-token planner transports are metered: OpenAI API, OpenRouter and Anthropic API.
  *   The machine ChatGPT / Codex plan and local models cost no per-token money and pass freely.
+ * - Each call is priced at its own model's reviewed list rates (`JARVIS2_PLANNER_PRICES`). A
+ *   model with no reviewed rates is refused before any network request, never priced by guess.
  * - Before a call is sent, its worst case (every input byte as a token plus template overhead, a
- *   ceiling for the screenshot, the whole output cap, all at ceiling rates) is reserved against
+ *   ceiling for the screenshot, the whole output cap, at the model's rates) is reserved against
  *   the monthly cap. A call whose worst case does not fit is refused before any network request.
- * - After the call, the reported usage is charged at the same ceiling rates; a call that reports
+ * - After the call, the reported usage is charged at the same rates; a call that reports
  *   no usage, or fails after it may have been billed, is charged its whole reservation.
  * - The month's total lives in `<stateDir>/jarvis2-spend.json` (0600), written atomically through
  *   a temporary file and a rename. A new UTC month starts at zero.
  *
- * The figure is a local estimate at ceiling rates, not a limit the provider enforces.
+ * The figure is a local estimate at list rates, not a limit the provider enforces.
  */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFs from "node:fs/promises";
@@ -40,11 +42,39 @@ export interface Jarvis2TokenPrices {
 }
 
 /**
- * Ceiling rates used for every metered provider, whatever model name is configured: at or above
- * the published list price of the most expensive vision models these routes reach. The meter
- * overestimates on cheaper models on purpose.
+ * Reviewed list rates (Standard speed, USD per million tokens) for the planner models each
+ * metered route offers. Keyed by the exact model id sent; no alias or family guess is priced.
+ * Kept here rather than imported, so Jarvis 2 stays independent of classic Persi Jarvis.
+ * OpenRouter passes the provider's list price through per token.
  */
-export const JARVIS2_CEILING_PRICES: Jarvis2TokenPrices = { inputPerM: 15, outputPerM: 75 };
+export const JARVIS2_PLANNER_PRICES: Readonly<
+  Record<Jarvis2MeteredProvider, Readonly<Record<string, Jarvis2TokenPrices>>>
+> = {
+  "openai-api": {
+    "gpt-6.1-terra": { inputPerM: 1, outputPerM: 5 },
+    "gpt-6.3-astra": { inputPerM: 8, outputPerM: 40 },
+    "gpt-6-luna": { inputPerM: 0.1, outputPerM: 0.5 },
+  },
+  openrouter: {
+    "anthropic/claude-sonnet-5.5": { inputPerM: 2, outputPerM: 10 },
+    "anthropic/claude-haiku-5.5": { inputPerM: 0.1, outputPerM: 0.5 },
+    "openai/gpt-6.1-terra": { inputPerM: 1, outputPerM: 5 },
+  },
+  "anthropic-api": {
+    "claude-haiku-5-5": { inputPerM: 0.1, outputPerM: 0.5 },
+    "claude-sonnet-5-5": { inputPerM: 2, outputPerM: 10 },
+    "claude-opus-5-5": { inputPerM: 4, outputPerM: 20 },
+  },
+};
+
+/** The model's reviewed rates, or null when this route has none for that exact model id. */
+export function jarvis2PlannerPricesFor(
+  provider: Jarvis2MeteredProvider,
+  model: string,
+): Jarvis2TokenPrices | null {
+  const table = JARVIS2_PLANNER_PRICES[provider];
+  return Object.hasOwn(table, model) ? (table[model] ?? null) : null;
+}
 
 /** Output tokens a planner call may produce (`max_tokens` in the transports). */
 export const JARVIS2_PLANNER_MAX_OUTPUT_TOKENS = 512;
@@ -78,12 +108,13 @@ export function jarvis2WorstInputTokens(input: {
 }
 
 export function jarvis2WorstCallUsd(input: {
+  readonly prices: Jarvis2TokenPrices;
   readonly system: string;
   readonly userText: string;
   readonly hasImage: boolean;
 }): number {
   return jarvis2CostOf(
-    JARVIS2_CEILING_PRICES,
+    input.prices,
     jarvis2WorstInputTokens(input),
     JARVIS2_PLANNER_MAX_OUTPUT_TOKENS,
   );
@@ -106,6 +137,8 @@ export interface Jarvis2SpendMonth {
 
 export interface Jarvis2SpendReservation {
   readonly provider: Jarvis2MeteredProvider;
+  /** The rates reported usage is charged at: the reserved model's own. */
+  readonly prices: Jarvis2TokenPrices;
   readonly worstUsd: number;
   readonly month: string;
 }
@@ -120,10 +153,15 @@ export interface Jarvis2SpendMeter {
   /** Reserves the worst case against `capUsd`, or says in plain words why the call is refused. */
   readonly reserve: (input: {
     readonly provider: Jarvis2MeteredProvider;
+    readonly prices: Jarvis2TokenPrices;
     readonly capUsd: number;
     readonly worstUsd: number;
   }) => Promise<Jarvis2ReserveResult>;
-  /** Charges the reported usage, or the whole reservation when usage is null. Once per reservation. */
+  /**
+   * Charges the reported usage, or the whole reservation when usage is null. Once per reservation.
+   * Never rejects: when the month cannot be saved, the charge is kept in memory so this process
+   * still holds the cap.
+   */
   readonly commit: (
     reservation: Jarvis2SpendReservation,
     usage: Jarvis2TokenUsage | null,
@@ -174,8 +212,11 @@ export function parseJarvis2SpendMonth(text: string, month: string): Jarvis2Spen
 export function createJarvis2SpendMeter(options: {
   readonly stateDir: string;
   readonly nowMs?: () => number;
+  /** Told when a charge could not be saved (it is still counted in memory). */
+  readonly onSaveError?: (error: unknown) => void;
 }): Jarvis2SpendMeter {
   const nowMs = options.nowMs ?? Date.now;
+  const onSaveError = options.onSaveError ?? (() => undefined);
   const file = NodePath.join(options.stateDir, JARVIS2_SPEND_FILE);
   /** Reservations not yet committed, per month. */
   const reserved = new Map<string, number>();
@@ -222,7 +263,7 @@ export function createJarvis2SpendMeter(options: {
         const current = await load(month);
         return { ...current, reservedUsd: reserved.get(month) ?? 0 };
       }),
-    reserve: ({ provider, capUsd, worstUsd }) =>
+    reserve: ({ provider, prices, capUsd, worstUsd }) =>
       locked(async (): Promise<Jarvis2ReserveResult> => {
         const label = PROVIDER_LABELS[provider];
         if (!Number.isFinite(capUsd) || capUsd <= 0) {
@@ -244,7 +285,7 @@ export function createJarvis2SpendMeter(options: {
           };
         }
         reserved.set(month, pending + worstUsd);
-        const reservation: Jarvis2SpendReservation = { provider, worstUsd, month };
+        const reservation: Jarvis2SpendReservation = { provider, prices, worstUsd, month };
         open.add(reservation);
         return { ok: true, reservation };
       }),
@@ -254,13 +295,13 @@ export function createJarvis2SpendMeter(options: {
         const reported =
           usage !== null && nonNegative(usage.inputTokens) && nonNegative(usage.outputTokens);
         const charged = reported
-          ? jarvis2CostOf(JARVIS2_CEILING_PRICES, usage.inputTokens, usage.outputTokens)
+          ? jarvis2CostOf(reservation.prices, usage.inputTokens, usage.outputTokens)
           : reservation.worstUsd;
         // Charged to the month it ends in, so a call that straddles a new month never rewrites
         // the file back to the old one.
         const month = jarvis2MonthOf(nowMs());
-        const current = await load(month);
         try {
+          const current = await load(month);
           await save({
             v: 1,
             month,
@@ -272,7 +313,11 @@ export function createJarvis2SpendMeter(options: {
         } catch (error) {
           // Not on disk: keep counting it in memory so this process still holds the cap.
           reserved.set(month, (reserved.get(month) ?? 0) + charged);
-          throw error;
+          try {
+            onSaveError(error);
+          } catch {
+            // A failing logger never turns a charge into an error.
+          }
         }
       }),
     release: (reservation) =>

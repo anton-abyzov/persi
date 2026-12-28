@@ -5,6 +5,8 @@ import * as NodePath from "node:path";
 
 import {
   JARVIS2_DEFAULT_CONFIG,
+  JARVIS2_DEFAULT_MONTHLY_SPEND_CAP_USD,
+  JARVIS2_MODEL_CATALOG,
   JARVIS2_SPEND_FILE,
   JARVIS2_TIMINGS_FILE,
   applyJarvis2ConfigPatch,
@@ -13,10 +15,12 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { buildMacSystemPrompt } from "./Jarvis2Router.ts";
 import {
-  JARVIS2_CEILING_PRICES,
+  JARVIS2_PLANNER_PRICES,
   createJarvis2SpendMeter,
   jarvis2CostOf,
+  jarvis2PlannerPricesFor,
   jarvis2WorstCallUsd,
+  type Jarvis2SpendMeter,
 } from "./Jarvis2Spend.ts";
 import { createJarvis2TimingsLog } from "./Jarvis2Timings.ts";
 import { createLiveJarvis2Transport } from "./Jarvis2Transports.ts";
@@ -32,6 +36,8 @@ afterEach(() => {
 });
 
 const JAN = Date.UTC(2027, 0, 15);
+const TERRA = JARVIS2_PLANNER_PRICES["openai-api"]["gpt-6.1-terra"]!;
+const ROUTER_PRICES = { inputPerM: 1, outputPerM: 5 };
 const FEB = Date.UTC(2027, 1, 1, 0, 0, 1);
 
 const prompt = buildMacSystemPrompt({
@@ -69,14 +75,123 @@ const request = {
 };
 
 describe("Jarvis 2 spend meter", () => {
-  it("prices tokens at the ceiling rates", () => {
-    expect(jarvis2CostOf(JARVIS2_CEILING_PRICES, 1_000_000, 0)).toBe(15);
-    expect(jarvis2CostOf(JARVIS2_CEILING_PRICES, 0, 1_000_000)).toBe(75);
+  it("prices each call at its own model's rates", () => {
+    expect(jarvis2CostOf(TERRA, 1_000_000, 0)).toBe(1);
+    expect(jarvis2CostOf(TERRA, 0, 1_000_000)).toBe(5);
     expect(jarvis2CostOf({ inputPerM: 2, outputPerM: 8 }, 1000, 500)).toBeCloseTo(0.006, 10);
-    const text = jarvis2WorstCallUsd({ system: "abc", userText: "de", hasImage: false });
-    const image = jarvis2WorstCallUsd({ system: "abc", userText: "de", hasImage: true });
+    const text = jarvis2WorstCallUsd({ prices: TERRA, system: "abc", userText: "de", hasImage: false });
+    const image = jarvis2WorstCallUsd({ prices: TERRA, system: "abc", userText: "de", hasImage: true });
     expect(image).toBeGreaterThan(text);
     expect(text).toBeGreaterThan(0);
+    const astra = jarvis2PlannerPricesFor("openai-api", "gpt-6.3-astra")!;
+    expect(
+      jarvis2WorstCallUsd({ prices: astra, system: "abc", userText: "de", hasImage: true }),
+    ).toBeCloseTo(8 * image, 10);
+    // Every metered route's default model has reviewed rates.
+    for (const provider of ["openai-api", "openrouter", "anthropic-api"] as const) {
+      expect(jarvis2PlannerPricesFor(provider, JARVIS2_MODEL_CATALOG[provider].defaultModel)).not.toBeNull();
+    }
+    expect(jarvis2PlannerPricesFor("openai-api", "gpt-6.3-astra-preview")).toBeNull();
+    expect(jarvis2PlannerPricesFor("openai-api", "toString")).toBeNull();
+  });
+
+  it("refuses a model with no reviewed price before any secret read or network call", async () => {
+    const stateDir = tempDir();
+    const { calls, fetchImpl } = countingFetch({ prompt_tokens: 10, completion_tokens: 5 });
+    let secretReads = 0;
+    const meter = createJarvis2SpendMeter({ stateDir, nowMs: () => JAN });
+    const transport = createLiveJarvis2Transport({
+      readSecret: async () => {
+        secretReads += 1;
+        return "sk-test";
+      },
+      fetchImpl,
+      spend: { meter, capUsd: 100 },
+    });
+    for (const [provider, model] of [
+      ["openai-api", "o9-ultra-vision"],
+      ["openrouter", "anthropic/claude-fable-9"],
+      ["anthropic-api", "claude-opus-9"],
+    ] as const) {
+      await expect(transport({ ...request, provider, model })).rejects.toThrow(
+        /^spend_cap_reached:Persi Jarvis 2 did not call .*no reviewed price.*Pick a listed model in Settings > Persi Jarvis/,
+      );
+    }
+    expect(calls).toEqual([]);
+    expect(secretReads).toBe(0);
+    expect((await meter.month()).reservedUsd).toBe(0);
+  });
+
+  it("charges reported usage at the reserved model's rates", async () => {
+    const stateDir = tempDir();
+    const meter = createJarvis2SpendMeter({ stateDir, nowMs: () => JAN });
+    const reported = {
+      prompt_tokens: 1000,
+      completion_tokens: 100,
+    };
+    const anthropicFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          content: [{ type: "text", text: JSON.stringify({ replyText: "Ok.", actions: [] }) }],
+          usage: { input_tokens: reported.prompt_tokens, output_tokens: reported.completion_tokens },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )) as typeof fetch;
+    const transport = createLiveJarvis2Transport({
+      readSecret: async () => "sk-test",
+      fetchImpl: anthropicFetch,
+      spend: { meter, capUsd: 5 },
+    });
+    await transport({ ...request, provider: "anthropic-api", model: "claude-opus-5-5" });
+    const month = await meter.month();
+    expect(month.usd).toBeCloseTo(jarvis2CostOf({ inputPerM: 4, outputPerM: 20 }, 1000, 100), 10);
+  });
+
+  it("returns the planner reply when the spend file cannot be saved, and keeps the charge", async () => {
+    const stateDir = tempDir();
+    // A plain file where the state folder should be: every save fails.
+    const blocked = NodePath.join(stateDir, "not-a-dir");
+    NodeFS.writeFileSync(blocked, "x");
+    const saveErrors: unknown[] = [];
+    const meter = createJarvis2SpendMeter({
+      stateDir: blocked,
+      nowMs: () => JAN,
+      onSaveError: (error) => saveErrors.push(error),
+    });
+    const ok = countingFetch({ prompt_tokens: 1000, completion_tokens: 100 });
+    const transport = createLiveJarvis2Transport({
+      readSecret: async () => "sk-test",
+      fetchImpl: ok.fetchImpl,
+      spend: { meter, capUsd: 5 },
+    });
+    const out = await transport(request);
+    expect(out.replyText).toBe("Ok.");
+    expect(saveErrors).toHaveLength(1);
+    // Not on disk, still held against the cap in this process.
+    expect((await meter.month()).reservedUsd).toBeCloseTo(jarvis2CostOf(TERRA, 1000, 100), 10);
+
+    // A failed request keeps its own error, not the save failure.
+    const failing = (async () => new Response("no", { status: 503 })) as typeof fetch;
+    const t2 = createLiveJarvis2Transport({
+      readSecret: async () => "sk-test",
+      fetchImpl: failing,
+      spend: { meter, capUsd: 5 },
+    });
+    await expect(t2(request)).rejects.toThrow("provider_http_503");
+
+    // A meter that rejects on commit never replaces the reply either.
+    const throwing: Jarvis2SpendMeter = {
+      ...meter,
+      commit: async () => {
+        throw new Error("disk full");
+      },
+    };
+    const t3 = createLiveJarvis2Transport({
+      readSecret: async () => "sk-test",
+      fetchImpl: ok.fetchImpl,
+      spend: { meter: throwing, capUsd: 5 },
+    });
+    expect((await t3(request)).replyText).toBe("Ok.");
   });
 
   it("refuses before any network call or secret read when the cap would be passed", async () => {
@@ -125,7 +240,7 @@ describe("Jarvis 2 spend meter", () => {
     const afterOne = await meter.month();
     expect(afterOne.month).toBe("2027-01");
     expect(afterOne.calls).toBe(1);
-    expect(afterOne.usd).toBeCloseTo(jarvis2CostOf(JARVIS2_CEILING_PRICES, 1000, 100), 10);
+    expect(afterOne.usd).toBeCloseTo(jarvis2CostOf(TERRA, 1000, 100), 10);
     expect(afterOne.reservedUsd).toBe(0);
 
     const silent = countingFetch(null);
@@ -169,10 +284,10 @@ describe("Jarvis 2 spend meter", () => {
     const stateDir = tempDir();
     let now = JAN;
     const meter = createJarvis2SpendMeter({ stateDir, nowMs: () => now });
-    const reserved = await meter.reserve({ provider: "openrouter", capUsd: 1, worstUsd: 0.6 });
+    const reserved = await meter.reserve({ provider: "openrouter", prices: ROUTER_PRICES, capUsd: 1, worstUsd: 0.6 });
     expect(reserved.ok).toBe(true);
     if (!reserved.ok) return;
-    const second = await meter.reserve({ provider: "openrouter", capUsd: 1, worstUsd: 0.6 });
+    const second = await meter.reserve({ provider: "openrouter", prices: ROUTER_PRICES, capUsd: 1, worstUsd: 0.6 });
     expect(second.ok).toBe(false);
     await meter.commit(reserved.reservation, null);
     const file = NodePath.join(stateDir, JARVIS2_SPEND_FILE);
@@ -184,15 +299,35 @@ describe("Jarvis 2 spend meter", () => {
     now = FEB;
     const feb = await meter.month();
     expect(feb).toMatchObject({ month: "2027-02", usd: 0, calls: 0 });
-    const again = await meter.reserve({ provider: "openrouter", capUsd: 1, worstUsd: 0.6 });
+    const again = await meter.reserve({ provider: "openrouter", prices: ROUTER_PRICES, capUsd: 1, worstUsd: 0.6 });
     expect(again.ok).toBe(true);
 
     NodeFS.writeFileSync(file, "{not json");
     expect((await meter.month()).usd).toBe(0);
   });
 
-  it("validates the editable cap and defaults old configs to a conservative cap", () => {
-    expect(JARVIS2_DEFAULT_CONFIG.monthlySpendCapUsd).toBe(5);
+  it("keeps per-token spending off by default and validates the editable cap", async () => {
+    expect(JARVIS2_DEFAULT_MONTHLY_SPEND_CAP_USD).toBe(0);
+    expect(JARVIS2_DEFAULT_CONFIG.monthlySpendCapUsd).toBe(0);
+    // A default config refuses a per-token call before any secret read or request.
+    const { calls, fetchImpl } = countingFetch({ prompt_tokens: 10, completion_tokens: 5 });
+    let secretReads = 0;
+    const transport = createLiveJarvis2Transport({
+      readSecret: async () => {
+        secretReads += 1;
+        return "sk-test";
+      },
+      fetchImpl,
+      spend: {
+        meter: createJarvis2SpendMeter({ stateDir: tempDir(), nowMs: () => JAN }),
+        capUsd: JARVIS2_DEFAULT_CONFIG.monthlySpendCapUsd,
+      },
+    });
+    await expect(transport(request)).rejects.toThrow(
+      /^spend_cap_reached:.*monthly spend cap is \$0\. Set a cap in Settings > Persi Jarvis/,
+    );
+    expect(calls).toEqual([]);
+    expect(secretReads).toBe(0);
     const ok = applyJarvis2ConfigPatch(JARVIS2_DEFAULT_CONFIG, { monthlySpendCapUsd: 12.345 }, 0);
     expect(ok.ok && ok.config.monthlySpendCapUsd).toBe(12.35);
     const zero = applyJarvis2ConfigPatch(JARVIS2_DEFAULT_CONFIG, { monthlySpendCapUsd: 0 }, 0);

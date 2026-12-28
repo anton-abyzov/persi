@@ -675,7 +675,7 @@ rl.on("line", (line) => {
       );
     };
     const plan = await executeJarvis2PlanTurn({
-      config: { ...JARVIS2_DEFAULT_CONFIG, modelProvider: "openai-api" },
+      config: { ...JARVIS2_DEFAULT_CONFIG, modelProvider: "openai-api", modelName: "gpt-6.1-terra" },
       keys: { ...emptyKeys(), "jarvis2-openai-api": true },
       turn: {
         transcript: "open Persi routines and add one",

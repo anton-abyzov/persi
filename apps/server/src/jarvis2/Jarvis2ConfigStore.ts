@@ -160,9 +160,22 @@ const make = Effect.gen(function* () {
   const patch = (input: Jarvis2ConfigPatch) =>
     lock.withPermits(1)(
       Effect.gen(function* () {
-        const current = yield* loadConfig;
+        // Patch the stored file (or the defaults), never the effective view: the resolved platform
+        // default must not become a saved `previewEnabled` when an unrelated setting is saved.
+        const stored = yield* loadStoredConfig;
+        const env = yield* HostProcessEnvironment;
+        const nodePlatform = yield* HostProcessPlatform;
+        const base = stored ?? JARVIS2_DEFAULT_CONFIG;
+        // Still on the platform default: mark it, so the bumped version does not read back as an
+        // older saved file.
+        const followsDefault =
+          resolveJarvis2Enabled({ stored, env: {}, nodePlatform }).source === "platform_default";
         const nowMs = yield* Clock.currentTimeMillis;
-        const applied = applyJarvis2ConfigPatch(current.config, input, nowMs);
+        const applied = applyJarvis2ConfigPatch(
+          followsDefault ? { ...base, enabledDefault: "platform" } : base,
+          input,
+          nowMs,
+        );
         if (!applied.ok) return applied;
         const saved = yield* saveConfig(applied.config);
         if (!saved) {
@@ -172,8 +185,6 @@ const make = Effect.gen(function* () {
             message: "Could not write Jarvis 2 configuration file.",
           };
         }
-        const env = yield* HostProcessEnvironment;
-        const nodePlatform = yield* HostProcessPlatform;
         const resolved = resolveJarvis2Enabled({ stored: applied.config, env, nodePlatform });
         const snapshot = yield* makeSnapshot(
           { ...applied.config, previewEnabled: resolved.enabled },

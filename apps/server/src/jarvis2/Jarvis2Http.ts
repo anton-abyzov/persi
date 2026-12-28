@@ -135,7 +135,18 @@ const routeLayer = HttpRouter.use(
     const config = yield* ServerConfig.ServerConfig;
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     const store = yield* Jarvis2ConfigStoreLayer.Jarvis2ConfigStore;
-    const spendMeter = createJarvis2SpendMeter({ stateDir: config.stateDir });
+    const runLogFork = Effect.runForkWith(yield* Effect.context<never>());
+    const spendMeter = createJarvis2SpendMeter({
+      stateDir: config.stateDir,
+      onSaveError: (error) => {
+        runLogFork(
+          Effect.logWarning(
+            "Persi Jarvis 2 could not save its spend total; the charge is still counted in memory.",
+            { error: String(error) },
+          ),
+        );
+      },
+    });
     const timingsLog = createJarvis2TimingsLog({ stateDir: config.stateDir });
 
     /** This month's estimated per-token spend and the stage summary for Settings. */
