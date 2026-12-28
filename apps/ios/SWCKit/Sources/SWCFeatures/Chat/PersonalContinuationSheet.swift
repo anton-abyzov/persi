@@ -126,7 +126,7 @@ struct PersonalContinuationSheet: View {
         LabeledContent("Items staying on \(source)", value: String(preview.skippedCount))
       }
       if !selection.draft.isEmpty {
-        Text("Your draft and any photos will be editable here and in the new topic.")
+        Text("Your draft and any photos or videos will be editable here and in the new topic.")
       }
       Text("Replies may contain private information.").font(.subheadline.weight(.medium))
       Text("The next reply uses the model, connected accounts and permissions on \(name). Local files, tool activity and pending requests stay on \(source).")

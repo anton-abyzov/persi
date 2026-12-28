@@ -8,7 +8,6 @@ final class PopupPresentationTests: SWCUITestCase {
     defer { XCUIDevice.shared.orientation = .portrait }
     launch(route: "thread", coordinatorBeside: true)
     app.terminate()
-    app.launchArguments += ["-SWCAttachmentChoices"]
     app.launch()
     waitFor(button("Attach"))
     for orientation in [UIDeviceOrientation.landscapeLeft, .landscapeRight] {

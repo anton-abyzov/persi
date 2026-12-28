@@ -218,11 +218,14 @@ public struct PersonalConversationDraft: Equatable, Sendable {
   public var isEmpty: Bool { text.isEmpty && photos.isEmpty }
 
   public init(text: String, photos: [OutgoingMedia], preparingPhotos: Bool) throws {
-    guard !preparingPhotos else { throw SyncError.sendBlocked("Wait for your photos to finish preparing, then try again.") }
+    guard !preparingPhotos else { throw SyncError.sendBlocked("Wait for your attachments to finish preparing, then try again.") }
     guard !PersonalDraftReferences.containsLocalReference(text) else {
       throw SyncError.sendBlocked("Your draft points to a local file. Remove the path or attach the photo, then try again.")
     }
     guard photos.count <= MediaLimits.maximumPerMessage else { throw SyncError.sendBlocked(MediaLimits.tooMany) }
+    guard photos.allSatisfy({ $0.file.map(OutgoingMediaStore.holds) ?? true }) else {
+      throw SyncError.sendBlocked(OutgoingMediaStore.gone.errorDescription ?? "")
+    }
     guard photos.allSatisfy({ $0.isVideo ? $0.sizeBytes > 0 && $0.sizeBytes <= MediaLimits.maximumVideoBytes : !$0.data.isEmpty && $0.data.count <= PhotoAttachmentEncoder.maximumBytes }),
       photos.reduce(0, { $0 + $1.data.count }) <= PhotoAttachmentEncoder.maximumTotalBytes else {
       throw SyncError.sendBlocked("A draft photo or video is missing or too large. Remove it or choose a smaller one and try again.")

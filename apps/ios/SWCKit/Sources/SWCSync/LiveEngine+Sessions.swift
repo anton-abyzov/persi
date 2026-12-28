@@ -614,6 +614,10 @@ extension LiveEngine {
     guard images.reduce(0, { $0 + $1.data.count }) <= PhotoAttachmentEncoder.maximumTotalBytes else {
       throw SyncError.sendBlocked("These photos are too large to send together. Send fewer at once.")
     }
+    // The system may clear temporary files while the app is suspended; say so instead of failing an upload twice.
+    guard images.allSatisfy({ $0.file.map(OutgoingMediaStore.holds) ?? true }) else {
+      throw SyncError.sendBlocked(OutgoingMediaStore.gone.errorDescription ?? "")
+    }
     guard images.allSatisfy({ !$0.isVideo || $0.sizeBytes <= MediaLimits.maximumVideoBytes }) else {
       throw SyncError.sendBlocked(VideoAttachmentEncoder.tooLong.errorDescription ?? "")
     }

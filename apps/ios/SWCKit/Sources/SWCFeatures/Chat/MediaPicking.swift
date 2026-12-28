@@ -96,7 +96,12 @@ private struct AttachmentPickers: ViewModifier {
         }
       }
       .fileImporter(isPresented: $showingFiles, allowedContentTypes: [.image, .movie], allowsMultipleSelection: true) { result in
-        guard case let .success(urls) = result, !urls.isEmpty else { return }
+        guard case let .success(urls) = result else {
+          // Closing Files without choosing is not a failure.
+          if case let .failure(error) = result, (error as? CocoaError)?.code != .userCancelled { onPicked([], 1, 0) }
+          return
+        }
+        guard !urls.isEmpty else { return }
         let taken = Array(urls.prefix(remaining))
         onLoading(true)
         Task {

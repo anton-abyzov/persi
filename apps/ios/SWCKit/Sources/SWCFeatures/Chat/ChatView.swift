@@ -1382,6 +1382,12 @@ private struct ChatScreen: View {
       defer { router.finishPhotoBatch(for: target) }
       let first = pendingImages.count
       for (offset, item) in picked.enumerated() {
+        // Another pick may have filled the message meanwhile: what is left is not prepared, and its staged copy goes.
+        guard MediaLimits.remaining(after: router.attachmentDrafts[target]?.count ?? 0) > 0 else {
+          if case let .video(staged) = item { OutgoingMediaStore.discard(staged) }
+          session.lastError = MediaLimits.tooMany
+          continue
+        }
         let index = first + offset + 1
         let prepared: Result<OutgoingMedia, Error>
         switch item {
@@ -1396,6 +1402,7 @@ private struct ChatScreen: View {
           if MediaLimits.remaining(after: router.attachmentDrafts[target]?.count ?? 0) > 0 {
             router.attachmentDrafts[target, default: []].append(media)
           } else {
+            OutgoingMediaStore.discard(media.file)
             session.lastError = MediaLimits.tooMany
           }
         case let .failure(error): session.lastError = error.localizedDescription

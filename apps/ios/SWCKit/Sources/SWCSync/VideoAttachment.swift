@@ -16,11 +16,30 @@ public enum OutgoingMediaStore {
     return url
   }()
 
+  /// The folder, made again if the system cleared temporary files while the app was suspended.
+  static func ensuredDirectory() -> URL {
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    return directory
+  }
+
+  /// Whether a staged video is still on this phone.
+  public static func holds(_ file: URL) -> Bool {
+    var isDirectory: ObjCBool = false
+    return FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory) && !isDirectory.boolValue
+  }
+
+  /// Removes a staged or prepared video that will not be sent.
+  public static func discard(_ file: URL?) {
+    if let file { try? FileManager.default.removeItem(at: file) }
+  }
+
+  public static let gone = PhotoAttachmentError(errorDescription: "A video is no longer on this phone. Remove it and attach it again.")
+
   /// Copies a file the system lends for a moment (a picker's export, a camera
   /// recording, a document from Files) to a place that outlives the callback.
   public static func stage(_ source: URL) throws -> URL {
     let ext = source.pathExtension.isEmpty ? "mov" : source.pathExtension.lowercased()
-    let staged = directory.appending(path: "\(UUID().uuidString).\(ext)")
+    let staged = ensuredDirectory().appending(path: "\(UUID().uuidString).\(ext)")
     try FileManager.default.copyItem(at: source, to: staged)
     return staged
   }
@@ -28,9 +47,10 @@ public enum OutgoingMediaStore {
   /// This phone's copy of an attachment, when it sent it since launch.
   public static func localFile(named name: String) -> URL? {
     // The name of someone else's attachment comes from the machine: only a bare file name is looked up.
-    guard !name.isEmpty, !name.hasPrefix("."), name == (name as NSString).lastPathComponent else { return nil }
+    guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains("\0"),
+          name == (name as NSString).lastPathComponent else { return nil }
     let url = directory.appending(path: name)
-    return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    return holds(url) ? url : nil
   }
 
   static func size(of url: URL) -> Int? {
@@ -63,12 +83,12 @@ public enum VideoAttachmentEncoder {
     let stem = "video-\(Int(now.timeIntervalSince1970))-\(index)-\(UUID().uuidString.prefix(4).lowercased())"
 
     if size <= maximumBytes, let kind = passthrough[staged.pathExtension.lowercased()] {
-      let file = OutgoingMediaStore.directory.appending(path: "\(stem).\(kind.ext)")
+      let file = OutgoingMediaStore.ensuredDirectory().appending(path: "\(stem).\(kind.ext)")
       try FileManager.default.moveItem(at: staged, to: file)
       return OutgoingMedia(id: UUID().uuidString, name: file.lastPathComponent, mimeType: kind.mimeType, file: file, sizeBytes: size, preview: preview)
     }
 
-    let file = OutgoingMediaStore.directory.appending(path: "\(stem).mp4")
+    let file = OutgoingMediaStore.ensuredDirectory().appending(path: "\(stem).mp4")
     // An export that failed says nothing about the video's length: only one that
     // was written, or estimated, over the limit moves on to a smaller size.
     var failed = false

@@ -90,6 +90,7 @@ import Testing
     #expect(OutgoingMediaStore.localFile(named: "video-1-1-abcd.mov") == file)
     #expect(OutgoingMediaStore.localFile(named: "../outgoing-media/video-1-1-abcd.mov") == nil)
     #expect(OutgoingMediaStore.localFile(named: "") == nil)
+    #expect(OutgoingMediaStore.localFile(named: "/") == nil)
     #expect(OutgoingMediaStore.localFile(named: "missing.mov") == nil)
   }
 
@@ -127,6 +128,11 @@ import Testing
     #expect(attachment["type"]?.stringValue == "file")
     #expect(attachment["id"]?.stringValue == "pending-vid-mov")
     #expect(attachment["mimeType"]?.stringValue == "video/quicktime")
+
+    // A staged file the system cleared is reported before anything is asked of the machine.
+    let lost = OutgoingMedia(id: "lost", name: "video-lost.mov", mimeType: "video/quicktime", file: OutgoingMediaStore.directory.appending(path: "video-lost.mov"), sizeBytes: 9, preview: Data())
+    await #expect(throws: (any Error).self) { try await h.engine.send("", images: [lost], to: thread) }
+    #expect(h.machine.payloads("attachments.createUploadUrl").count == 1)
 
     let asked = h.machine.payloads("attachments.createUploadUrl").count
     await #expect(throws: (any Error).self) {
