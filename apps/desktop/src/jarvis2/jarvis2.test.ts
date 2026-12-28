@@ -13,6 +13,7 @@ import { JARVIS2_SWIFT_SOURCES, Jarvis2NativeProcess } from "./Jarvis2NativeProc
 import {
   Jarvis2EngineLock,
   Jarvis2TurnEngine,
+  describeInstalledPersi,
   scaleClickActionToDisplayPoints,
 } from "./Jarvis2TurnEngine.ts";
 import { Jarvis2VoiceCoordinator } from "./Jarvis2VoiceCoordinator.ts";
@@ -90,9 +91,150 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
     expect(coordinator.state.mic).toBe("listening");
   });
 
+  it("finds the installed Persi without opening it, opens it only when asked, and keeps every Persi guard", async () => {
+    const harness = (persi: { readonly installed: boolean }) => {
+      const ops: string[] = [];
+      const executed: string[] = [];
+      let planned = 0;
+      let looked = 0;
+      const adapter = createMacHelperAdapter(
+        {
+          send: async (req) => {
+            ops.push(req.op);
+            if (req.op === "locate_persi") {
+              return persi.installed
+                ? {
+                    event: "response",
+                    id: req.id,
+                    ok: true,
+                    detail: "installed|path=/Applications/Persi.app|version=1.3.45|running=true",
+                  }
+                : { event: "response", id: req.id, ok: false, detail: "persi_not_installed" };
+            }
+            if (req.op === "open_persi") {
+              return persi.installed
+                ? { event: "response", id: req.id, ok: true, detail: "focused:Persi" }
+                : { event: "response", id: req.id, ok: false, detail: "persi_not_installed" };
+            }
+            return { event: "response", id: req.id, ok: true, detail: "ok" };
+          },
+        },
+        {
+          captureLook: async () => {
+            looked += 1;
+            return {
+              bundleId: "com.apple.Safari",
+              appName: "Safari",
+              windowTitle: "Start",
+              viewportWidth: 1512,
+              viewportHeight: 982,
+              axSummary: "",
+              hasScreenshot: false,
+              screenHash: "h1",
+              layoutOrientation: null,
+            };
+          },
+          screenFingerprint: async () => ({
+            bundleId: "com.apple.Safari",
+            appName: "Safari",
+            windowTitle: "Start",
+            screenHash: "h1",
+          }),
+          executeAction: async (action) => {
+            executed.push(action.id);
+            return { ok: true, detail: "ok" };
+          },
+        },
+      );
+      const { coordinator } = makeVoiceHarness();
+      const engine = new Jarvis2TurnEngine({
+        adapter,
+        voice: coordinator,
+        lock: new Jarvis2EngineLock(),
+        nowMs: () => 1_000,
+        speakReplies: false,
+        requestPlan: async () => {
+          planned += 1;
+          return {
+            replyText: "Approving.",
+            actions: [
+              { id: "p-open", kind: "open_app", targetApp: "Persi" },
+              { id: "p-click", kind: "click", targetApp: "Persi", x: 10, y: 10, label: "Approve" },
+            ],
+          };
+        },
+        awaitPhysicalApproval: async () => ({ approved: false, method: "cancelled" }),
+      });
+      return { engine, ops, executed, counts: () => ({ planned, looked }) };
+    };
+
+    // Discovery: reports where Persi is and opens nothing.
+    const find = harness({ installed: true });
+    const found = await find.engine.handleUtterance("find Persi");
+    expect(found.status).toBe("completed_instant");
+    expect(found.replyText).toBe(
+      'Persi 1.3.45 is installed at /Applications/Persi.app and is running. Say "open Persi" to bring it forward.',
+    );
+    expect(found.executedActionIds).toEqual([]);
+    expect(find.ops).toEqual(["locate_persi"]);
+    expect(find.executed).toEqual([]);
+    expect(find.counts()).toEqual({ planned: 0, looked: 0 });
+
+    // Explicit launch: only the installed-Persi step, no screen read, no planner, nothing after it.
+    const open = harness({ installed: true });
+    const opened = await open.engine.handleUtterance("Open Persi");
+    expect(opened.status).toBe("completed_instant");
+    expect(opened.replyText).toBe("Opened Persi.");
+    expect(opened.executedActionIds).toEqual(["instant-open-persi"]);
+    expect(open.ops).toEqual(["open_persi"]);
+    expect(open.ops).not.toContain("open_app");
+    expect(open.counts()).toEqual({ planned: 0, looked: 0 });
+
+    // Not installed: says so, and never falls back to opening an app by name.
+    const missing = harness({ installed: false });
+    expect((await missing.engine.handleUtterance("open Persi")).replyText).toBe(
+      "I could not find the installed Persi app in Applications.",
+    );
+    expect((await missing.engine.handleUtterance("where is Persi")).status).toBe("action_failed");
+    expect(missing.ops).toEqual(["open_persi", "locate_persi"]);
+
+    // Lookalikes meet the self-control block and reach no helper step.
+    const look = harness({ installed: true });
+    for (const said of ["open Persi Dev", "open Persi settings", "focus Persi approvals"]) {
+      const outcome = await look.engine.handleUtterance(said);
+      expect(outcome.status, said).toBe("denied_approval");
+      expect(outcome.replyText).toBe(
+        "Actions targeting Persi's own windows or approval controls are blocked.",
+      );
+    }
+    expect(look.ops).toEqual([]);
+
+    // Compound requests go to the planner, and its Persi steps (launch and approval click) are blocked.
+    const compound = harness({ installed: true });
+    const outcome = await compound.engine.handleUtterance("open Persi and approve the request");
+    expect(compound.counts().planned).toBe(1);
+    expect(outcome.status).toBe("denied_approval");
+    expect(outcome.replyText).toBe(
+      "Actions targeting Persi's own windows or approval controls are blocked.",
+    );
+    expect(compound.executed).toEqual([]);
+    expect(compound.ops).not.toContain("open_persi");
+    expect(compound.ops).not.toContain("open_app");
+
+    expect(
+      describeInstalledPersi("find_persi", {
+        ok: true,
+        detail: "installed|path=/Users/someone/Applications/Persi.app|version=1.3.46|running=false",
+      }),
+    ).toBe(
+      'Persi 1.3.46 is installed at /Users/someone/Applications/Persi.app. Say "open Persi" to bring it forward.',
+    );
+  });
+
   it("unwraps real server { action, safety }[] plan responses and executes scaled clicks end-to-end", async () => {
     const { coordinator } = makeVoiceHarness();
-    const executedActions: Array<{ id: string; x?: number | undefined; y?: number | undefined }> = [];
+    const executedActions: Array<{ id: string; x?: number | undefined; y?: number | undefined }> =
+      [];
 
     const adapter = createMacHelperAdapter(
       {
@@ -120,7 +262,12 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
           windowTitle: "Scene.blend",
           screenHash: "hash1111",
         }),
-        elementAtPoint: async () => ({ role: "AXButton", title: "Add Cube", ownerAppName: "Blender", ownerBundleId: "org.blenderfoundation.blender" }),
+        elementAtPoint: async () => ({
+          role: "AXButton",
+          title: "Add Cube",
+          ownerAppName: "Blender",
+          ownerBundleId: "org.blenderfoundation.blender",
+        }),
         executeAction: async (action) => {
           executedActions.push({ id: action.id, x: action.x, y: action.y });
           return { ok: true, detail: "clicked" };
@@ -216,7 +363,12 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
           windowTitle: "Scene.blend",
           screenHash: "blender-1",
         }),
-        elementAtPoint: async () => ({ role: "AXButton", title: "Add Cube", ownerAppName: "Blender", ownerBundleId: "org.blenderfoundation.blender" }),
+        elementAtPoint: async () => ({
+          role: "AXButton",
+          title: "Add Cube",
+          ownerAppName: "Blender",
+          ownerBundleId: "org.blenderfoundation.blender",
+        }),
         executeAction: async (action) => {
           executed.push(action.id);
           return { ok: true, detail: "done" };
@@ -246,7 +398,9 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
                 windowTitle: "Scene.blend",
                 viewportWidth: 1512,
                 viewportHeight: 982,
-                regions: [{ zone: "canvas", label: "3D Viewport", x: 0, y: 60, width: 1100, height: 800 }],
+                regions: [
+                  { zone: "canvas", label: "3D Viewport", x: 0, y: 60, width: 1100, height: 800 },
+                ],
                 summary: "Blender 3D Viewport + Properties sidebar",
                 capturedAtMs: 5_010,
               }
@@ -498,7 +652,11 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
 
     const win = createPlatformAdapterForHost("win32");
     const linux = createPlatformAdapterForHost("linux");
-    expect(win.rollout).toMatchObject({ platform: "windows", priorityRank: 2, status: "planned_next" });
+    expect(win.rollout).toMatchObject({
+      platform: "windows",
+      priorityRank: 2,
+      status: "planned_next",
+    });
     expect(linux.rollout).toMatchObject({
       platform: "linux",
       priorityRank: 3,
@@ -613,7 +771,9 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
       nowMs: () => 1_000,
       requestPlan: async () => ({
         replyText: "Refreshing.",
-        actions: [{ id: "spoof-1", kind: "click", targetApp: "Safari", label: "Refresh", x: 100, y: 100 }],
+        actions: [
+          { id: "spoof-1", kind: "click", targetApp: "Safari", label: "Refresh", x: 100, y: 100 },
+        ],
       }),
       awaitPhysicalApproval: async (_action, _reason, _signal, summary) => {
         if (summary) seenSummaries.push(summary);
@@ -637,7 +797,9 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
       nowMs: () => 2_000,
       requestPlan: async () => ({
         replyText: "Click.",
-        actions: [{ id: "persi-1", kind: "click", targetApp: "Safari", label: "Refresh", x: 200, y: 100 }],
+        actions: [
+          { id: "persi-1", kind: "click", targetApp: "Safari", label: "Refresh", x: 200, y: 100 },
+        ],
       }),
       awaitPhysicalApproval: async () => ({ approved: true, method: "physical_click" }),
     });
@@ -770,12 +932,18 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
   });
 
   it("sends request_voice_permissions with extended user-prompt timeout and handles every voice permission state via fakes", async () => {
-    const sent: Array<{ readonly op: string; readonly includeSpeech?: boolean; readonly timeoutMs?: number }> = [];
+    const sent: Array<{
+      readonly op: string;
+      readonly includeSpeech?: boolean;
+      readonly timeoutMs?: number;
+    }> = [];
     const adapter = createMacHelperAdapter({
       send: async (req, opts) => {
         sent.push({
           op: req.op,
-          ...(req.op === "request_voice_permissions" && req.includeSpeech !== undefined ? { includeSpeech: req.includeSpeech } : {}),
+          ...(req.op === "request_voice_permissions" && req.includeSpeech !== undefined
+            ? { includeSpeech: req.includeSpeech }
+            : {}),
           ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
         });
         return {

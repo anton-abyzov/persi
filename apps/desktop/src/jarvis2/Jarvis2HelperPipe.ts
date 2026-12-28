@@ -59,6 +59,10 @@ export const JARVIS2_VOICE_PERMISSION_PROMPT_TIMEOUT_MS = 120_000;
 export interface Jarvis2PlatformAdapter {
   readonly rollout: Jarvis2PlatformRollout;
   readonly openApp: (canonicalApp: string) => Promise<Jarvis2ExecutionReceipt>;
+  /** Where the installed Persi release is, checked by bundle id. Opens nothing. */
+  readonly locatePersi?: () => Promise<Jarvis2ExecutionReceipt>;
+  /** Launches or brings forward only the installed Persi release, checked by bundle id. */
+  readonly openPersi?: () => Promise<Jarvis2ExecutionReceipt>;
   readonly captureLook: (
     includeAx: boolean,
     options?: { readonly includeScreenshot?: boolean },
@@ -122,6 +126,8 @@ export function createMacHelperAdapter(
       });
       return asReceipt(event);
     },
+    locatePersi: async () => asReceipt(await transport.send({ id: nextId(), op: "locate_persi" })),
+    openPersi: async () => asReceipt(await transport.send({ id: nextId(), op: "open_persi" })),
     captureLook: async (includeAx, lookOptions) => {
       if (options?.captureLook !== undefined) {
         return options.captureLook(includeAx, lookOptions);
@@ -160,12 +166,17 @@ export function createMacHelperAdapter(
           windowTitle: payload.windowTitle,
           viewportWidth: payload.viewportWidth,
           viewportHeight: payload.viewportHeight,
-          ...(payload.displayOriginX !== undefined ? { displayOriginX: payload.displayOriginX } : {}),
-          ...(payload.displayOriginY !== undefined ? { displayOriginY: payload.displayOriginY } : {}),
+          ...(payload.displayOriginX !== undefined
+            ? { displayOriginX: payload.displayOriginX }
+            : {}),
+          ...(payload.displayOriginY !== undefined
+            ? { displayOriginY: payload.displayOriginY }
+            : {}),
           ...(payload.imageWidth !== undefined ? { imageWidth: payload.imageWidth } : {}),
           ...(payload.imageHeight !== undefined ? { imageHeight: payload.imageHeight } : {}),
           axSummary: payload.axSummary,
-          hasScreenshot: typeof payload.screenshotBase64 === "string" && payload.screenshotBase64.length > 0,
+          hasScreenshot:
+            typeof payload.screenshotBase64 === "string" && payload.screenshotBase64.length > 0,
           layoutOrientation,
           screenHash: payload.screenHash,
           screenshotBase64: payload.screenshotBase64 ?? null,
@@ -191,7 +202,12 @@ export function createMacHelperAdapter(
         id: nextId(),
         op: "screen_fingerprint",
       });
-      if (event.event === "response" && event.ok && event.look !== undefined && event.look !== null) {
+      if (
+        event.event === "response" &&
+        event.ok &&
+        event.look !== undefined &&
+        event.look !== null
+      ) {
         return {
           bundleId: event.look.bundleId,
           appName: event.look.appName,
@@ -211,7 +227,12 @@ export function createMacHelperAdapter(
         x,
         y,
       });
-      if (event.event === "response" && event.ok && event.element !== undefined && event.element !== null) {
+      if (
+        event.event === "response" &&
+        event.ok &&
+        event.element !== undefined &&
+        event.element !== null
+      ) {
         return event.element;
       }
       return null;
@@ -221,7 +242,11 @@ export function createMacHelperAdapter(
         id: nextId(),
         op: "permissions",
       });
-      if (event.event === "response" && event.permissions !== undefined && event.permissions !== null) {
+      if (
+        event.event === "response" &&
+        event.permissions !== undefined &&
+        event.permissions !== null
+      ) {
         return event.permissions;
       }
       return null;
@@ -320,7 +345,9 @@ export function createMacHelperAdapter(
   };
 }
 
-function createPlannedPlatformStub(platform: Exclude<Jarvis2Platform, "macos">): Jarvis2PlatformAdapter {
+function createPlannedPlatformStub(
+  platform: Exclude<Jarvis2Platform, "macos">,
+): Jarvis2PlatformAdapter {
   const rollout = platformRolloutFor(platform === "windows" ? "win32" : "linux");
   const notReady = `Jarvis 2 on ${platform} is ${rollout.status} (priority #${rollout.priorityRank}; Mac ships first).`;
   return {

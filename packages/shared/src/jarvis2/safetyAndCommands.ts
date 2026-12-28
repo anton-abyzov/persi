@@ -486,7 +486,8 @@ export function classifyJarvis2Action(
       if (/[\r\n]/.test(text)) {
         return {
           decision: "confirm_physical_click",
-          reason: "Text containing Return/newline can submit or execute commands; physical click required.",
+          reason:
+            "Text containing Return/newline can submit or execute commands; physical click required.",
           voiceApprovalAllowed: false,
         };
       }
@@ -536,7 +537,8 @@ export function classifyJarvis2Action(
       ) {
         return {
           decision: "confirm_physical_click",
-          reason: "Control label indicates a high-impact or irreversible step; physical click required.",
+          reason:
+            "Control label indicates a high-impact or irreversible step; physical click required.",
           voiceApprovalAllowed: false,
         };
       }
@@ -545,7 +547,8 @@ export function classifyJarvis2Action(
         if (role.length === 0 && cleanPointerTitle.length === 0) {
           return {
             decision: "confirm_physical_click",
-            reason: "No verified Accessibility control at click coordinates; physical click required.",
+            reason:
+              "No verified Accessibility control at click coordinates; physical click required.",
             voiceApprovalAllowed: false,
           };
         }
@@ -589,7 +592,10 @@ export function classifyJarvis2Action(
           reason: `Allowlisted focus/disclosure control (${role}).`,
         };
       }
-      if (matchesAnyApp(effectiveApps, SAFE_NATIVE_NAV_APP_PATTERNS) && SAFE_NAVIGATION_ROLES.has(role)) {
+      if (
+        matchesAnyApp(effectiveApps, SAFE_NATIVE_NAV_APP_PATTERNS) &&
+        SAFE_NAVIGATION_ROLES.has(role)
+      ) {
         return {
           decision: "harmless_immediate",
           reason: `Allowlisted native navigation control (${role} "${effectiveLabel}").`,
@@ -651,9 +657,7 @@ function escapeJarvis2ApprovalText(value: string): string {
       UNICODE_FORMAT_CHAR_PATTERN.test(ch)
     ) {
       out +=
-        code <= 0xffff
-          ? `\\u${code.toString(16).padStart(4, "0")}`
-          : `\\u{${code.toString(16)}}`;
+        code <= 0xffff ? `\\u${code.toString(16).padStart(4, "0")}` : `\\u{${code.toString(16)}}`;
     } else {
       out += ch;
     }
@@ -709,6 +713,10 @@ export function formatJarvis2ApprovalSummary(
 export type Jarvis2InstantCommand =
   | { readonly kind: "stop"; readonly matched: string }
   | { readonly kind: "open_app"; readonly appName: string; readonly canonicalApp: string }
+  /** "open Persi": launch or bring forward the installed Persi app, and nothing else. */
+  | { readonly kind: "open_persi"; readonly appName: string }
+  /** "find Persi": report where the installed Persi app is, without opening it. */
+  | { readonly kind: "find_persi"; readonly appName: string }
   | { readonly kind: "ignore_filler" }
   | { readonly kind: "needs_planner"; readonly transcript: string };
 
@@ -717,6 +725,26 @@ const PURE_STOP_PATTERN =
   /^(stop|cancel|halt|abort|never\s*mind|stop\s+jarvis|jarvis\s+stop|stop\s+now|wait\s+stop)[.!?, ]*$/i;
 const OPEN_APP_PATTERN =
   /^(?:please\s+)?(?:open|launch|start|switch\s+to|focus)\s+([a-z0-9][a-z0-9 .+-]{0,48}?)[.!?, ]*$/i;
+
+/**
+ * The one protected app Jarvis 2 may launch: the installed Persi release. The helper accepts only
+ * this bundle id at /Applications/Persi.app or ~/Applications/Persi.app, never a development copy,
+ * a lookalike, a path or a link, and Jarvis 2 never acts inside Persi after opening it.
+ */
+export const JARVIS2_INSTALLED_PERSI = { name: "Persi", bundleId: "com.specweave.studio" } as const;
+
+/** The words name the Persi app itself: "Persi", "the Persi app". No other name, word or path. */
+export function isJarvis2PersiAppName(raw: string): boolean {
+  const cleaned = raw
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/[.!?,]+$/, "")
+    .toLowerCase();
+  return /^(?:the\s+)?persi(?:\s+app)?$/.test(cleaned);
+}
+
+const FIND_APP_PATTERN =
+  /^(?:please\s+)?(?:find|locate|where\s+is|where's|show\s+me\s+where)\s+(.{1,40}?)(?:\s+is)?[.!?, ]*$/i;
 
 const MAC_APP_ALIASES: Readonly<Record<string, string>> = {
   chrome: "Google Chrome",
@@ -783,6 +811,13 @@ export function parseInstantMacCommand(
     return { kind: "stop", matched: transcript };
   }
 
+  // "find Persi" only reports where it is installed. Anything more ("find Persi and open its
+  // settings") is not the Persi app's bare name and goes to the planner, which may not act in Persi.
+  const findMatch = FIND_APP_PATTERN.exec(transcript);
+  if (findMatch !== null && isJarvis2PersiAppName(findMatch[1] ?? "")) {
+    return { kind: "find_persi", appName: (findMatch[1] ?? "").trim() };
+  }
+
   // Multi-step requests ("Open Blender and add a cube") go to the visual planner.
   if (
     /\b(and|then|to|with|in|for|add|click|type|search|play|create|make|find)\b/i.test(
@@ -800,6 +835,9 @@ export function parseInstantMacCommand(
       rawApp.split(" ").length <= 4 &&
       !DISALLOWED_APP_PATH_PATTERN.test(rawApp)
     ) {
+      if (isJarvis2PersiAppName(rawApp)) {
+        return { kind: "open_persi", appName: rawApp };
+      }
       return {
         kind: "open_app",
         appName: rawApp,
@@ -927,6 +965,8 @@ export const Jarvis2NativeRequestSchema = Schema.Union([
   Schema.Struct({ id: Schema.String, op: Schema.Literal("resolve_app"), appName: Schema.String }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("open_app"), appName: Schema.String }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("focus_app"), appName: Schema.String }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("locate_persi") }),
+  Schema.Struct({ id: Schema.String, op: Schema.Literal("open_persi") }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("screen_fingerprint") }),
   Schema.Struct({
     id: Schema.String,
@@ -940,7 +980,12 @@ export const Jarvis2NativeRequestSchema = Schema.Union([
     x: Schema.Number,
     y: Schema.Number,
   }),
-  Schema.Struct({ id: Schema.String, op: Schema.Literal("click"), x: Schema.Number, y: Schema.Number }),
+  Schema.Struct({
+    id: Schema.String,
+    op: Schema.Literal("click"),
+    x: Schema.Number,
+    y: Schema.Number,
+  }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("type_text"), text: Schema.String }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("hotkey"), hotkey: Schema.String }),
   Schema.Struct({
@@ -1136,8 +1181,12 @@ export function parseJarvis2PlannerJson(rawText: string): Jarvis2ParsedPlannerOu
       ...(typeof rec.hotkey === "string" ? { hotkey: rec.hotkey } : {}),
       ...(typeof rec.x === "number" && Number.isFinite(rec.x) ? { x: rec.x } : {}),
       ...(typeof rec.y === "number" && Number.isFinite(rec.y) ? { y: rec.y } : {}),
-      ...(typeof rec.deltaX === "number" && Number.isFinite(rec.deltaX) ? { deltaX: rec.deltaX } : {}),
-      ...(typeof rec.deltaY === "number" && Number.isFinite(rec.deltaY) ? { deltaY: rec.deltaY } : {}),
+      ...(typeof rec.deltaX === "number" && Number.isFinite(rec.deltaX)
+        ? { deltaX: rec.deltaX }
+        : {}),
+      ...(typeof rec.deltaY === "number" && Number.isFinite(rec.deltaY)
+        ? { deltaY: rec.deltaY }
+        : {}),
       ...(typeof rec.irreversibleHint === "boolean"
         ? { irreversibleHint: rec.irreversibleHint }
         : {}),

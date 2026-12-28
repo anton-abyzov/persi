@@ -25,4 +25,4 @@ xcrun --sdk macosx swiftc -swift-version 5 -O -o "$BIN" "${SOURCES[@]}"
 "$BIN" --permissions
 "$BIN" --self-test
 
-printf '{"id":"t1","op":"ping"}\n{"id":"t2","op":"resolve_app","appName":"notes"}\n{"id":"t3","op":"permissions"}\n{"id":"t4","op":"shutdown"}\n' | "$BIN" --stdio
+printf '{"id":"t1","op":"ping"}\n{"id":"t2","op":"resolve_app","appName":"notes"}\n{"id":"t3","op":"permissions"}\n{"id":"t3b","op":"locate_persi"}\n{"id":"t4","op":"shutdown"}\n' | "$BIN" --stdio

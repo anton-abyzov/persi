@@ -95,6 +95,18 @@ private func runSelfTest() -> Int32 {
     assertEq(decodedApproval?.approvalId, "ap-1", "decode approvalId")
     assertEq(decodedApproval?.summary, "Click Send", "decode summary")
 
+    // 5b. Only the installed Persi release is accepted: exact path, no link, exact bundle id.
+    let home = "/Users/someone"
+    assertEq(Jarvis2InstalledPersi.accepts(path: "/Applications/Persi.app", resolvedPath: "/Applications/Persi.app", bundleIdentifier: "com.specweave.studio", home: home), true, "installed Persi accepted")
+    assertEq(Jarvis2InstalledPersi.accepts(path: "/Users/someone/Applications/Persi.app", resolvedPath: "/Users/someone/Applications/Persi.app", bundleIdentifier: "com.specweave.studio", home: home), true, "user Applications Persi accepted")
+    assertEq(Jarvis2InstalledPersi.accepts(path: "/Applications/Persi.app", resolvedPath: "/Applications/Persi.app", bundleIdentifier: "com.specweave.studio.dev.jarvis2preview.hands", home: home), false, "development copy refused")
+    assertEq(Jarvis2InstalledPersi.accepts(path: "/Applications/Persi.app", resolvedPath: "/Applications/Persi.app", bundleIdentifier: "com.example.persi", home: home), false, "lookalike bundle id refused")
+    assertEq(Jarvis2InstalledPersi.accepts(path: "/Applications/Persi.app", resolvedPath: "/Applications/Persi.app", bundleIdentifier: nil, home: home), false, "missing bundle id refused")
+    assertEq(Jarvis2InstalledPersi.accepts(path: "/Applications/Persi.app", resolvedPath: "/tmp/evil/Persi.app", bundleIdentifier: "com.specweave.studio", home: home), false, "symlinked Persi refused")
+    assertEq(Jarvis2InstalledPersi.accepts(path: "/Applications/Persi (Dev).app", resolvedPath: "/Applications/Persi (Dev).app", bundleIdentifier: "com.specweave.studio", home: home), false, "other path refused")
+    assertEq(Jarvis2InstalledPersi.accepts(path: "/tmp/Persi.app", resolvedPath: "/tmp/Persi.app", bundleIdentifier: "com.specweave.studio", home: home), false, "arbitrary folder refused")
+    assertEq(Jarvis2Json.decodeRequest("{\"id\":\"p1\",\"op\":\"locate_persi\"}")?.op, "locate_persi", "decode locate_persi")
+
     // 6. AX coordinate space alignment (screenshot pixels vs secondary-display local points)
     let primaryDisplay = Jarvis2CaptureAndAX.DisplayInfo(displayId: 1, originX: 0, originY: 0, width: 1512, height: 982)
     let axBtn = [Jarvis2RawElement(role: "AXButton", label: "Refresh", frame: Jarvis2Rect(x: 1000, y: 491, width: 100, height: 40))]
@@ -406,6 +418,12 @@ private func runStdioLoop() -> Int32 {
                     let installed = Jarvis2AppResolver.applicationBundleExists(named: resolved.canonicalName)
                     Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: true, detail: "\(resolved.canonicalName)|installed=\(installed)"))
                 }
+            case "locate_persi":
+                let res = Jarvis2InstalledPersi.locate()
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
+            case "open_persi":
+                let res = Jarvis2InstalledPersi.open()
+                Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))
             case "open_app", "focus_app":
                 let res = Jarvis2InputAndApps.openOrFocusApp(named: req.appName ?? "")
                 Jarvis2Json.emit(Jarvis2NativeResponse(id: req.id, ok: res.ok, detail: res.detail))

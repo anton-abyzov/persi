@@ -27,6 +27,7 @@ import {
   type Jarvis2TakeoverReason,
 } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
 import type {
+  Jarvis2ExecutionReceipt,
   Jarvis2PlatformAdapter,
   Jarvis2ScreenFingerprint,
   Jarvis2ScreenLook,
@@ -183,7 +184,12 @@ export function scaleClickActionToDisplayPoints(
   action: Jarvis2ProposedAction,
   look: Pick<
     Jarvis2ScreenLook,
-    "viewportWidth" | "viewportHeight" | "displayOriginX" | "displayOriginY" | "imageWidth" | "imageHeight"
+    | "viewportWidth"
+    | "viewportHeight"
+    | "displayOriginX"
+    | "displayOriginY"
+    | "imageWidth"
+    | "imageHeight"
   >,
 ): Jarvis2ProposedAction {
   if (action.kind !== "click" || action.x === undefined || action.y === undefined) {
@@ -223,7 +229,9 @@ export class Jarvis2TurnEngine {
   private readonly speakReplies: boolean;
   private readonly layoutCache: Jarvis2LayoutCache;
   private readonly nowMs: () => number;
-  private readonly onSessionStop: ((reason: Jarvis2TakeoverReason) => Promise<void> | void) | undefined;
+  private readonly onSessionStop:
+    | ((reason: Jarvis2TakeoverReason) => Promise<void> | void)
+    | undefined;
   private readonly requestPlan: (input: {
     readonly transcript: string;
     readonly look: Jarvis2ScreenLook;
@@ -310,6 +318,46 @@ export class Jarvis2TurnEngine {
     } catch {
       // ignore
     }
+  }
+
+  /**
+   * "find Persi" reports where the installed app is; "open Persi" launches or brings it forward.
+   * Either way the turn ends here: no screen is read and nothing is clicked, typed or pressed
+   * inside Persi, so its own windows and approval controls stay out of reach.
+   */
+  private async handleInstalledPersi(
+    kind: "find_persi" | "open_persi",
+    signal: AbortSignal,
+    startMs: number,
+  ): Promise<Jarvis2TurnOutcome> {
+    const step = kind === "find_persi" ? this.adapter.locatePersi : this.adapter.openPersi;
+    const receipt: Jarvis2ExecutionReceipt =
+      step === undefined
+        ? { ok: false, detail: "persi_lookup_unavailable" }
+        : await step().catch((error: unknown) => ({
+            ok: false,
+            detail: error instanceof Error ? error.message : String(error),
+          }));
+    if (signal.aborted || this.sessionHalted) {
+      return {
+        status: "halted_takeover",
+        executedActionIds: [],
+        usedLayoutCache: false,
+        replyText: "",
+        takeoverReason: this.haltedReason ?? "stop_button",
+        timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
+      };
+    }
+    const reply = describeInstalledPersi(kind, receipt);
+    await this.maybeSpeak(reply, signal);
+    const actionId = kind === "find_persi" ? "instant-find-persi" : "instant-open-persi";
+    return {
+      status: receipt.ok ? "completed_instant" : "action_failed",
+      executedActionIds: receipt.ok && kind === "open_persi" ? [actionId] : [],
+      usedLayoutCache: false,
+      replyText: reply,
+      timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
+    };
   }
 
   async handleUtterance(
@@ -421,6 +469,12 @@ export class Jarvis2TurnEngine {
     });
 
     try {
+      if (
+        (instant.kind === "find_persi" || instant.kind === "open_persi") &&
+        this.textParser !== "planner-direct"
+      ) {
+        return await this.handleInstalledPersi(instant.kind, turnController.signal, startMs);
+      }
       if (instant.kind === "open_app" && this.textParser !== "planner-direct") {
         const instantVerdict = classifyJarvis2Action({
           id: `instant-open-${instant.canonicalApp}`,
@@ -746,4 +800,35 @@ export class Jarvis2TurnEngine {
       }
     }
   }
+}
+
+/** The helper's detail is `installed|path=<path>|version=<v>|running=<bool>` or a reason. */
+export function describeInstalledPersi(
+  kind: "find_persi" | "open_persi",
+  receipt: Jarvis2ExecutionReceipt,
+): string {
+  if (!receipt.ok) {
+    if (receipt.detail.startsWith("persi_not_installed")) {
+      return "I could not find the installed Persi app in Applications.";
+    }
+    return kind === "find_persi"
+      ? `I could not look up Persi: ${receipt.detail}`
+      : `Could not open Persi: ${receipt.detail}`;
+  }
+  if (kind === "open_persi") return "Opened Persi.";
+  const fields = new Map(
+    receipt.detail
+      .split("|")
+      .slice(1)
+      .map((part) => {
+        const at = part.indexOf("=");
+        return [part.slice(0, at), part.slice(at + 1)] as const;
+      }),
+  );
+  const path = fields.get("path") ?? "Applications";
+  const version = fields.get("version");
+  const running = fields.get("running") === "true";
+  return `Persi${version ? ` ${version}` : ""} is installed at ${path}${
+    running ? " and is running" : ""
+  }. Say "open Persi" to bring it forward.`;
 }
