@@ -104,4 +104,15 @@ export const machineAccessDe: PhraseCatalog = {
     "Abgelaufen. Prüfe eine neue Freigabe über „Erlauben…“ auf der Karte von {machine}.",
   "Add a management key. You can allow agent work separately.":
     "Füge einen Verwaltungsschlüssel hinzu. Du kannst die Arbeit von Agenten separat erlauben.",
+  "Chosen sign-ins": "Ausgewählte Anmeldungen",
+  "This removes these limits on {to}: {limits}.":
+    "Diese Einschränkungen auf {to} entfallen: {limits}.",
+  "Remove limits and allow": "Einschränkungen aufheben und erlauben",
+  "Stop {from} starting work on {to}?": "Soll {from} keine Arbeit mehr auf {to} starten dürfen?",
+  "To undo, choose Allow… on {machine}’s card.":
+    "Wähle zum Rückgängigmachen auf der Karte von {machine} „Erlauben…“.",
+  "{machine} now answers at its new address. Agent access is unchanged.":
+    "{machine} antwortet unter der neuen Adresse. Der Agentenzugriff bleibt gleich.",
+  "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.":
+    "{from} sendet keine Arbeit mehr. {to} hat nicht geantwortet. Der Zugriff bleibt dort bis zum Ablauf aufgeführt. Widerrufe ihn auf {to} unter Einstellungen > Maschinen > Wer hier Arbeit ausführen darf.",
 };

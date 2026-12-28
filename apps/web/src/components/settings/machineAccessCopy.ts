@@ -28,6 +28,7 @@ export function workAccessResult(
   grant: WorkAccessResult,
   locale: string,
   tx: TranslatePhrase,
+  alreadyAllowed = false,
 ) {
   const lasts = grant.renewable
     ? tx("renews by itself")
@@ -42,7 +43,9 @@ export function workAccessResult(
       : null;
   const level = grant.access ? tx(accessLabel(grant.access)) : tx("Allowed");
   return {
-    title: tx("{from} can now start work on {to}", { from, to }),
+    title: alreadyAllowed
+      ? tx("{from} can start work on {to}", { from, to })
+      : tx("{from} can now start work on {to}", { from, to }),
     description: lasts ? `${level} · ${lasts}` : level,
   };
 }

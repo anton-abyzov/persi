@@ -102,4 +102,14 @@ export const machineAccessJa: PhraseCatalog = {
     "期限切れです。{machine} のカードで「許可…」を選び、新しい権限を確認してください。",
   "Add a management key. You can allow agent work separately.":
     "管理キーを追加します。エージェントの作業は別途許可できます。",
+  "Chosen sign-ins": "選択したサインイン",
+  "This removes these limits on {to}: {limits}.": "{to} の次の制限が解除されます：{limits}。",
+  "Remove limits and allow": "制限を解除して許可",
+  "Stop {from} starting work on {to}?": "{from} が {to} で作業を開始できないようにしますか？",
+  "To undo, choose Allow… on {machine}’s card.":
+    "元に戻すには、{machine} のカードで「許可…」を選びます。",
+  "{machine} now answers at its new address. Agent access is unchanged.":
+    "{machine} が新しいアドレスで応答しています。エージェントのアクセス権に変更はありません。",
+  "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.":
+    "{from} は作業の送信を停止しました。{to} から応答がありません。有効期限までアクセス権が表示されます。{to} の「設定 > マシン > ここで作業を実行できるマシン」で取り消してください。",
 };

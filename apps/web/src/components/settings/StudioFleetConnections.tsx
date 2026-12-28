@@ -316,8 +316,13 @@ export function StudioFleetConnections({
               to: addedName,
             })
           : result.previousUrl
-            ? `${addedName} now answers at its new address. Workers allowed there carry over.`
-            : `Renewed ${addedName}.`,
+            ? txNow("{machine} now answers at its new address. Agent access is unchanged.", {
+                machine: addedName,
+              })
+            : txNow("{from} can manage {to}. Agent access is unchanged.", {
+                from: hereLabel,
+                to: addedName,
+              }),
       );
     } catch (failure) {
       setError(actionError(failure));
@@ -362,7 +367,10 @@ export function StudioFleetConnections({
           });
         if (stopped.remoteSessionKept)
           setNotice(
-            `Workers are stopped here. ${machine.label} could not be told, so its access stays listed there until it expires; revoke it on ${machine.label} under Settings > Machines > Who can run work here.`,
+            txNow(
+              "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.",
+              { from: hereLabel, to: machine.label },
+            ),
           );
       } else {
         const allowed = await allowStudioFleetWorkers(environmentId, {
@@ -376,7 +384,14 @@ export function StudioFleetConnections({
         if (!failure) {
           toastManager.add({
             type: "success",
-            ...workAccessResult(hereLabel, machine.label, allowed.workers, locale, txNow),
+            ...workAccessResult(
+              hereLabel,
+              machine.label,
+              allowed.workers,
+              locale,
+              txNow,
+              workersAllowed(machine.workers),
+            ),
           });
         }
         // The list may have been read again since the press: the answer replaces what it says now.

@@ -1,5 +1,6 @@
 import { renderRich } from "../../i18n/rich";
 import { useLocale, useTx } from "../../i18n";
+import { formatTime } from "./machineWorkGrants.logic";
 import { workersAllowed } from "./machineDirections.logic";
 import { actionError, beginMachineAction, useMachineAction, workKey } from "./machineAction";
 import { useState } from "react";
@@ -8,7 +9,10 @@ import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
 } from "@specweave-studio/contracts";
-import type { StudioFleetWorkerAccess } from "@specweave-studio/contracts/studioFleet";
+import type {
+  StudioFleetWorkerAccess,
+  StudioWorkGrant,
+} from "@specweave-studio/contracts/studioFleet";
 import { isElectron } from "../../env";
 import { useEnvironmentScope } from "../../state/session";
 import {
@@ -213,6 +217,8 @@ export interface IncomingWorkerAllowInput {
    * line over through its Connect sign-in.
    */
   accountJoin?: boolean | undefined;
+  /** Rejoining must not silently switch a previous work level to the default. */
+  previous?: StudioWorkGrant | undefined;
   /** The cap, when the caller keeps it across choices; kept here otherwise. */
   access?: StudioFleetWorkerAccess | undefined;
   onAccessChange?: ((access: StudioFleetWorkerAccess) => void) | undefined;
@@ -243,6 +249,7 @@ export function useIncomingWorkerAllow({
   serverReaches = false,
   accountJoin,
   confirm,
+  previous,
   access: controlledAccess,
   onAccessChange,
   onPendingChange,
@@ -253,8 +260,11 @@ export function useIncomingWorkerAllow({
   const manageHere = useEnvironmentScope(here, AuthAccessWriteScope);
   const manageThere = useEnvironmentScope(coordinator, AuthAccessWriteScope);
   const operateThere = useEnvironmentScope(coordinator, AuthOrchestrationOperateScope);
-  const [ownAccess, setOwnAccess] = useState<StudioFleetWorkerAccess>(DEFAULT_FLEET_WORKER_ACCESS);
-  const access = controlledAccess ?? ownAccess;
+  const [ownAccess, setOwnAccess] = useState<StudioFleetWorkerAccess | null>(null);
+  const access =
+    controlledAccess ??
+    ownAccess ??
+    (previous ? (previous.runtimeCap ?? "approval-required") : DEFAULT_FLEET_WORKER_ACCESS);
   const setAccess = (next: StudioFleetWorkerAccess) => {
     setOwnAccess(next);
     onAccessChange?.(next);
@@ -317,7 +327,22 @@ export function useIncomingWorkerAllow({
     setPending(true);
     setError(null);
     try {
-      if (confirm !== false) {
+      // A management pairing normalizes the destination policy to every project
+      // and sign-in with no end date. Even first run needs an explicit choice here.
+      const limits = [
+        previous?.projects?.kind === "linked"
+          ? tx("Linked projects")
+          : previous?.projects?.kind === "listed"
+            ? tx("Chosen projects")
+            : null,
+        previous?.accounts?.kind === "none"
+          ? tx("No sign-ins")
+          : previous?.accounts?.kind === "listed"
+            ? tx("Chosen sign-ins")
+            : null,
+        previous?.endsAt ? tx("until {date}", { date: formatTime(previous.endsAt) }) : null,
+      ].filter(Boolean);
+      if (confirm !== false || limits.length) {
         const cap =
           FLEET_WORKER_ACCESS_CHOICES.find((choice) => choice.value === access)?.label ?? access;
         const confirmed = await requestConfirmDialog(
@@ -333,11 +358,22 @@ export function useIncomingWorkerAllow({
             }),
             reverseUnchanged(coordinatorLabel, hereLabel, tx),
             managementAccess(coordinatorLabel, hereLabel, tx),
+            ...(limits.length
+              ? [
+                  tx("This removes these limits on {to}: {limits}.", {
+                    to: hereLabel,
+                    limits: limits.join(" · "),
+                  }),
+                ]
+              : []),
             tx("This allows every project and sign-in on {to} and clears previous limits.", {
               to: hereLabel,
             }),
             secretAccess(tx),
           ].join("\n"),
+          limits.length
+            ? { variant: "destructive", confirmLabel: tx("Remove limits and allow") }
+            : undefined,
         );
         if (confirmed !== true) return;
       }

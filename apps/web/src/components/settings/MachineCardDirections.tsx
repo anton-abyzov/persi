@@ -70,6 +70,7 @@ export type GrantChange =
 export function useWorkGrantChanges(
   environmentId: EnvironmentId | null,
   grants: ReturnType<typeof useMachineWorkGrants>,
+  here: string,
 ) {
   const tx = useTx();
   const { snapshot } = grants;
@@ -107,10 +108,16 @@ export function useWorkGrantChanges(
     setPending(next.input.coordinatorEnvironmentId);
     try {
       if (next.action === "revoke") {
-        const label = before?.machineLabel ?? "this machine";
+        const label = before?.machineLabel ?? tx("this machine");
         // Fail closed: no mounted confirm host means no revoke.
         const confirmed = await requestConfirmDialog(
-          `Stop ${label}?\n${label} can no longer start work here. Threads it started here stop in 2 minutes; their worktrees and changes stay. To undo, choose Allow… on its card.`,
+          [
+            tx("Stop {from} starting work on {to}?", { from: label, to: here }),
+            tx(
+              "Refuses new work at once. Threads it started here stop in 2 minutes; their worktrees and changes stay.",
+            ),
+            tx("To undo, choose Allow… on {machine}’s card.", { machine: label }),
+          ].join("\n"),
           { variant: "destructive" },
         );
         if (confirmed !== true) return;
@@ -136,9 +143,19 @@ export function useWorkGrantChanges(
         });
       } else if (next.action === "revoke" && changed.status === "revoked")
         setNotice(
-          changed.runningThreads > 0 && changed.interruptAt
-            ? `${label} can no longer start work here. Its ${changed.runningThreads} running thread${changed.runningThreads === 1 ? "" : "s"} stop at ${formatTime(changed.interruptAt)}.`
-            : `${label} can no longer start work here.`,
+          [
+            tx("{from} can't start work on {to}", { from: label, to: here }),
+            changed.runningThreads > 0 && changed.interruptAt
+              ? changed.runningThreads === 1
+                ? tx("1 running thread stops at {time}.", { time: formatTime(changed.interruptAt) })
+                : tx("{count} running threads stop at {time}.", {
+                    count: String(changed.runningThreads),
+                    time: formatTime(changed.interruptAt),
+                  })
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · "),
         );
       else if (workGrantNeedsRejoin(changed))
         setError(
@@ -150,7 +167,7 @@ export function useWorkGrantChanges(
         setError(
           tx("Could not verify agent access from {from} to {to}.", {
             from: label,
-            to: tx("this machine"),
+            to: here,
           }),
         );
       else setNotice(tx("Saved access for {machine}", { machine: label }));

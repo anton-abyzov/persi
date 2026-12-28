@@ -103,4 +103,14 @@ export const machineAccessEs: PhraseCatalog = {
     "Caducado. Elige «Permitir…» en la tarjeta de {machine} para revisar un nuevo permiso.",
   "Add a management key. You can allow agent work separately.":
     "Añade una clave de administración. Puedes permitir el trabajo de los agentes por separado.",
+  "Chosen sign-ins": "Inicios de sesión elegidos",
+  "This removes these limits on {to}: {limits}.": "Se eliminarán estos límites en {to}: {limits}.",
+  "Remove limits and allow": "Quitar límites y permitir",
+  "Stop {from} starting work on {to}?": "¿Impedir que {from} inicie trabajo en {to}?",
+  "To undo, choose Allow… on {machine}’s card.":
+    "Para deshacerlo, elige Permitir… en la tarjeta de {machine}.",
+  "{machine} now answers at its new address. Agent access is unchanged.":
+    "{machine} responde en su nueva dirección. El acceso de los agentes no cambia.",
+  "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.":
+    "{from} dejó de enviar trabajo. {to} no respondió. El acceso seguirá en la lista hasta que caduque. Revócalo en {to}, en Ajustes > Máquinas > Quién puede ejecutar trabajo aquí.",
 };

@@ -254,6 +254,7 @@ export function AccountJoinCardBody({
   );
   const allAllowed = others.size > 0 && [...others].every(granted);
   const chosen = candidates.find((environment) => environment.environmentId === selected);
+  const previous = snapshot.grants.find((grant) => grant.coordinatorEnvironmentId === selected);
   const here = environments.find((environment) => environment.environmentId === environmentId);
   async function choose(machine: JoinCardMachine) {
     if (opening || allowing || !canChooseJoinCardMachine(machine)) return;
@@ -436,8 +437,9 @@ export function AccountJoinCardBody({
           accountJoin={
             chosen.serverConfig?.environment.capabilities.fleetAccountJoinWorkers === true
           }
-          access={access}
-          onAccessChange={setAccess}
+          previous={previous}
+          access={previous ? undefined : access}
+          onAccessChange={previous ? undefined : setAccess}
           onPendingChange={setAllowing}
           // First-run setup: the card states what Allow gives, so it asks once.
           confirm={!firstRun}

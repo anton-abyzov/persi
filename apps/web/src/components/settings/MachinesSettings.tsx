@@ -77,7 +77,6 @@ export function MachinesSettingsPanel() {
   );
   const grants = { ...rawGrants, snapshot: labeledSnapshot };
   useGrantExpiryRefresh(rawGrants.snapshot, rawGrants.refresh);
-  const grantChanges = useWorkGrantChanges(fleet.primaryEnvironmentId, grants);
   const hereLabel = fleet.primaryEnvironmentId
     ? machineName(
         fleet.primaryEnvironmentId,
@@ -85,6 +84,7 @@ export function MachinesSettingsPanel() {
           "this machine",
       )
     : "this machine";
+  const grantChanges = useWorkGrantChanges(fleet.primaryEnvironmentId, grants, hereLabel);
   const projects = useProjects();
   const configs = useServerConfigs();
   // Read once: the page shows sign-ins, not countdowns, so it never ticks.

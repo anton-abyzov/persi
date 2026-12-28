@@ -102,4 +102,15 @@ export const machineAccessPt: PhraseCatalog = {
     "Acesso expirado. Escolha “Permitir…” no cartão de {machine} para revisar uma nova permissão.",
   "Add a management key. You can allow agent work separately.":
     "Adicione uma chave de administração. Você pode permitir o trabalho dos agentes separadamente.",
+  "Chosen sign-ins": "Logins escolhidos",
+  "This removes these limits on {to}: {limits}.":
+    "Estes limites em {to} serão removidos: {limits}.",
+  "Remove limits and allow": "Remover limites e permitir",
+  "Stop {from} starting work on {to}?": "Impedir que {from} inicie trabalho em {to}?",
+  "To undo, choose Allow… on {machine}’s card.":
+    "Para desfazer, escolha Permitir… no cartão de {machine}.",
+  "{machine} now answers at its new address. Agent access is unchanged.":
+    "{machine} responde no novo endereço. O acesso dos agentes continua igual.",
+  "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.":
+    "{from} parou de enviar trabalho. {to} não respondeu. O acesso ficará listado até expirar. Revogue-o em {to} em Ajustes > Máquinas > Quem pode executar trabalho aqui.",
 };

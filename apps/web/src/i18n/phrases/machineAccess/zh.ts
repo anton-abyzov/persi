@@ -94,4 +94,13 @@ export const machineAccessZh: PhraseCatalog = {
     "已过期。请在 {machine} 的卡片上选择“允许…”以查看新的授权。",
   "Add a management key. You can allow agent work separately.":
     "添加管理密钥。你可以单独允许智能体运行任务。",
+  "Chosen sign-ins": "已选登录账号",
+  "This removes these limits on {to}: {limits}.": "将移除 {to} 上的以下限制：{limits}。",
+  "Remove limits and allow": "移除限制并允许",
+  "Stop {from} starting work on {to}?": "阻止 {from} 在 {to} 上开始工作？",
+  "To undo, choose Allow… on {machine}’s card.": "如需撤销，请在 {machine} 的卡片上选择“允许…”。",
+  "{machine} now answers at its new address. Agent access is unchanged.":
+    "{machine} 已在新地址响应。智能体的访问权限不变。",
+  "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.":
+    "{from} 已停止发送任务。{to} 没有响应。访问权限到期前仍会显示在列表中。请在 {to} 的“设置 > 机器 > 谁可以在这里运行任务”中撤销权限。",
 };

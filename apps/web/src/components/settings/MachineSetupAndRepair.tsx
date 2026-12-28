@@ -205,6 +205,7 @@ export function AllowBack({
       <IncomingWorkerAction
         here={primaryEnvironmentId}
         coordinator={row.environmentId}
+        previous={row.workHere?.grant}
         hereLabel={hereLabel}
         coordinatorLabel={coordinatorLabel}
         connected={row.seen.state === "connected"}

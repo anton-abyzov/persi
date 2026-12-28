@@ -102,4 +102,14 @@ export const machineAccessKo: PhraseCatalog = {
     "만료되었습니다. {machine} 카드에서 ‘허용…’을 선택해 새 권한을 검토하세요.",
   "Add a management key. You can allow agent work separately.":
     "관리 키를 추가합니다. 에이전트 작업은 별도로 허용할 수 있습니다.",
+  "Chosen sign-ins": "선택한 로그인",
+  "This removes these limits on {to}: {limits}.": "{to}에서 다음 제한이 해제됩니다: {limits}.",
+  "Remove limits and allow": "제한 해제 및 허용",
+  "Stop {from} starting work on {to}?": "{from}에서 {to}의 작업을 시작하지 못하게 할까요?",
+  "To undo, choose Allow… on {machine}’s card.":
+    "되돌리려면 {machine} 카드에서 허용…을 선택하세요.",
+  "{machine} now answers at its new address. Agent access is unchanged.":
+    "{machine}이 새 주소에서 응답합니다. 에이전트 접근 권한은 그대로입니다.",
+  "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.":
+    "{from}에서 작업 전송을 중지했습니다. {to}에서 응답이 없습니다. 만료될 때까지 권한이 표시됩니다. {to}의 설정 > 머신 > 여기서 작업을 실행할 수 있는 머신에서 권한을 취소하세요.",
 };

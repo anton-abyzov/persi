@@ -244,7 +244,8 @@ vi.mock("./ThisMachineAdvanced", () => ({
 import { MachineCardsStartOpen } from "./MachineRow";
 import { AddForAgentsView } from "./MachineSetupAndRepair";
 import { ConnectBothWaysView, MachinesSettingsPanel } from "./MachinesSettings";
-import type { OutgoingAccessLine } from "./MachineCardDirections";
+import { type OutgoingAccessLine, useWorkGrantChanges } from "./MachineCardDirections";
+import { changeMachineWorkGrant, useMachineWorkGrants } from "../../studio/fleet";
 import type { FleetMachineCardExtras } from "./StudioFleetConnections";
 
 /** Other machines' cards start folded; most tests here read what is inside them. */
@@ -368,6 +369,43 @@ afterEach(async () => {
 });
 
 describe("Settings > Machines", () => {
+  it("reports a saved time limit with an expired session as still off", async () => {
+    setUp();
+    const grant = {
+      coordinatorEnvironmentId: m3,
+      machineLabel: "Garden Mac",
+      status: "expired",
+      renews: true,
+      expiresAt: null,
+    };
+    runtime.grants = { grants: [grant], projects: [], accounts: [] };
+    vi.mocked(changeMachineWorkGrant).mockResolvedValueOnce(grant as never);
+    vi.mocked(toastManager.add).mockClear();
+    function Editor() {
+      const changes = useWorkGrantChanges(m4, useMachineWorkGrants(m4), "Studio Mac");
+      return (
+        <button
+          onClick={() =>
+            changes.change({
+              action: "update",
+              input: { coordinatorEnvironmentId: m3, duration: "7d" },
+            })
+          }
+        >
+          {changes.error}
+        </button>
+      );
+    }
+    await act(async () => {
+      rendered = create(<Editor />);
+    });
+    await act(async () => rendered!.root.findByType("button").props.onClick());
+    expect(rendered!.root.findByType("button").props.children).toContain(
+      "Access is still off. Choose Allow… on Garden Mac",
+    );
+    expect(toastManager.add).not.toHaveBeenCalled();
+  });
+
   it("counts one project in the singular on a folded card", () => {
     setUp();
     const summary = () => {

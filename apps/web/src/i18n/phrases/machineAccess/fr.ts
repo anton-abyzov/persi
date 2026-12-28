@@ -103,4 +103,15 @@ export const machineAccessFr: PhraseCatalog = {
     "Accès expiré. Choisissez « Autoriser… » sur la fiche de {machine} pour examiner une nouvelle autorisation.",
   "Add a management key. You can allow agent work separately.":
     "Ajoutez une clé d’administration. Vous pouvez autoriser le travail des agents séparément.",
+  "Chosen sign-ins": "Connexions choisies",
+  "This removes these limits on {to}: {limits}.":
+    "Ces limites seront supprimées sur {to} : {limits}.",
+  "Remove limits and allow": "Supprimer les limites et autoriser",
+  "Stop {from} starting work on {to}?": "Empêcher {from} de lancer du travail sur {to} ?",
+  "To undo, choose Allow… on {machine}’s card.":
+    "Pour annuler, choisissez Autoriser… sur la fiche de {machine}.",
+  "{machine} now answers at its new address. Agent access is unchanged.":
+    "{machine} répond à sa nouvelle adresse. Les droits des agents restent les mêmes.",
+  "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.":
+    "{from} a cessé d’envoyer du travail. {to} n’a pas répondu. L’accès y reste affiché jusqu’à son expiration. Révoquez-le sur {to} dans Réglages > Machines > Qui peut travailler ici.",
 };

@@ -390,7 +390,7 @@ const grantToGarden: StudioWorkGrant = {
   accounts: { kind: "all" },
   owner: "self",
   hopLimit: 2,
-  runtimeCap: "full-access",
+  runtimeCap: scene.legacyExpired ? "auto" : "full-access",
   expiresAt: null,
   endsAt: null,
   status: scene.ranOut || scene.legacyExpired ? "expired" : "active",

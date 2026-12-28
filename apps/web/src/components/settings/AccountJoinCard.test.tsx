@@ -358,6 +358,37 @@ describe("allowing the chosen machine", () => {
     await view.unmount();
   });
 
+  it("keeps the old work level and requires explicit approval to remove previous limits", async () => {
+    world({ saved: [savedMachine(m1, "M1")] });
+    vi.mocked(requestConfirmDialog).mockResolvedValue(false);
+    const previous = {
+      grants: [
+        {
+          coordinatorEnvironmentId: m1,
+          status: "expired",
+          renews: true,
+          runtimeCap: "approval-required",
+          projects: { kind: "listed", projectIds: [] },
+          accounts: { kind: "none" },
+          endsAt: "2027-01-03T05:11:41.150Z",
+        },
+      ],
+      projects: [],
+      accounts: [],
+    } as never;
+    const view = await mount(body(signedIn, { snapshot: previous }));
+    await act(async () => view.radio("m1").props.onChange());
+    expect(view.root().findByType("select").props.value).toBe("approval-required");
+    await act(async () => view.button("Allow M1")?.props.onClick());
+    expect(requestConfirmDialog).toHaveBeenCalledWith(
+      expect.stringContaining("Chosen projects"),
+      expect.objectContaining({ confirmLabel: "Remove limits and allow" }),
+    );
+    expect(vi.mocked(requestConfirmDialog).mock.calls[0]?.[0]).toContain("No sign-ins");
+    expect(joinAccountMachineForWorkers).not.toHaveBeenCalled();
+    await view.unmount();
+  });
+
   it("allows through the shared account after one confirmation and shows the done state", async () => {
     const { refreshGrants } = world({ saved: [savedMachine(m1, "M1")] });
     vi.mocked(requestConfirmDialog).mockResolvedValue(true);

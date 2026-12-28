@@ -97,6 +97,11 @@ It works once, for a few minutes, and only for the machine it was made for.
 
 ### What Allow gives
 
+When access expires, review the previous work level before you allow it again. If Persi cannot
+read the old level, it starts at **Supervised**. A new management pairing can remove
+project, sign-in and time limits. The confirmation lists those limits. Choose **Cancel** to keep
+them or **Remove limits and allow** to accept the broader grant.
+
 - **Work.** The other machine's agents may start threads here, up to the access you chose, until you
   stop it.
 - **A management key.** Persi can reuse an existing key. A new key lasts a year. It covers terminals, files, settings and sign-ins on this

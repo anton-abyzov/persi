@@ -578,7 +578,10 @@ export function MachineRow({
       row.accounts !== null,
     );
   const complete = incomingKnown && outgoingKnown;
-  const oneWay = complete && incoming.allowed !== outgoing.allowed;
+  const unused = incoming.allowed
+    ? !outgoing.note && !ask?.sent && (!outgoingWorkers || outgoingWorkers.status === "not_allowed")
+    : !row.workHere;
+  const oneWay = complete && incoming.allowed !== outgoing.allowed && unused;
   const workLabel = oneWay
     ? tx("One way")
     : incoming.allowed && outgoing.allowed
@@ -642,12 +645,7 @@ export function MachineRow({
       key="outgoing"
       direction="outgoing"
       line={outgoing}
-      optional={
-        oneWay &&
-        !outgoing.allowed &&
-        !ask?.sent &&
-        (!outgoingWorkers || outgoingWorkers.status === "not_allowed")
-      }
+      optional={oneWay && !outgoing.allowed}
       wide={access !== null}
       message={
         askError

@@ -23,6 +23,7 @@ vi.mock("../studio/machineNickname", () => ({
 }));
 vi.mock("../studio/fleet", () => ({
   usePrimaryFleetSnapshot: () => state.snapshot,
+  useMachineWorkGrants: () => ({ snapshot: { grants: [] }, failed: false }),
   askMachineToAllow: state.ask,
   declineMachineAsk: state.decline,
   allowStudioFleetWorkers: state.extend,
@@ -173,6 +174,14 @@ describe("this machine's own access", () => {
       }),
     ).toBeNull();
   });
+  it("offers a request instead of extending at a guessed access level", async () => {
+    state.snapshot = fleet([laptop({ status: "expiring", expiresAt: inDays(3), access: null })]);
+    await render();
+    expect(text()).not.toContain("data-access-extend");
+    expect(text()).toContain("data-access-ask");
+    expect(state.extend).not.toHaveBeenCalled();
+  });
+
   it("asks in one press, and remembers Not now for this end only", async () => {
     state.snapshot = fleet([laptop({ status: "expired", expiresAt: inDays(-1) })]);
     await render();

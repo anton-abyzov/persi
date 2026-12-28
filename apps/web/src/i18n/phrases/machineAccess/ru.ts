@@ -104,4 +104,15 @@ export const machineAccessRu: PhraseCatalog = {
     "Срок доступа истёк. Нажмите «Разрешить…» в карточке {machine}, чтобы проверить условия нового доступа.",
   "Add a management key. You can allow agent work separately.":
     "Добавьте ключ управления. Работу агентов можно разрешить отдельно.",
+  "Chosen sign-ins": "Выбранные учётные записи",
+  "This removes these limits on {to}: {limits}.":
+    "На {to} будут сняты следующие ограничения: {limits}.",
+  "Remove limits and allow": "Снять ограничения и разрешить",
+  "Stop {from} starting work on {to}?": "Запретить {from} запускать работу на {to}?",
+  "To undo, choose Allow… on {machine}’s card.":
+    "Чтобы отменить, нажмите «Разрешить…» на карточке {machine}.",
+  "{machine} now answers at its new address. Agent access is unchanged.":
+    "{machine} отвечает по новому адресу. Доступ агентов не изменился.",
+  "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.":
+    "{from} больше не отправляет задания. От {to} нет ответа. Доступ останется в списке до истечения срока. Отзовите его на {to} в разделе «Настройки > Машины > Кто может запускать здесь работу».",
 };

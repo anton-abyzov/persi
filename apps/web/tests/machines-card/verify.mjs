@@ -542,7 +542,7 @@ const AFTER = {
     const text = await card.innerText();
     check(
       name,
-      text.includes("One way") &&
+      !text.includes("One way") &&
         text.includes("Its access ran out.") &&
         !text.includes("Optional"),
       text,
@@ -783,11 +783,12 @@ const PRESSES = {
       name,
       await card.locator('[data-setup-step="incoming"] [data-setup-action]').isDisabled(),
     );
+    check(name, (await dialog.innerText()).includes("up to Auto."));
     await shoot(page, file + "-confirm");
     await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
     await card.locator('[data-direction="incoming"][data-direction-allowed="yes"]').waitFor();
     equal(name, await written(page), [
-      { call: "allowIncoming", input: { id: "garden-mac", access: "full-access" } },
+      { call: "allowIncoming", input: { id: "garden-mac", access: "auto" } },
     ]);
     check(name, (await card.innerText()).includes("Both ways"));
     await shoot(page, file + "-result");

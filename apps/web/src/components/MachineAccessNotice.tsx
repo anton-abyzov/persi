@@ -25,8 +25,9 @@ import {
   declineMachineAsk,
   refreshMachineWorkGrants,
   usePrimaryFleetSnapshot,
+  useMachineWorkGrants,
 } from "../studio/fleet";
-import { DEFAULT_FLEET_WORKER_ACCESS, fleetWorkersAllowFailure } from "../studio/fleetWorkers";
+import { fleetWorkersAllowFailure } from "../studio/fleetWorkers";
 import { useMachineNicknames } from "../studio/machineNickname";
 import { type MachineAccessNews, machineAccessNews } from "./machineAccessNotice.logic";
 import { useIncomingWorkerAllow } from "./settings/IncomingWorkerSetup";
@@ -117,11 +118,15 @@ function AskedNotice({
   const machine = snapshot.machines.find((entry) => entry.environmentId === ask.environmentId);
   const environment = environments.find((entry) => entry.environmentId === ask.environmentId);
   const there = nameOf(ask.environmentId, machine?.label ?? ask.environmentId);
+  const grants = useMachineWorkGrants(here);
   const [declining, setDeclining] = useState(false);
   const [declineError, setDeclineError] = useState<string | null>(null);
   const { pending, error, unavailable, allow } = useIncomingWorkerAllow({
     here,
     coordinator: ask.environmentId,
+    previous: grants.snapshot?.grants.find(
+      (grant) => grant.coordinatorEnvironmentId === ask.environmentId,
+    ),
     hereLabel,
     coordinatorLabel: there,
     connected: environment?.connection?.phase === "connected",
@@ -163,7 +168,7 @@ function AskedNotice({
       problem={error ?? declineError}
       actions={
         <>
-          {unavailable === null ? (
+          {unavailable === null && grants.snapshot && !grants.failed && !grants.loading ? (
             <Button size="xs" disabled={busy} onClick={() => void allow()} data-access-allow="">
               {pending && !declining ? tx("Setting up…") : tx("Allow…")}
             </Button>
@@ -204,7 +209,10 @@ function EndingNotice({
   const key = workKey(here, news.machine.environmentId);
   const asking = !!useMachineAction(key);
   const [error, setError] = useState<string | null>(null);
+  const level = news.machine.workers?.access;
+  const canExtend = news.canExtend && level != null;
   const extend = async () => {
+    if (!canExtend) return;
     const operation = beginMachineAction(key, "allow");
     if (!operation) return;
     operation.watch(setError);
@@ -212,14 +220,14 @@ function EndingNotice({
     try {
       const { workers } = await allowStudioFleetWorkers(here, {
         id: news.machine.id,
-        access: news.machine.workers?.access ?? DEFAULT_FLEET_WORKER_ACCESS,
+        access: level,
       });
       const failure = fleetWorkersAllowFailure(workers, there, tx);
       setError(failure);
       if (!failure)
         toastManager.add({
           type: "success",
-          ...workAccessResult(hereLabel, there, workers, locale, tx),
+          ...workAccessResult(hereLabel, there, workers, locale, tx, true),
         });
     } catch (failure) {
       setError(actionError(failure));
@@ -267,7 +275,7 @@ function EndingNotice({
       problem={error}
       actions={
         <>
-          {news.canExtend ? (
+          {canExtend ? (
             <Button
               size="xs"
               disabled={asking}
@@ -293,7 +301,7 @@ function EndingNotice({
       {news.kind === "ended"
         ? tx("Its access ran out {date}.", { date })
         : tx("This access does not renew by itself.")}{" "}
-      {news.canExtend
+      {canExtend
         ? null
         : news.canAsk
           ? tx("Ask {there}, then choose Allow… there.", { there })
