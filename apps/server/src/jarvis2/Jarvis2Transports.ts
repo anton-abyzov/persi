@@ -647,7 +647,7 @@ async function runMeteredPlannerCall(input: {
   const prices = jarvis2PlannerPricesFor(provider, input.model);
   if (prices === null) {
     throw new Error(
-      `${JARVIS2_SPEND_REFUSAL_PREFIX}Persi Jarvis 2 did not call ${JARVIS2_MODEL_CATALOG[provider].label}: it has no reviewed price for the model "${input.model}", so it cannot keep your spend cap. Pick a listed model in Settings > Persi Jarvis: ${Object.keys(JARVIS2_PLANNER_PRICES[provider]).join(", ")}.`,
+      `${JARVIS2_SPEND_REFUSAL_PREFIX}Persi Jarvis did not call ${JARVIS2_MODEL_CATALOG[provider].label}: it has no reviewed price for the model "${input.model}", so it cannot keep your spend cap. Pick a listed model in Settings > Persi Jarvis: ${Object.keys(JARVIS2_PLANNER_PRICES[provider]).join(", ")}.`,
     );
   }
   const worstUsd = jarvis2WorstCallUsd({

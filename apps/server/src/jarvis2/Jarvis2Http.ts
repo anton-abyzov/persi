@@ -141,7 +141,7 @@ const routeLayer = HttpRouter.use(
       onSaveError: (error) => {
         runLogFork(
           Effect.logWarning(
-            "Persi Jarvis 2 could not save its spend total; the charge is still counted in memory.",
+            "Persi Jarvis could not save its spend total; the charge is still counted in memory.",
             { error: String(error) },
           ),
         );

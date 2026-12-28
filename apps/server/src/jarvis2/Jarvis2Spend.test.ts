@@ -114,7 +114,7 @@ describe("Jarvis 2 spend meter", () => {
       ["anthropic-api", "claude-opus-9"],
     ] as const) {
       await expect(transport({ ...request, provider, model })).rejects.toThrow(
-        /^spend_cap_reached:Persi Jarvis 2 did not call .*no reviewed price.*Pick a listed model in Settings > Persi Jarvis/,
+        /^spend_cap_reached:Persi Jarvis did not call .*no reviewed price.*Pick a listed model in Settings > Persi Jarvis/,
       );
     }
     expect(calls).toEqual([]);
