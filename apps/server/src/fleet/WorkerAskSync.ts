@@ -1,5 +1,6 @@
 import { AuthAccessWriteScope } from "@specweave-studio/contracts";
 import * as ByteSize from "effect/ByteSize";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -61,9 +62,11 @@ export async function syncWorkerAsks(input: {
       // An ask made in the quiet hour is turned down too, so that machine can say so.
       const quiet = silenced.some((entry) => entry.environmentId === peer.environmentId);
       const last = received.find((entry) => entry.environmentId === peer.environmentId);
+      // Dated from before the read: one allowed while the answer travels is already answered.
+      const readAt = DateTime.toEpochMillis(DateTime.nowUnsafe());
       const ask = await readPeerAsk(link, peer, quiet ? (last?.id ?? null) : null);
       if (ask !== undefined)
-        await receiveAsk(input.baseDir, { environmentId: peer.environmentId, id: ask });
+        await receiveAsk(input.baseDir, { environmentId: peer.environmentId, id: ask }, readAt);
     }),
   );
 }

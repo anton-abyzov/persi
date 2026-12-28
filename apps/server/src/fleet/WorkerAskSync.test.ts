@@ -96,7 +96,7 @@ const ask = (now?: number) =>
   askForWork(waitingDir, { environmentId: ASKED, heldUntil: null }, now);
 
 /** One round on the asked machine, against the waiting machine's real route. */
-const round = (key = "asked", online = true) =>
+const round = (key = "asked", online = true, inFlight?: () => Promise<void>) =>
   WorkerAskSync.syncWorkerAsks({
     baseDir: askedDir,
     fetcher: (async (input: string | URL | Request, init?: RequestInit) => {
@@ -111,7 +111,9 @@ const round = (key = "asked", online = true) =>
           orchestrationProtocolVersion: 2,
           capabilities: { repositoryIdentity: true },
         });
-      return handler(new Request(href, init));
+      const answer = await handler(new Request(href, init));
+      await inFlight?.();
+      return answer;
     }) as typeof fetch,
     peers: [
       {
@@ -138,6 +140,29 @@ describe("an ask to start work on another machine", () => {
     await round();
     expect((await shownOn(askedDir)).received).toMatchObject([{ environmentId: WAITING }]);
     expect((await shownOn(waitingDir)).sent).toMatchObject([{ state: "received" }]);
+  });
+
+  it("stays answered when it was allowed while its read was still under way", async () => {
+    await ask();
+    let allowedAt = 0;
+    const nextMillisecond = () => {
+      const from = Date.now();
+      while (Date.now() === from);
+    };
+    await round("asked", true, async () => {
+      nextMillisecond();
+      allowedAt = Date.now();
+      nextMillisecond();
+    });
+    const file = await readWorkerAsks(askedDir);
+    expect(file.received).toHaveLength(1);
+    const view = workerAsksView(file, {
+      canAsk: [],
+      fleet: new Set([WAITING]),
+      workersOf: () => undefined,
+      allowedAt: () => allowedAt,
+    });
+    expect(view.received).toEqual([]);
   });
 
   it("goes only to the machine it names, by that machine's own key", async () => {

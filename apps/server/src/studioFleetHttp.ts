@@ -567,6 +567,12 @@ export const layer = HttpApiBuilder.group(
                 : [],
             ),
           );
+        // Dropped, not only hidden: stopping that access later must not bring it back.
+        for (const ask of file.received)
+          if (allowedAt(ask.environmentId) > ask.receivedAt)
+            yield* Effect.tryPromise(() =>
+              receiveAsk(config.baseDir, { environmentId: ask.environmentId, id: null }),
+            ).pipe(Effect.ignore);
         return workerAsksView(file, {
           canAsk: yield* askableMachines,
           allowedAt,

@@ -2253,6 +2253,9 @@ describe("asking another machine to allow this one (2089)", () => {
       expect(await shown()).toEqual(["first-ask"]);
       phoneAuth.workers = [{ environmentId: "env-m1", issuedAt: receivedAt + 1 }];
       expect(await shown()).toEqual([]);
+      // That access is stopped again: the answered ask stays gone.
+      phoneAuth.workers = [];
+      expect(await shown()).toEqual([]);
       await receiveAsk(server.baseDir(), { environmentId: "env-m1", id: "second-ask" });
       expect(await shown()).toEqual(["second-ask"]);
     } finally {
