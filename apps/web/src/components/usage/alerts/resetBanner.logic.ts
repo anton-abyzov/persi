@@ -43,7 +43,8 @@ export interface ResetBannerModel {
   readonly rows: readonly ResetBannerRow[];
   /** Banked resets that expire later than the rows, not shown as rows. */
   readonly laterNote: string | null;
-  readonly plan: string;
+  /** When to use them; null without a weekly reading to base it on. */
+  readonly plan: string | null;
   readonly confirm: {
     readonly title: string;
     readonly spends: string;
@@ -109,20 +110,18 @@ const resets = (count: number) => (count === 1 ? "1 reset" : `${count} resets`);
  * When to use them. A reset refills the limit to 100%, so it is worth what is
  * used when it is pressed: two back to back give back almost nothing the
  * second time. Resets that expire before the weekly limit starts over are the
- * ones to spend; the rest can wait.
+ * ones to spend; the rest can wait. Without a weekly reading it says nothing,
+ * like the hint in the reminders.
  */
 export function resetPlan(
   rows: readonly Pick<ResetBannerRow, "expiresAt" | "ordinal">[],
   weekly: FullResetWeekly | null,
   clock: ResetBannerClock,
-): string {
+): string | null {
   const first = rows[0];
-  if (first === undefined) return "";
+  if (first === undefined || weekly === null) return null;
   const before = (row: { readonly expiresAt: number }) =>
     `before ${timeOnly(row.expiresAt, clock)} ${dayWord(row.expiresAt, clock)}`;
-  if (weekly === null) {
-    return `Use one reset when you run low, the one that expires first, ${before(first)}.`;
-  }
   const startsOver = weekly.resetsAt === null ? null : formatResetMoment(weekly.resetsAt, clock);
   const atRisk = rows.filter((row) => weekly.resetsAt === null || row.expiresAt < weekly.resetsAt);
   if (atRisk.length === 0) {

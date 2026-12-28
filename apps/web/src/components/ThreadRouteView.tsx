@@ -6,6 +6,8 @@ import { useLegacySidebarEnabled } from "../hooks/useSettings";
 import { useSettingsProjectGroups } from "./settings/useSettingsProjectGroups";
 import { isScratchProject } from "@specweave-studio/client-runtime/state/projects";
 import { projectWorkspaceSearch } from "../studio/projectPaneThreads";
+import { useThreadRouteLookup } from "../studio/useThreadRouteLookup";
+import { SelectedThreadShell } from "../state/selectedThreadShell";
 import { chatNavigationTarget } from "../studio/projectPaneThreads";
 
 import ChatView from "./ChatView";
@@ -27,7 +29,9 @@ import {
   useThreadShell,
   useThreadLineageShells,
   useServerConfigs,
+  useEnvironmentShellLive,
   useEnvironmentShellLoaded,
+  useThreadStatus,
 } from "../state/entities";
 import {
   buildThreadRouteParams,
@@ -161,7 +165,6 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
         })
       : null;
 
-  const serverThreadShell = serverThread;
   const bootstrapComplete = useEnvironmentShellLoaded(serverThreadRef?.environmentId ?? null);
   const draftThread = useComposerDraftStore((store) =>
     serverThreadRef ? store.getDraftThreadByRef(serverThreadRef) : null,
@@ -185,19 +188,69 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
   if (nextChatViewKey !== chatViewKey) {
     setChatViewKey(nextChatViewKey);
   }
+  // The thread this page was showing from the window's own list: if it goes
+  // away (deleted or archived here) the page leaves. A link to a thread the
+  // list never held stays, and its machine is asked for it.
+  const [shownThreadKey, setShownThreadKey] = useState<string | null>(null);
+  const routeThreadRef = target.kind === "server" ? target.threadRef : null;
+  // The list leaves out archived threads and idle nested subagents, and never
+  // holds another machine's threads: no entry is not yet "no such thread".
+  const lookupRef =
+    routeThreadRef !== null &&
+    bootstrapComplete &&
+    serverThread === null &&
+    draftThread === null &&
+    shownThreadKey !== serverThreadKey
+      ? routeThreadRef
+      : null;
+  const routeMachineLive = useEnvironmentShellLive(lookupRef?.environmentId ?? null);
+  const {
+    lookup,
+    retry: retryLookup,
+    attempt: lookupAttempt,
+  } = useThreadRouteLookup(lookupRef, routeMachineLive);
+  const foundShell = lookupRef !== null && lookup.kind === "here" ? lookup.shell : null;
+  // A thread opened this way has no live list entry to carry its deletion.
+  const foundThreadStatus = useThreadStatus(foundShell === null ? null : lookupRef);
+  const foundThreadDeleted = foundShell !== null && foundThreadStatus === "deleted";
+  const serverThreadShell = serverThread ?? (foundThreadDeleted ? null : foundShell);
+  const lookupPending =
+    lookupRef !== null && (lookup.kind === "pending" || lookup.kind === "elsewhere");
   const renderState = resolveThreadRouteRenderState({
-    bootstrapComplete,
+    bootstrapComplete: bootstrapComplete && !lookupPending,
     serverThreadExists: serverThreadShell !== null,
-    serverThreadDeleted: serverThreadShell?.deletedAt != null,
+    serverThreadDeleted:
+      serverThreadShell?.deletedAt != null ||
+      foundThreadDeleted ||
+      (lookupRef !== null && lookup.kind === "deleted"),
     draftThreadExists: draftThread !== null,
   });
   const serverThreadStarted = threadHasStarted(serverThreadShell);
-  // The thread this page was showing: if it goes away (deleted here) the page
-  // leaves. A link to a thread never seen stays and says why it cannot open.
-  const [shownThreadKey, setShownThreadKey] = useState<string | null>(null);
-  if (renderState === "ready" && shownThreadKey !== serverThreadKey) {
-    setShownThreadKey(serverThreadKey);
+  // It names only the thread on screen: one opened by asking its machine clears it.
+  const nextShownThreadKey =
+    renderState === "ready"
+      ? serverThread !== null
+        ? serverThreadKey
+        : null
+      : // Another route (a draft, a thread that cannot open) is not the thread that was shown.
+        shownThreadKey === serverThreadKey
+        ? shownThreadKey
+        : null;
+  if (nextShownThreadKey !== shownThreadKey) {
+    setShownThreadKey(nextShownThreadKey);
   }
+  // Another machine has it: its page opens instead, and Back does not return here.
+  const holderEnvironmentId =
+    lookupRef !== null && lookup.kind === "elsewhere" ? lookup.environmentId : null;
+  const lookupThreadId = lookupRef?.threadId ?? null;
+  useEffect(() => {
+    if (holderEnvironmentId === null || lookupThreadId === null) return;
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: holderEnvironmentId, threadId: lookupThreadId },
+      replace: true,
+    });
+  }, [holderEnvironmentId, lookupThreadId, navigate]);
 
   useEffect(() => {
     if (!inferredThreadRef || draftSession?.promotedTo) {
@@ -296,17 +349,26 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
   ) {
     view = (
       <ThreadRouteProblem
-        key={serverThreadKey}
+        key={`${serverThreadKey}:${lookupAttempt}`}
         environmentId={target.threadRef.environmentId}
         state={renderState === "missing" ? "missing" : "loading"}
-        deleted={serverThreadShell?.deletedAt != null}
+        deleted={
+          serverThreadShell?.deletedAt != null ||
+          foundThreadDeleted ||
+          (lookupRef !== null && lookup.kind === "deleted")
+        }
+        lookup={lookupRef === null ? null : lookup}
+        onRetry={retryLookup}
       />
     );
   }
 
   return (
     <SidebarInset className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh">
-      {view}
+      {/* One provider for the draft and the server route: the conversation keeps its place across the swap. */}
+      <SelectedThreadShell value={serverThread === null ? serverThreadShell : null}>
+        {view}
+      </SelectedThreadShell>
     </SidebarInset>
   );
 }

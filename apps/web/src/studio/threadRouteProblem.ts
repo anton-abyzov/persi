@@ -9,7 +9,7 @@ export const THREAD_ROUTE_GRACE_MS = 2_000;
 export const THREAD_ROUTE_SLOW_MS = 15_000;
 
 export interface ThreadRouteProblemText {
-  readonly kind: "opening" | "deleted" | "missing" | "unreachable" | "slow";
+  readonly kind: "opening" | "deleted" | "missing" | "unreachable" | "unchecked" | "slow";
   readonly title: string;
   readonly detail: string | null;
 }
@@ -22,6 +22,14 @@ export function threadRouteProblem(input: {
   /** The machine's nickname or host label; null when this device knows neither. */
   readonly machine: string | null;
   readonly waitedMs: number;
+  /**
+   * What the machines said when asked for the thread by id. The window's list
+   * leaves out archived threads and idle subagents, so only an answer counts.
+   */
+  readonly lookup: "pending" | "missing" | "unavailable";
+  /** Other machines that answered they do not have it, and those that could not be asked. */
+  readonly asked?: ReadonlyArray<string>;
+  readonly unasked?: ReadonlyArray<string>;
 }): ThreadRouteProblemText {
   const machine = input.machine ?? "That machine";
   if (input.deleted) return { kind: "deleted", title: "This thread was deleted", detail: null };
@@ -43,13 +51,35 @@ export function threadRouteProblem(input: {
     );
   if (input.host === "host-offline")
     return unreachable(`${machine} is offline. This thread opens when it reconnects.`);
-  // Only a connected machine with a current thread list can say a thread is gone.
-  const answered = input.state === "missing" && input.host === "not-registered";
+  // Only a connected machine that was asked for this thread can say it is gone.
+  const listed = input.state === "missing" && input.host === "not-registered";
+  const answered = listed && input.lookup === "missing";
   if (answered && input.waitedMs >= THREAD_ROUTE_GRACE_MS)
     return {
       kind: "missing",
       title: "Thread not found",
-      detail: `${machine} has no such thread. It may have been removed, or the link is out of date.`,
+      detail: [
+        `${machine} has no thread at this address.`,
+        ...(input.asked?.length
+          ? [
+              `${listNames(input.asked)} ${input.asked.length === 1 ? "was" : "were"} asked too and ${input.asked.length === 1 ? "does" : "do"} not have it.`,
+            ]
+          : []),
+        ...(input.unasked?.length
+          ? [`${listNames(input.unasked)} could not be asked, so it may be there.`]
+          : ["The link is out of date, or the thread was removed."]),
+      ].join(" "),
+    };
+  if (listed && input.lookup === "unavailable" && input.waitedMs >= THREAD_ROUTE_GRACE_MS)
+    return {
+      kind: "unchecked",
+      title: "This thread could not be checked",
+      detail: [
+        `${machine} did not answer when asked for this thread. It may need an update, or it is busy.`,
+        ...(input.unasked?.length
+          ? [`${listNames(input.unasked)} could not be asked either.`]
+          : []),
+      ].join(" "),
     };
   if (!answered && input.waitedMs >= THREAD_ROUTE_SLOW_MS)
     return {
@@ -58,4 +88,9 @@ export function threadRouteProblem(input: {
       detail: `${machine} has not answered for ${Math.round(THREAD_ROUTE_SLOW_MS / 1000)} seconds. This thread opens as soon as it does.`,
     };
   return { kind: "opening", title: "Opening thread...", detail: null };
+}
+
+function listNames(names: ReadonlyArray<string>): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }

@@ -82,6 +82,22 @@ export type ProjectPaneThreadDecision<T> =
   /** Not loaded on this client yet. */
   | { readonly kind: "unknown" };
 
+/**
+ * The machine a thread opens on, full page, when the panel does not take it:
+ * the one the caller named, else the one the thread was found on. Only a thread
+ * found nowhere falls back to the checkout on screen, whose page then asks.
+ */
+export function fullPageThreadEnvironment(
+  decision: ProjectPaneThreadDecision<{ readonly environmentId: string }>,
+  requested: string | undefined,
+  scopeEnvironmentId: string,
+): string {
+  if (requested !== undefined) return requested;
+  if (decision.kind === "elsewhere") return decision.environmentId;
+  if (decision.kind === "pane") return decision.thread.environmentId;
+  return scopeEnvironmentId;
+}
+
 /** Decides where a thread link opens from inside a project. */
 export function projectPaneThread<T extends PaneShell>(
   threads: readonly T[],
