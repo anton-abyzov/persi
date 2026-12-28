@@ -718,7 +718,7 @@ export function MachineRow({
                 <div
                   ref={panelRef}
                   tabIndex={-1}
-                  className="mt-1.5 flex min-w-0 flex-col gap-3 rounded-lg border border-border/60 px-3 py-2.5 text-xs outline-none [&>.pl-7]:pl-0"
+                  className="mt-1.5 flex min-w-0 flex-col gap-3 rounded-lg border border-border/60 px-3 py-2.5 text-xs outline-none [&>.ms-7]:ms-0 [&>.pl-7]:pl-0"
                   data-slot="connection-details"
                 >
                   <MachineSetupAndRepair

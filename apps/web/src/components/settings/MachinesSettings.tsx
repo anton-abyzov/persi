@@ -97,7 +97,14 @@ export function MachinesSettingsPanel() {
   const [error, setError] = useState<string | null>(null);
 
   const accountStates = useAccountAutoConnectStates();
-  const accountMachines = useRelayEnvironmentDiscovery().environments;
+  const discovery = useRelayEnvironmentDiscovery();
+  const accountMachines = discovery.environments;
+  // Every read of the account starts from an empty list. Until it answers, the last one
+  // stands, so a pairing link does not come and go on the cards with each read.
+  const [lastListed, setLastListed] = useState(accountMachines);
+  const listAnswered = accountMachines.size > 0 || !discovery.refreshing;
+  if (listAnswered && lastListed !== accountMachines) setLastListed(accountMachines);
+  const listedMachines = listAnswered ? accountMachines : lastListed;
   const replaced = useReplacedMachineRecords(fleet.snapshot, fleet.primaryEnvironmentId);
   const builtRows = useMemo(
     () =>
@@ -218,7 +225,7 @@ export function MachinesSettingsPanel() {
         // On one Persi account each app saves the other machine by itself.
         row.connectBothWays &&
         fleet.primaryEnvironmentId &&
-        !onSamePersiAccount(accountMachines, fleet.primaryEnvironmentId, row.environmentId) ? (
+        !onSamePersiAccount(listedMachines, fleet.primaryEnvironmentId, row.environmentId) ? (
           <ConnectBothWays row={row} primaryEnvironmentId={fleet.primaryEnvironmentId} />
         ) : null
       }

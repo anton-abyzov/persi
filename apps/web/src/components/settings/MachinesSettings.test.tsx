@@ -20,6 +20,7 @@ const runtime = vi.hoisted(() => ({
   blocks: [] as unknown[],
   grants: null as unknown,
   discovered: new Map<string, unknown>(),
+  discovering: false,
   nicknames: {} as Record<string, string>,
   connect: vi.fn(async () => {}),
   createCredential: vi.fn(),
@@ -107,7 +108,7 @@ vi.mock("../../state/environments", () => ({
   usePrimaryEnvironmentId: () => null,
   useRelayEnvironmentDiscovery: () => ({
     environments: runtime.discovered,
-    refreshing: false,
+    refreshing: runtime.discovering,
     offline: false,
     error: { _tag: "None" },
   }),
@@ -302,6 +303,7 @@ const member = (environmentId: EnvironmentId, projectId: string) => ({
 
 function setUp() {
   runtime.discovered = new Map();
+  runtime.discovering = false;
   runtime.grants = null;
   runtime.nicknames = {};
   runtime.step = "add-phone";
@@ -754,6 +756,7 @@ describe("another machine's card and its Set up and repair fold", () => {
       card: node,
       fold,
       panel: () => node.querySelector<HTMLElement>('[data-slot="connection-details"]'),
+      redraw: () => act(async () => root.render(<OpenCardsPanel />)),
       done: async () => {
         await act(async () => root.unmount());
         container.remove();
@@ -831,8 +834,14 @@ describe("another machine's card and its Set up and repair fold", () => {
       runtime.discovered = new Map(
         account.map((id) => [id, { environment: { label: id }, availability: "online" }]),
       );
-      const { fold, panel, done } = await mount({ route });
+      runtime.discovering = false;
+      const { fold, panel, redraw, done } = await mount({ route });
       await act(async () => fold!.click());
+      expect(panel()!.textContent!.includes("Make pairing link")).toBe(offered);
+      // The list is read again from empty: the last answer stands.
+      runtime.discovered = new Map();
+      runtime.discovering = true;
+      await redraw();
       expect(panel()!.textContent!.includes("Make pairing link")).toBe(offered);
       await done();
     }

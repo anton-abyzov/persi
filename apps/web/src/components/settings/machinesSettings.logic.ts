@@ -827,7 +827,7 @@ export function pairingLinkBaseUrl(input: {
  * the other by itself or with one press, so neither needs a pairing link.
  */
 export function onSamePersiAccount(
-  accountMachines: { readonly has: (environmentId: string) => boolean },
+  accountMachines: { has(environmentId: string): boolean },
   here: EnvironmentId | null,
   there: EnvironmentId,
 ): boolean {
