@@ -5,6 +5,7 @@ import android.app.Application
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import android.view.Choreographer
@@ -159,16 +160,18 @@ class SheetClosingTest {
 
     /** A rebuilt activity opens a new sheet, which nobody touched, so what the test saw means nothing. */
     @Test fun aTestWhoseSheetWasRebuiltRunsAgain() {
-        var tries = 0
-        inActivity(Kind.Picker) {
-            openSheet()
-            if (++tries == 1) {
-                scenario.recreate()
-                error("not a finding")
+        for (fails in listOf(true, false)) {
+            var tries = 0
+            inActivity(Kind.Picker) {
+                openSheet()
+                if (++tries == 1) {
+                    scenario.recreate()
+                    if (fails) error("not a finding")
+                }
+                leave()
             }
-            leave()
+            assertEquals("tries when the first ${if (fails) "fails" else "passes"}", 2, tries)
         }
-        assertEquals("tries", 2, tries)
     }
 
     // Staying open
@@ -273,12 +276,15 @@ class SheetClosingTest {
         for (settled in listOf(true, false)) {
             val closing = "$name, closed again ${if (settled) "once open" else "on its way back"}"
             val window = openSheet()
+            val openTop = checkNotNull(onScreen(title)) { "$closing: not on the screen" }.top
             onClosed = { open = false; open = true }
             onMain { tapAbove(window) }
             waitFor(CLOSING_MILLIS) { closings == 1 }
             onClosed = { open = false }
             SystemClock.sleep(if (settled) OPENING_MILLIS + LATE_MILLIS else RETURNING_MILLIS)
-            check(onScreen(title) != null) { "$closing: did not come back" }
+            val back = checkNotNull(onScreen(title)) { "$closing: did not come back" }
+            // A slow phone may show it only once it is open; then this try was a settled one too.
+            if (!settled && back.top <= openTop) Log.w("SheetClosingTest", "$closing: already open")
             assertEquals("$closing: closings", 1, closings)
             onMain { tapAbove(window) }
             waitFor(CLOSING_MILLIS) { !open }
@@ -413,8 +419,19 @@ class SheetClosingTest {
     private fun openSheet(settle: Boolean = true): View {
         onMain { closings = 0; onClosed = { open = false }; round++; open = true }
         check(waitFor(10_000) { windows() > 1 }) { "the sheet did not open" }
-        if (settle) SystemClock.sleep(OPENING_MILLIS)
+        if (settle) {
+            SystemClock.sleep(OPENING_MILLIS)
+            // Without the focus, Back goes elsewhere and the screen reads as another window.
+            check(waitFor(FOCUS_MILLIS) { sheetWindow().hasWindowFocus() }) { "the sheet does not have the focus: ${focus()}" }
+        }
         return onMain { sheetWindow() }
+    }
+
+    /** Which window has the focus, as Android says it. */
+    private fun focus(): String = instrumentation.uiAutomation.executeShellCommand("dumpsys window displays").let { output ->
+        ParcelFileDescriptor.AutoCloseInputStream(output).bufferedReader().useLines { lines ->
+            lines.map { it.trim() }.filter { it.startsWith("mCurrentFocus") || it.startsWith("mFocusedApp") }.distinct().joinToString()
+        }
     }
 
     /** How many frames the sheet takes to close, with nothing else moving. */
@@ -573,6 +590,7 @@ class SheetClosingTest {
         const val OPENING_FRAMES = 34
         const val OPENING_MILLIS = 700L
         const val SETTLING_MILLIS = 300L
+        const val FOCUS_MILLIS = 5_000L
 
         /** A kept sheet waits a moment, then opens again: by now it moves. */
         const val RETURNING_MILLIS = 300L
