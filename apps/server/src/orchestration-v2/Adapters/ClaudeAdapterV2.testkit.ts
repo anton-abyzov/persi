@@ -536,6 +536,7 @@ function laterAccountHomePaths(paths: ReadonlyArray<string>): ReadonlyArray<stri
       ["userdata", "providers", "antigravity"],
       ["electron"],
       ["studio-fleet.json"],
+      ["studio-fleet-fallback.json"],
     ].map((names) => [base, "accounts", "*", ...names].join(sep));
   });
 }
