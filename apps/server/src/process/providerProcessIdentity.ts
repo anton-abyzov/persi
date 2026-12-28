@@ -275,23 +275,49 @@ const GENERIC_INTERPRETERS = new Set([
   "cmd.exe",
 ]);
 
+const WINDOWS_GUI_LAUNCHER_BASENAMES = new Set([
+  "javaw.exe",
+  "pythonw.exe",
+  "git-gui.exe",
+  "wish.exe",
+]);
+
 const WINDOWS_CLI_RUNTIME_BASENAMES = new Set([
   "node.exe",
   "bun.exe",
   "deno.exe",
   "python.exe",
   "python3.exe",
+  "pytest.exe",
+  "pip.exe",
+  "pip3.exe",
+  "uv.exe",
   "git.exe",
   "bash.exe",
   "sh.exe",
   "pwsh.exe",
   "powershell.exe",
   "cmd.exe",
+  "dotnet.exe",
+  "java.exe",
+  "javac.exe",
+  "go.exe",
+  "ruby.exe",
+  "perl.exe",
+  "php.exe",
+  "cmake.exe",
+  "ninja.exe",
+  "msbuild.exe",
   "codex.exe",
   "claude.exe",
   "opencode.exe",
   "pi.exe",
 ]);
+
+const WINDOWS_CLI_TOOLCHAIN_DIR_PATTERNS: ReadonlyArray<RegExp> = [
+  /^[a-z]:\/program files(?: \(x86\))?\/(?:dotnet|go|nodejs|git|powershell|java|eclipse adoptium|adoptopenjdk|amazon corretto|zulu|bellsoft|sapmachine|semeru|temurin|microsoft\/jdk[^/]*)\//u,
+  /^[a-z]:\/users\/[^/]+\/appdata\/local\/programs\/(?:python|git|nodejs)\//u,
+];
 
 function splitCommandTokens(command: string): ReadonlyArray<string> {
   const tokens: Array<string> = [];
@@ -382,15 +408,21 @@ export function isInstalledAppCommand(command: string, platform: NodeJS.Platform
     return !executable.includes("/Contents/Developer/");
   }
   if (platform === "win32") {
-    if (WINDOWS_CLI_RUNTIME_BASENAMES.has(commandBasename(executable))) return false;
+    const basename = commandBasename(executable);
     const normalized = executable.replaceAll("\\", "/").toLowerCase();
-    return (
+    const inInstalledAppDir =
       /^[a-z]:\/program files(?: \(x86\))?\//u.test(normalized) ||
       /^[a-z]:\/users\/[^/]+\/appdata\/local\/(?:programs|google|microsoft\/edge|discord|slack|spotify|brave-browser|vivaldi)\//u.test(
         normalized,
       ) ||
-      /^[a-z]:\/users\/[^/]+\/appdata\/local\/[^/]+\/app-[^/]+\//u.test(normalized)
-    );
+      /^[a-z]:\/users\/[^/]+\/appdata\/local\/[^/]+\/app-[^/]+\//u.test(normalized);
+    if (!inInstalledAppDir) return false;
+    if (WINDOWS_GUI_LAUNCHER_BASENAMES.has(basename)) return true;
+    if (WINDOWS_CLI_RUNTIME_BASENAMES.has(basename)) return false;
+    if (WINDOWS_CLI_TOOLCHAIN_DIR_PATTERNS.some((pattern) => pattern.test(normalized))) {
+      return false;
+    }
+    return true;
   }
   return false;
 }
