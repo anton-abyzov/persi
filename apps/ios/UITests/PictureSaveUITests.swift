@@ -1,0 +1,83 @@
+import XCTest
+
+/// A picture in a reply can be saved to Photos and shared, from the reply and
+/// from the file viewer, on sample data. `SWC_SHOT_DIR`
+/// (`TEST_RUNNER_SWC_SHOT_DIR` through xcodebuild) receives each screenshot.
+@MainActor
+final class PictureSaveUITests: SWCUITestCase {
+  private var shot = 0
+
+  func testSavingAndSharingAReplyPicture() throws {
+    // A run on the app before this change records every missing step.
+    if ProcessInfo.processInfo.environment["SWC_MEDIA_BEFORE"] == "1" { continueAfterFailure = true }
+    launch(fixture: "artifacts")
+    waitForHome()
+    let picture = app.buttons["markdown.image"].firstMatch
+    XCTAssertTrue(picture.waitForExistence(timeout: timeout), "The reply shows no picture")
+    XCTAssertTrue(waitUntil { picture.isEnabled && picture.isHittable }, "The picture did not load")
+    settle(1.5)
+    capture("reply")
+
+    // Touch and hold on the picture in the reply.
+    picture.press(forDuration: 1.2)
+    let save = button("Save to Photos")
+    let appeared = save.waitForExistence(timeout: 5)
+    capture("reply-menu")
+    XCTAssertTrue(appeared, "Touch and hold on a reply picture offers no Save to Photos")
+    XCTAssertTrue(button("Share…").exists, "Touch and hold on a reply picture offers no Share")
+    save.tap()
+    allowPhotosIfAsked()
+    XCTAssertTrue(app.staticTexts["Saved to Photos"].waitForExistence(timeout: 15), "Saving from the reply did not confirm")
+    capture("reply-saved")
+
+    // The same picture in the file viewer.
+    XCTAssertTrue(waitUntil { picture.isHittable })
+    picture.tap()
+    XCTAssertTrue(app.descendants(matching: .any)["hostFile.viewer"].waitForExistence(timeout: timeout), "The picture did not open")
+    let viewerSave = app.buttons["hostFile.save"]
+    let viewerShare = app.buttons["hostFile.share"]
+    let offered = viewerSave.waitForExistence(timeout: timeout)
+    settle(1.5)
+    capture("viewer")
+    XCTAssertTrue(offered && viewerShare.exists, "The viewer offers no Save or Share for a picture")
+
+    // WebKit's own menu, which shares the signed address, stays closed.
+    app.descendants(matching: .any)["hostFile.content"].press(forDuration: 1.2)
+    XCTAssertFalse(button("Share…").waitForExistence(timeout: 2), "The web view still opens its own picture menu")
+
+    viewerSave.tap()
+    allowPhotosIfAsked()
+    XCTAssertTrue(app.staticTexts["Saved to Photos"].waitForExistence(timeout: 15), "Saving from the viewer did not confirm")
+    capture("viewer-saved")
+
+    XCTAssertTrue(waitUntil { viewerShare.isEnabled })
+    viewerShare.tap()
+    // The share sheet names the file it carries.
+    let sheet = element(containing: "sample-picture")
+    XCTAssertTrue(sheet.waitForExistence(timeout: 15), "The share sheet did not open with the picture")
+    settle(1.5)
+    capture("viewer-share")
+  }
+
+  /// The first save asks for add-only access; later runs on the same simulator do not.
+  private func allowPhotosIfAsked() {
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    let allow = springboard.alerts.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "OK", "Allow Full Access"])).firstMatch
+    guard allow.waitForExistence(timeout: 4) else { return }
+    capture("photos-permission")
+    allow.tap()
+  }
+
+  private func capture(_ name: String) {
+    shot += 1
+    let screenshot = XCUIScreen.main.screenshot()
+    let label = String(format: "%02d-%@", shot, name)
+    let attachment = XCTAttachment(screenshot: screenshot)
+    attachment.name = label
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    if let dir = ProcessInfo.processInfo.environment["SWC_SHOT_DIR"], !dir.isEmpty {
+      try? screenshot.pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(label).png"))
+    }
+  }
+}
