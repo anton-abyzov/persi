@@ -6319,4 +6319,63 @@ export const de: PhraseCatalog = {
   "Permission required": "Berechtigung erforderlich",
   "Existing copies on {machine} have not been checked yet.":
     "Vorhandene Kopien auf {machine} wurden noch nicht geprüft.",
+  "Screen sharing:": "Bildschirmfreigabe:",
+  "You can't view {machine}'s screen yet":
+    "Du kannst den Bildschirm von {machine} noch nicht ansehen",
+  "Remind me on {machine}": "Auf {machine} daran erinnern",
+  "Screen sharing is off there. It is turned on at {machine}, with Touch ID or the password.":
+    "Die Bildschirmfreigabe ist dort aus. Sie wird an {machine} selbst eingeschaltet, mit Touch ID oder dem Passwort.",
+  "Persi needs Screen Recording there. At {machine}, allow it in System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen Persi.":
+    "Persi braucht dort die Bildschirmaufnahme. Erlaube sie an {machine} unter Systemeinstellungen > Datenschutz & Sicherheit > Bildschirm- & Systemaudioaufnahme, beende Persi dann und öffne es neu.",
+  "Persi is not open on {machine}. Open it there.":
+    "Persi ist auf {machine} nicht geöffnet. Öffne es dort.",
+  "Update Persi there.": "Aktualisiere Persi dort.",
+  "Connect a display there.": "Schließe dort einen Bildschirm an.",
+  "Go back to your own session there.": "Wechsle dort zurück in deine eigene Sitzung.",
+  "Sign in there.": "Melde dich dort an.",
+  "Screen sharing is off on {machine}.": "Die Bildschirmfreigabe ist auf {machine} aus.",
+  "Screen sharing is not running on {machine}.":
+    "Die Bildschirmfreigabe läuft auf {machine} nicht.",
+  "{machine} cannot show its screen right now.":
+    "{machine} kann seinen Bildschirm gerade nicht zeigen.",
+  "No display is connected to {machine}.": "An {machine} ist kein Bildschirm angeschlossen.",
+  "Another session is in front on {machine}.":
+    "Auf {machine} ist eine andere Sitzung im Vordergrund.",
+  "{machine} is at its login screen.": "{machine} zeigt den Anmeldebildschirm.",
+  "Reminder waiting on {machine}": "Erinnerung wartet auf {machine}",
+  "Nobody has seen it yet.": "Noch niemand hat sie gesehen.",
+  "Seen on {machine}": "Auf {machine} gesehen",
+  "Persi showed it there just now.": "Persi hat sie dort gerade angezeigt.",
+  "Update Persi on {machine} first": "Aktualisiere zuerst Persi auf {machine}",
+  "It got one macOS notification, which may not show. A newer Persi keeps the reminder in its window.":
+    "Dort kam eine macOS-Mitteilung an, die vielleicht nicht zu sehen ist. Ein neueres Persi behält die Erinnerung in seinem Fenster.",
+  "Persi is not open on {machine}": "Persi ist auf {machine} nicht geöffnet",
+  "The reminder will show when it opens.": "Die Erinnerung erscheint, sobald es geöffnet wird.",
+  "Persi is not open on {machine}.": "Persi ist auf {machine} nicht geöffnet.",
+  "{machine} cannot show a reminder": "{machine} kann keine Erinnerung anzeigen",
+  "Turn screen sharing on at that machine.":
+    "Schalte die Bildschirmfreigabe an diesem Rechner ein.",
+  "Persi on {machine} did not answer": "Persi auf {machine} hat nicht geantwortet",
+  "You can remind it again now.": "Du kannst die Erinnerung jetzt noch einmal senden.",
+  "Already asked. You can remind {machine} again in 1 minute.":
+    "Schon gefragt. Du kannst {machine} in 1 Minute wieder erinnern.",
+  "Already asked. You can remind {machine} again in {minutes} minutes.":
+    "Schon gefragt. Du kannst {machine} in {minutes} Minuten wieder erinnern.",
+  "Update Persi on {machine} first.": "Aktualisiere zuerst Persi auf {machine}.",
+  "{machine} is already set up.": "{machine} ist bereits eingerichtet.",
+  "This device is not on {machine}'s approved list.":
+    "Dieses Gerät steht nicht auf der Liste der freigegebenen Geräte von {machine}.",
+  "Could not reach {machine}.": "{machine} ist nicht erreichbar.",
+  "Sent {time}. Nobody has seen it yet.": "Gesendet: {time}. Noch niemand hat sie gesehen.",
+  "Shown in Persi at {time}.": "In Persi angezeigt: {time}.",
+  "{device} wants to view this Mac's screen": "{device} möchte den Bildschirm dieses Macs ansehen",
+  "Screen sharing is off here. Turning it on asks for Touch ID or your password.":
+    "Die Bildschirmfreigabe ist hier aus. Zum Einschalten brauchst du Touch ID oder dein Passwort.",
+  "Persi needs Screen Recording on this Mac before its screen can be shown.":
+    "Persi braucht auf diesem Mac die Bildschirmaufnahme, bevor sein Bildschirm gezeigt werden kann.",
+  "Persi needs {permission} on this Mac before it can be controlled.":
+    "Persi braucht auf diesem Mac {permission}, bevor er gesteuert werden kann.",
+  "Turn on…": "Einschalten…",
+  "Open Screen sharing": "Bildschirmfreigabe öffnen",
+  "{device} wants to control this Mac": "{device} möchte diesen Mac steuern",
 };

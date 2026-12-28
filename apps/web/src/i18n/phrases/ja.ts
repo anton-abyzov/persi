@@ -6280,4 +6280,58 @@ export const ja: PhraseCatalog = {
   "Permission required": "権限が必要です",
   "Existing copies on {machine} have not been checked yet.":
     "{machine} 上の既存のコピーはまだ確認されていません。",
+  "Screen sharing:": "画面共有:",
+  "You can't view {machine}'s screen yet": "{machine} の画面はまだ表示できません",
+  "Remind me on {machine}": "{machine} でリマインド",
+  "Screen sharing is off there. It is turned on at {machine}, with Touch ID or the password.":
+    "そのマシンでは画面共有がオフです。{machine} で Touch ID またはパスワードを使ってオンにします。",
+  "Persi needs Screen Recording there. At {machine}, allow it in System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen Persi.":
+    "そのマシンの Persi には画面収録の許可が必要です。{machine} の「システム設定 > プライバシーとセキュリティ > 画面収録とシステムオーディオ録音」で許可してから、Persi を終了して開き直してください。",
+  "Persi is not open on {machine}. Open it there.":
+    "{machine} で Persi が開いていません。そのマシンで開いてください。",
+  "Update Persi there.": "そのマシンの Persi をアップデートしてください。",
+  "Connect a display there.": "そのマシンにディスプレイを接続してください。",
+  "Go back to your own session there.": "そのマシンで自分のセッションに戻ってください。",
+  "Sign in there.": "そのマシンでログインしてください。",
+  "Screen sharing is off on {machine}.": "{machine} の画面共有はオフです。",
+  "Screen sharing is not running on {machine}.": "{machine} で画面共有が動作していません。",
+  "{machine} cannot show its screen right now.": "{machine} は現在画面を表示できません。",
+  "No display is connected to {machine}.": "{machine} にディスプレイが接続されていません。",
+  "Another session is in front on {machine}.": "{machine} では別のセッションが前面にあります。",
+  "{machine} is at its login screen.": "{machine} はログイン画面のままです。",
+  "Reminder waiting on {machine}": "{machine} でリマインダーが待機中",
+  "Nobody has seen it yet.": "まだ誰も見ていません。",
+  "Seen on {machine}": "{machine} で表示済み",
+  "Persi showed it there just now.": "たった今、そのマシンの Persi に表示されました。",
+  "Update Persi on {machine} first": "先に {machine} の Persi をアップデートしてください",
+  "It got one macOS notification, which may not show. A newer Persi keeps the reminder in its window.":
+    "macOS の通知が 1 回送られましたが、表示されないことがあります。新しい Persi ではリマインダーがウインドウに残ります。",
+  "Persi is not open on {machine}": "{machine} で Persi が開いていません",
+  "The reminder will show when it opens.": "リマインダーは Persi が開いたときに表示されます。",
+  "Persi is not open on {machine}.": "{machine} で Persi が開いていません。",
+  "{machine} cannot show a reminder": "{machine} はリマインダーを表示できません",
+  "Turn screen sharing on at that machine.": "そのマシンで画面共有をオンにしてください。",
+  "Persi on {machine} did not answer": "{machine} の Persi が応答しませんでした",
+  "You can remind it again now.": "今すぐもう一度リマインドできます。",
+  "Already asked. You can remind {machine} again in 1 minute.":
+    "すでに依頼済みです。{machine} には 1 分後にもう一度リマインドできます。",
+  "Already asked. You can remind {machine} again in {minutes} minutes.":
+    "すでに依頼済みです。{machine} には {minutes} 分後にもう一度リマインドできます。",
+  "Update Persi on {machine} first.": "先に {machine} の Persi をアップデートしてください。",
+  "{machine} is already set up.": "{machine} はすでに設定済みです。",
+  "This device is not on {machine}'s approved list.":
+    "このデバイスは {machine} の承認済みリストにありません。",
+  "Could not reach {machine}.": "{machine} に接続できませんでした。",
+  "Sent {time}. Nobody has seen it yet.": "送信: {time}。まだ誰も見ていません。",
+  "Shown in Persi at {time}.": "Persi に表示: {time}。",
+  "{device} wants to view this Mac's screen": "{device} がこの Mac の画面を表示しようとしています",
+  "Screen sharing is off here. Turning it on asks for Touch ID or your password.":
+    "ここでは画面共有がオフです。オンにするには Touch ID またはパスワードが必要です。",
+  "Persi needs Screen Recording on this Mac before its screen can be shown.":
+    "この Mac の画面を表示するには、Persi に画面収録の許可が必要です。",
+  "Persi needs {permission} on this Mac before it can be controlled.":
+    "この Mac を操作できるようにするには、Persi に {permission} の許可が必要です。",
+  "Turn on…": "オンにする…",
+  "Open Screen sharing": "画面共有を開く",
+  "{device} wants to control this Mac": "{device} がこの Mac を操作しようとしています",
 };

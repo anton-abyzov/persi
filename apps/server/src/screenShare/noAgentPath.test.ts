@@ -8,6 +8,9 @@ import {
   SCREEN_SHARE_HOST_PATH,
   SCREEN_SHARE_ROUTE_PREFIX,
   SCREEN_SHARE_VIEW_PATH,
+  ScreenShareHostInbound,
+  ScreenShareHostOutbound,
+  ScreenShareSetupAck,
   WS_METHODS,
 } from "@specweave-studio/contracts";
 import * as DateTime from "effect/DateTime";
@@ -142,6 +145,44 @@ describe("screen sharing has no agent path", () => {
     expect(hostHelloProof(JSON.stringify({ t: "hello", proof: "x".repeat(600) }))).toBeNull();
     expect(hostHelloProof("not json")).toBeNull();
     expect(hostHelloProof(new Uint8Array([1, 2, 3]))).toBeNull();
+  });
+
+  it("no message of the host socket turns sharing on or grants a device (2081)", () => {
+    // Server to host: what a remote caller can make the app hear. Nothing in it enables or grants.
+    const tags = (schema: { readonly members: ReadonlyArray<unknown> }) =>
+      schema.members.map(
+        (member) => (member as { fields: { t: { literal: string } } }).fields.t.literal,
+      );
+    expect(tags(ScreenShareHostInbound)).toEqual([
+      "attached",
+      "open",
+      "closed",
+      "setup_request",
+      "challenge",
+    ]);
+    expect(tags(ScreenShareHostOutbound)).toEqual([
+      "hello",
+      "status",
+      "close",
+      "setup_ack",
+      "system_hello",
+      "system_proof",
+    ]);
+    // An ask carries a device and an id, and no word the app could act on.
+    const ask = ScreenShareHostInbound.members[3] as { fields: Record<string, unknown> };
+    expect(Object.keys(ask.fields).toSorted()).toEqual(["device", "id", "t"]);
+    // The app's answer to an ask is one of three facts about a reminder.
+    expect(ScreenShareSetupAck.literals).toEqual(["queued", "shown", "cannot"]);
+    // The relay sends an ask from one place, and answering one never writes the host's status.
+    const relay = NodeFS.readFileSync(
+      NodePath.join(serverSource, "screenShare", "ScreenShareRelay.ts"),
+      "utf8",
+    );
+    expect(relay.match(/t: "setup_request"/g)).toHaveLength(1);
+    const acked = relay.slice(relay.indexOf("private acked("), relay.indexOf("private hostGone("));
+    expect(acked.length).toBeGreaterThan(100);
+    expect(acked).not.toMatch(/status|enabled|grant/);
+    expect(relay.match(/host\.status = /g)).toHaveLength(1);
   });
 
   it("only the two socket routes and the guard touch the relay", () => {

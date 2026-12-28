@@ -5,7 +5,9 @@
  * machine can turn sharing on or grant macOS permissions.
  */
 import {
+  SCREEN_SHARE_ASK_SETUP_EVERY_MS,
   type ScreenShareAskSetupResult,
+  type ScreenShareAskState,
   type ScreenShareMachineReadiness,
   screenShareControlListName,
 } from "@specweave-studio/contracts";
@@ -53,9 +55,14 @@ export interface MachineReadinessModel {
   readonly tone: "ready" | "missing" | "unknown";
   readonly summary: ReadinessWords;
   readonly steps: ReadonlyArray<ReadinessWords>;
-  /** Whether "Ask to set up" can reach a person there. */
+  /** 2081: sentences under the summary: the one missing step, or a reason the summary leaves out. */
+  readonly lines: ReadonlyArray<ReadinessWords>;
+  /** Whether "Remind me on" can reach a person there. */
   readonly askable: boolean;
 }
+
+/** 2081: says what the missing steps mean for this device. It names the screen itself, so it needs no label. */
+export const CANNOT_VIEW = "You can't view {machine}'s screen yet";
 
 const UPDATE: ReadinessWords = {
   text: "Update Persi on {machine} to see what screen sharing needs there.",
@@ -68,15 +75,23 @@ function linuxReadinessModel(
 ): MachineReadinessModel {
   const at = { machine };
   const ready = answer.readiness;
+  const viewing =
+    answer.app === "attached" && answer.supported && answer.enabled && ready?.screenRecording;
+  /** `fix` is the only step, as a sentence. While the screen cannot be viewed, the reason goes under the summary. */
   const missing = (
-    summary: string,
+    reason: string,
     steps: ReadonlyArray<string>,
-    askable = false,
+    { fix }: { readonly fix?: string } = {},
   ): MachineReadinessModel => ({
     tone: "missing",
-    summary: { text: summary, params: at },
+    summary: { text: viewing ? reason : CANNOT_VIEW, params: at },
     steps: steps.map((text) => ({ text, params: at })),
-    askable,
+    lines: [...(viewing ? [] : [reason]), ...(fix === undefined ? [] : [fix])].map((text) => ({
+      text,
+      params: at,
+    })),
+    // Its screen service has no window to remind in: the relay could only answer "cannot".
+    askable: false,
   });
   const reason = ready?.reason ?? answer.reason;
   if (answer.app !== "attached" || !answer.supported || !answer.enabled || reason === "service_off")
@@ -88,10 +103,15 @@ function linuxReadinessModel(
         "On {machine}: turn on Screen sharing in Persi > Settings > Machines. It asks for the administrator password there.",
         "On {machine}: if there is no switch, install the latest Persi from the .deb package. The AppImage cannot share the screen.",
       ],
-      answer.app === "attached" && ready !== undefined && !answer.enabled,
     );
   if (ready === undefined)
-    return { tone: "unknown", summary: { ...UPDATE, params: at }, steps: [], askable: false };
+    return {
+      tone: "unknown",
+      summary: { ...UPDATE, params: at },
+      steps: [],
+      lines: [],
+      askable: false,
+    };
   switch (reason ?? ready.control) {
     case undefined:
     case null:
@@ -100,23 +120,43 @@ function linuxReadinessModel(
             tone: "ready",
             summary: { text: "Ready to view and control." },
             steps: [],
+            lines: [],
             askable: false,
           }
         : missing("{machine} cannot show its screen right now.", []);
     case "no_display":
-      return missing("No display is connected to {machine}.", ["On {machine}: connect a display."]);
+      return missing(
+        "No display is connected to {machine}.",
+        ["On {machine}: connect a display."],
+        {
+          fix: "Connect a display there.",
+        },
+      );
     case "other_session":
-      return missing("Another session is in front on {machine}.", [
-        "On {machine}: go back to your own session.",
-      ]);
+      return missing(
+        "Another session is in front on {machine}.",
+        ["On {machine}: go back to your own session."],
+        { fix: "Go back to your own session there." },
+      );
     case "login_screen":
-      return missing("{machine} is at its login screen.", ["On {machine}: sign in."]);
+      return missing("{machine} is at its login screen.", ["On {machine}: sign in."], {
+        fix: "Sign in there.",
+      });
     case "helper_missing":
-      return missing("Viewing ready · control needs an update on {machine}", [
-        "On {machine}: update Persi.",
-      ]);
+      return missing(
+        viewing
+          ? "Viewing ready · control needs an update on {machine}"
+          : "{machine} cannot show its screen right now.",
+        ["On {machine}: update Persi."],
+        { fix: "Update Persi there." },
+      );
     default:
-      return missing("{machine} cannot be controlled right now.", []);
+      return missing(
+        viewing
+          ? "{machine} cannot be controlled right now."
+          : "{machine} cannot show its screen right now.",
+        [],
+      );
   }
 }
 
@@ -128,7 +168,13 @@ export function machineReadinessModel(
 ): MachineReadinessModel {
   const at = { machine };
   if (answer === "old")
-    return { tone: "unknown", summary: { ...UPDATE, params: at }, steps: [], askable: false };
+    return {
+      tone: "unknown",
+      summary: { ...UPDATE, params: at },
+      steps: [],
+      lines: [],
+      askable: false,
+    };
   if (answer === "unsupported")
     return {
       tone: "unknown",
@@ -140,6 +186,7 @@ export function machineReadinessModel(
         params: at,
       },
       steps: [],
+      lines: [],
       askable: false,
     };
   if (answer === "refused")
@@ -150,6 +197,7 @@ export function machineReadinessModel(
         params: at,
       },
       steps: [],
+      lines: [],
       askable: false,
     };
   if (answer === "unreachable")
@@ -157,6 +205,7 @@ export function machineReadinessModel(
       tone: "unknown",
       summary: { text: "Cannot reach {machine} to see what screen sharing needs.", params: at },
       steps: [],
+      lines: [],
       askable: false,
     };
   if (
@@ -167,15 +216,23 @@ export function machineReadinessModel(
   if (answer.app === "not_running")
     return {
       tone: "missing",
-      summary: { text: "Persi is not open on {machine}.", params: at },
+      summary: { text: CANNOT_VIEW, params: at },
       steps: [{ text: "On {machine}: open Persi.", params: at }],
-      askable: false,
+      // A reminder kept there already says that Persi is not open.
+      lines:
+        answer.ask?.state === "held"
+          ? []
+          : [{ text: "Persi is not open on {machine}. Open it there.", params: at }],
+      // The server there keeps an ask for 24 hours and hands it over when Persi opens. One it
+      // is keeping needs no second; one that was answered earlier may be followed by another.
+      askable: answer.ask?.state !== "held",
     };
   if (answer.app === "connecting")
     return {
       tone: "unknown",
       summary: { text: "Checking what {machine} needs…", params: at },
       steps: [],
+      lines: [],
       askable: false,
     };
   if (!answer.supported)
@@ -183,11 +240,18 @@ export function machineReadinessModel(
       tone: "unknown",
       summary: { text: "{machine} cannot share its screen.", params: at },
       steps: [],
+      lines: [],
       askable: false,
     };
   const ready = answer.readiness;
   if (ready === undefined)
-    return { tone: "unknown", summary: { ...UPDATE, params: at }, steps: [], askable: false };
+    return {
+      tone: "unknown",
+      summary: { ...UPDATE, params: at },
+      steps: [],
+      lines: [],
+      askable: false,
+    };
 
   const permission = screenShareControlListName(ready.controlList);
   const steps: Array<ReadinessWords> = [];
@@ -227,47 +291,168 @@ export function machineReadinessModel(
               params: { machine, permission },
             }
           : { text: "Viewing ready · control needs an update on {machine}", params: at }
-        : !answer.enabled
-          ? { text: "Screen sharing is off on {machine}.", params: at }
-          : { text: "Viewing needs Screen Recording on {machine}", params: at };
+        : { text: CANNOT_VIEW, params: at };
+  // Exactly one step reads as a sentence, without a list of one.
+  const only: ReadinessWords = !answer.enabled
+    ? {
+        text: "Screen sharing is off there. It is turned on at {machine}, with Touch ID or the password.",
+        params: at,
+      }
+    : !ready.screenRecording
+      ? {
+          text: "Persi needs Screen Recording there. At {machine}, allow it in System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen Persi.",
+          params: at,
+        }
+      : { text: "Update Persi there." };
   return {
     tone: viewing && control ? "ready" : "missing",
     summary,
     steps,
+    lines: steps.length === 1 ? [only] : [],
     askable: steps.length > 0,
   };
 }
 
-/** What the card says after "Ask to set up". */
-export function askSetupWords(
-  result: ScreenShareAskSetupResult | null,
-  machine: string,
-): { readonly kind: "success" | "info" | "error"; readonly title: ReadinessWords } {
-  const at = { machine };
-  if (result === null)
-    return { kind: "error", title: { text: "Could not reach {machine}.", params: at } };
+/** What a machine answered an ask, or why there is no answer (see `askMachineToSetUp`). */
+export type AskSetupAnswer = ScreenShareAskSetupResult | "refused" | "unreachable";
+
+export interface AskSetupWords {
+  readonly kind: "success" | "info" | "error";
+  readonly title: ReadinessWords;
+  readonly description?: ReadinessWords;
+}
+
+/** The limit in minutes, for a server from before 2081 that does not say how long is left. */
+const ASK_AGAIN_MINUTES = SCREEN_SHARE_ASK_SETUP_EVERY_MS / 60_000;
+
+/** What the card says after "Remind me on". It claims only what that machine confirmed (2081). */
+export function askSetupWords(result: AskSetupAnswer | null, machine: string): AskSetupWords {
+  const words = (
+    kind: AskSetupWords["kind"],
+    title: string,
+    description?: string,
+    params: Readonly<Record<string, string>> = { machine },
+  ): AskSetupWords => ({
+    kind,
+    title: { text: title, params },
+    ...(description === undefined ? {} : { description: { text: description, params } }),
+  });
+  if (result === "refused")
+    return words("error", "This device is not on {machine}'s approved list.");
+  if (result === null || result === "unreachable")
+    return words("error", "Could not reach {machine}.");
   if (result.asked)
-    return {
-      kind: "success",
-      title: { text: "Asked. A notice is up on {machine} for whoever is there.", params: at },
-    };
+    switch (result.delivery) {
+      case "queued":
+        return words("success", "Reminder waiting on {machine}", "Nobody has seen it yet.");
+      case "shown":
+        return words("success", "Seen on {machine}", "Persi showed it there just now.");
+      case undefined:
+        return words(
+          "info",
+          "Update Persi on {machine} first",
+          "It got one macOS notification, which may not show. A newer Persi keeps the reminder in its window.",
+        );
+    }
   switch (result.reason) {
-    case "too_soon":
-      return {
-        kind: "info",
-        title: { text: "Already asked. You can ask {machine} again in 10 minutes.", params: at },
-      };
+    case "too_soon": {
+      const minutes =
+        result.retryInMs === undefined
+          ? ASK_AGAIN_MINUTES
+          : Math.max(1, Math.ceil(result.retryInMs / 60_000));
+      return minutes === 1
+        ? words("info", "Already asked. You can remind {machine} again in 1 minute.")
+        : words(
+            "info",
+            "Already asked. You can remind {machine} again in {minutes} minutes.",
+            undefined,
+            { machine, minutes: String(minutes) },
+          );
+    }
     case "not_running":
-      return {
-        kind: "info",
-        title: { text: "Persi is not open on {machine}.", params: at },
-      };
+      switch (result.delivery) {
+        case "held":
+          return words(
+            "info",
+            "Persi is not open on {machine}",
+            "The reminder will show when it opens.",
+          );
+        case "cannot":
+          return words(
+            "info",
+            "{machine} cannot show a reminder",
+            "Turn screen sharing on at that machine.",
+          );
+        case "no_answer":
+          return words(
+            "error",
+            "Persi on {machine} did not answer",
+            "You can remind it again now.",
+          );
+        case undefined:
+          return words("info", "Persi is not open on {machine}.");
+      }
     case "old_app":
-      return {
-        kind: "info",
-        title: { text: "Update Persi on {machine} first.", params: at },
-      };
+      return words("info", "Update Persi on {machine} first.");
     case "nothing_missing":
-      return { kind: "info", title: { text: "{machine} is already set up.", params: at } };
+      return words("info", "{machine} is already set up.");
+  }
+}
+
+/**
+ * When something happened, for the card's ask line: only the time when `at` is on the same local
+ * day as `now`, else the date too. Both in epoch milliseconds; `locale` defaults to the browser's.
+ */
+export function askTime(at: number, now: number, locale?: string): string {
+  const then = new Date(at);
+  const today = then.toDateString() === new Date(now).toDateString();
+  return then.toLocaleString(locale, {
+    ...(today ? {} : { month: "short", day: "numeric" }),
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+/**
+ * Where this device's own ask stands between presses (2081), from the machine's readiness, or
+ * null when there is none to speak of. `formatTime` takes epoch milliseconds.
+ */
+export function askStateLine(
+  answer: MachineReadinessAnswer,
+  machine: string,
+  formatTime: (at: number) => string,
+): {
+  readonly state: ScreenShareAskState["state"];
+  readonly title: ReadinessWords;
+  readonly description: ReadinessWords;
+} | null {
+  if (typeof answer === "string" || answer.ask === undefined) return null;
+  const { state, at, seenAt } = answer.ask;
+  const params = { machine };
+  switch (state) {
+    case "held":
+      return {
+        state,
+        title: { text: "Persi is not open on {machine}", params },
+        description: { text: "The reminder will show when it opens." },
+      };
+    case "queued":
+      return {
+        state,
+        title: { text: "Reminder waiting on {machine}", params },
+        description: {
+          text: "Sent {time}. Nobody has seen it yet.",
+          params: { time: formatTime(at) },
+        },
+      };
+    case "shown":
+      return {
+        state,
+        title: { text: "Seen on {machine}", params },
+        description: {
+          text: "Shown in Persi at {time}.",
+          params: { time: formatTime(seenAt ?? at) },
+        },
+      };
   }
 }

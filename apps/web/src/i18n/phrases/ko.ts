@@ -6203,4 +6203,58 @@ export const ko: PhraseCatalog = {
   "Permission required": "권한이 필요합니다",
   "Existing copies on {machine} have not been checked yet.":
     "{machine}의 기존 복사본을 아직 확인하지 않았습니다.",
+  "Screen sharing:": "화면 공유:",
+  "You can't view {machine}'s screen yet": "아직 {machine}의 화면을 볼 수 없습니다",
+  "Remind me on {machine}": "{machine}에 알림 남기기",
+  "Screen sharing is off there. It is turned on at {machine}, with Touch ID or the password.":
+    "그 머신의 화면 공유가 꺼져 있습니다. {machine}에서 Touch ID 또는 암호로 켭니다.",
+  "Persi needs Screen Recording there. At {machine}, allow it in System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen Persi.":
+    "그 머신의 Persi에 화면 기록 권한이 필요합니다. {machine}의 시스템 설정 > 개인정보 보호 및 보안 > 화면 및 시스템 오디오 녹음에서 허용한 다음 Persi를 종료하고 다시 여세요.",
+  "Persi is not open on {machine}. Open it there.":
+    "{machine}에서 Persi가 열려 있지 않습니다. 그 머신에서 여세요.",
+  "Update Persi there.": "그 머신에서 Persi를 업데이트하세요.",
+  "Connect a display there.": "그 머신에 디스플레이를 연결하세요.",
+  "Go back to your own session there.": "그 머신에서 본인의 세션으로 돌아가세요.",
+  "Sign in there.": "그 머신에서 로그인하세요.",
+  "Screen sharing is off on {machine}.": "{machine}의 화면 공유가 꺼져 있습니다.",
+  "Screen sharing is not running on {machine}.":
+    "{machine}에서 화면 공유가 실행되고 있지 않습니다.",
+  "{machine} cannot show its screen right now.": "{machine}의 화면을 지금 표시할 수 없습니다.",
+  "No display is connected to {machine}.": "{machine}에 연결된 디스플레이가 없습니다.",
+  "Another session is in front on {machine}.": "{machine}에서 다른 세션이 앞에 있습니다.",
+  "{machine} is at its login screen.": "{machine}의 로그인 화면이 표시되어 있습니다.",
+  "Reminder waiting on {machine}": "{machine}에서 알림 대기 중",
+  "Nobody has seen it yet.": "아직 아무도 보지 않았습니다.",
+  "Seen on {machine}": "{machine}에서 확인됨",
+  "Persi showed it there just now.": "방금 그 머신의 Persi에 표시되었습니다.",
+  "Update Persi on {machine} first": "먼저 {machine}에서 Persi를 업데이트하세요",
+  "It got one macOS notification, which may not show. A newer Persi keeps the reminder in its window.":
+    "macOS 알림이 한 번 전송되었지만 표시되지 않을 수 있습니다. 최신 Persi는 알림을 창에 계속 표시합니다.",
+  "Persi is not open on {machine}": "{machine}에서 Persi가 열려 있지 않습니다",
+  "The reminder will show when it opens.": "Persi가 열리면 알림이 표시됩니다.",
+  "Persi is not open on {machine}.": "{machine}에서 Persi가 열려 있지 않습니다.",
+  "{machine} cannot show a reminder": "{machine}에서 알림을 표시할 수 없습니다",
+  "Turn screen sharing on at that machine.": "그 머신에서 화면 공유를 켜세요.",
+  "Persi on {machine} did not answer": "{machine}의 Persi가 응답하지 않았습니다",
+  "You can remind it again now.": "지금 다시 알림을 보낼 수 있습니다.",
+  "Already asked. You can remind {machine} again in 1 minute.":
+    "이미 요청했습니다. 1분 후 {machine}에 다시 알림을 보낼 수 있습니다.",
+  "Already asked. You can remind {machine} again in {minutes} minutes.":
+    "이미 요청했습니다. {minutes}분 후 {machine}에 다시 알림을 보낼 수 있습니다.",
+  "Update Persi on {machine} first.": "먼저 {machine}에서 Persi를 업데이트하세요.",
+  "{machine} is already set up.": "{machine}의 설정이 이미 완료되었습니다.",
+  "This device is not on {machine}'s approved list.": "이 기기는 {machine}의 승인 목록에 없습니다.",
+  "Could not reach {machine}.": "{machine}에 연결할 수 없습니다.",
+  "Sent {time}. Nobody has seen it yet.": "전송: {time}. 아직 아무도 보지 않았습니다.",
+  "Shown in Persi at {time}.": "Persi에 표시: {time}.",
+  "{device} wants to view this Mac's screen": "{device}에서 이 Mac의 화면을 보려고 합니다",
+  "Screen sharing is off here. Turning it on asks for Touch ID or your password.":
+    "여기서는 화면 공유가 꺼져 있습니다. 켜려면 Touch ID 또는 암호가 필요합니다.",
+  "Persi needs Screen Recording on this Mac before its screen can be shown.":
+    "이 Mac의 화면을 표시하려면 Persi에 화면 기록 권한이 필요합니다.",
+  "Persi needs {permission} on this Mac before it can be controlled.":
+    "이 Mac을 제어하려면 Persi에 {permission} 권한이 필요합니다.",
+  "Turn on…": "켜기…",
+  "Open Screen sharing": "화면 공유 열기",
+  "{device} wants to control this Mac": "{device}에서 이 Mac을 제어하려고 합니다",
 };

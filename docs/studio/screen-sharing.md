@@ -11,7 +11,7 @@ Screen sharing is off on every machine until a person turns it on at that machin
 
 ## Turn it on
 
-1. At the Mac you want to view, open Settings > Machines and find this Mac's card.
+1. At the Mac you want to view, open Settings > Machines. Under "This machine" there is a section named Screen sharing; the switch is there, not on a card. If that window is showing another machine, the section only says "Turn this on at that machine": switch the window back to this Mac first.
 2. Turn on "Let your approved devices view this machine's screen". macOS asks for Touch ID or your account password. That is the app
    checking that a person is at the machine; a click alone never turns it on.
 3. The first time, macOS also asks for Screen Recording for Persi
@@ -46,10 +46,26 @@ what is missing and ask that person, nothing more.
   they are done, each starting "On Mac Studio: ...". The line reads again every 30 seconds while the
   page is visible and when the window comes back to the front. A Mac whose app is older than this
   reads "Update Persi on Mac Studio to see what screen sharing needs there".
-- **Ask Mac Studio to set up** puts one quiet notification on that Mac: "Work laptop wants to view
-  or control this Mac". Clicking it opens Settings > Machines > Screen sharing there. The ask turns
-  nothing on, grants nothing and starts no session. One device can ask a Mac at most once every 10
-  minutes.
+- **Remind me on Mac Studio** leaves a reminder in Persi on that Mac. The next time its main
+  window is in front, a banner reads "Work laptop wants to view this Mac's screen", says what is
+  missing, and has one action: **Turn on…** when sharing is off (the same Touch ID or password check
+  as the switch; cancelling it changes nothing), or **Open Screen sharing** when a macOS permission
+  is missing. **Not now** closes it for that ask, also after a restart; a later ask shows it again.
+  The banner goes by itself once nothing is missing. The reminder turns nothing on, grants nothing
+  and starts no session.
+- **What the asking card says afterwards.** "Reminder waiting on Mac Studio" (Persi there has it,
+  nobody has seen it yet), "Seen on Mac Studio" with the time (a Persi window showed it), "Persi is
+  not open on Mac Studio" (its server keeps the reminder for up to 24 hours and hands it over when
+  Persi opens; a restart of that server loses it), "Update Persi on Mac Studio first" (a version
+  that cannot confirm anything), or "Persi on Mac Studio did not answer" (remind again at once).
+  One device can remind a Mac once every 10 minutes, counted from the moment Persi there took the
+  reminder; "Already asked" says how many minutes are left.
+- **The macOS notification is a bonus.** One quiet notification still goes up per ask, and a click
+  opens Settings > Machines > Screen sharing in the main window. When notifications are denied for
+  Persi in System Settings > Notifications, or a Focus is on, macOS shows nothing and tells the app
+  nothing. The banner in the window does not depend on it.
+- **A Linux computer** has no window for a reminder when its screen service hosts, so its card
+  offers no reminder: turn sharing on at that machine.
 - **At the Mac**, Settings > Machines > Screen sharing has one row per need: the switch, "Show this
   screen" (Screen Recording) and "Control from your devices". Each blocked row says Not allowed in
   macOS and has **Open System Settings**, which shows macOS's own prompt the first time and then

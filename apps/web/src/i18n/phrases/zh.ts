@@ -6010,4 +6010,57 @@ export const zh: PhraseCatalog = {
   "Connect first": "请先连接",
   "Permission required": "需要权限",
   "Existing copies on {machine} have not been checked yet.": "尚未检查 {machine} 上的现有副本。",
+  "Screen sharing:": "屏幕共享：",
+  "You can't view {machine}'s screen yet": "还不能查看 {machine} 的屏幕",
+  "Remind me on {machine}": "在 {machine} 上提醒",
+  "Screen sharing is off there. It is turned on at {machine}, with Touch ID or the password.":
+    "那台机器的屏幕共享已关闭。需要在 {machine} 上用 Touch ID 或密码开启。",
+  "Persi needs Screen Recording there. At {machine}, allow it in System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen Persi.":
+    "那台机器上的 Persi 需要屏幕录制权限。请在 {machine} 的“系统设置 > 隐私与安全性 > 屏幕与系统音频录制”中允许，然后退出并重新打开 Persi。",
+  "Persi is not open on {machine}. Open it there.":
+    "{machine} 上没有打开 Persi。请在那台机器上打开。",
+  "Update Persi there.": "请在那台机器上更新 Persi。",
+  "Connect a display there.": "请为那台机器连接显示器。",
+  "Go back to your own session there.": "请在那台机器上切回你自己的会话。",
+  "Sign in there.": "请在那台机器上登录。",
+  "Screen sharing is off on {machine}.": "{machine} 的屏幕共享已关闭。",
+  "Screen sharing is not running on {machine}.": "{machine} 上的屏幕共享没有运行。",
+  "{machine} cannot show its screen right now.": "{machine} 现在无法显示其屏幕。",
+  "No display is connected to {machine}.": "{machine} 没有连接显示器。",
+  "Another session is in front on {machine}.": "{machine} 上当前显示的是另一个会话。",
+  "{machine} is at its login screen.": "{machine} 停留在登录屏幕。",
+  "Reminder waiting on {machine}": "提醒正在 {machine} 上等待",
+  "Nobody has seen it yet.": "还没有人看到。",
+  "Seen on {machine}": "已在 {machine} 上看到",
+  "Persi showed it there just now.": "Persi 刚刚在那台机器上显示了提醒。",
+  "Update Persi on {machine} first": "请先更新 {machine} 上的 Persi",
+  "It got one macOS notification, which may not show. A newer Persi keeps the reminder in its window.":
+    "那台机器收到了一条 macOS 通知，但可能不会显示。新版 Persi 会把提醒保留在窗口中。",
+  "Persi is not open on {machine}": "{machine} 上没有打开 Persi",
+  "The reminder will show when it opens.": "Persi 打开时会显示提醒。",
+  "Persi is not open on {machine}.": "{machine} 上没有打开 Persi。",
+  "{machine} cannot show a reminder": "{machine} 无法显示提醒",
+  "Turn screen sharing on at that machine.": "请在那台机器上开启屏幕共享。",
+  "Persi on {machine} did not answer": "{machine} 上的 Persi 没有响应",
+  "You can remind it again now.": "现在可以再次提醒。",
+  "Already asked. You can remind {machine} again in 1 minute.":
+    "已经请求过了。1 分钟后可以再次提醒 {machine}。",
+  "Already asked. You can remind {machine} again in {minutes} minutes.":
+    "已经请求过了。{minutes} 分钟后可以再次提醒 {machine}。",
+  "Update Persi on {machine} first.": "请先更新 {machine} 上的 Persi。",
+  "{machine} is already set up.": "{machine} 已设置完成。",
+  "This device is not on {machine}'s approved list.": "此设备不在 {machine} 的已批准列表中。",
+  "Could not reach {machine}.": "无法连接 {machine}。",
+  "Sent {time}. Nobody has seen it yet.": "发送时间：{time}。还没有人看到。",
+  "Shown in Persi at {time}.": "在 Persi 中显示的时间：{time}。",
+  "{device} wants to view this Mac's screen": "{device} 想查看这台 Mac 的屏幕",
+  "Screen sharing is off here. Turning it on asks for Touch ID or your password.":
+    "这里的屏幕共享已关闭。开启时需要 Touch ID 或你的密码。",
+  "Persi needs Screen Recording on this Mac before its screen can be shown.":
+    "Persi 需要这台 Mac 的屏幕录制权限，才能显示其屏幕。",
+  "Persi needs {permission} on this Mac before it can be controlled.":
+    "Persi 需要这台 Mac 的{permission}权限，才能控制它。",
+  "Turn on…": "开启…",
+  "Open Screen sharing": "打开屏幕共享",
+  "{device} wants to control this Mac": "{device} 想控制这台 Mac",
 };

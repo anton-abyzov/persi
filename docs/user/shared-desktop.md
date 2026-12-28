@@ -123,9 +123,9 @@ you.
 On a slow connection, turn on **Low bandwidth** in the viewer. **Picture details** shows how the
 picture arrives. If the computer has several displays, the viewer has a button for each one.
 
-If a computer's screen is not set up yet, its card can show **Ask … to set up**. It sends a notice
-to that computer, at most once in 10 minutes, and turns nothing on. A person there still has to do
-it.
+If a computer's screen is not set up yet, its card can show **Remind me on …**. It leaves a
+reminder in Persi on that computer, at most once in 10 minutes, and turns nothing on. A person
+there still has to do it. The card then says whether the reminder is waiting or was seen.
 
 ### Use a Mac's shortcuts and Spaces
 
