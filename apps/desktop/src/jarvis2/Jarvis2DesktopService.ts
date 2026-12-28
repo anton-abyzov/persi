@@ -28,6 +28,10 @@ import type {
 import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { DESKTOP_OWNER_PROOF_HEADER } from "@specweave-studio/shared/httpObservability";
 import {
+  jarvis2NavigateMenuAction,
+  persiDestinationById,
+} from "@specweave-studio/shared/jarvis2/persiKnowledge";
+import {
   JARVIS2_DEFAULT_CONFIG,
   JARVIS2_ENV_FLAG,
   JARVIS2_ROUTES,
@@ -47,6 +51,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Electron from "electron";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -57,6 +62,7 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import { localSpeechModelFolder } from "../liveAgent/localSpeechModel.ts";
+import { DesktopWindow } from "../window/DesktopWindow.ts";
 import { liveControlGate } from "../window/liveControlGate.ts";
 import {
   createMacHelperAdapter,
@@ -512,6 +518,9 @@ const make = Effect.gen(function* () {
   const localAuth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
   const clock = yield* Clock.Clock;
   const nowMs = () => clock.currentTimeMillisUnsafe();
+  // Jarvis 2 moves within Persi only through the main window's menu-action channel.
+  const desktopWindow = yield* Effect.serviceOption(DesktopWindow);
+  const runDesktopEffect = Effect.runPromiseWith(yield* Effect.context<never>());
 
   const hardDisabled = isJarvis2HardDisabled(hostEnv);
   const envEnabled = isJarvis2Enabled(hostEnv);
@@ -927,6 +936,30 @@ const make = Effect.gen(function* () {
           signal,
         );
         return decodeServerTurnResultToPlan(res);
+      },
+      navigatePersi: async (destinationId, signal) => {
+        const destination = persiDestinationById(destinationId);
+        if (destination === null) return { ok: false, detail: "persi_destination_not_allowed" };
+        if (Option.isNone(desktopWindow)) {
+          return { ok: false, detail: "persi_navigation_unavailable" };
+        }
+        // Last check before the dispatch: a stop, takeover or newer session wins.
+        if (
+          signal.aborted ||
+          engine.isStopped ||
+          turnEngine !== engine ||
+          sessionToken !== activeSessionToken ||
+          !sessionRunning
+        ) {
+          return { ok: false, detail: "cancelled" };
+        }
+        await runDesktopEffect(
+          desktopWindow.value.dispatchMenuAction(jarvis2NavigateMenuAction(destination.id), {
+            reveal: true,
+            target: "main",
+          }),
+        );
+        return { ok: true, detail: `navigated:${destination.id}` };
       },
       awaitPhysicalApproval: async (action, reason, signal, providedSummary) => {
         if (signal.aborted) {

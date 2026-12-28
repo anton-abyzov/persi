@@ -3,7 +3,10 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
-import { Jarvis2LayoutCache } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
+import {
+  Jarvis2LayoutCache,
+  type Jarvis2ProposedAction,
+} from "@specweave-studio/shared/jarvis2/safetyAndCommands";
 import {
   JARVIS2_VOICE_PERMISSION_PROMPT_TIMEOUT_MS,
   createMacHelperAdapter,
@@ -204,7 +207,8 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
 
     // Lookalikes meet the self-control block and reach no helper step.
     const look = harness({ installed: true });
-    for (const said of ["open Persi Dev", "open Persi settings", "focus Persi approvals"]) {
+    // ("open Persi settings" now opens the Settings page by id; see the navigate_persi test.)
+    for (const said of ["open Persi Dev", "open Persi approvals", "focus Persi approvals"]) {
       const outcome = await look.engine.handleUtterance(said);
       expect(outcome.status, said).toBe("denied_approval");
       expect(outcome.replyText).toBe(
@@ -1294,5 +1298,201 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
         modelDirectory: folder,
       },
     ]);
+  });
+
+  it("opens allowlisted Persi pages by id, ends the turn there, and re-checks stop before dispatch", async () => {
+    type Plan = { readonly replyText: string; readonly actions: Jarvis2ProposedAction[] };
+    const deferred = <T,>() => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((r) => (resolve = r));
+      return { promise, resolve };
+    };
+    const harness = (options: {
+      readonly plan?: Plan;
+      readonly navigator?: "none" | "ok" | { readonly gate: Promise<void> };
+      readonly fingerprintGate?: () => Promise<void>;
+    }) => {
+      const navigated: string[] = [];
+      const executed: string[] = [];
+      const spoken: string[] = [];
+      let planned = 0;
+      let looked = 0;
+      const fingerprint = {
+        bundleId: "com.apple.Safari",
+        appName: "Safari",
+        windowTitle: "Start",
+        screenHash: "h1",
+      };
+      const adapter = createMacHelperAdapter(
+        { send: async (req) => ({ event: "response", id: req.id, ok: true, detail: "ok" }) },
+        {
+          captureLook: async () => {
+            looked += 1;
+            return {
+              ...fingerprint,
+              viewportWidth: 1512,
+              viewportHeight: 982,
+              axSummary: "",
+              hasScreenshot: false,
+              layoutOrientation: null,
+            };
+          },
+          screenFingerprint: async () => {
+            await options.fingerprintGate?.();
+            return fingerprint;
+          },
+          executeAction: async (action) => {
+            executed.push(action.id);
+            return { ok: true, detail: "ok" };
+          },
+        },
+      );
+      const coordinator = new Jarvis2VoiceCoordinator({
+        transport: {
+          startListening: async () => {},
+          stopListening: async () => {},
+          speak: async (_engine, text) => {
+            spoken.push(text);
+          },
+          stopSpeaking: async () => {},
+        },
+        speechEngine: "apple-speech",
+        voiceOutput: "macos-avspeech",
+        voiceName: null,
+        halfDuplexEchoSafe: true,
+      });
+      const navigator = options.navigator ?? "ok";
+      const engine = new Jarvis2TurnEngine({
+        adapter,
+        voice: coordinator,
+        lock: new Jarvis2EngineLock(),
+        nowMs: () => 1_000,
+        requestPlan: async () => {
+          planned += 1;
+          return options.plan ?? { replyText: "", actions: [] };
+        },
+        awaitPhysicalApproval: async () => ({ approved: false, method: "cancelled" }),
+        ...(navigator === "none"
+          ? {}
+          : {
+              navigatePersi: async (id: string) => {
+                if (navigator !== "ok") await navigator.gate;
+                navigated.push(id);
+                return { ok: true, detail: `navigated:${id}` };
+              },
+            }),
+      });
+      return { engine, navigated, executed, spoken, counts: () => ({ planned, looked }) };
+    };
+
+    // Instant: exact names open the page by id, with no screen read and no planner.
+    const instant = harness({});
+    const opened = await instant.engine.handleUtterance("open Persi settings");
+    expect(opened).toMatchObject({
+      status: "completed_instant",
+      executedActionIds: ["instant-navigate-settings"],
+      replyText: "Opened Settings in Persi.",
+    });
+    expect(
+      (await instant.engine.handleUtterance("go to Persi App > Appearance")).executedActionIds,
+    ).toEqual(["instant-navigate-settings.appearance"]);
+    expect(instant.navigated).toEqual(["settings", "settings.appearance"]);
+    expect(instant.executed).toEqual([]);
+    expect(instant.counts()).toEqual({ planned: 0, looked: 0 });
+
+    // No navigator wired: says so and touches nothing.
+    const missing = harness({ navigator: "none" });
+    expect((await missing.engine.handleUtterance("show Persi pull requests")).status).toBe(
+      "action_failed",
+    );
+    expect(missing.executed).toEqual([]);
+
+    // A stop while the dispatch is in flight wins: halted, nothing spoken.
+    const gate = deferred<void>();
+    const inFlight = harness({ navigator: { gate: gate.promise } });
+    const pending = inFlight.engine.handleUtterance("open Persi settings");
+    await inFlight.engine.triggerTakeover("stop_button");
+    gate.resolve();
+    expect((await pending).status).toBe("halted_takeover");
+    expect(inFlight.spoken).toEqual([]);
+    // And once stopped, nothing navigates.
+    expect((await inFlight.engine.handleUtterance("open Persi settings")).status).toBe(
+      "halted_takeover",
+    );
+    expect(inFlight.navigated).toEqual(["settings"]);
+
+    // Planner: navigate_persi is the last step; a click on Persi after it never runs.
+    const planned = harness({
+      plan: {
+        replyText: "Opened Appearance.",
+        actions: [
+          { id: "n1", kind: "navigate_persi", destination: "settings.appearance" },
+          { id: "c1", kind: "click", targetApp: "Persi", label: "Dark", x: 5, y: 5 },
+        ],
+      },
+    });
+    const plannedOutcome = await planned.engine.handleUtterance(
+      "open Persi settings and click Dark",
+    );
+    expect(planned.counts().planned).toBe(1);
+    expect(plannedOutcome).toMatchObject({
+      status: "completed_planned",
+      executedActionIds: ["n1"],
+    });
+    expect(planned.navigated).toEqual(["settings.appearance"]);
+    expect(planned.executed).toEqual([]);
+
+    // Planner click on Persi before navigating is still blocked; nothing navigates.
+    const clickFirst = harness({
+      plan: {
+        replyText: "",
+        actions: [
+          { id: "c1", kind: "click", targetApp: "Persi", label: "Approve", x: 5, y: 5 },
+          { id: "n1", kind: "navigate_persi", destination: "settings" },
+        ],
+      },
+    });
+    expect(await clickFirst.engine.handleUtterance("approve it in Persi")).toMatchObject({
+      status: "denied_approval",
+      replyText: "Actions targeting Persi's own windows or approval controls are blocked.",
+    });
+    expect(clickFirst.navigated).toEqual([]);
+
+    // Unknown ids and raw paths from the planner are refused before any dispatch.
+    for (const destination of [
+      "/connect",
+      "pair",
+      "screen.x",
+      "settings.connect-admin",
+      "persi://x",
+    ]) {
+      const bad = harness({
+        plan: { replyText: "", actions: [{ id: "n1", kind: "navigate_persi", destination }] },
+      });
+      expect((await bad.engine.handleUtterance("go somewhere in Persi")).status, destination).toBe(
+        "denied_approval",
+      );
+      expect(bad.navigated).toEqual([]);
+    }
+
+    // A takeover while the pre-step screen check is in flight stops the dispatch.
+    const fpGate = deferred<void>();
+    let fingerprintCalls = 0;
+    const racing = harness({
+      plan: {
+        replyText: "",
+        actions: [{ id: "n1", kind: "navigate_persi", destination: "status" }],
+      },
+      fingerprintGate: async () => {
+        fingerprintCalls += 1;
+        await fpGate.promise;
+      },
+    });
+    const racingTurn = racing.engine.handleUtterance("show Persi status and more");
+    while (fingerprintCalls === 0) await Promise.resolve();
+    await racing.engine.triggerTakeover("mouse_move");
+    fpGate.resolve();
+    expect((await racingTurn).status).toBe("halted_takeover");
+    expect(racing.navigated).toEqual([]);
   });
 });

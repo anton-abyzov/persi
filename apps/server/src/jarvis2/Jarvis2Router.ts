@@ -22,7 +22,9 @@ import {
   type Jarvis2ProposedAction,
   type Jarvis2SafetyVerdict,
 } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
+import { buildPersiKnowledgeText } from "@specweave-studio/shared/jarvis2/persiKnowledge";
 import type { Jarvis2KeyPresence } from "./Jarvis2ConfigStore.ts";
+import { persiLibraryContextFor } from "./Jarvis2PersiLibrary.ts";
 
 export interface Jarvis2SlotReadiness {
   readonly id: string;
@@ -214,7 +216,8 @@ export function buildMacSystemPrompt(input: Jarvis2TurnInput): Jarvis2SystemProm
     "You are Persi Jarvis 2 operating on macOS.",
     "Prioritize fast, direct Mac actions: open apps via OS launch, batch harmless UI steps, and keep spoken replies under 15 words.",
     "For unfamiliar apps with sparse Accessibility trees, orient on visual zones (menu_bar, toolbar, sidebar, canvas, inspector, modal) from the screenshot.",
-    "Never target Persi's own windows. Always set label accurately on every click, and set irreversibleHint=true on any step that sends, deletes, pays, submits auth, or changes system settings.",
+    "Never click, type, scroll or press keys in Persi's own windows; to move within Persi use navigate_persi only. Always set label accurately on every click, and set irreversibleHint=true on any step that sends, deletes, pays, submits auth, or changes system settings.",
+    buildPersiKnowledgeText(),
   ].join("\n");
 
   const resolvedLayoutSummary =
@@ -231,6 +234,8 @@ export function buildMacSystemPrompt(input: Jarvis2TurnInput): Jarvis2SystemProm
         ? `Active Display Local Points: ${Math.round(input.viewportWidth)}x${Math.round(input.viewportHeight)} pt. AX @(x,y,wxh) frames are in active-display-local points (origin 0,0); give click x, y in active-display-local points.`
         : null;
 
+  const persiLibraryLookup = persiLibraryContextFor(input.transcript);
+
   const dynamicContext = [
     `Active App: ${input.activeApp}${input.bundleId ? ` (${input.bundleId})` : ""}`,
     `Window Title: ${input.windowTitle}`,
@@ -238,6 +243,7 @@ export function buildMacSystemPrompt(input: Jarvis2TurnInput): Jarvis2SystemProm
     ...(coordLine ? [coordLine] : []),
     resolvedLayoutSummary,
     `AX Summary: ${input.axSummary || "empty"}`,
+    ...(persiLibraryLookup ? [persiLibraryLookup] : []),
   ].join("\n");
 
   return {
