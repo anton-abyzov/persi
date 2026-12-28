@@ -19,6 +19,7 @@ private final class VideoPosterCache {
 struct MessageVideo: View {
   let attachment: TranscriptAttachment
   let environmentId: String
+  var size = MediaTile.full
 
   @Environment(AppModel.self) private var model
   @Environment(AppRouter.self) private var router
@@ -48,7 +49,7 @@ struct MessageVideo: View {
             .background(.black.opacity(0.55), in: Circle())
         }
       }
-      .frame(width: 220, height: 165)
+      .frame(width: size.width, height: size.height)
       .clipShape(RoundedRectangle(cornerRadius: WeaveRadius.bubble, style: .continuous))
     }
     .buttonStyle(PressableStyle())

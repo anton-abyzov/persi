@@ -32,8 +32,16 @@ To look around first, tap **Explore with sample data**. It shows made-up compute
 3. Type in the message box and send. If the agent is still working, your message waits its turn.
    While the box is empty, the square button stops the reply.
 
-**+** adds photos, or a voice or video memo of up to 6 minutes. On iPhone, a video must have sound
-and be under 50 MB. You can also record a memo
+**+** adds photos, or a voice or video memo of up to 6 minutes. On iPhone, a memo video must have
+sound and be under 50 MB.
+
+On iPhone, **+** also attaches videos: from **Photo Library**, from **Choose Files**, or recorded
+with **Take Photo or Video**. A message holds up to 10 photos or videos. A video over 50 MB is
+made smaller before it is sent, and a very long one has to be trimmed first. The agent receives a
+video as a saved file with its name, type and size, and opens it with its own tools; it does not
+watch the video the way it sees a photo. Tap a video in the chat to play it.
+
+You can also record a memo
 [on your Apple Watch](./apple-watch.md#change-how-it-talks). Send it to the iPhone and choose
 **Use Watch memo** within 10 minutes.
 

@@ -26,4 +26,11 @@ import UniformTypeIdentifiers
     #expect(try Data(contentsOf: staged) == Data([1, 2, 3]))
     #expect(PickedMedia.load(document: text) == nil)
   }
+
+  @Test func manyTilesShareRowsOfTwo() {
+    #expect(MediaTile.rows([1, 2]) == [[1], [2]] && MediaTile.size(count: 2) == MediaTile.full)
+    #expect(MediaTile.rows([1, 2, 3]) == [[1, 2], [3]] && MediaTile.size(count: 3) == MediaTile.half)
+    #expect(MediaTile.rows(Array(1...10)).count == 5)
+    #expect(MediaTile.rows([Int]()).isEmpty)
+  }
 }

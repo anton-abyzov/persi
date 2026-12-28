@@ -11,26 +11,49 @@ struct MessageAttachments: View {
   let attachments: [TranscriptAttachment]
   let environmentId: String
 
+  private var media: [TranscriptAttachment] { attachments.filter { $0.isImage || $0.isVideo } }
+  private var files: [TranscriptAttachment] { attachments.filter { !$0.isImage && !$0.isVideo } }
+
   var body: some View {
     VStack(alignment: .trailing, spacing: WeaveSpacing.s2) {
-      ForEach(attachments) { attachment in
-        if attachment.isImage {
-          MessageImage(attachment: attachment, environmentId: environmentId)
-        } else if attachment.isVideo {
-          MessageVideo(attachment: attachment, environmentId: environmentId)
-        } else {
-          MessageFile(attachment: attachment, environmentId: environmentId)
+      let size = MediaTile.size(count: media.count)
+      // Rows fill from the trailing edge, so a last odd tile sits under the bubble's corner.
+      ForEach(MediaTile.rows(media), id: \.first?.id) { row in
+        HStack(spacing: WeaveSpacing.s2) {
+          ForEach(row) { attachment in
+            if attachment.isVideo {
+              MessageVideo(attachment: attachment, environmentId: environmentId, size: size)
+            } else {
+              MessageImage(attachment: attachment, environmentId: environmentId, size: size)
+            }
+          }
         }
       }
+      ForEach(files) { MessageFile(attachment: $0, environmentId: environmentId) }
     }
     .frame(maxWidth: .infinity, alignment: .trailing)
     .padding(.leading, 56)
   }
 }
 
+/// How photos and videos sit on a message: one or two stand alone at full size,
+/// more share rows of two, so a full message of ten stays about a screen tall.
+enum MediaTile {
+  static let full = CGSize(width: 220, height: 165)
+  static let half = CGSize(width: 106, height: 106)
+
+  static func size(count: Int) -> CGSize { count > 2 ? half : full }
+
+  static func rows<Item>(_ items: [Item]) -> [[Item]] {
+    let width = items.count > 2 ? 2 : 1
+    return stride(from: 0, to: items.count, by: width).map { Array(items[$0..<min($0 + width, items.count)]) }
+  }
+}
+
 private struct MessageImage: View {
   let attachment: TranscriptAttachment
   let environmentId: String
+  var size = MediaTile.full
 
   @Environment(AppModel.self) private var model
   @State private var url: URL?
@@ -44,7 +67,7 @@ private struct MessageImage: View {
   var body: some View {
     Button { enlarged = true } label: {
       content
-        .frame(width: 220, height: 165)
+        .frame(width: size.width, height: size.height)
         .background(Color.weave.sunken)
         .clipShape(RoundedRectangle(cornerRadius: WeaveRadius.bubble, style: .continuous))
     }
