@@ -185,6 +185,8 @@ function ThreadMoveDialog({
     readonly targetProjectId: ProjectId;
     readonly frozenThread: NonNullable<ReturnType<typeof readThreadShell>>;
     readonly keepsThread: boolean;
+    readonly ids: ReturnType<typeof newMoveIds>;
+    readonly alsoInChats: boolean;
   } | null>(null);
   const [staleRaceThread, setStaleRaceThread] = useState<{
     readonly thread: NonNullable<ReturnType<typeof readThreadShell>>;
@@ -237,6 +239,8 @@ function ThreadMoveDialog({
   const keepsThread =
     thread !== null && threadMoveKeepsThread(thread, fromChats, effectiveTargetProjectId);
   const [alsoInChats, setAlsoInChats] = useState(false);
+  const effectiveAlsoInChats =
+    activeFailedRetry !== null ? activeFailedRetry.alsoInChats : alsoInChats;
   const [text, setText] = useState("");
   const [attachmentCount, setAttachmentCount] = useState(0);
   const [startNowOverride, setStartNowOverride] = useState<boolean | null>(null);
@@ -329,23 +333,30 @@ function ThreadMoveDialog({
       setError("Choose the project this thread belongs to.");
       return;
     }
-    const moveIds =
-      overrideTarget !== undefined && overrideTarget.id !== effectiveTargetProjectId
-        ? newMoveIds()
-        : ids;
-    if (overrideTarget !== undefined && overrideTarget.id !== effectiveTargetProjectId) {
-      setIds(moveIds);
-      setFailedRetry(null);
-      setTargetProjectId(overrideTarget.id);
-      setHighlightedId(overrideTarget.id);
-    }
+    const isChangingTarget =
+      overrideTarget !== undefined && overrideTarget.id !== effectiveTargetProjectId;
     const liveThread = readThreadShell(threadRef) ?? thread;
     const isRetryingLandedInPlace =
+      !isChangingTarget &&
       failedRetry !== null &&
       failedRetry.keepsThread &&
       failedRetry.targetProjectId === chosenTarget.id &&
       liveThread.projectId === chosenTarget.id &&
       liveThread.movedTo == null;
+    const moveIds = isRetryingLandedInPlace
+      ? failedRetry.ids
+      : isChangingTarget
+        ? newMoveIds()
+        : ids;
+    const moveAlsoInChats = isRetryingLandedInPlace ? failedRetry.alsoInChats : alsoInChats;
+    if (isChangingTarget) {
+      setIds(moveIds);
+      setFailedRetry(null);
+      setTargetProjectId(overrideTarget.id);
+      setHighlightedId(overrideTarget.id);
+    } else if (isRetryingLandedInPlace && moveIds !== ids) {
+      setIds(moveIds);
+    }
     const effectiveLiveThread = isRetryingLandedInPlace ? failedRetry.frozenThread : liveThread;
     const liveSourceProject = findThreadSourceProject(
       effectiveLiveThread,
@@ -417,7 +428,7 @@ function ThreadMoveDialog({
         targetProjectId: chosenTarget.id,
         targetThreadId: moveIds.targetThreadId,
         keepsThread: moveKeepsThread,
-        ...(alsoInChats ? { listing: "chats" as const } : {}),
+        ...(moveAlsoInChats ? { listing: "chats" as const } : {}),
         ...(startNow && !moveKeepsThread
           ? { start: { messageId: moveIds.messageId, text: request } }
           : {}),
@@ -446,6 +457,8 @@ function ThreadMoveDialog({
           targetProjectId: chosenTarget.id,
           frozenThread: effectiveLiveThread,
           keepsThread: moveKeepsThread,
+          ids: moveIds,
+          alsoInChats: moveAlsoInChats,
         });
         setError(message);
         setFailedSubmit(true);
@@ -896,13 +909,12 @@ function ThreadMoveDialog({
               {supportsListing ? (
                 <label className="flex items-start gap-2 text-sm">
                   <Checkbox
-                    checked={alsoInChats}
+                    checked={effectiveAlsoInChats}
                     disabled={submitting || activeFailedRetry !== null}
                     onCheckedChange={(checked) => {
                       if (submitting || activeFailedRetry !== null) return;
                       setAlsoInChats(checked === true);
                       setIds(newMoveIds());
-                      setFailedRetry(null);
                     }}
                   />
                   <span className="flex flex-col gap-0.5">

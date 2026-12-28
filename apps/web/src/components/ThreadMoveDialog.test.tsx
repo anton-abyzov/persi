@@ -1118,4 +1118,133 @@ describe("ThreadMoveDialog", () => {
     expect(state.moveCalls[1]?.input.targetProjectId).toBe(specweaveId);
     expect(getSearchInput()).toBeNull();
   });
+
+  it("preserves the original retry commandId when 'Also keep it in Chats' is toggled after failure before shell sync", async () => {
+    let attempts = 0;
+    state.supportsListing = true;
+    state.moveImpl = async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return {
+          _tag: "Failure",
+          cause: {
+            _tag: "Fail",
+            error: new Error("The chat moved to SpecWeave, but its access mode did not change."),
+          },
+        };
+      }
+      return { _tag: "Success", value: { sequence: 58 } };
+    };
+
+    await act(async () => {
+      root.render(<ThreadMoveDialogHost />);
+    });
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+    await act(async () => {
+      getOptions()[0]?.click();
+    });
+    await act(async () => {
+      getButton(/^Move to SpecWeave$/)?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Before the shell syncs, the checkbox is still enabled; toggle it on.
+    const findChatsCheckbox = () =>
+      Array.from(document.querySelectorAll<HTMLLabelElement>("label"))
+        .find((label) => label.textContent?.includes("Also keep it in Chats"))
+        ?.querySelector<HTMLElement>("[role='checkbox']");
+    const checkboxBeforeSync = findChatsCheckbox();
+    expect(checkboxBeforeSync).not.toBeNull();
+    expect(checkboxBeforeSync?.getAttribute("aria-disabled")).not.toBe("true");
+
+    await act(async () => {
+      checkboxBeforeSync?.click();
+    });
+    expect(findChatsCheckbox()?.getAttribute("aria-checked")).toBe("true");
+
+    // Now the live shell catches up and confirms the in-place move had already landed on SpecWeave.
+    await act(async () => {
+      state.thread = {
+        ...state.thread!,
+        projectId: specweaveId,
+      };
+      for (const listener of state.threadListeners) listener();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const checkboxAfterSync = findChatsCheckbox();
+    expect(checkboxAfterSync?.getAttribute("aria-disabled")).toBe("true");
+    expect(checkboxAfterSync?.getAttribute("aria-checked")).toBe("false");
+    const retryButton = getButton(/^Retry move to SpecWeave$/);
+    expect(retryButton).toBeDefined();
+    expect(retryButton?.disabled).toBe(false);
+    expect(document.querySelector("textarea")).toBeNull();
+
+    await act(async () => {
+      retryButton?.click();
+    });
+
+    expect(state.moveCalls).toHaveLength(2);
+    expect(state.moveCalls[1]?.input.commandId).toBe(state.moveCalls[0]?.input.commandId);
+    expect(state.moveCalls[1]?.input.keepsThread).toBe(true);
+    expect(state.moveCalls[1]?.input.targetProjectId).toBe(specweaveId);
+    expect(state.moveCalls[1]?.input.listing).toBeUndefined();
+    expect(getSearchInput()).toBeNull();
+  });
+
+  it("uses a new commandId and updated listing when 'Also keep it in Chats' is toggled after an unlanded failure", async () => {
+    let attempts = 0;
+    state.supportsListing = true;
+    state.moveImpl = async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return {
+          _tag: "Failure",
+          cause: {
+            _tag: "Fail",
+            error: new Error("Host temporarily busy"),
+          },
+        };
+      }
+      return { _tag: "Success", value: { sequence: 59 } };
+    };
+
+    await act(async () => {
+      root.render(<ThreadMoveDialogHost />);
+    });
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+    await act(async () => {
+      getOptions()[0]?.click();
+    });
+    await act(async () => {
+      getButton(/^Move to SpecWeave$/)?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const chatsCheckbox = Array.from(document.querySelectorAll<HTMLLabelElement>("label"))
+      .find((label) => label.textContent?.includes("Also keep it in Chats"))
+      ?.querySelector<HTMLElement>("[role='checkbox']");
+    await act(async () => {
+      chatsCheckbox?.click();
+    });
+
+    await act(async () => {
+      getButton(/^Retry move to SpecWeave$/)?.click();
+    });
+
+    expect(state.moveCalls).toHaveLength(2);
+    expect(state.moveCalls[1]?.input.commandId).not.toBe(state.moveCalls[0]?.input.commandId);
+    expect(state.moveCalls[1]?.input.listing).toBe("chats");
+    expect(getSearchInput()).toBeNull();
+  });
 });
