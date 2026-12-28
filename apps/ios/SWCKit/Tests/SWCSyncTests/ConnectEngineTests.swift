@@ -23,7 +23,10 @@ final class FakeAccount: ConnectAccount {
   }
   /// `load()` returned before the saved session was back.
   var isRestored = true
+  /// Like a Clerk instance that allows one session: no sign-in over a live one.
+  var refusesSignInOverSession = false
   func signIn(with method: ConnectSignInMethod) async throws {
+    if refusesSignInOverSession, currentUser != nil { throw URLError(.userAuthenticationRequired) }
     currentUser = ConnectUser(id: "user_1", displayName: "Anton", email: "anton@example.com")
   }
   private(set) var signOutCount = 0

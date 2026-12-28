@@ -195,6 +195,9 @@ extension LiveEngine {
     guard let connect else { return }
     updateConnect { $0.isBusy = true; $0.lastError = nil }
     defer { updateConnect { $0.isBusy = false } }
+    // A removed device can still hold the session Clerk could not end then,
+    // with no Sign out on screen; a sign-in over a live session may be refused.
+    if connect.wasRemoved, connect.account.currentUser != nil { try? await connect.account.signOut() }
     do {
       try await connect.account.signIn(with: method)
     } catch {

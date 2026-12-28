@@ -324,7 +324,10 @@ import SWCWire
     #expect(h.model.machines.isEmpty)
     #expect(h.relay.requests.isEmpty)
 
+    // The old session is ended first: Clerk may refuse a sign-in over it.
+    h.account.refusesSignInOverSession = true
     try await h.engine.connectSignIn(with: .apple)
+    #expect(h.account.signOutCount == 1)
     #expect(h.model.connect?.wasRemoved == false)
     #expect(await until { h.model.machines.first?.status == .connected })
   }
