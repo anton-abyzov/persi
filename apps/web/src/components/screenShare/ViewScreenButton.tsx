@@ -22,8 +22,13 @@ import { Dialog, DialogOverlayPopup } from "../ui/dialog";
 import { Group } from "../ui/group";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ScreenViewerRun } from "./ScreenViewerRun";
-import { viewScreenAction, viewScreenState } from "./screenShareReadiness.logic";
+import {
+  machineReadinessModel,
+  viewScreenAction,
+  viewScreenState,
+} from "./screenShareReadiness.logic";
 import { OpenScreenLine, useMachineReadiness } from "./useMachineReadiness";
 
 /** The viewer over the window. Closing it ends the view. */
@@ -75,25 +80,44 @@ export function ViewScreenButton({
   const configs = useServerConfigs();
   const [open, setOpen] = useState(false);
   const openScreenLine = useContext(OpenScreenLine);
-  const shares = configs.get(environmentId)?.environment.capabilities.screenShare === true;
+  const environment = configs.get(environmentId)?.environment;
+  const shares = environment?.capabilities.screenShare === true;
   const { connected, answer } = useMachineReadiness(environmentId, { enabled: shares });
   if (!shares) return null;
   const state = viewScreenState(answer, connected);
   const action = viewScreenAction(state);
   const openViewer = window.desktopBridge?.screenShare?.openViewer;
 
+  // A state, not an action: it rests quieter than the buttons beside it and says why on hover.
+  const quiet = action.press === "line";
+  const model =
+    quiet && answer !== undefined
+      ? machineReadinessModel(answer, name, environment?.platform.os)
+      : null;
+  const why = model ? (model.lines[0] ?? model.summary) : null;
+
   const button = (view: () => void) => (
-    <Button
-      size="xs"
-      variant="outline"
-      disabled={!action.enabled}
-      onClick={action.press === "line" ? openScreenLine : view}
-      data-view-screen=""
-      data-view-screen-state={state}
-    >
-      <MonitorIcon />
-      {tx(action.label)}
-    </Button>
+    <Tooltip disabled={why === null}>
+      <TooltipTrigger
+        delay={200}
+        render={
+          <Button
+            size="xs"
+            variant={quiet ? "ghost-muted" : "outline"}
+            disabled={!action.enabled}
+            onClick={quiet ? openScreenLine : view}
+            data-view-screen=""
+            data-view-screen-state={state}
+          />
+        }
+      >
+        <MonitorIcon />
+        {tx(action.label)}
+      </TooltipTrigger>
+      <TooltipPopup side="top" className="max-w-72">
+        {why ? tx(why.text, why.params) : null}
+      </TooltipPopup>
+    </Tooltip>
   );
   // Drawn in every state: a view someone is watching must outlive a change of the button.
   const inThisWindow = (
