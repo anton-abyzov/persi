@@ -4588,7 +4588,6 @@ export const zh: PhraseCatalog = {
     "在上方它的卡片上，于“这里的智能体在它上面开始工作”那一行选择“允许”。",
   Chosen: "已选",
   "Chosen projects": "已选项目",
-  "Connection details": "连接详情",
   "Connects this app to your machines that answer, so their projects show here. Off: you connect each one yourself. Changes no permissions. This device only.":
     "将此应用连接到有响应的电脑，让它们的项目显示在这里。关闭时，需要你逐台自行连接。不会更改任何权限。仅限此设备。",
   "Could not open {label} through Persi. Check that it is online, then choose it again.":
@@ -4601,7 +4600,6 @@ export const zh: PhraseCatalog = {
     "已过期：那台电脑需要再次允许这里的工作节点",
   Filter: "筛选",
   "Filter: {label}": "筛选：{label}",
-  "Its app sees this machine": "它的应用能看到这台电脑",
   "Its work may use any sign-in on this machine.": "它的工作可以使用这台电脑上的任何登录。",
   "Its work may use no sign-in here, so every launch is refused.":
     "它的工作不能使用这里的任何登录，因此每次启动都会被拒绝。",
@@ -4635,8 +4633,6 @@ export const zh: PhraseCatalog = {
   "No sign-ins on this machine yet. Add one under Settings > Providers.":
     "这台电脑上还没有登录。请在 设置 > 提供方 中添加。",
   "No sign-ins: every launch is refused": "没有登录：每次启动都会被拒绝",
-  "No. To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "否。要从 {machineLabel} 打开这台电脑的项目，请在这里生成一次性链接，然后在那里打开。",
   "Not set up yet.": "尚未设置。",
   "Nothing allowed yet: tick a project or pick All projects":
     "尚未允许任何内容：请勾选一个项目或选择“所有项目”",
@@ -5006,7 +5002,6 @@ export const zh: PhraseCatalog = {
   "Change…": "更改…",
   "Allow {there} to start work here for": "允许 {there} 在这里开始工作的时长",
   "More for {machine}": "{machine} 的更多选项",
-  "Hide connection details": "隐藏连接详情",
   "Let {thereLabel} start work here": "让 {thereLabel} 在这里开始工作",
   "Allow {there} to start work here": "允许 {there} 在此开始工作",
   "Stop {there} starting work here": "停止 {there} 在此开始工作",
@@ -6063,4 +6058,29 @@ export const zh: PhraseCatalog = {
   "Turn on…": "开启…",
   "Open Screen sharing": "打开屏幕共享",
   "{device} wants to control this Mac": "{device} 想控制这台 Mac",
+  "Set up and repair": "设置和修复",
+  "Tools on {machine}": "{machine} 上的工具",
+  "Install tools": "安装工具",
+  Terminal: "终端",
+  "This app reaches {machine} at an address this machine's list does not have, so its tools are hidden.":
+    "此应用连接 {machine} 所用的地址不在这台电脑的列表中，因此其工具已隐藏。",
+  "Choose {action} on this card to add the listed address.":
+    "在此卡片上选择“{action}”以添加列表中的地址。",
+  "Reached through Persi": "通过 Persi 连接",
+  "Reached through Tailscale": "通过 Tailscale 连接",
+  "Reached at": "连接地址",
+  "Last address": "上次的地址",
+  "The address {here}'s server has for it. This window may use another.":
+    "{here} 的服务器所记录的地址。此窗口可能使用其他地址。",
+  "Through {machine}, port {port}": "通过 {machine}，端口 {port}",
+  "Copy address {host}": "复制地址 {host}",
+  "Accounts on {machine}": "{machine} 上的账户",
+  "1 provider signed in": "1 个提供方已登录",
+  "{count} providers signed in": "{count} 个提供方已登录",
+  "Open in Providers": "在“提供方”中打开",
+  "Stop {here}'s workers on {there}": "停止 {here} 在 {there} 上的 worker",
+  "Address needs attention": "地址需要处理",
+  "Let its app open this machine": "让对方的应用打开这台电脑",
+  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
+    "要从 {machineLabel} 打开这台电脑的项目，请在这里生成一次性链接，然后在那里打开。",
 };

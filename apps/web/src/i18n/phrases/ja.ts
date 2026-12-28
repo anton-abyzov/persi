@@ -4774,7 +4774,6 @@ export const ja: PhraseCatalog = {
     "上のそのマシンのカードで、ここのエージェントがそのマシンで作業を開始する行の「許可」を選んでください。",
   Chosen: "選択済み",
   "Chosen projects": "選択したプロジェクト",
-  "Connection details": "接続の詳細",
   "Connects this app to your machines that answer, so their projects show here. Off: you connect each one yourself. Changes no permissions. This device only.":
     "応答するあなたのマシンにこのアプリを接続し、そのプロジェクトをここに表示します。オフ: 各マシンに自分で接続します。権限は変わりません。このデバイスのみ。",
   "Could not open {label} through Persi. Check that it is online, then choose it again.":
@@ -4787,7 +4786,6 @@ export const ja: PhraseCatalog = {
     "期限切れ: そのマシンでもう一度ワーカーを許可する必要があります",
   Filter: "フィルター",
   "Filter: {label}": "フィルター: {label}",
-  "Its app sees this machine": "そのアプリからこのマシンが見える",
   "Its work may use any sign-in on this machine.":
     "その作業は、このマシンのどのサインインでも使えます。",
   "Its work may use no sign-in here, so every launch is refused.":
@@ -4822,8 +4820,6 @@ export const ja: PhraseCatalog = {
   "No sign-ins on this machine yet. Add one under Settings > Providers.":
     "このマシンにはまだサインインがありません。設定 > プロバイダー で追加してください。",
   "No sign-ins: every launch is refused": "サインインなし: すべての起動が拒否されます",
-  "No. To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "いいえ。{machineLabel} からこのマシンのプロジェクトを開くには、ここで 1 回限りのリンクを作成し、そちらで開いてください。",
   "Not set up yet.": "まだ設定されていません。",
   "Nothing allowed yet: tick a project or pick All projects":
     "まだ何も許可されていません: プロジェクトにチェックを入れるか、「すべてのプロジェクト」を選んでください",
@@ -5204,7 +5200,6 @@ export const ja: PhraseCatalog = {
   "Change…": "変更…",
   "Allow {there} to start work here for": "{there} にここで作業の開始を許可する期間",
   "More for {machine}": "{machine} のその他",
-  "Hide connection details": "接続の詳細を隠す",
   "Let {thereLabel} start work here": "{thereLabel} にここで作業を開始させる",
   "Allow {there} to start work here": "{there} にここで作業の開始を許可",
   "Stop {there} starting work here": "{there} によるここでの作業開始を停止",
@@ -6335,4 +6330,29 @@ export const ja: PhraseCatalog = {
   "Turn on…": "オンにする…",
   "Open Screen sharing": "画面共有を開く",
   "{device} wants to control this Mac": "{device} がこの Mac を操作しようとしています",
+  "Set up and repair": "セットアップと修復",
+  "Tools on {machine}": "{machine} のツール",
+  "Install tools": "ツールをインストール",
+  Terminal: "ターミナル",
+  "This app reaches {machine} at an address this machine's list does not have, so its tools are hidden.":
+    "このアプリは、このマシンのリストにないアドレスで {machine} に接続しているため、ツールは表示されません。",
+  "Choose {action} on this card to add the listed address.":
+    "このカードで「{action}」を選ぶと、リストのアドレスが追加されます。",
+  "Reached through Persi": "Persi 経由で接続",
+  "Reached through Tailscale": "Tailscale 経由で接続",
+  "Reached at": "接続先",
+  "Last address": "最後のアドレス",
+  "The address {here}'s server has for it. This window may use another.":
+    "{here} のサーバーが持っているアドレスです。このウィンドウは別のアドレスを使うことがあります。",
+  "Through {machine}, port {port}": "{machine} 経由、ポート {port}",
+  "Copy address {host}": "アドレス {host} をコピー",
+  "Accounts on {machine}": "{machine} のアカウント",
+  "1 provider signed in": "1 件のプロバイダーにサインイン済み",
+  "{count} providers signed in": "{count} 件のプロバイダーにサインイン済み",
+  "Open in Providers": "プロバイダーで開く",
+  "Stop {here}'s workers on {there}": "{there} での {here} のワーカーを停止",
+  "Address needs attention": "アドレスの確認が必要です",
+  "Let its app open this machine": "相手のアプリでこのマシンを開けるようにする",
+  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
+    "{machineLabel} からこのマシンのプロジェクトを開くには、ここで 1 回限りのリンクを作成し、そちらで開いてください。",
 };

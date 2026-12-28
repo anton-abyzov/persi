@@ -25,6 +25,7 @@ import { useHostLimitBlocks } from "../studio/shell/HostLimits";
 import {
   buildMachineRows,
   type MachineRowModel,
+  onSamePersiAccount,
   withAccountConnectState,
 } from "./machinesSettings.logic";
 import { withReadableGrantLabels } from "./machineWorkGrants.logic";
@@ -170,7 +171,6 @@ export function MachinesSettingsPanel() {
 
   const renderRow = (
     row: MachineRowModel,
-    details?: ReactNode,
     workersControl?: ReactNode,
     card?: FleetMachineCardExtras,
     bare = false,
@@ -184,9 +184,7 @@ export function MachinesSettingsPanel() {
       grantChanges={grantChanges}
       durations={grants.snapshot?.durations === true}
       workersControl={workersControl}
-      outgoingAccess={card?.outgoing}
-      actions={card?.actions}
-      gone={card?.gone}
+      fleet={card}
       pending={pending}
       onConnect={(machine) => void connect(machine)}
       remoteControl={
@@ -217,7 +215,10 @@ export function MachinesSettingsPanel() {
         ) : null
       }
       connectBothWays={
-        row.connectBothWays && fleet.primaryEnvironmentId ? (
+        // On one Persi account each app saves the other machine by itself.
+        row.connectBothWays &&
+        fleet.primaryEnvironmentId &&
+        !onSamePersiAccount(accountMachines, fleet.primaryEnvironmentId, row.environmentId) ? (
           <ConnectBothWays row={row} primaryEnvironmentId={fleet.primaryEnvironmentId} />
         ) : null
       }
@@ -239,7 +240,6 @@ export function MachinesSettingsPanel() {
           />
         ) : null
       }
-      details={details}
     />
   );
   const workGrants = fleet.primaryEnvironmentId ? (
@@ -285,7 +285,7 @@ export function MachinesSettingsPanel() {
           const row = rows.find((item) => item.environmentId === environmentId);
           // This machine has its own fold above; the list holds the others.
           if (row && row === hereRow) return null;
-          return row ? renderRow(row, <ul>{controls}</ul>, workersControl, card) : controls;
+          return row ? renderRow(row, workersControl, card) : controls;
         }}
         renderLayout={(parts) => (
           <>
@@ -314,7 +314,7 @@ export function MachinesSettingsPanel() {
                   <span className="ml-2">{tx("Projects and accounts on this machine")}</span>
                 </summary>
                 <ul className="border-t border-border/50">
-                  {renderRow(hereRow, undefined, undefined, undefined, true)}
+                  {renderRow(hereRow, undefined, undefined, true)}
                 </ul>
               </details>
             ) : null}

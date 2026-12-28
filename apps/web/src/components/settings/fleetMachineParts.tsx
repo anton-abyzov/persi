@@ -249,6 +249,30 @@ export function fleetConnectionReason(
   });
 }
 
+/** How this machine's server last reached another one, for that machine's card. */
+export interface FleetMachineRouteView {
+  /** "unknown" when it answered a server that does not say how; "none" when it did not answer. */
+  readonly via: "connect" | "tailnet" | "unknown" | "none";
+  readonly host: string;
+  /** The machine whose private name the address is a port on. */
+  readonly relay: { readonly machine: string; readonly port: string } | null;
+}
+
+export function fleetMachineRouteView(
+  machine: Pick<StudioFleetMachine, "id" | "url" | "connectUrl" | "transport" | "status">,
+  machines: ReadonlyArray<Pick<StudioFleetMachine, "id" | "label" | "url">>,
+): FleetMachineRouteView {
+  const connectUrl = machine.transport === "connect" ? machine.connectUrl : undefined;
+  const url = new URL(connectUrl ?? machine.url);
+  const relay = connectUrl ? undefined : relayHostMachine(url, machine.id, machines);
+  return {
+    // Another machine answering at the address is not this one being reached.
+    via: machine.status === "reachable" ? (machine.transport ?? "unknown") : "none",
+    host: url.host,
+    relay: relay ? { machine: relay.label, port: url.port } : null,
+  };
+}
+
 /** Which address answered the last check, in words. */
 export function fleetMachineTransport(
   machine: Pick<StudioFleetMachine, "transport">,
@@ -327,6 +351,31 @@ export function fleetMachineStatusLines({
       </p>
       {reinvite ? <p className="text-xs text-warning-foreground">{reinvite}</p> : null}
       {lockMessage ? <p className="text-xs text-muted-foreground">{lockMessage}</p> : null}
+      {own?.reason ? (
+        <ConnectionReason
+          environmentId={machine.environmentId}
+          reason={own.reason}
+          tone={own.tone}
+          retryable={own.retryable}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** What needs attention on a composed card; its header has the status itself. Null when nothing does. */
+export function fleetMachineNotices({
+  machine,
+  own,
+}: {
+  machine: StudioFleetMachine;
+  own: FleetMachineConnection | undefined;
+}): ReactNode {
+  const reinvite = fleetMachineNeedsReinvite(machine);
+  if (!reinvite && !own?.reason) return null;
+  return (
+    <>
+      {reinvite ? <p className="text-xs text-warning-foreground">{reinvite}</p> : null}
       {own?.reason ? (
         <ConnectionReason
           environmentId={machine.environmentId}
@@ -439,6 +488,8 @@ interface FleetMachineActions extends FleetMachineRemoval {
   readonly canRemove: boolean;
   readonly canManageWorkers: boolean;
   readonly onWorkers: ((machine: StudioFleetMachine, action: "allow" | "stop") => void) | undefined;
+  /** This machine's name, where the menu says whose workers stop. */
+  readonly here?: string | undefined;
 }
 
 /** Stop workers and Remove machine, as items for a menu. */
@@ -452,12 +503,15 @@ export function fleetMachineMenuItems({
   canManageWorkers,
   onWorkers,
   onRemove,
+  here,
 }: FleetMachineActions): ReactNode {
   return (
     <>
       {canStop ? (
         <MenuItem disabled={busy || !canManageWorkers} onClick={() => onWorkers?.(machine, "stop")}>
-          {tx("Stop workers")}
+          {here === undefined
+            ? tx("Stop workers")
+            : tx("Stop {here}'s workers on {there}", { here, there: machine.label })}
         </MenuItem>
       ) : null}
       {canStop ? (
@@ -542,6 +596,61 @@ export function fleetMachineGone({
   );
 }
 
+type FleetMachineTools = Parameters<typeof fleetMachineTools>[0];
+
+/** The same three on a composed card, in the order a repair takes, on one labelled line. */
+export function fleetMachineRepairTools({
+  tx,
+  machine,
+  ready,
+  readinessOpen,
+  onReadinessOpenChange,
+  terminalOpen,
+  onTerminalOpenChange,
+}: FleetMachineTools): ReactNode {
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5" data-machine-tools="">
+      <span className="text-foreground/80">
+        {tx("Tools on {machine}", { machine: machine.label })}
+      </span>
+      {ready ? (
+        <>
+          <ReadinessButton tx={tx} open={readinessOpen} onOpenChange={onReadinessOpenChange} />
+          <ProvisionMachineButton
+            environmentId={machine.environmentId}
+            environmentLabel={machine.label}
+            label={tx("Install tools")}
+          />
+        </>
+      ) : null}
+      <MachineTerminalButton
+        environmentId={machine.environmentId}
+        environmentLabel={machine.label}
+        label={tx("Terminal")}
+        open={terminalOpen}
+        onOpenChange={onTerminalOpenChange}
+      />
+    </div>
+  );
+}
+
+function ReadinessButton({
+  tx,
+  open,
+  onOpenChange,
+}: {
+  tx: TranslatePhrase;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <Button size="xs" variant="outline" aria-expanded={open} onClick={() => onOpenChange(!open)}>
+      <ListChecksIcon aria-hidden />
+      {open ? tx("Hide readiness") : tx("Check readiness")}
+    </Button>
+  );
+}
+
 /** Provision, Check readiness and Terminal for a machine this browser is connected to. */
 export function fleetMachineTools({
   tx,
@@ -569,15 +678,7 @@ export function fleetMachineTools({
             environmentId={machine.environmentId}
             environmentLabel={machine.label}
           />
-          <Button
-            size="xs"
-            variant="outline"
-            aria-expanded={readinessOpen}
-            onClick={() => onReadinessOpenChange(!readinessOpen)}
-          >
-            <ListChecksIcon aria-hidden />
-            {readinessOpen ? tx("Hide readiness") : tx("Check readiness")}
-          </Button>
+          <ReadinessButton tx={tx} open={readinessOpen} onOpenChange={onReadinessOpenChange} />
         </>
       ) : null}
       <MachineTerminalButton

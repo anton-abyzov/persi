@@ -2,7 +2,7 @@ import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
 import type { EnvironmentId } from "@specweave-studio/contracts";
 import type { StudioFleetMachine } from "@specweave-studio/contracts/studioFleet";
-import { ChevronDownIcon, EllipsisIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon } from "lucide-react";
 import {
   createContext,
   type ReactNode,
@@ -23,7 +23,8 @@ import { useMachineNickname } from "../../studio/machineNickname";
 import { MachineDot } from "../MachineDot";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -34,7 +35,6 @@ import {
   DirectionRow,
   IncomingButton,
   OutgoingAccessControls,
-  type OutgoingAccessLine,
   OutgoingAccessNotes,
   OutgoingButton,
   type WorkGrantChanges,
@@ -43,6 +43,7 @@ import { MachineColorButton } from "./MachineColor";
 import { incomingLine, outgoingLine } from "./machineDirections.logic";
 import { MachineSetupAndRepair, useAddForAgentsAllowed } from "./MachineSetupAndRepair";
 import {
+  cardConnectSource,
   type MachineProject,
   type MachineRowModel,
   type MachineSeen,
@@ -50,7 +51,9 @@ import {
 import { MachineHardwareLoadLine } from "./MachineSummary";
 import { RemoveOldRecord } from "./RemoveOldRecord";
 import { RenameMachineDialog } from "./RenameMachineDialog";
+import { SettingHelp } from "./SettingHelp";
 import { TeamRulesLabel } from "./settingsLayout";
+import type { FleetMachineCardExtras } from "./StudioFleetConnections";
 import { TeamRulesInert } from "./TeamRulesLock";
 
 /** Whether other machines' cards start open; folded by default, open where a test reads them. */
@@ -290,6 +293,9 @@ function ProjectList({
   );
 }
 
+/** As the header reads for a machine whose address another one answers at. */
+const ADDRESS_NEEDS_ATTENTION = "Address needs attention";
+
 /** A card lists this many projects, then "Show N more". */
 const MAX_PROJECTS_SHOWN = 5;
 
@@ -297,10 +303,7 @@ export function MachineRow({
   remoteControl,
   screenReadiness,
   workersControl,
-  outgoingAccess = null,
-  actions,
-  gone,
-  details,
+  fleet,
   row,
   hereLabel,
   pending,
@@ -323,15 +326,10 @@ export function MachineRow({
   remoteControl?: ReactNode;
   /** What this machine still needs before it can be viewed and controlled (1519). */
   screenReadiness?: ReactNode;
-  /** The first Allow for agents here, a step in Connection details until that machine allows it. */
+  /** The first Allow for agents here, a step in Set up and repair until that machine allows it. */
   workersControl?: ReactNode;
-  /** The access level on the outgoing line once allowed; null where the card has no controls. */
-  outgoingAccess?: OutgoingAccessLine | null | undefined;
-  /** Stop workers and Remove machine, in their own menu at the end of Connection details. */
-  actions?: ReactNode;
-  /** Shown under the header when the machine no longer answers: says so and offers Remove. */
-  gone?: ReactNode;
-  details?: ReactNode;
+  /** The fleet's parts for this machine; undefined for one this machine's server does not list. */
+  fleet?: Partial<FleetMachineCardExtras> | undefined;
   row: MachineRowModel;
   /** This machine's name, so each grant line names its direction. */
   hereLabel: string;
@@ -347,6 +345,7 @@ export function MachineRow({
   primaryEnvironmentId?: EnvironmentId | null;
 }) {
   const tx = useTx();
+  const gone = fleet?.gone;
   const seen = row.seen.state === "this-machine" || row.seen.state === "connected";
   // Add for agents needs full access to both machines in the desktop app; without it,
   // only that machine can allow this one, and the line says so instead of a button.
@@ -379,7 +378,11 @@ export function MachineRow({
   useEffect(() => {
     if (!goTo || !detailsOpen) return;
     const panel = panelRef.current;
-    if (!panel) return;
+    // Nothing left to set up: the press must not run when the fold comes back later.
+    if (!panel) {
+      setGoTo(null);
+      return;
+    }
     // Only the step that was asked for is searched. With that step gone the panel itself
     // takes the focus, so another step's action there (Add, for the other direction) is
     // neither pressed nor left under the next key press.
@@ -398,7 +401,7 @@ export function MachineRow({
     target.focus({ preventScroll: true });
     // A step that cannot run keeps the focus and says why; nothing is pressed for it.
     if (goTo.run && action) action.click();
-    // Handled: reopening the panel later from the ⋯ menu must not jump here again.
+    // Handled: reopening the fold later must not jump here again.
     setGoTo(null);
   }, [goTo, detailsOpen]);
   const projectsId = `${panelIds}-projects`;
@@ -415,7 +418,7 @@ export function MachineRow({
   );
   // Only for a grant in force: until then the line offers Set up… and the panel its step.
   const access =
-    row.workers && row.workers.status !== "not-allowed" ? (outgoingAccess ?? null) : null;
+    row.workers && row.workers.status !== "not-allowed" ? (fleet?.outgoing ?? null) : null;
   const outgoing = outgoingLine(
     {
       there: nickname,
@@ -440,13 +443,46 @@ export function MachineRow({
     : row.projects.own.slice(0, MAX_PROJECTS_SHOWN);
   // Another machine's card folds to its header and one summary line (owner, December 8, 2026):
   // a list of machines, each with every project, made the page far too long. It opens itself
-  // for Connection details, a setup step or an error about it.
+  // for Set up and repair, a setup step or an error about it.
   const foldable = !bare && !thisMachine;
   const [open, setOpen] = useState(useContext(MachineCardsStartOpen));
   // An error about this machine keeps the card open, with no fold button to press in vain.
   const forcedOpen = Boolean(message?.alert) || Boolean(access?.error);
   const expanded = !foldable || open || detailsOpen || forcedOpen;
   const bodyId = `${panelIds}-body`;
+  // One Connect on the card: the row's, or the fleet's Approve again for a refused sign-in.
+  const connectSource = cardConnectSource(row.connect, fleet?.connect ?? null);
+  const connectLabel =
+    connectSource === "fleet"
+      ? fleet?.connect?.enabled
+        ? fleet.connect.action === "approve-again"
+          ? tx("Approve again")
+          : tx("Connect machine")
+        : null
+      : row.connect?.enabled
+        ? tx(row.connect.label)
+        : null;
+  // A lock message shows once: by Connect, on the outgoing line, or on its own.
+  const connectLocked = Boolean(row.connect && row.connectLock);
+  const lockMessage = connectLocked
+    ? row.connectLock?.message
+    : access?.lockMessage
+      ? null
+      : fleet?.lockMessage;
+  // The header says it itself for a machine this window has not opened.
+  const addressAttention =
+    fleet?.addressAttention === true && row.seen.text !== ADDRESS_NEEDS_ATTENTION;
+  // A card with nothing to set up, repair or count has no fold to open onto an empty line.
+  const hasSetup =
+    !thisMachine &&
+    Boolean(
+      (row.workers ? workersControl : addForAgents) ||
+      allowBack ||
+      connectBothWays ||
+      fleet?.tools ||
+      fleet?.route ||
+      row.accounts?.length,
+    );
   // Allowed directions, or what stopped one; with neither, the first "can't" line, so a
   // machine still to set up says so while folded. A machine that no longer answers says
   // that in its own line instead.
@@ -494,6 +530,7 @@ export function MachineRow({
             <span className="break-words text-foreground/80 sm:truncate">
               {tx(row.seen.text)}
               {row.seen.detail ? ` (${row.seen.detail})` : null}
+              {fleet?.lastSeen ? ` · ${fleet.lastSeen}` : null}
             </span>
           </p>
           <MachineHardwareLoadLine
@@ -515,10 +552,12 @@ export function MachineRow({
           open={renaming}
           onOpenChange={setRenaming}
         />
-        {remoteControl || row.connect ? (
+        {remoteControl || connectSource ? (
           <div className="flex w-full flex-wrap items-center gap-2 pl-7 sm:w-auto sm:pl-0">
             {remoteControl}
-            {row.connect && row.fleetMachine ? (
+            {connectSource === "fleet" ? (
+              fleet?.connect?.node
+            ) : row.connect && row.fleetMachine ? (
               <>
                 {row.connectLock ? <TeamRulesLabel>{row.connectLock.setBy}</TeamRulesLabel> : null}
                 <TeamRulesInert lock={row.connectLock}>
@@ -536,6 +575,11 @@ export function MachineRow({
             ) : null}
           </div>
         ) : null}
+        {fleet?.removing ? (
+          <span className="text-xs text-muted-foreground" role="status">
+            {tx("Removing…")}
+          </span>
+        ) : null}
         <Menu>
           <MenuTrigger
             render={
@@ -552,18 +596,12 @@ export function MachineRow({
           </MenuTrigger>
           <MenuPopup align="end">
             <MenuItem onClick={() => setRenaming(true)}>{tx("Rename…")}</MenuItem>
-            <MenuItem
-              data-connection-details=""
-              aria-expanded={detailsOpen}
-              aria-controls={detailsPanel.id}
-              onClick={() => {
-                // Connection details opens its card, and closing it leaves the card open.
-                setOpen(true);
-                setDetailsOpen((open) => !open);
-              }}
-            >
-              {detailsOpen ? tx("Hide connection details") : tx("Connection details")}
-            </MenuItem>
+            {fleet?.menuItems ? (
+              <>
+                <MenuSeparator />
+                {fleet.menuItems(hereLabel)}
+              </>
+            ) : null}
           </MenuPopup>
         </Menu>
         {foldable && !forcedOpen ? (
@@ -603,12 +641,16 @@ export function MachineRow({
       {gone ? <div className="pl-7">{gone}</div> : null}
       {expanded ? (
         <div id={bodyId} className="contents">
-          {screenReadiness ? <div className="pl-7">{screenReadiness}</div> : null}
-          {row.connect && row.connectLock ? (
-            <div className="pl-7">
-              <p className="text-xs text-muted-foreground">{row.connectLock.message}</p>
+          {fleet?.notices || addressAttention || lockMessage ? (
+            <div className="min-w-0 space-y-1 pl-7" data-machine-notices="">
+              {addressAttention ? (
+                <p className="text-xs text-warning-foreground">{tx(ADDRESS_NEEDS_ATTENTION)}</p>
+              ) : null}
+              {fleet?.notices}
+              {lockMessage ? <p className="text-xs text-muted-foreground">{lockMessage}</p> : null}
             </div>
           ) : null}
+          {screenReadiness ? <div className="pl-7">{screenReadiness}</div> : null}
 
           {thisMachine ? null : (
             <div className="flex min-w-0 flex-col gap-1.5 pl-7" data-slot="machine-directions">
@@ -651,26 +693,48 @@ export function MachineRow({
             </div>
           )}
 
-          {detailsOpen ? (
-            <div
-              id={detailsPanel.id}
-              ref={panelRef}
-              tabIndex={-1}
-              className="ml-7 flex min-w-0 flex-col gap-3 rounded-lg border border-border/60 px-3 py-2.5 text-xs outline-none [&>.pl-7]:pl-0"
-              data-slot="connection-details"
-            >
-              <MachineSetupAndRepair
-                row={row}
-                nickname={nickname}
-                hereLabel={hereLabel}
-                workersControl={workersControl}
-                addForAgents={addForAgents}
-                allowBack={allowBack}
-                connectBothWays={connectBothWays}
-                details={details}
-                actions={actions}
-              />
-            </div>
+          {hasSetup ? (
+            <Collapsible open={detailsOpen} onOpenChange={setDetailsOpen} className="ml-7 min-w-0">
+              <div className="flex items-center gap-1">
+                <CollapsibleTrigger
+                  className="flex items-center gap-1 text-xs text-foreground/80 hover:text-foreground"
+                  data-connection-details=""
+                >
+                  <ChevronRightIcon
+                    aria-hidden
+                    className={`size-3.5 shrink-0 transition-transform motion-reduce:transition-none ${detailsOpen ? "rotate-90" : ""}`}
+                  />
+                  {tx("Set up and repair")}
+                </CollapsibleTrigger>
+                <SettingHelp label={tx("Set up and repair")}>
+                  {tx(
+                    "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.",
+                    { there: nickname, here: hereLabel },
+                  )}
+                </SettingHelp>
+              </div>
+              {/* At its full height at once, so a step can be scrolled to and focused. */}
+              <CollapsiblePanel id={detailsPanel.id} animate={false}>
+                <div
+                  ref={panelRef}
+                  tabIndex={-1}
+                  className="mt-1.5 flex min-w-0 flex-col gap-3 rounded-lg border border-border/60 px-3 py-2.5 text-xs outline-none [&>.pl-7]:pl-0"
+                  data-slot="connection-details"
+                >
+                  <MachineSetupAndRepair
+                    row={row}
+                    nickname={nickname}
+                    hereLabel={hereLabel}
+                    workersControl={workersControl}
+                    addForAgents={addForAgents}
+                    allowBack={allowBack}
+                    connectBothWays={connectBothWays}
+                    fleet={fleet}
+                    connectLabel={connectLabel}
+                  />
+                </div>
+              </CollapsiblePanel>
+            </Collapsible>
           ) : null}
 
           {row.teamRules ? (

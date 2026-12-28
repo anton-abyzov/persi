@@ -3,7 +3,7 @@
  * is one sentence with at most one button: Stop, Allow… (1 hour, 1 day, 1 week, Until I
  * stop it) or Set up…. A stopped or ended row says what happened above its button. An
  * allowed outgoing row carries its access level, with Change access or Extend beside it.
- * Set up… and the first-time Allow… open Connection details and move focus to
+ * Set up… and the first-time Allow… open Set up and repair and move focus to
  * the step there, so a press always lands somewhere, even with the panel already open.
  * The first-time Allow… also presses that step's Allow, so its confirmation opens at once;
  * a step that cannot run only takes the focus and says why.
@@ -256,9 +256,9 @@ export function IncomingButton({
   coordinatorEnvironmentId: EnvironmentId;
   durations: boolean;
   changes: WorkGrantChanges | null;
-  /** Opens Connection details, moves focus to the first-time setup there and asks to allow. */
+  /** Opens Set up and repair, moves focus to the first-time setup there and asks to allow. */
   onSetUp: () => void;
-  /** The Connection details panel Allow… opens, for assistive technology. */
+  /** The Set up and repair panel Allow… opens, for assistive technology. */
   details: DetailsPanel;
 }) {
   const tx = useTx();
@@ -326,7 +326,7 @@ export function IncomingButton({
   );
 }
 
-/** The Connection details panel a row's button opens: its element id and whether it shows. */
+/** The Set up and repair panel a row's button opens: its element id and whether it shows. */
 export interface DetailsPanel {
   readonly id: string;
   readonly open: boolean;
@@ -334,7 +334,7 @@ export interface DetailsPanel {
 
 /**
  * The outgoing row's button while that machine has not allowed this one: Set up…, which
- * opens Connection details and moves focus to the step there.
+ * opens Set up and repair and moves focus to the step there.
  */
 export function OutgoingButton({
   line,

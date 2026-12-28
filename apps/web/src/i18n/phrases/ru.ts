@@ -4766,7 +4766,6 @@ export const ru: PhraseCatalog = {
     "Нажмите «Разрешить» на её карточке выше, в строке о том, что агенты отсюда запускают на ней работу.",
   Chosen: "Выбрано",
   "Chosen projects": "Выбранные проекты",
-  "Connection details": "Сведения о подключении",
   "Connects this app to your machines that answer, so their projects show here. Off: you connect each one yourself. Changes no permissions. This device only.":
     "Подключает это приложение к вашим машинам, которые отвечают, чтобы их проекты были видны здесь. Выключено: вы подключаете каждую сами. Разрешения не меняет. Только на этом устройстве.",
   "Could not open {label} through Persi. Check that it is online, then choose it again.":
@@ -4779,7 +4778,6 @@ export const ru: PhraseCatalog = {
     "Истекло: та машина должна снова разрешить исполнителей здесь",
   Filter: "Фильтр",
   "Filter: {label}": "Фильтр: {label}",
-  "Its app sees this machine": "Её приложение видит эту машину",
   "Its work may use any sign-in on this machine.":
     "Её работа может использовать любой вход на этой машине.",
   "Its work may use no sign-in here, so every launch is refused.":
@@ -4816,8 +4814,6 @@ export const ru: PhraseCatalog = {
   "No sign-ins on this machine yet. Add one under Settings > Providers.":
     "На этой машине пока нет входов. Добавьте вход в «Настройки > Провайдеры».",
   "No sign-ins: every launch is refused": "Нет входов: каждый запуск отклоняется",
-  "No. To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "Нет. Чтобы открыть проекты этой машины с {machineLabel}, создайте здесь одноразовую ссылку и откройте её там.",
   "Not set up yet.": "Ещё не настроено.",
   "Nothing allowed yet: tick a project or pick All projects":
     "Пока ничего не разрешено: отметьте проект или выберите «Все проекты»",
@@ -5199,7 +5195,6 @@ export const ru: PhraseCatalog = {
   "Change…": "Изменить…",
   "Allow {there} to start work here for": "Разрешить {there} начинать работу здесь на",
   "More for {machine}": "Ещё для {machine}",
-  "Hide connection details": "Скрыть сведения о подключении",
   "Let {thereLabel} start work here": "Разрешить {thereLabel} начинать работу здесь",
   "Allow {there} to start work here": "Разрешить {there} начинать работу здесь",
   "Stop {there} starting work here": "Запретить {there} начинать работу здесь",
@@ -6323,4 +6318,29 @@ export const ru: PhraseCatalog = {
   "Turn on…": "Включить…",
   "Open Screen sharing": "Открыть «Общий экран»",
   "{device} wants to control this Mac": "{device} хочет управлять этим Mac",
+  "Set up and repair": "Настройка и починка",
+  "Tools on {machine}": "Инструменты на {machine}",
+  "Install tools": "Установить инструменты",
+  Terminal: "Терминал",
+  "This app reaches {machine} at an address this machine's list does not have, so its tools are hidden.":
+    "Приложение связано с {machine} по адресу, которого нет в списке этой машины, поэтому её инструменты скрыты.",
+  "Choose {action} on this card to add the listed address.":
+    "Нажмите «{action}» на этой карточке, чтобы добавить адрес из списка.",
+  "Reached through Persi": "Связь через Persi",
+  "Reached through Tailscale": "Связь через Tailscale",
+  "Reached at": "Связь по адресу",
+  "Last address": "Последний адрес",
+  "The address {here}'s server has for it. This window may use another.":
+    "Адрес, который знает сервер {here}. Это окно может использовать другой.",
+  "Through {machine}, port {port}": "Через {machine}, порт {port}",
+  "Copy address {host}": "Скопировать адрес {host}",
+  "Accounts on {machine}": "Аккаунты на {machine}",
+  "1 provider signed in": "Вход выполнен у 1 провайдера",
+  "{count} providers signed in": "Провайдеров с выполненным входом: {count}",
+  "Open in Providers": "Открыть в «Провайдерах»",
+  "Stop {here}'s workers on {there}": "Остановить воркеров {here} на {there}",
+  "Address needs attention": "Проверьте адрес",
+  "Let its app open this machine": "Разрешить её приложению открывать эту машину",
+  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
+    "Чтобы открыть проекты этой машины с {machineLabel}, создайте здесь одноразовую ссылку и откройте её там.",
 };

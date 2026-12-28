@@ -4795,7 +4795,6 @@ export const es: PhraseCatalog = {
     "Elige Permitir en su tarjeta de arriba, en la línea sobre los agentes de aquí que inician trabajo en ella.",
   Chosen: "Elegidos",
   "Chosen projects": "Proyectos elegidos",
-  "Connection details": "Detalles de la conexión",
   "Connects this app to your machines that answer, so their projects show here. Off: you connect each one yourself. Changes no permissions. This device only.":
     "Conecta esta app a tus máquinas que responden, para que sus proyectos aparezcan aquí. Desactivado: conectas cada una tú mismo. No cambia ningún permiso. Solo este dispositivo.",
   "Could not open {label} through Persi. Check that it is online, then choose it again.":
@@ -4808,7 +4807,6 @@ export const es: PhraseCatalog = {
     "Vencido: esa máquina debe volver a permitir workers aquí",
   Filter: "Filtrar",
   "Filter: {label}": "Filtro: {label}",
-  "Its app sees this machine": "Su app ve esta máquina",
   "Its work may use any sign-in on this machine.":
     "Su trabajo puede usar cualquier inicio de sesión de esta máquina.",
   "Its work may use no sign-in here, so every launch is refused.":
@@ -4845,8 +4843,6 @@ export const es: PhraseCatalog = {
   "No sign-ins on this machine yet. Add one under Settings > Providers.":
     "Aún no hay inicios de sesión en esta máquina. Añade uno en Ajustes > Proveedores.",
   "No sign-ins: every launch is refused": "Sin inicios de sesión: se rechaza cada inicio",
-  "No. To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "No. Para abrir los proyectos de esta máquina desde {machineLabel}, crea aquí un enlace de un solo uso y ábrelo allí.",
   "Not set up yet.": "Aún no configurado.",
   "Nothing allowed yet: tick a project or pick All projects":
     "Aún no hay nada permitido: marca un proyecto o elige Todos los proyectos",
@@ -5226,7 +5222,6 @@ export const es: PhraseCatalog = {
   "Change…": "Cambiar…",
   "Allow {there} to start work here for": "Permitir que {there} empiece trabajo aquí durante",
   "More for {machine}": "Más para {machine}",
-  "Hide connection details": "Ocultar detalles de conexión",
   "Let {thereLabel} start work here": "Dejar que {thereLabel} empiece trabajo aquí",
   "Allow {there} to start work here": "Permitir que {there} inicie trabajo aquí",
   "Stop {there} starting work here": "Impedir que {there} inicie trabajo aquí",
@@ -6354,4 +6349,29 @@ export const es: PhraseCatalog = {
   "Turn on…": "Activar…",
   "Open Screen sharing": "Abrir Compartir pantalla",
   "{device} wants to control this Mac": "{device} quiere controlar este Mac",
+  "Set up and repair": "Configurar y reparar",
+  "Tools on {machine}": "Herramientas en {machine}",
+  "Install tools": "Instalar herramientas",
+  Terminal: "Terminal",
+  "This app reaches {machine} at an address this machine's list does not have, so its tools are hidden.":
+    "Esta app llega a {machine} por una dirección que no está en la lista de esta máquina, así que sus herramientas están ocultas.",
+  "Choose {action} on this card to add the listed address.":
+    "Elige {action} en esta tarjeta para añadir la dirección de la lista.",
+  "Reached through Persi": "Conectada a través de Persi",
+  "Reached through Tailscale": "Conectada a través de Tailscale",
+  "Reached at": "Conectada en",
+  "Last address": "Última dirección",
+  "The address {here}'s server has for it. This window may use another.":
+    "La dirección que tiene de ella el servidor de {here}. Esta ventana puede usar otra.",
+  "Through {machine}, port {port}": "A través de {machine}, puerto {port}",
+  "Copy address {host}": "Copiar la dirección {host}",
+  "Accounts on {machine}": "Cuentas en {machine}",
+  "1 provider signed in": "1 proveedor con sesión iniciada",
+  "{count} providers signed in": "{count} proveedores con sesión iniciada",
+  "Open in Providers": "Abrir en Proveedores",
+  "Stop {here}'s workers on {there}": "Detener los workers de {here} en {there}",
+  "Address needs attention": "La dirección necesita atención",
+  "Let its app open this machine": "Permitir que su app abra esta máquina",
+  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
+    "Para abrir los proyectos de esta máquina desde {machineLabel}, crea aquí un enlace de un solo uso y ábrelo allí.",
 };

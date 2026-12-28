@@ -1,11 +1,18 @@
+import { Link } from "@tanstack/react-router";
+import type { EnvironmentId } from "@specweave-studio/contracts";
 import { useMemo } from "react";
 
 import { useTx } from "../../i18n";
 import { renderRich } from "../../i18n/rich";
 import { machineColorProps, useKnownMachineIdentities } from "../../studio/machineIdentity";
+import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { DetailLine } from "./DetailLine";
-import { ACCOUNT_NOT_REPORTED, type MachineRowModel } from "./machinesSettings.logic";
+import {
+  ACCOUNT_NOT_REPORTED,
+  accountsSummary,
+  type MachineRowModel,
+} from "./machinesSettings.logic";
 
 /** Machines named on a row before the rest fold into "+N", so a long list never crowds it. */
 const MAX_MACHINE_CHIPS = 2;
@@ -70,7 +77,38 @@ function AccountAlsoOn({ names }: { names: readonly string[] }) {
   );
 }
 
-/** The sign-ins a machine reports: on this machine's card, else in Connection details. */
+/** Another machine's sign-ins as a count, never an address; Settings > Providers has the list. */
+export function AccountsSummaryLine({
+  accounts,
+  environmentId,
+  machineLabel,
+}: {
+  accounts: MachineRowModel["accounts"];
+  environmentId: EnvironmentId;
+  machineLabel: string;
+}) {
+  const tx = useTx();
+  const summary = accountsSummary(accounts);
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5" data-machine-accounts="">
+      <span className="text-foreground/80">
+        {tx("Accounts on {machine}", { machine: machineLabel })}
+      </span>
+      <span className="text-muted-foreground">{tx(summary.text, summary.values)}</span>
+      {accounts === null ? null : (
+        <Button
+          size="xs"
+          variant="outline"
+          render={<Link to="/settings/providers" search={{ machine: environmentId }} />}
+        >
+          {tx("Open in Providers")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** The sign-ins this machine reports, on its own card. */
 export function AccountsLine({ accounts }: { accounts: MachineRowModel["accounts"] }) {
   const tx = useTx();
   return (

@@ -85,10 +85,10 @@ Agents start work in a project folder on the other machine, so it needs a copy o
 1. On the sending machine, open the project and open the machine menu in the message box.
 2. Choose **Add to another machine…** and follow
    [Copy a project to another machine](./moving-a-project.md).
-3. In **Settings > Machines**, open **Connection details** from the **…** menu of the machine's
-   card, then choose **Check readiness**.
+3. In **Settings > Machines**, open **Set up and repair** on the machine's card, then choose
+   **Check readiness**.
 4. Fix what it names. **Machine basics** covers Git, Node.js, SpecWeave and the GitHub CLI.
-   **Provision** installs missing tools: see [Provision a machine](./provision-a-machine.md).
+   **Install tools** installs what is missing: see [Provision a machine](./provision-a-machine.md).
 5. Sign in to the agents on that machine. Each machine keeps its own sign-ins.
 
 In a new chat, choose the machine under **Run on**. To choose where a project's workers go by
@@ -106,7 +106,7 @@ a [background service](./background-service.md).
 
 ### Open its terminal
 
-In the machine's **Connection details**, choose **Terminal on Studio Mac**. It opens a shell in that
+Open **Set up and repair** on the machine's card and choose **Terminal**. It opens a shell in that
 machine's home folder over the connection you already have. Your connection needs terminal access
 there. **Close terminal** ends it.
 
@@ -180,18 +180,18 @@ allows this one. Any other return to a machine it already passed through is refu
 
 ## Stop or remove a machine
 
-| To stop                              | Do this                                                                                                                |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| New work there, but keep your access | On its card open **Connection details**, then **Stop workers** in the **…** menu. Work already running there continues |
-| Another machine starting work here   | **Stop** under **Settings > Machines > Who can run work here**                                                         |
-| Using it at all                      | **Remove machine**, see below                                                                                          |
-| One app or phone seeing it           | **Settings > Machines > Advanced > Saved connections**, then **Remove from this device…**                              |
-| Its public Persi address             | Turn off **Persi remote access** on that machine                                                                       |
+| To stop                              | Do this                                                                                                          |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| New work there, but keep your access | **Stop Work Laptop's workers on Studio Mac** in the **…** menu of its card. Work already running there continues |
+| Another machine starting work here   | **Stop** under **Settings > Machines > Who can run work here**                                                   |
+| Using it at all                      | **Remove machine**, see below                                                                                    |
+| One app or phone seeing it           | **Settings > Machines > Advanced > Saved connections**, then **Remove from this device…**                        |
+| Its public Persi address             | Turn off **Persi remote access** on that machine                                                                 |
 
 ### Remove a machine
 
-On the machine that sends work, open **Connection details** on its card, then choose **Remove
-machine** in the **…** menu. In a terminal, run `persi fleet remove <name>`.
+On the machine that sends work, choose **Remove machine** in the **…** menu of the other machine's
+card. In a terminal, run `persi fleet remove <name>`.
 
 Persi first gives up its key and its permission on the other machine. Threads already running there
 keep running. If that machine is off, it is still removed here, and Persi says what stays valid

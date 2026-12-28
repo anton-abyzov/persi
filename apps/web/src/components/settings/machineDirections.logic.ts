@@ -22,7 +22,7 @@ import {
 
 /**
  * stop: Stop now. allow: Allow… with the time limits. allow-setup: Allow… for a machine
- * that was never allowed, through its setup. set-up: open Connection details, where this
+ * that was never allowed, through its setup. set-up: open Set up and repair, where this
  * machine is first allowed on that one.
  */
 export type DirectionAction = "stop" | "allow" | "allow-setup" | "set-up";
@@ -144,7 +144,7 @@ export function outgoingLine(
     readonly here: string;
     readonly workers: MachineWorkerGrant | null;
     /**
-     * Connection details hold a step this app can take from here. Without one, only
+     * Set up and repair hold a step this app can take from here. Without one, only
      * that machine can allow it (its Allow… on this machine's card), and the line says so.
      */
     readonly canSetUp: boolean;

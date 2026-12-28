@@ -401,14 +401,22 @@ export function withAccountConnectState(
   };
 }
 
+const PAIRING_NEEDS_SETUP = "Pairing needs setup";
+const PAIRING_PERMISSION_REQUIRED = "Pairing permission required";
+/** Labels that refuse a Tailscale pairing, which a machine reached over Persi does not need. */
+const PAIRING_REFUSALS: ReadonlySet<string> = new Set([
+  PAIRING_NEEDS_SETUP,
+  PAIRING_PERMISSION_REQUIRED,
+]);
+
 /** Connect for a private machine, or why it cannot be pressed yet. */
 export function fleetConnectAction(
   machine: Pick<StudioFleetMachine, "status" | "pairingConfigured">,
   canPair: boolean,
 ): MachineConnectAction {
   if (machine.status !== "reachable") return { enabled: false, label: "Unreachable" };
-  if (!machine.pairingConfigured) return { enabled: false, label: "Pairing needs setup" };
-  if (!canPair) return { enabled: false, label: "Pairing permission required" };
+  if (!machine.pairingConfigured) return { enabled: false, label: PAIRING_NEEDS_SETUP };
+  if (!canPair) return { enabled: false, label: PAIRING_PERMISSION_REQUIRED };
   return { enabled: true, label: "Connect" };
 }
 
@@ -812,6 +820,48 @@ export function pairingLinkBaseUrl(input: {
     return new URL(candidate).origin;
   }
   return null;
+}
+
+/**
+ * Whether two machines are both on this window's Persi account. Each app there saves
+ * the other by itself or with one press, so neither needs a pairing link.
+ */
+export function onSamePersiAccount(
+  accountMachines: { readonly has: (environmentId: string) => boolean },
+  here: EnvironmentId | null,
+  there: EnvironmentId,
+): boolean {
+  return here !== null && accountMachines.has(here) && accountMachines.has(there);
+}
+
+/** The words of another machine's accounts line: how many sign-ins it reports, never whose. */
+export function accountsSummary(accounts: MachineRowModel["accounts"]): {
+  readonly text: string;
+  readonly values?: Readonly<Record<string, string>>;
+} {
+  if (accounts === null) return { text: "Connect to see its accounts." };
+  if (accounts.length === 0) return { text: "No account reported." };
+  const count = accounts.filter((account) => account.identity !== ACCOUNT_NOT_REPORTED).length;
+  if (count === 0) return { text: ACCOUNT_NOT_REPORTED };
+  if (count === 1) return { text: "1 provider signed in" };
+  return { text: "{count} providers signed in", values: { count: String(count) } };
+}
+
+/**
+ * Which Connect a card shows, so it has one: its own row's, or the fleet list's. The
+ * fleet's is the one that says Approve again for a refused sign-in, and the one that
+ * works for a machine reached over Persi only, which needs no pairing.
+ */
+export function cardConnectSource(
+  row: MachineConnectAction | null,
+  fleet: {
+    readonly action: "connect" | "approve-again" | null;
+    readonly enabled: boolean;
+  } | null,
+): "row" | "fleet" | null {
+  if (fleet === null) return row ? "row" : null;
+  if (row === null || fleet.action === "approve-again") return "fleet";
+  return fleet.enabled && !row.enabled && PAIRING_REFUSALS.has(row.label) ? "fleet" : "row";
 }
 
 /** Where to paste the link on the other machine. */

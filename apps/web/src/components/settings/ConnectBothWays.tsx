@@ -1,7 +1,7 @@
 /**
- * "Its app sees this machine": app connections live in each app, so the other
- * machine's app opens a one-time link made here. Shown in a machine card's
- * Connection details.
+ * "Let its app open this machine": app connections live in each app, so the other
+ * machine's app opens a one-time link made here. Shown under Set up and repair on
+ * the card of a machine that is not on this window's Persi account.
  *
  * @module ConnectBothWays
  */
@@ -178,8 +178,8 @@ export function ConnectBothWaysView({
   const tx = useTx();
   return (
     <DetailLine
-      label={tx("Its app sees this machine")}
-      help="Whether the Persi app on that machine can open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where."
+      label={tx("Let its app open this machine")}
+      help="Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where."
     >
       {teamRulesLock !== null ? (
         <TeamRulesLockNote lock={teamRulesLock} />
@@ -187,7 +187,7 @@ export function ConnectBothWaysView({
         <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-xs text-muted-foreground">
             {tx(
-              "No. To open this machine's projects from {machineLabel}, make a one-time link here and open it there.",
+              "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.",
               { machineLabel },
             )}
           </p>

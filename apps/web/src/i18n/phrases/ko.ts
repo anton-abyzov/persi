@@ -4721,7 +4721,6 @@ export const ko: PhraseCatalog = {
     "위의 해당 카드에서 여기의 에이전트가 그 컴퓨터에서 작업을 시작하는 줄의 허용을 선택하세요.",
   Chosen: "선택됨",
   "Chosen projects": "선택한 프로젝트",
-  "Connection details": "연결 세부 정보",
   "Connects this app to your machines that answer, so their projects show here. Off: you connect each one yourself. Changes no permissions. This device only.":
     "응답하는 내 컴퓨터에 이 앱을 연결해 해당 프로젝트를 여기에 표시합니다. 끄면 각 컴퓨터를 직접 연결합니다. 권한은 바뀌지 않습니다. 이 기기에만 적용됩니다.",
   "Could not open {label} through Persi. Check that it is online, then choose it again.":
@@ -4734,7 +4733,6 @@ export const ko: PhraseCatalog = {
     "만료됨: 해당 컴퓨터에서 이곳의 워커를 다시 허용해야 합니다",
   Filter: "필터",
   "Filter: {label}": "필터: {label}",
-  "Its app sees this machine": "해당 앱에서 이 컴퓨터가 보임",
   "Its work may use any sign-in on this machine.":
     "해당 작업은 이 컴퓨터의 모든 로그인을 사용할 수 있습니다.",
   "Its work may use no sign-in here, so every launch is refused.":
@@ -4769,8 +4767,6 @@ export const ko: PhraseCatalog = {
   "No sign-ins on this machine yet. Add one under Settings > Providers.":
     "아직 이 컴퓨터에 로그인이 없습니다. 설정 > 제공업체에서 추가하세요.",
   "No sign-ins: every launch is refused": "로그인 없음: 모든 실행이 거부됩니다",
-  "No. To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "아니요. {machineLabel}에서 이 컴퓨터의 프로젝트를 열려면 여기서 일회용 링크를 만들어 그곳에서 여세요.",
   "Not set up yet.": "아직 설정되지 않았습니다.",
   "Nothing allowed yet: tick a project or pick All projects":
     "아직 허용된 항목 없음: 프로젝트를 체크하거나 모든 프로젝트를 선택하세요",
@@ -5146,7 +5142,6 @@ export const ko: PhraseCatalog = {
   "Change…": "변경…",
   "Allow {there} to start work here for": "{there}이(가) 여기서 작업을 시작하도록 허용할 기간",
   "More for {machine}": "{machine} 더 보기",
-  "Hide connection details": "연결 세부 정보 숨기기",
   "Let {thereLabel} start work here": "{thereLabel}이(가) 여기서 작업을 시작하도록 허용",
   "Allow {there} to start work here": "{there}이(가) 여기서 작업을 시작하도록 허용",
   "Stop {there} starting work here": "{there}의 여기서 작업 시작 중지",
@@ -6258,4 +6253,29 @@ export const ko: PhraseCatalog = {
   "Turn on…": "켜기…",
   "Open Screen sharing": "화면 공유 열기",
   "{device} wants to control this Mac": "{device}에서 이 Mac을 제어하려고 합니다",
+  "Set up and repair": "설정 및 복구",
+  "Tools on {machine}": "{machine}의 도구",
+  "Install tools": "도구 설치",
+  Terminal: "터미널",
+  "This app reaches {machine} at an address this machine's list does not have, so its tools are hidden.":
+    "이 앱은 이 컴퓨터의 목록에 없는 주소로 {machine}에 연결되어 있어 도구가 숨겨져 있습니다.",
+  "Choose {action} on this card to add the listed address.":
+    "이 카드에서 {action}을(를) 선택하면 목록의 주소가 추가됩니다.",
+  "Reached through Persi": "Persi를 통해 연결됨",
+  "Reached through Tailscale": "Tailscale을 통해 연결됨",
+  "Reached at": "연결된 주소",
+  "Last address": "마지막 주소",
+  "The address {here}'s server has for it. This window may use another.":
+    "{here}의 서버가 가지고 있는 주소입니다. 이 창은 다른 주소를 사용할 수 있습니다.",
+  "Through {machine}, port {port}": "{machine} 경유, 포트 {port}",
+  "Copy address {host}": "주소 {host} 복사",
+  "Accounts on {machine}": "{machine}의 계정",
+  "1 provider signed in": "제공업체 1개 로그인됨",
+  "{count} providers signed in": "제공업체 {count}개 로그인됨",
+  "Open in Providers": "제공업체에서 열기",
+  "Stop {here}'s workers on {there}": "{there}에서 {here}의 워커 중지",
+  "Address needs attention": "주소를 확인해야 합니다",
+  "Let its app open this machine": "상대 앱에서 이 컴퓨터를 열 수 있게 하기",
+  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
+    "{machineLabel}에서 이 컴퓨터의 프로젝트를 열려면 여기서 일회용 링크를 만들어 그곳에서 여세요.",
 };

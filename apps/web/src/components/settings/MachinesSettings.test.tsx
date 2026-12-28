@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, type ComponentProps, type ReactNode } from "react";
+import { act, cloneElement, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -67,9 +67,8 @@ vi.mock("./settingsLayout", () => ({
   ),
 }));
 vi.mock("../ui/button", () => ({
-  Button: ({ children, ...props }: ComponentProps<"button">) => (
-    <button {...props}>{children}</button>
-  ),
+  Button: ({ children, render, ...props }: ComponentProps<"button"> & { render?: ReactElement }) =>
+    render ? cloneElement(render, {}, children) : <button {...props}>{children}</button>,
 }));
 vi.mock("../ui/badge", () => ({
   Badge: ({ children }: { children: ReactNode }) => <span>{children}</span>,
@@ -302,6 +301,7 @@ const member = (environmentId: EnvironmentId, projectId: string) => ({
 });
 
 function setUp() {
+  runtime.discovered = new Map();
   runtime.grants = null;
   runtime.nicknames = {};
   runtime.step = "add-phone";
@@ -624,7 +624,7 @@ describe("Settings > Machines", () => {
   });
 });
 
-/** Opens Connection details through the direction rows' Set up… or first-time Allow…. */
+/** Opens Set up and repair through the direction rows' Set up… or first-time Allow…. */
 async function openConnectionDetails() {
   const openers = rendered!.root
     .findAllByType("button")
@@ -735,6 +735,115 @@ describe("the access level on the outgoing line", () => {
       "Studio Mac can start work on Work laptop · Auto · renews by itself",
     );
     expect(outgoing.querySelector("button")).toBeNull();
+    await done();
+  });
+});
+
+describe("another machine's card and its Set up and repair fold", () => {
+  const mount = async (card?: Partial<FleetMachineCardExtras>) => {
+    runtime.nicknames = { [m4]: "Studio Mac", [m3]: "Work laptop" };
+    runtime.card = card;
+    const { createRoot } = await import("react-dom/client");
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<OpenCardsPanel />));
+    const node = container.querySelector<HTMLElement>('li[aria-label="Work laptop"]')!;
+    const fold = node.querySelector<HTMLButtonElement>("[data-connection-details]");
+    return {
+      card: node,
+      fold,
+      panel: () => node.querySelector<HTMLElement>('[data-slot="connection-details"]'),
+      done: async () => {
+        await act(async () => root.unmount());
+        container.remove();
+      },
+    };
+  };
+  const route = { via: "connect", host: "work.example.com", relay: null } as const;
+
+  it("holds the tools, the route and an account count without an email, closed at first", async () => {
+    setUp();
+    const { card, fold, panel, done } = await mount({ tools: <b>tools</b>, route });
+    expect(panel()).toBeNull();
+    await act(async () => fold!.click());
+    const text = panel()!.textContent!;
+    expect(text).toMatch(
+      /tools.*Reached through Persi.*work\.example\.com.*Accounts on Work laptop/u,
+    );
+    expect(text).toContain("1 provider signed in");
+    expect(card.textContent).not.toContain("someone@example.com");
+    expect(panel()!.querySelector('a[href="/settings/providers"]')).not.toBeNull();
+    await act(async () => fold!.click());
+    expect(panel()).toBeNull();
+    await done();
+  });
+
+  it("shows what is wrong above the fold and one Connect, the fleet's for a refused sign-in", async () => {
+    setUp();
+    runtime.fleet = {
+      ...(runtime.fleet as object),
+      savedOrigins: new Map([[m3, new Set(["https://old.example.com"])]]),
+    };
+    const { card, panel, done } = await mount({
+      tools: null,
+      route: { ...route, via: "none" },
+      notices: <p>No answer from it.</p>,
+      addressAttention: true,
+      lockMessage: "Different rules.",
+      lastSeen: "last seen 2h ago",
+      connect: { action: "approve-again", enabled: true, node: <button>Approve again</button> },
+    });
+    expect(panel()).toBeNull();
+    const words = card.querySelector("[data-machine-notices]")!.textContent;
+    expect(words).toBe("Address needs attentionNo answer from it.Different rules.");
+    expect(card.textContent).toContain("last seen 2h ago");
+    const buttons = [...card.querySelectorAll("button")].map((button) => button.textContent);
+    expect(buttons.filter((text) => /Connect|Approve/u.test(text ?? ""))).toEqual([
+      "Approve again",
+    ]);
+    await done();
+  });
+
+  it("says why a connected machine has no tools and names the button that brings them back", async () => {
+    setUp();
+    runtime.fleet = {
+      ...(runtime.fleet as object),
+      savedOrigins: new Map([[m3, new Set(["https://old.example.com"])]]),
+    };
+    const { card, fold, panel, done } = await mount({ tools: null, route });
+    await act(async () => fold!.click());
+    expect(panel()!.querySelector("[data-machine-tools-hidden]")!.textContent).toContain(
+      "Choose Connect on this card",
+    );
+    expect(
+      [...card.querySelectorAll("button")].filter((button) => button.textContent === "Connect"),
+    ).toHaveLength(1);
+    await done();
+  });
+
+  it("offers a pairing link only for a machine off this window's Persi account", async () => {
+    setUp();
+    for (const [account, offered] of [
+      [[m4, m3], false],
+      [[m3], true],
+    ] as const) {
+      runtime.discovered = new Map(
+        account.map((id) => [id, { environment: { label: id }, availability: "online" }]),
+      );
+      const { fold, panel, done } = await mount({ route });
+      await act(async () => fold!.click());
+      expect(panel()!.textContent!.includes("Make pairing link")).toBe(offered);
+      await done();
+    }
+  });
+
+  it("has no fold on a card with nothing to set up, repair or count", async () => {
+    setUp();
+    runtime.blocks = [];
+    runtime.fleet = { ...(runtime.fleet as object), snapshot: null };
+    const { fold, done } = await mount();
+    expect(fold).toBeNull();
     await done();
   });
 });
@@ -920,21 +1029,11 @@ describe("Machine card: Set up… and Allow… always land on a step", () => {
       );
       const card = await mount();
       // Open the step without asking, and choose a level other than the default.
-      const more = card.querySelector<HTMLButtonElement>('[aria-label="More for ministorm"]')!;
-      more.focus();
-      await act(async () => {
-        more.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
-        );
-      });
-      await act(async () => {
-        document
-          .querySelector<HTMLElement>("[data-connection-details]")!
-          .dispatchEvent(
-            new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-          );
-      });
-      // The ⋯ menu only opens the panel: nothing is asked.
+      const fold = card.querySelector<HTMLButtonElement>("[data-connection-details]")!;
+      expect(fold.textContent).toBe("Set up and repair");
+      expect(fold.getAttribute("aria-expanded")).toBe("false");
+      await act(async () => fold.click());
+      // The fold only opens the steps: nothing is asked.
       expect(requestConfirmDialog).not.toHaveBeenCalled();
       const select = card.querySelector<HTMLSelectElement>('[data-setup-step="incoming"] select')!;
       const other = [...select.options].find((option) => option.value !== select.value)!;

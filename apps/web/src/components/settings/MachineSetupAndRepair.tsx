@@ -5,6 +5,7 @@ import { type ReactNode, useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { isElectron } from "../../env";
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
 import { addVisibleMachineToStudioFleet } from "../../studio/fleet";
@@ -13,15 +14,17 @@ import { useMachineNickname, useMachineNicknames } from "../../studio/machineNic
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { DetailLine } from "./DetailLine";
+import type { FleetMachineRouteView } from "./fleetMachineParts";
 import { IncomingWorkerAction } from "./IncomingWorkerSetup";
-import { AccountsLine } from "./MachineAccountsLine";
+import { AccountsSummaryLine } from "./MachineAccountsLine";
 import type { MachineRowModel } from "./machinesSettings.logic";
 import { SettingHelp } from "./SettingHelp";
+import type { FleetMachineCardExtras } from "./StudioFleetConnections";
 
 /**
- * What a machine card's Connection details panel holds: each direction's setup
- * step, the fleet controls and the accounts. The card owns the panel around it,
- * whether it is open and which `data-setup-step` takes the focus.
+ * What a machine card's Set up and repair fold holds: each direction's setup step,
+ * then the tools there, how it was reached and its accounts. The card owns the fold
+ * around it, whether it is open and which `data-setup-step` takes the focus.
  */
 export function MachineSetupAndRepair({
   row,
@@ -31,8 +34,8 @@ export function MachineSetupAndRepair({
   addForAgents,
   allowBack,
   connectBothWays,
-  details,
-  actions,
+  fleet,
+  connectLabel,
 }: {
   row: MachineRowModel;
   nickname: string;
@@ -43,23 +46,14 @@ export function MachineSetupAndRepair({
   addForAgents: ReactNode;
   allowBack: ReactNode;
   connectBothWays: ReactNode;
-  /** The fleet's own controls for this machine. */
-  details: ReactNode;
-  /** Stop workers and Remove machine, in their own menu. */
-  actions: ReactNode;
+  /** The fleet's parts for this machine; undefined for one this machine's server does not list. */
+  fleet: Partial<FleetMachineCardExtras> | undefined;
+  /** What the card's own Connect button reads, when it can be pressed. */
+  connectLabel: string | null;
 }) {
   const tx = useTx();
   return (
     <>
-      <p className="flex items-center gap-1 font-medium text-foreground/80">
-        {tx("Connection details")}
-        <SettingHelp label={tx("Connection details")}>
-          {tx(
-            "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.",
-            { there: nickname, here: hereLabel },
-          )}
-        </SettingHelp>
-      </p>
       {row.workers ? (
         workersControl ? (
           <div className="min-w-0 space-y-1 outline-none" data-setup-step="outgoing" tabIndex={-1}>
@@ -85,10 +79,69 @@ export function MachineSetupAndRepair({
         </div>
       )}
       {connectBothWays}
-      {details}
-      {actions ? <div className="flex flex-wrap items-center gap-1">{actions}</div> : null}
-      <AccountsLine accounts={row.accounts} />
+      {fleet?.tools ??
+        // Connected, but not at an address the list has: its tools wait for that address.
+        (fleet?.tools === null && row.seen.state === "connected" ? (
+          <p className="text-muted-foreground" data-machine-tools-hidden="">
+            {tx(
+              "This app reaches {machine} at an address this machine's list does not have, so its tools are hidden.",
+              { machine: nickname },
+            )}
+            {connectLabel
+              ? ` ${tx("Choose {action} on this card to add the listed address.", { action: connectLabel })}`
+              : null}
+          </p>
+        ) : null)}
+      {fleet?.route ? <RouteLine route={fleet.route} here={hereLabel} /> : null}
+      <AccountsSummaryLine
+        accounts={row.accounts}
+        environmentId={row.environmentId}
+        machineLabel={nickname}
+      />
     </>
+  );
+}
+
+const ROUTE_LABELS: Readonly<Record<FleetMachineRouteView["via"], string>> = {
+  connect: "Reached through Persi",
+  tailnet: "Reached through Tailscale",
+  unknown: "Reached at",
+  none: "Last address",
+};
+
+/** How this machine's server last reached the other one, with its address to copy. */
+function RouteLine({ route, here }: { route: FleetMachineRouteView; here: string }) {
+  const tx = useTx();
+  const { copyToClipboard, isCopied } = useCopyToClipboard<void>({ target: "address" });
+  const label = tx(ROUTE_LABELS[route.via]);
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5" data-machine-route={route.via}>
+      <span className="flex items-center gap-1 text-foreground/80">
+        {label}
+        <SettingHelp label={label}>
+          {tx("The address {here}'s server has for it. This window may use another.", {
+            here,
+          })}
+        </SettingHelp>
+      </span>
+      {route.relay ? (
+        <span className="min-w-0 break-words text-muted-foreground">
+          {tx("Through {machine}, port {port}", route.relay)}
+        </span>
+      ) : (
+        <span className="min-w-0 font-mono break-all text-muted-foreground select-all">
+          {route.host}
+        </span>
+      )}
+      <Button
+        size="xs"
+        variant="outline"
+        aria-label={tx("Copy address {host}", { host: route.host })}
+        onClick={() => copyToClipboard(route.host, undefined)}
+      >
+        {isCopied ? tx("Copied") : tx("Copy")}
+      </Button>
+    </div>
   );
 }
 
@@ -118,7 +171,7 @@ export function AllowBack({
   );
   const coordinatorLabel = name(row.environmentId, row.label);
   const locale = useLocale();
-  // The step's own text sits inside Connection details; the toast answers the press wherever it was made.
+  // The step's own text sits inside Set up and repair; the toast answers the press wherever it was made.
   const granted = (grant: {
     access: StudioFleetWorkerAccess;
     expiresAt: string | null;

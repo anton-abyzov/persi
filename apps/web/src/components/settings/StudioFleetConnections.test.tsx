@@ -126,11 +126,20 @@ vi.mock("../../lib/machineLastSeen", () => ({
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => runtime.connect }));
 vi.mock("../../connection/onboarding", () => ({ connectPairing: {} }));
 vi.mock("../../studio/machineHandoff", () => ({ machineHandoff: { sentSecrets: {} } }));
-vi.mock("./settingsLayout", () => ({ SettingsRow: () => null, SettingsSection: () => null }));
+vi.mock("./settingsLayout", () => ({
+  SettingsRow: () => null,
+  SettingsSection: () => null,
+  TeamRulesLabel: () => null,
+}));
 import { MachineTerminal, MachineTerminalButton } from "./MachineTerminal";
 import { ConnectDeregisterHint } from "./ConnectDeregisterHint";
 import { OtherAccountJoinFold } from "./OtherAccountJoinFold";
-import { FleetWorkersRow, fleetConnectionReason, fleetMachineAddress } from "./fleetMachineParts";
+import {
+  FleetWorkersRow,
+  fleetConnectionReason,
+  fleetMachineAddress,
+  fleetMachineRouteView,
+} from "./fleetMachineParts";
 import {
   CONNECT_ONLY_NOT_LISTED,
   type FleetMachineCardExtras,
@@ -235,6 +244,31 @@ describe("private machine address", () => {
     );
   });
 });
+describe("the route on a machine's card", () => {
+  const host = snapshot.machines[0]!;
+  const relayed = snapshot.machines[1]!;
+  it("names a relay port, and copies the address behind it", () => {
+    expect(fleetMachineRouteView({ ...relayed, transport: "tailnet" }, snapshot.machines)).toEqual({
+      via: "tailnet",
+      host: "fixture.tailnet.ts.net:8443",
+      relay: { machine: "Mac M4", port: "8443" },
+    });
+  });
+  it("gives the Persi host when that one answered", () => {
+    const connectUrl = "https://work.example.com";
+    expect(
+      fleetMachineRouteView({ ...relayed, connectUrl, transport: "connect" }, snapshot.machines),
+    ).toEqual({ via: "connect", host: "work.example.com", relay: null });
+  });
+  it("never says a machine was reached when it did not answer, or how when that is not known", () => {
+    const via = (extra: Partial<StudioFleetMachine>) =>
+      fleetMachineRouteView({ ...host, ...extra }, snapshot.machines).via;
+    expect(via({ status: "unreachable" })).toBe("none");
+    expect(via({ status: "identity-mismatch", transport: "tailnet" })).toBe("none");
+    // A server from before the answer named its transport.
+    expect(via({ status: "reachable" })).toBe("unknown");
+  });
+});
 describe("private machine roster", () => {
   beforeEach(() => {
     hooks.reset();
@@ -283,7 +317,7 @@ describe("private machine roster", () => {
     expect(removeButton(render({ onRemove, canManageWorkers: false }))).toBeNull();
     expect(removeButton(render({ canManageWorkers: true }))).toBeNull();
   });
-  it("hands a composed card Remove machine for its header and keeps it out of Connection details", () => {
+  it("hands a composed card Stop and Remove machine for its one menu", () => {
     const onRemove = vi.fn();
     const removeButton = (tree: unknown) =>
       visitElements(tree, (element) => element.props.children === "Remove machine");
@@ -297,14 +331,14 @@ describe("private machine roster", () => {
       },
     });
     const other = cards.find((entry) => entry.id === m1)!;
-    // The controls are what the card folds under Connection details.
+    // The standalone card, drawn when the page has no row, never repeats them.
     expect(removeButton(other.controls)).toBeNull();
-    (removeButton(other.card?.actions)?.props.onClick as () => void)();
+    (removeButton(other.card?.menuItems?.("Studio Mac"))?.props.onClick as () => void)();
     expect(onRemove).toHaveBeenCalledExactlyOnceWith(snapshot.machines[1]);
     // A machine that answers gets no warning line, and this machine no Remove at all.
     expect(other.card?.gone).toBeNull();
     const own = cards.find((entry) => entry.id === m4)!;
-    expect(own.card?.actions).toBeNull();
+    expect(own.card?.menuItems).toBeNull();
     expect(own.card?.gone).toBeNull();
   });
   it("says a machine no longer answers and removes it from that line while it is unreachable", () => {
@@ -938,6 +972,100 @@ describe("workers on private machines", () => {
         onAction: onWorkers,
       }),
     ).toBeNull();
+  });
+});
+describe("the parts a composed card gets", () => {
+  const connected = {
+    text: "Connected",
+    connected: true,
+    lastSeen: null,
+    reason: null,
+    retryable: false,
+    tone: "error" as const,
+  };
+  const partsOf = (overrides: Partial<Parameters<typeof StudioFleetRoster>[0]>) => {
+    let card: FleetMachineCardExtras | undefined;
+    hooks.beginRender();
+    render({
+      canCheckReadiness: true,
+      renderMachine: (id, _controls, _workers, extras) => {
+        if (id === m1) card = extras;
+        return null;
+      },
+      ...overrides,
+    });
+    return card!;
+  };
+  beforeEach(() => hooks.reset());
+
+  it("keeps the terminal open in the roster while the fold around it is not drawn", () => {
+    const online = { savedEnvironmentIds: [m1], machineStatuses: { [m1]: connected } };
+    const terminal = (type: unknown) =>
+      visitElements(partsOf(online).tools, (element) => element.type === type);
+    expect(terminal(MachineTerminal)).toBeNull();
+    (terminal(MachineTerminalButton)!.props.onOpenChange as (open: boolean) => void)(true);
+    expect(terminal(MachineTerminal)).not.toBeNull();
+    // Drawing no fold is not closing: nothing ended the shell.
+    expect(terminal(MachineTerminal)).not.toBeNull();
+    expect(runtime.closeTerminal).not.toHaveBeenCalled();
+    expect(partsOf(online).connect).toBeNull();
+  });
+
+  it("offers Approve again for a refused sign-in, with the reason and no tools", () => {
+    const refused = { ...connected, connected: false, reason: "Refused.", lastSeen: "last seen" };
+    const card = partsOf({
+      rejectedEnvironmentIds: [m1],
+      machineStatuses: { [m1]: refused },
+    });
+    expect(card.connect).toMatchObject({ action: "approve-again", enabled: true });
+    expect(card.tools).toBeNull();
+    expect(card.notices).not.toBeNull();
+    expect(card.lastSeen).toBe("last seen");
+  });
+
+  it("says another machine answers at its address, and has no notice for one that is fine", () => {
+    const machines = [
+      snapshot.machines[0]!,
+      { ...snapshot.machines[1]!, status: "identity-mismatch" as const },
+    ];
+    expect(partsOf({ snapshot: { ...snapshot, machines } }).addressAttention).toBe(true);
+    const fine = partsOf({});
+    expect(fine.addressAttention).toBe(false);
+    expect(fine.notices).toBeNull();
+  });
+
+  it("names whose workers stop, keeps the note and offers both without a lock", () => {
+    const workers = {
+      status: "allowed" as const,
+      access: "auto" as const,
+      expiresAt: null,
+      renewable: true,
+      problem: null,
+    };
+    const machines = [snapshot.machines[0]!, { ...snapshot.machines[1]!, workers }];
+    const onWorkers = vi.fn();
+    const card = partsOf({
+      snapshot: { ...snapshot, machines },
+      canManageWorkers: true,
+      onWorkers,
+      onWorkerDraftChange: vi.fn(),
+      onRemove: vi.fn(),
+      teamRules: {
+        status: "active",
+        owner: "Acme",
+        fingerprint: "aaaaaaaaaaaa",
+        reach: { machines: "same-rules" },
+      } as never,
+    });
+    const items = card.menuItems!("Studio Mac");
+    const item = (text: string) =>
+      visitElements(items, (element) => element.props.children === text);
+    const stop = item("Stop Studio Mac's workers on Mac M1")!;
+    expect(stop.props.disabled).toBe(false);
+    (stop.props.onClick as () => void)();
+    expect(onWorkers).toHaveBeenCalledExactlyOnceWith(machines[1], "stop");
+    expect(item("Remove machine")!.props.disabled).toBe(false);
+    expect(card.lockMessage).not.toBeNull();
   });
 });
 describe("the access level on a composed card's outgoing line", () => {

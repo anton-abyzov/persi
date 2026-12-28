@@ -65,7 +65,12 @@ import {
   fleetConnectionReason,
   fleetMachineActions,
   fleetMachineGone,
+  fleetMachineMenuItems,
+  fleetMachineNotices,
   fleetMachineOutgoing,
+  fleetMachineRepairTools,
+  type FleetMachineRouteView,
+  fleetMachineRouteView,
   fleetMachineStatusLines,
   fleetMachineToolPanels,
   fleetMachineTools,
@@ -119,9 +124,10 @@ const NO_MACHINE_STATUSES: Readonly<Record<string, FleetMachineConnection>> = {}
 
 export interface FleetInventoryComposition {
   /**
-   * Wraps a machine's controls. `workers` is that machine's first Allow
+   * Draws a machine's card from its parts in `card`. `controls` is the standalone card,
+   * for a machine the page has no row for. `workers` is that machine's first Allow
    * workers step, null once it is allowed: from then on `card.outgoing` is
-   * the access level for the card's outgoing line. Neither is in `controls`.
+   * the access level for the card's outgoing line.
    */
   renderMachine?: (
     environmentId: EnvironmentId,
@@ -132,14 +138,37 @@ export interface FleetInventoryComposition {
   additionalMachines?: ReactNode;
 }
 
-/** What a composed machine card places itself, so it is left out of `controls`. */
+/** The pieces a composed machine card places itself. */
 export interface FleetMachineCardExtras {
   /** The access level for the card's outgoing line; null until that machine allows it. */
   readonly outgoing: OutgoingAccessLine | null;
-  /** Stop workers and Remove machine; the card shows them at the end of Connection details. */
-  readonly actions: ReactNode;
+  /** Stop workers and Remove machine for the card's one menu; null when neither is offered. */
+  readonly menuItems: ((here: string) => ReactNode) | null;
+  /** The machine is being removed now. */
+  readonly removing: boolean;
+  /** "last seen 2h ago", while this app is not connected to it. */
+  readonly lastSeen: string | null;
+  /** Why it is not connected, with Retry, and a needed new join line; null when neither applies. */
+  readonly notices: ReactNode;
+  /** Another machine answers at its address, and no connection of this app says otherwise. */
+  readonly addressAttention: boolean;
+  /** Why team rules refuse this one machine; null when the page already says it for all. */
+  readonly lockMessage: string | null;
+  /** Connect, Approve again, or why pairing is not offered; null for a machine saved here. */
+  readonly connect: FleetMachineConnect | null;
+  /** Check readiness, Install tools and Terminal with what they opened; null when unavailable. */
+  readonly tools: ReactNode;
+  /** How this machine's server last reached it. */
+  readonly route: FleetMachineRouteView;
   /** Says the machine no longer answers and offers Remove; null while it answers. */
   readonly gone: ReactNode;
+}
+
+export interface FleetMachineConnect {
+  /** What its button does; null when `node` only says why there is none. */
+  readonly action: "connect" | "approve-again" | null;
+  readonly enabled: boolean;
+  readonly node: ReactNode;
 }
 
 /** A Connect-only machine this account's list does not show (yet). */
@@ -751,8 +780,8 @@ export function StudioFleetRoster({
                     onDraftChange: onWorkerDraftChange,
                     onWorkers,
                   });
-            // Stop workers and Remove machine. A composed card puts them under these controls.
-            const actions = fleetMachineActions({
+            // Stop workers and Remove machine: a menu here, items in a composed card's menu.
+            const actionOptions = {
               tx,
               machine,
               busy,
@@ -762,12 +791,67 @@ export function StudioFleetRoster({
               canManageWorkers,
               onWorkers,
               onRemove,
-            });
+            };
             // A machine that stopped answering was often wiped or reinstalled.
             const gone =
               canRemove && machine.status === "unreachable"
                 ? fleetMachineGone({ tx, machine, busy, removing, onRemove })
                 : null;
+            const connectOffer: FleetMachineConnect | null =
+              current || saved
+                ? null
+                : machineLock
+                  ? {
+                      action: null,
+                      enabled: false,
+                      node: <TeamRulesLabel>{machineLock.setBy}</TeamRulesLabel>,
+                    }
+                  : pairNote && pending !== machine.id
+                    ? {
+                        action: null,
+                        enabled: false,
+                        node: <span className="text-xs text-muted-foreground">{pairNote}</span>,
+                      }
+                    : {
+                        action: rejected ? "approve-again" : "connect",
+                        enabled: !busy && reachable && pairNote === null,
+                        node: (
+                          <Button
+                            size="xs"
+                            variant="default"
+                            disabled={busy || !reachable || pairNote !== null}
+                            onClick={() => onPair(machine)}
+                          >
+                            {pending === machine.id
+                              ? tx("Connecting…")
+                              : rejected
+                                ? tx("Approve again")
+                                : tx("Connect machine")}
+                          </Button>
+                        ),
+                      };
+            // The open terminal and checklist are the roster's, so they outlast a closed fold.
+            const toolOptions = {
+              tx,
+              machine,
+              ready,
+              readinessOpen,
+              onReadinessOpenChange: (open: boolean) => setReadinessFor(open ? machine.id : null),
+              terminalOpen,
+              onTerminalOpenChange: (open: boolean) => {
+                if (!open) closeMachineTerminal(machine.environmentId);
+                setTerminalFor(open ? machine.id : null);
+              },
+            };
+            const toolPanels = fleetMachineToolPanels({
+              machine,
+              terminalOpen,
+              onTerminalClose: () => {
+                closeMachineTerminal(machine.environmentId);
+                setTerminalFor(null);
+              },
+              readinessOpen: ready && readinessOpen,
+            });
             const controls = (
               <li
                 key={machine.id}
@@ -808,59 +892,39 @@ export function StudioFleetRoster({
                         }
                         className="size-3.5 text-muted-foreground"
                       />
-                    ) : machineLock ? (
-                      <TeamRulesLabel>{machineLock.setBy}</TeamRulesLabel>
-                    ) : pairNote && pending !== machine.id ? (
-                      <span className="text-xs text-muted-foreground">{pairNote}</span>
                     ) : (
-                      <Button
-                        size="xs"
-                        variant="default"
-                        disabled={busy || !reachable || pairNote !== null}
-                        onClick={() => onPair(machine)}
-                      >
-                        {pending === machine.id
-                          ? tx("Connecting…")
-                          : rejected
-                            ? tx("Approve again")
-                            : tx("Connect machine")}
-                      </Button>
+                      connectOffer?.node
                     )}
-                    {renderMachine ? null : actions}
+                    {renderMachine ? null : fleetMachineActions(actionOptions)}
                   </div>
                 </div>
                 {gone && !renderMachine ? <div className="pl-7">{gone}</div> : null}
                 {workersRow && !renderMachine ? <div className="pl-7">{workersRow}</div> : null}
-                {connected
-                  ? fleetMachineTools({
-                      tx,
-                      machine,
-                      ready,
-                      readinessOpen,
-                      onReadinessOpenChange: (open) => setReadinessFor(open ? machine.id : null),
-                      terminalOpen,
-                      onTerminalOpenChange: (open) => {
-                        if (!open) closeMachineTerminal(machine.environmentId);
-                        setTerminalFor(open ? machine.id : null);
-                      },
-                    })
-                  : null}
-                {fleetMachineToolPanels({
-                  machine,
-                  terminalOpen,
-                  onTerminalClose: () => {
-                    closeMachineTerminal(machine.environmentId);
-                    setTerminalFor(null);
-                  },
-                  readinessOpen: ready && readinessOpen,
-                })}
+                {connected ? fleetMachineTools(toolOptions) : null}
+                {toolPanels}
               </li>
             );
             return renderMachine
               ? renderMachine(machine.environmentId, controls, workersRow, {
                   outgoing,
-                  actions,
+                  menuItems:
+                    canStop || canRemove
+                      ? (here) => fleetMachineMenuItems({ ...actionOptions, here })
+                      : null,
+                  removing,
                   gone,
+                  lastSeen: own?.lastSeen ?? null,
+                  notices: fleetMachineNotices({ machine, own }),
+                  addressAttention: !own && machine.status === "identity-mismatch",
+                  lockMessage,
+                  connect: connectOffer,
+                  tools: connected ? (
+                    <>
+                      {fleetMachineRepairTools(toolOptions)}
+                      {toolPanels}
+                    </>
+                  ) : null,
+                  route: fleetMachineRouteView(machine, snapshot.machines),
                 })
               : controls;
           })}
