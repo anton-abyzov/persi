@@ -1679,8 +1679,6 @@ export const es: PhraseCatalog = {
     "La línea lleva la dirección de Persi de este equipo, así que tu equipo principal puede llegar a él desde cualquier lugar. Se actualiza sola cuando Connect se vincule aquí. Tu equipo principal no necesita tener la sesión iniciada.",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "Persi está vinculado en este equipo, así que puedes crear la línea ahora. No hace falta iniciar sesión en esta ventana.",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "Después tu equipo principal podrá iniciar trabajo aquí. La línea lleva la dirección de Persi de este equipo, su dirección de Tailscale o ambas, así que activa aquí primero el Acceso remoto de Persi o Tailscale. A partir de ahí, las claves del propio equipo principal llegan a este equipo; nadie necesita mantener la sesión iniciada.",
   "Search fonts…": "Buscar fuentes…",
   "No fonts found.": "No se encontraron fuentes.",
   "Hidden account": "Cuenta oculta",
@@ -4204,10 +4202,6 @@ export const es: PhraseCatalog = {
   "Each new thread gets its own branch and worktree, so parallel threads never share a checkout. Off: threads work in the project folder.":
     "Cada hilo nuevo recibe su propia rama y worktree, así los hilos en paralelo nunca comparten un checkout. Desactivado: los hilos trabajan en la carpeta del proyecto.",
   "Adding a machine to this one?": "¿Vas a añadir un equipo a este?",
-  "Agents on {here} already start work on {machines}. A line made here lets the machine you pick start work on {here}. To add a new machine to {here} instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "Los agentes de {here} ya inician trabajo en {machines}. Una línea creada aquí permite que el equipo que elijas inicie trabajo en {here}. Para añadir un equipo nuevo a {here}, abre Persi en el equipo nuevo, elige allí «Únete a uno de tus equipos» y pega su línea aquí, en «Añadir un equipo».",
-  "Agents here already start work on {machines}. A line made here lets the machine you pick start work on this one. To add a new machine to this one instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "Los agentes de este equipo ya inician trabajo en {machines}. Una línea creada aquí permite que el equipo que elijas inicie trabajo en este. Para añadir un equipo nuevo a este, abre Persi en el equipo nuevo, elige allí «Únete a uno de tus equipos» y pega su línea aquí, en «Añadir un equipo».",
   "{count} more": "{count} más",
   "The app updates when idle if enabled below, or the next time you quit it. The service updates once no session is working. With “Pause running work for updates” on, running work pauses for it after the wait below and continues after the update. Off means you install from here.":
     "La app se actualiza en reposo si está activado abajo, o la próxima vez que la cierres. El servicio se actualiza cuando ninguna sesión está trabajando. Con «Pausar el trabajo en curso para actualizar» activado, el trabajo en curso se pausa tras la espera de abajo y continúa después de la actualización. Desactivado significa que instalas desde aquí.",

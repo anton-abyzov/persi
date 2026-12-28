@@ -56,6 +56,13 @@ other one. If either machine has ever held an OpenAI key for live voice, first r
 [what pairing does to it](#the-openai-key-for-live-voice). Then choose **Set up…** on that
 machine's card, then **Add** and **Allow**.
 
+**Before you make or use a join line**, check the machine names and the limits in the confirmation.
+A management key lets Work Laptop manage Studio Mac. Pairing can give Work Laptop access to every
+project and sign-in on Studio Mac and clear an end date. Persi can treat a shared machine as yours,
+so it can forward work from another machine and may be able to manage schedules. Creating a new
+invitation lifts a previous stop. Old sessions stay revoked. Check **Agent access** on the card
+to see whether agents can start work. Cancel if you want to keep the limits.
+
 ### Change or extend the access
 
 Once Studio Mac allows Work Laptop, its card on Work Laptop has the access on the line "Work Laptop
@@ -340,7 +347,8 @@ The line works for one sending machine only, so it asks which one. That machine 
    away by itself.
 4. Under **Main machine**, choose the machine that will send work. If it is not listed, choose
    **Another machine** and paste its ID under **Main machine ID**.
-5. Choose **Make the line**, then **Copy**.
+5. Choose **Make the line**. Check who will manage this machine and which limits may change.
+   Confirm only if you want to give that access, then choose **Copy**.
 
 The app shows the line once. If you lose it, make a new one. **Revoke this line** turns it off.
 
@@ -393,9 +401,10 @@ on this machine, it installs nothing and uses that one. Options go after `--join
 
 1. On the machine that will send work, open **Settings > Machines > Another account, or no
    Connect**.
-2. Paste the line under **Add a machine** and choose **Add machine**. A line with a Persi address
-   works for one hour.
-3. On the new card, choose **Set up…**, then **Allow**.
+2. Paste the line under **Add a machine** and choose **Add machine**. Review the management key
+   and confirm. A line with a Persi address works for one hour.
+3. Check **Agent access** on the new card. To let agents start work there, choose **Set up…**,
+   then **Allow**.
 
 In a terminal, use `persi fleet add swc-machine-…`. `persi fleet list` shows every machine and the
 route that works now. A main machine with an older Persi cannot read a line with a Persi address.
@@ -429,7 +438,7 @@ To turn it off later, open **Settings > Machines > Advanced** on the machine tha
 
 Moving to another network needs nothing, and work already running there continues. If the machine
 gets a new Tailscale name, make a new line on it and add that line on the sending machine. The
-machine keeps its name and permissions. A new line also renews the year.
+machine keeps its name. Review any changes to access before confirming the new key.
 
 ## Add a Tailscale fallback for agents
 

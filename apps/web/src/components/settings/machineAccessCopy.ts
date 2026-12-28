@@ -1,4 +1,5 @@
-import type { StudioFleetWorkers } from "@specweave-studio/contracts/studioFleet";
+import { formatTime } from "./machineWorkGrants.logic";
+import type { StudioWorkGrant, StudioFleetWorkers } from "@specweave-studio/contracts/studioFleet";
 import type { TranslatePhrase } from "../../i18n";
 import { accessLabel } from "../../studio/fleetWorkers";
 
@@ -20,6 +21,79 @@ export function secretAccess(tx: TranslatePhrase) {
   return tx(
     "Secret file transfers ask first. A saved OpenAI key for live voice can sync automatically.",
   );
+}
+
+// Issuing a management key can lift a stop before the other machine redeems it.
+// null means the policy could not be read, undefined means no prior grant.
+export function pairingWarnings(
+  previous: StudioWorkGrant | null | undefined,
+  from: string,
+  to: string,
+  tx: TranslatePhrase,
+): string[] {
+  if (previous === null)
+    return [
+      tx("Could not verify agent access from {from} to {to}.", { from, to }),
+      tx("Making a new key can lift a previous stop. Old sessions stay revoked."),
+    ];
+  if (!previous) return [];
+  const limits = [
+    previous.owner === "other" ? tx("Someone else's machine") : null,
+    previous.projects?.kind === "linked"
+      ? tx("Linked projects")
+      : previous.projects?.kind === "listed"
+        ? tx("Chosen projects")
+        : null,
+    previous.accounts?.kind === "none"
+      ? tx("No sign-ins")
+      : previous.accounts?.kind === "listed"
+        ? tx("Chosen sign-ins")
+        : null,
+    previous.endsAt ? tx("until {date}", { date: formatTime(previous.endsAt) }) : null,
+  ].filter(Boolean);
+  const warnings: string[] = [];
+  if (previous.status === "revoked")
+    warnings.push(tx("Making a new key can lift a previous stop. Old sessions stay revoked."));
+  if (limits.length)
+    warnings.push(
+      tx("This removes these limits on {to}: {limits}.", {
+        to,
+        limits: limits.join(" · "),
+      }),
+    );
+  if (previous.owner === "other")
+    warnings.push(
+      tx(
+        "Persi will treat {from} as your own machine. It can forward work from another machine to {to} and may gain permission to manage schedules there.",
+        { from, to },
+      ),
+    );
+  return warnings;
+}
+
+export function managementPrompt(
+  from: string,
+  to: string,
+  previous: StudioWorkGrant | null | undefined,
+  tx: TranslatePhrase,
+) {
+  const warnings = pairingWarnings(previous, from, to, tx);
+  const message = [
+    tx("Let {from} manage {to}?", { from, to }),
+    managementAccess(from, to, tx),
+    ...warnings,
+    tx("This gives access to every project and sign-in on {to} and can clear existing limits.", {
+      to,
+    }),
+    tx("Add a management key. You can allow agent work separately."),
+    secretAccess(tx),
+  ].join("\n");
+  return [
+    message,
+    warnings.length
+      ? { variant: "destructive" as const, confirmLabel: tx("Pair and clear limits") }
+      : undefined,
+  ] as const;
 }
 
 export function workAccessResult(

@@ -1676,8 +1676,6 @@ export const pt: PhraseCatalog = {
     "A linha leva o endereço do Persi desta máquina, para que sua máquina principal a alcance de qualquer lugar. Ela se atualiza sozinha quando o Connect for vinculado aqui. Sua máquina principal não precisa estar logada.",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "O Persi está vinculado nesta máquina, então você já pode criar a linha. Não é preciso entrar nesta janela.",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "Depois, sua máquina principal poderá iniciar trabalho aqui. A linha leva o endereço do Persi desta máquina, o endereço do Tailscale ou ambos, então ative primeiro aqui o Acesso remoto do Persi ou o Tailscale. A partir daí, as próprias chaves da máquina principal chegam a esta máquina; ninguém precisa ficar logado.",
   "Search fonts…": "Pesquisar fontes…",
   "No fonts found.": "Nenhuma fonte encontrada.",
   "Hidden account": "Conta oculta",
@@ -4192,10 +4190,6 @@ export const pt: PhraseCatalog = {
   "Each new thread gets its own branch and worktree, so parallel threads never share a checkout. Off: threads work in the project folder.":
     "Cada nova thread recebe sua própria branch e worktree, então threads em paralelo nunca compartilham um checkout. Desativado: as threads trabalham na pasta do projeto.",
   "Adding a machine to this one?": "Vai adicionar uma máquina a esta?",
-  "Agents on {here} already start work on {machines}. A line made here lets the machine you pick start work on {here}. To add a new machine to {here} instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "Os agentes de {here} já iniciam trabalho em {machines}. Uma linha gerada aqui permite que a máquina escolhida inicie trabalho em {here}. Para adicionar uma máquina nova a {here}, abra o Persi na máquina nova, escolha lá “Conecte-se a uma das suas máquinas” e cole a linha dela aqui, em “Adicionar máquina”.",
-  "Agents here already start work on {machines}. A line made here lets the machine you pick start work on this one. To add a new machine to this one instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "Os agentes desta máquina já iniciam trabalho em {machines}. Uma linha gerada aqui permite que a máquina escolhida inicie trabalho nesta. Para adicionar uma máquina nova a esta, abra o Persi na máquina nova, escolha lá “Conecte-se a uma das suas máquinas” e cole a linha dela aqui, em “Adicionar máquina”.",
   "{count} more": "mais {count}",
   "The app updates when idle if enabled below, or the next time you quit it. The service updates once no session is working. With “Pause running work for updates” on, running work pauses for it after the wait below and continues after the update. Off means you install from here.":
     "O app é atualizado quando ocioso, se isso estiver ativado abaixo, ou na próxima vez que você o fechar. O serviço é atualizado quando nenhuma sessão está trabalhando. Com “Pausar trabalho em andamento para atualizar” ligado, o trabalho em andamento pausa para ele depois da espera abaixo e continua após a atualização. Desligado significa que você instala por aqui.",

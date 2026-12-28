@@ -1674,8 +1674,6 @@ export const ja: PhraseCatalog = {
     "この行にはこのマシンの Persi アドレスが含まれるため、メインマシンはどこからでもアクセスできます。ここで Connect をリンクすると自動で更新されます。メインマシンでのサインインは不要です。",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "このマシンでは Persi がリンク済みなので、今すぐ行を作成できます。このウィンドウでのサインインは不要です。",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "その後、メインマシンからここで作業を開始できます。この行にはこのマシンの Persi アドレス、Tailscale アドレス、またはその両方が含まれるため、先にここで Persi のリモートアクセスか Tailscale をオンにしてください。以降はメインマシン自身の鍵でこのマシンにアクセスでき、誰もサインインしたままでいる必要はありません。",
   "Search fonts…": "フォントを検索…",
   "No fonts found.": "フォントが見つかりません。",
   "Hidden account": "非表示のアカウント",
@@ -4182,10 +4180,6 @@ export const ja: PhraseCatalog = {
   "Each new thread gets its own branch and worktree, so parallel threads never share a checkout. Off: threads work in the project folder.":
     "新しいスレッドはそれぞれ専用のブランチと worktree を持つため、並行するスレッドがチェックアウトを共有することはありません。オフ：スレッドはプロジェクトフォルダで作業します。",
   "Adding a machine to this one?": "このマシンに別のマシンを追加しますか？",
-  "Agents on {here} already start work on {machines}. A line made here lets the machine you pick start work on {here}. To add a new machine to {here} instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "{here} のエージェントは、すでに {machines} で作業を開始できます。ここで作成した行を使うと、選んだマシンが {here} で作業を開始できるようになります。新しいマシンを {here} に追加する場合は、新しいマシンで Persi を開き、そこで「自分のマシンのいずれかに参加する」を選んで、その行をここの「マシンを追加」に貼り付けてください。",
-  "Agents here already start work on {machines}. A line made here lets the machine you pick start work on this one. To add a new machine to this one instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "このマシンのエージェントは、すでに {machines} で作業を開始できます。ここで作成した行を使うと、選んだマシンがこのマシンで作業を開始できるようになります。新しいマシンをこのマシンに追加する場合は、新しいマシンで Persi を開き、そこで「自分のマシンのいずれかに参加する」を選んで、その行をここの「マシンを追加」に貼り付けてください。",
   "{count} more": "ほか {count} 台",
   "The app updates when idle if enabled below, or the next time you quit it. The service updates once no session is working. With “Pause running work for updates” on, running work pauses for it after the wait below and continues after the update. Off means you install from here.":
     "下で有効にしていればアプリはアイドル時に更新され、そうでなければ次に終了したときに更新されます。サービスは作業中のセッションがないときに更新されます。「更新のために実行中の作業を一時停止」がオンなら、実行中の作業は下の待ち時間の後に一時停止し、更新後に再開します。「オフ」はここからインストールすることを意味します。",

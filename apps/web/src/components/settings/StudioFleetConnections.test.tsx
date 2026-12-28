@@ -647,7 +647,21 @@ describe("adding a machine", () => {
     visitElements(tree, (element) => element.type === "form") as {
       props: { onSubmit: (event: { preventDefault: () => void }) => void };
     } | null;
+  it("keeps the pasted line private and unused if management access is declined", async () => {
+    runtime.confirm.mockResolvedValue(false);
+    const panel = () => {
+      hooks.beginRender();
+      return StudioFleetConnections({ environmentId: m4, savedEnvironmentIds: [] }).props;
+    };
+    panel().onInvitationChange("swc-machine-synthetic");
+    panel().onAddMachine();
+    await vi.waitFor(() => expect(panel().pending).toBeNull());
+    expect(runtime.addMachine).not.toHaveBeenCalled();
+    expect(runtime.confirm.mock.calls[0]?.[0]).toContain("management key");
+    expect(runtime.confirm.mock.calls[0]?.[0]).not.toContain("swc-machine-synthetic");
+  });
   it("sends the pasted line, then forgets it and says what happens next", async () => {
+    runtime.confirm.mockResolvedValue(true);
     runtime.addMachine.mockResolvedValue({
       id: "m1",
       label: "Mac M1",
@@ -671,6 +685,7 @@ describe("adding a machine", () => {
       const after = StudioFleetConnections({ environmentId: m4, savedEnvironmentIds: [] });
       expect(after.props.invitation).toBe("");
       expect(after.props.added).toContain("new address");
+      expect(after.props.added).not.toContain("Agent access is unchanged");
     });
   });
   it.each([

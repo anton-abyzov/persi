@@ -8,13 +8,8 @@ import { isElectron } from "../../env";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
-import { addVisibleMachineToStudioFleet } from "../../studio/fleet";
-import {
-  managementAccess,
-  secretAccess,
-  workAccessResult,
-  type WorkAccessResult,
-} from "./machineAccessCopy";
+import { addVisibleMachineToStudioFleet, useMachineWorkGrants } from "../../studio/fleet";
+import { managementPrompt, workAccessResult, type WorkAccessResult } from "./machineAccessCopy";
 import { useMachineNickname, useMachineNicknames } from "../../studio/machineNickname";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -246,22 +241,24 @@ export function AddForAgents({
   );
   const key = workKey(primaryEnvironmentId, row.environmentId);
   const adding = !!useMachineAction(key);
+  const grants = useMachineWorkGrants(allowed ? row.environmentId : null);
   const [added, setAdded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function add() {
-    if (adding || added) return;
+    if (adding || added || !allowed) return;
     const operation = beginMachineAction(key, "add");
     if (!operation) return;
     try {
       // Fail closed: no mounted confirm host means no grant.
+      const previous =
+        !grants.snapshot || grants.failed || grants.loading
+          ? null
+          : grants.snapshot.grants.find(
+              (grant) => grant.coordinatorEnvironmentId === primaryEnvironmentId,
+            );
       const confirmed = await requestConfirmDialog(
-        [
-          tx("Let {from} manage {to}?", { from: hereLabel, to: nickname }),
-          managementAccess(hereLabel, nickname, tx),
-          tx("Agent access is unchanged."),
-          secretAccess(tx),
-        ].join("\n"),
+        ...managementPrompt(hereLabel, nickname, previous, tx),
       );
       if (confirmed !== true) return;
       setError(null);
@@ -274,7 +271,7 @@ export function AddForAgents({
       setAdded(true);
       toastManager.add({
         type: "success",
-        title: tx("{from} can manage {to}. Agent access is unchanged.", {
+        title: tx("{from} can manage {to}. Check agent access on the machine card.", {
           from: hereLabel,
           to: nickname,
         }),
@@ -342,12 +339,12 @@ export function AddForAgentsView({
         from: hereLabel,
         to: machineLabel,
       })}
-      help="Seeing a machine in this app does not tell this machine's server about it. Adding it gives the server its own key to that machine for a year, which can manage its access, updates and skills, with this window closed. Agents still cannot start work until you allow workers."
+      help={tx("Allow agent work separately. A new key can clear existing limits.")}
     >
       <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-xs text-muted-foreground">
           {added
-            ? tx("{from} can manage {to}. Agent access is unchanged.", {
+            ? tx("{from} can manage {to}. Check agent access on the machine card.", {
                 from: hereLabel,
                 to: machineLabel,
               })

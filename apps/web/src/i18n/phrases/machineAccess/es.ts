@@ -89,8 +89,6 @@ export const machineAccessEs: PhraseCatalog = {
   "Allow agents on {from} to start work on {to}":
     "Permitir que los agentes de {from} inicien trabajo en {to}",
   "Let {from} manage {to}?": "¿Permitir que {from} administre {to}?",
-  "{from} can manage {to}. Agent access is unchanged.":
-    "{from} puede administrar {to}. El acceso de los agentes no cambia.",
   "Add lets {hereLabel} manage {machineLabel}. Allow separately lets its agents start work there.":
     "Añadir permite que {hereLabel} administre {machineLabel}. Permitir autoriza por separado a sus agentes a iniciar trabajo allí.",
   "On {machineLabel}, open Settings > Machines and choose Allow… on {hereLabel}'s card.":
@@ -109,10 +107,24 @@ export const machineAccessEs: PhraseCatalog = {
   "Stop {from} starting work on {to}?": "¿Impedir que {from} inicie trabajo en {to}?",
   "To undo, choose Allow… on {machine}’s card.":
     "Para deshacerlo, elige Permitir… en la tarjeta de {machine}.",
-  "{machine} now answers at its new address. Agent access is unchanged.":
-    "{machine} responde en su nueva dirección. El acceso de los agentes no cambia.",
   "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.":
     "{from} dejó de enviar trabajo. {to} no respondió. El acceso seguirá en la lista hasta que caduque. Revócalo en {to}, en Ajustes > Máquinas > Quién puede ejecutar trabajo aquí.",
   "Persi will treat {from} as your own machine. It can forward work from another machine to {to} and may gain permission to manage schedules there.":
     "Persi tratará {from} como tu propio equipo. Podrá reenviar trabajo de otro equipo a {to} y podría obtener permiso para gestionar las tareas programadas allí.",
+  "Making a new key can lift a previous stop. Old sessions stay revoked.":
+    "Crear una clave nueva puede levantar un bloqueo anterior. Las sesiones antiguas siguen revocadas.",
+  "This gives access to every project and sign-in on {to} and can clear existing limits.":
+    "Esto da acceso a todos los proyectos e inicios de sesión de {to} y puede eliminar los límites existentes.",
+  "Pair and clear limits": "Vincular y quitar límites",
+  "{from} can manage {to}. Check agent access on the machine card.":
+    "{from} puede administrar {to}. Revisa el acceso de los agentes en la tarjeta del equipo.",
+  "{machine} now answers at its new address.": "{machine} ya responde en su nueva dirección.",
+  "A join line lets the chosen machine manage this one. Allow agent work separately.":
+    "La línea de vinculación permite al equipo elegido administrar este equipo. Autoriza el trabajo de los agentes por separado.",
+  "This line lets {from} manage {to} once added. Keep it private.":
+    "Cuando se añada esta línea, {from} podrá administrar {to}. Mantenla en privado.",
+  "Agents here can already start work on {machines}. To manage a new machine from here, make the line on that machine and paste it here.":
+    "Los agentes de aquí ya pueden iniciar trabajo en {machines}. Para administrar un equipo nuevo desde aquí, crea la línea allí y pégala aquí.",
+  "Allow agent work separately. A new key can clear existing limits.":
+    "Autoriza el trabajo de los agentes por separado. Una clave nueva puede quitar los límites existentes.",
 };

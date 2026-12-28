@@ -19,6 +19,7 @@ const runtime = vi.hoisted(() => ({
   projects: [] as unknown[],
   blocks: [] as unknown[],
   grants: null as unknown,
+  otherGrants: null as unknown,
   discovered: new Map<string, unknown>(),
   discovering: false,
   nicknames: {} as Record<string, string>,
@@ -130,8 +131,8 @@ vi.mock(import("../../state/session"), async (importOriginal) => ({
 vi.mock("../../state/desktopNetworkAccess", () => ({ desktopNetworkAccessStateAtom: null }));
 vi.mock("../../studio/fleet", () => ({
   useStudioFleet: () => ({ snapshot: null, loading: false, failed: false, refresh: vi.fn() }),
-  useMachineWorkGrants: () => ({
-    snapshot: runtime.grants,
+  useMachineWorkGrants: (id: string) => ({
+    snapshot: id === "env-m2" ? runtime.otherGrants : runtime.grants,
     loading: false,
     failed: false,
     refresh: vi.fn(),
@@ -310,6 +311,7 @@ function setUp() {
   runtime.discovered = new Map();
   runtime.discovering = false;
   runtime.grants = null;
+  runtime.otherGrants = null;
   runtime.nicknames = {};
   runtime.step = "add-phone";
   runtime.connectKind = "on";
@@ -1263,6 +1265,42 @@ describe("Machine card: Set up… and Allow… always land on a step", () => {
       expect(runtime.allowWorkers).toHaveBeenCalledTimes(1);
       expect(runtime.allowWorkers).toHaveBeenCalledWith(m2, { id: "line-m4", access: other.value });
     });
+
+    it.each([true, false])(
+      "warns before adding a management key with known limits: %s",
+      async (known) => {
+        const card = await mount();
+        runtime.otherGrants = known
+          ? {
+              grants: [
+                {
+                  coordinatorEnvironmentId: m4,
+                  projects: { kind: "listed" },
+                  accounts: { kind: "none" },
+                  owner: "other",
+                  status: "revoked",
+                },
+              ],
+            }
+          : null;
+        vi.mocked(requestConfirmDialog).mockResolvedValue(false);
+        await act(async () =>
+          card.querySelector<HTMLButtonElement>('[data-direction-action="set-up"]')!.click(),
+        );
+        const add = card.querySelector<HTMLButtonElement>(
+          '[data-setup-step="outgoing"] [data-setup-action]',
+        )!;
+        await act(async () => add.click());
+        expect(requestConfirmDialog).toHaveBeenCalledWith(
+          expect.stringContaining(known ? "Chosen projects" : "Could not verify agent access"),
+          expect.objectContaining({ variant: "destructive" }),
+        );
+        expect(vi.mocked(requestConfirmDialog).mock.calls[0]?.[0]).toContain(
+          "Let M4MAX manage ministorm?",
+        );
+        expect(runtime.addMachine).not.toHaveBeenCalled();
+      },
+    );
 
     it("never presses the other direction's Add when the allow step is gone", async () => {
       const card = await mount();

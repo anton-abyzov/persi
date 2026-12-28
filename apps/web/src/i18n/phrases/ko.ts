@@ -1660,8 +1660,6 @@ export const ko: PhraseCatalog = {
     "문자열에 이 컴퓨터의 Persi 주소가 담겨 있어 주 컴퓨터가 어디서든 접근할 수 있습니다. 여기서 Connect를 연결하면 자동으로 업데이트됩니다. 주 컴퓨터는 로그인할 필요가 없습니다.",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "이 컴퓨터에 Persi가 연결되어 있어 지금 문자열을 만들 수 있습니다. 이 창에서 로그인할 필요는 없습니다.",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "그러면 주 컴퓨터가 여기서 작업을 시작할 수 있습니다. 문자열에 이 컴퓨터의 Persi 주소나 Tailscale 주소, 또는 둘 다 담기므로 먼저 여기서 Persi 원격 액세스나 Tailscale을 켜세요. 그 후에는 주 컴퓨터의 자체 키로 이 컴퓨터에 접근하며, 누구도 로그인 상태를 유지할 필요가 없습니다.",
   "Search fonts…": "글꼴 검색…",
   "No fonts found.": "글꼴이 없습니다.",
   "Hidden account": "숨겨진 계정",
@@ -4141,10 +4139,6 @@ export const ko: PhraseCatalog = {
   "Each new thread gets its own branch and worktree, so parallel threads never share a checkout. Off: threads work in the project folder.":
     "새 스레드마다 자체 브랜치와 worktree가 생기므로 병렬 스레드가 체크아웃을 공유하지 않습니다. 끄기: 스레드가 프로젝트 폴더에서 작업합니다.",
   "Adding a machine to this one?": "이 컴퓨터에 다른 컴퓨터를 추가하려는 건가요?",
-  "Agents on {here} already start work on {machines}. A line made here lets the machine you pick start work on {here}. To add a new machine to {here} instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "{here}의 에이전트는 이미 {machines}에서 작업을 시작합니다. 여기서 만든 줄은 선택한 컴퓨터가 {here}에서 작업을 시작할 수 있게 합니다. 새 컴퓨터를 {here}에 추가하려면 새 컴퓨터에서 Persi를 열고 거기서 ‘내 컴퓨터 중 하나에 연결’를 선택한 다음, 그 줄을 여기 ‘컴퓨터 추가’에 붙여넣으세요.",
-  "Agents here already start work on {machines}. A line made here lets the machine you pick start work on this one. To add a new machine to this one instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "이 컴퓨터의 에이전트는 이미 {machines}에서 작업을 시작합니다. 여기서 만든 줄은 선택한 컴퓨터가 이 컴퓨터에서 작업을 시작할 수 있게 합니다. 새 컴퓨터를 이 컴퓨터에 추가하려면 새 컴퓨터에서 Persi를 열고 거기서 ‘내 컴퓨터 중 하나에 연결’를 선택한 다음, 그 줄을 여기 ‘컴퓨터 추가’에 붙여넣으세요.",
   "{count} more": "외 {count}대",
   "The app updates when idle if enabled below, or the next time you quit it. The service updates once no session is working. With “Pause running work for updates” on, running work pauses for it after the wait below and continues after the update. Off means you install from here.":
     "아래에서 켜 두면 앱은 유휴 상태일 때 업데이트되고, 그렇지 않으면 다음에 종료할 때 업데이트됩니다. 서비스는 작업 중인 세션이 없을 때 업데이트됩니다. “업데이트를 위해 실행 중인 작업 일시 중지”를 켜 두면 실행 중인 작업은 아래 대기 시간 후 일시 중지되었다가 업데이트 후 이어집니다. 끄면 여기에서 직접 설치합니다.",

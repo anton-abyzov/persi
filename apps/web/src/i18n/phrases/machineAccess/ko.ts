@@ -88,8 +88,6 @@ export const machineAccessKo: PhraseCatalog = {
   "Allow agents on {from} to start work on {to}":
     "{from}의 에이전트가 {to}에서 작업을 시작하도록 허용",
   "Let {from} manage {to}?": "{from}에서 {to}을(를) 관리하도록 허용할까요?",
-  "{from} can manage {to}. Agent access is unchanged.":
-    "{from}에서 {to}을(를) 관리할 수 있습니다. 에이전트 권한은 그대로입니다.",
   "Add lets {hereLabel} manage {machineLabel}. Allow separately lets its agents start work there.":
     "‘추가’를 선택하면 {hereLabel}에서 {machineLabel}을(를) 관리할 수 있습니다. 에이전트가 그곳에서 작업을 시작하려면 별도로 ‘허용’을 선택하세요.",
   "On {machineLabel}, open Settings > Machines and choose Allow… on {hereLabel}'s card.":
@@ -108,10 +106,24 @@ export const machineAccessKo: PhraseCatalog = {
   "Stop {from} starting work on {to}?": "{from}에서 {to}의 작업을 시작하지 못하게 할까요?",
   "To undo, choose Allow… on {machine}’s card.":
     "되돌리려면 {machine} 카드에서 허용…을 선택하세요.",
-  "{machine} now answers at its new address. Agent access is unchanged.":
-    "{machine}이 새 주소에서 응답합니다. 에이전트 접근 권한은 그대로입니다.",
   "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.":
     "{from}에서 작업 전송을 중지했습니다. {to}에서 응답이 없습니다. 만료될 때까지 권한이 표시됩니다. {to}의 설정 > 머신 > 여기서 작업을 실행할 수 있는 머신에서 권한을 취소하세요.",
   "Persi will treat {from} as your own machine. It can forward work from another machine to {to} and may gain permission to manage schedules there.":
     "Persi는 {from}을 내 컴퓨터로 취급합니다. 다른 컴퓨터의 작업을 {to}(으)로 전달할 수 있으며 그곳에서 일정을 관리할 권한을 얻을 수도 있습니다.",
+  "Making a new key can lift a previous stop. Old sessions stay revoked.":
+    "새 키를 만들면 이전에 중지한 권한이 다시 열릴 수 있습니다. 취소한 세션은 복구되지 않습니다.",
+  "This gives access to every project and sign-in on {to} and can clear existing limits.":
+    "{to}의 모든 프로젝트와 로그인에 접근할 수 있게 되며 기존 제한이 해제될 수 있습니다.",
+  "Pair and clear limits": "페어링하고 제한 해제",
+  "{from} can manage {to}. Check agent access on the machine card.":
+    "{from}에서 {to}을(를) 관리할 수 있습니다. 컴퓨터 카드에서 에이전트 권한을 확인하세요.",
+  "{machine} now answers at its new address.": "{machine}에서 새 주소로 응답합니다.",
+  "A join line lets the chosen machine manage this one. Allow agent work separately.":
+    "참여 코드를 사용하면 선택한 컴퓨터에서 이 컴퓨터를 관리할 수 있습니다. 에이전트 작업은 별도로 허용하세요.",
+  "This line lets {from} manage {to} once added. Keep it private.":
+    "이 코드를 추가하면 {from}에서 {to}을(를) 관리할 수 있습니다. 다른 사람에게 공개하지 마세요.",
+  "Agents here can already start work on {machines}. To manage a new machine from here, make the line on that machine and paste it here.":
+    "이 컴퓨터의 에이전트는 이미 {machines}에서 작업을 시작할 수 있습니다. 여기에서 새 컴퓨터를 관리하려면 새 컴퓨터에서 참여 코드를 만들어 여기에 붙여넣으세요.",
+  "Allow agent work separately. A new key can clear existing limits.":
+    "에이전트 작업은 별도로 허용하세요. 새 키를 만들면 기존 제한이 해제될 수 있습니다.",
 };

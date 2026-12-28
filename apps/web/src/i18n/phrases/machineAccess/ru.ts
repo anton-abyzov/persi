@@ -90,8 +90,6 @@ export const machineAccessRu: PhraseCatalog = {
   "Allow agents on {from} to start work on {to}":
     "Разрешить агентам с {from} запускать работу на {to}",
   "Let {from} manage {to}?": "Разрешить {from} управлять {to}?",
-  "{from} can manage {to}. Agent access is unchanged.":
-    "{from} может управлять {to}. Права агентов не изменились.",
   "Add lets {hereLabel} manage {machineLabel}. Allow separately lets its agents start work there.":
     "«Добавить» позволяет {hereLabel} управлять {machineLabel}. «Разрешить» отдельно даёт агентам право запускать там работу.",
   "On {machineLabel}, open Settings > Machines and choose Allow… on {hereLabel}'s card.":
@@ -111,10 +109,24 @@ export const machineAccessRu: PhraseCatalog = {
   "Stop {from} starting work on {to}?": "Запретить {from} запускать работу на {to}?",
   "To undo, choose Allow… on {machine}’s card.":
     "Чтобы отменить, нажмите «Разрешить…» на карточке {machine}.",
-  "{machine} now answers at its new address. Agent access is unchanged.":
-    "{machine} отвечает по новому адресу. Доступ агентов не изменился.",
   "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.":
     "{from} больше не отправляет задания. От {to} нет ответа. Доступ останется в списке до истечения срока. Отзовите его на {to} в разделе «Настройки > Машины > Кто может запускать здесь работу».",
   "Persi will treat {from} as your own machine. It can forward work from another machine to {to} and may gain permission to manage schedules there.":
     "Persi будет считать {from} вашей машиной. Она сможет передавать работу с другой машины на {to} и может получить право управлять там расписанием.",
+  "Making a new key can lift a previous stop. Old sessions stay revoked.":
+    "Создание нового ключа может снять прежний запрет. Отозванные сеансы не восстановятся.",
+  "This gives access to every project and sign-in on {to} and can clear existing limits.":
+    "Это даёт доступ ко всем проектам и учётным записям на {to} и может снять действующие ограничения.",
+  "Pair and clear limits": "Связать и снять ограничения",
+  "{from} can manage {to}. Check agent access on the machine card.":
+    "С {from} можно управлять машиной {to}. Проверьте доступ агентов в карточке машины.",
+  "{machine} now answers at its new address.": "{machine} отвечает по новому адресу.",
+  "A join line lets the chosen machine manage this one. Allow agent work separately.":
+    "Строка подключения позволит выбранной машине управлять этой. Работа агентов разрешается отдельно.",
+  "This line lets {from} manage {to} once added. Keep it private.":
+    "После добавления этой строки с {from} можно будет управлять машиной {to}. Никому не показывайте строку.",
+  "Agents here can already start work on {machines}. To manage a new machine from here, make the line on that machine and paste it here.":
+    "Здешние агенты уже могут запускать работу на {machines}. Чтобы управлять отсюда новой машиной, создайте строку на ней и вставьте сюда.",
+  "Allow agent work separately. A new key can clear existing limits.":
+    "Работа агентов разрешается отдельно. Новый ключ может снять действующие ограничения.",
 };

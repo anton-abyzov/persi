@@ -89,8 +89,6 @@ export const machineAccessJa: PhraseCatalog = {
   "Allow agents on {from} to start work on {to}":
     "{from} のエージェントが {to} で作業を開始することを許可",
   "Let {from} manage {to}?": "{from} が {to} を管理することを許可しますか？",
-  "{from} can manage {to}. Agent access is unchanged.":
-    "{from} は {to} を管理できます。エージェントの権限は変わりません。",
   "Add lets {hereLabel} manage {machineLabel}. Allow separately lets its agents start work there.":
     "「追加」で {hereLabel} から {machineLabel} を管理できます。そこでエージェントが作業を開始するには別途「許可」を選びます。",
   "On {machineLabel}, open Settings > Machines and choose Allow… on {hereLabel}'s card.":
@@ -108,10 +106,24 @@ export const machineAccessJa: PhraseCatalog = {
   "Stop {from} starting work on {to}?": "{from} が {to} で作業を開始できないようにしますか？",
   "To undo, choose Allow… on {machine}’s card.":
     "元に戻すには、{machine} のカードで「許可…」を選びます。",
-  "{machine} now answers at its new address. Agent access is unchanged.":
-    "{machine} が新しいアドレスで応答しています。エージェントのアクセス権に変更はありません。",
   "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.":
     "{from} は作業の送信を停止しました。{to} から応答がありません。有効期限までアクセス権が表示されます。{to} の「設定 > マシン > ここで作業を実行できるマシン」で取り消してください。",
   "Persi will treat {from} as your own machine. It can forward work from another machine to {to} and may gain permission to manage schedules there.":
     "Persi は {from} をあなたのマシンとして扱います。別のマシンからの作業を {to} に転送でき、そこでスケジュールの管理権限を得る場合があります。",
+  "Making a new key can lift a previous stop. Old sessions stay revoked.":
+    "新しいキーを作成すると、以前の停止が解除される場合があります。失効したセッションは復元されません。",
+  "This gives access to every project and sign-in on {to} and can clear existing limits.":
+    "{to} のすべてのプロジェクトとサインインが利用可能になり、既存の制限が解除される場合があります。",
+  "Pair and clear limits": "ペアリングして制限を解除",
+  "{from} can manage {to}. Check agent access on the machine card.":
+    "{from} から {to} を管理できます。マシンのカードでエージェントのアクセス権を確認してください。",
+  "{machine} now answers at its new address.": "{machine} が新しいアドレスで応答しました。",
+  "A join line lets the chosen machine manage this one. Allow agent work separately.":
+    "参加用の行を使うと、選択したマシンからこのマシンを管理できます。エージェントの作業は別途許可してください。",
+  "This line lets {from} manage {to} once added. Keep it private.":
+    "この行を追加すると、{from} から {to} を管理できます。他人に見せないでください。",
+  "Agents here can already start work on {machines}. To manage a new machine from here, make the line on that machine and paste it here.":
+    "このマシンのエージェントはすでに {machines} で作業を開始できます。ここから新しいマシンを管理するには、そのマシンで参加用の行を作成し、ここに貼り付けます。",
+  "Allow agent work separately. A new key can clear existing limits.":
+    "エージェントの作業は別途許可してください。新しいキーによって既存の制限が解除される場合があります。",
 };

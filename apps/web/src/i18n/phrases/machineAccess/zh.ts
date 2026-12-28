@@ -81,8 +81,6 @@ export const machineAccessZh: PhraseCatalog = {
   "This app can open {machine}’s projects.": "本应用可以打开 {machine} 的项目。",
   "Allow agents on {from} to start work on {to}": "允许 {from} 上的智能体在 {to} 上开始工作",
   "Let {from} manage {to}?": "允许 {from} 管理 {to} 吗？",
-  "{from} can manage {to}. Agent access is unchanged.":
-    "{from} 可以管理 {to}。智能体权限保持不变。",
   "Add lets {hereLabel} manage {machineLabel}. Allow separately lets its agents start work there.":
     "“添加”让 {hereLabel} 可以管理 {machineLabel}。要授权智能体在那里开始工作，请另选“允许”。",
   "On {machineLabel}, open Settings > Machines and choose Allow… on {hereLabel}'s card.":
@@ -99,10 +97,24 @@ export const machineAccessZh: PhraseCatalog = {
   "Remove limits and allow": "移除限制并允许",
   "Stop {from} starting work on {to}?": "阻止 {from} 在 {to} 上开始工作？",
   "To undo, choose Allow… on {machine}’s card.": "如需撤销，请在 {machine} 的卡片上选择“允许…”。",
-  "{machine} now answers at its new address. Agent access is unchanged.":
-    "{machine} 已在新地址响应。智能体的访问权限不变。",
   "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.":
     "{from} 已停止发送任务。{to} 没有响应。访问权限到期前仍会显示在列表中。请在 {to} 的“设置 > 机器 > 谁可以在这里运行任务”中撤销权限。",
   "Persi will treat {from} as your own machine. It can forward work from another machine to {to} and may gain permission to manage schedules there.":
     "Persi 会将 {from} 视为你自己的机器。它可以将其他机器的工作转发到 {to}，也可能获得在该机器上管理计划任务的权限。",
+  "Making a new key can lift a previous stop. Old sessions stay revoked.":
+    "创建新密钥可能会解除之前的停用设置。已撤销的会话不会恢复。",
+  "This gives access to every project and sign-in on {to} and can clear existing limits.":
+    "这会授予对 {to} 上所有项目和登录账号的访问权限，并可能移除现有限制。",
+  "Pair and clear limits": "配对并移除限制",
+  "{from} can manage {to}. Check agent access on the machine card.":
+    "{from} 可以管理 {to}。请在机器卡片上查看智能体权限。",
+  "{machine} now answers at its new address.": "{machine} 已在新地址响应。",
+  "A join line lets the chosen machine manage this one. Allow agent work separately.":
+    "加入链接让所选机器可以管理本机。智能体工作需单独授权。",
+  "This line lets {from} manage {to} once added. Keep it private.":
+    "添加此行后，{from} 可以管理 {to}。请勿泄露此内容。",
+  "Agents here can already start work on {machines}. To manage a new machine from here, make the line on that machine and paste it here.":
+    "本机上的智能体已可在 {machines} 上发起工作。如果要从这里管理新机器，请在新机器上生成加入链接并粘贴到这里。",
+  "Allow agent work separately. A new key can clear existing limits.":
+    "智能体工作需单独授权。新密钥可能会移除现有限制。",
 };

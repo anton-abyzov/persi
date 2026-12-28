@@ -1,5 +1,5 @@
 import { renderRich } from "../../i18n/rich";
-import { workAccessResult } from "./machineAccessCopy";
+import { managementPrompt, workAccessResult } from "./machineAccessCopy";
 import { toastManager } from "../ui/toast";
 import { txNow, useTx, useLocale } from "../../i18n";
 import { hasRelayRoute } from "@specweave-studio/client-runtime/connection";
@@ -298,32 +298,31 @@ export function StudioFleetConnections({
     if (pending || !canManageWorkers || !invitation.trim()) return;
     const operation = beginMachineAction(JSON.stringify(["add", environmentId]), "add");
     if (!operation) return;
-    operation.watch(setError);
     setPending("add-machine");
     setError(null);
     setNotice(null);
     setAdded(null);
     setRemovedLabel(null);
     try {
+      // The credential is opaque. Never echo it or trust a name supplied by it.
+      const confirmed = await requestConfirmDialog(
+        ...managementPrompt(hereLabel, txNow("the other machine"), null, txNow),
+      );
+      if (confirmed !== true) return;
+      operation.watch(setError);
       const result = await addStudioFleetMachine(environmentId, invitation.trim());
       setError(null);
       const addedName = nickname(result.environmentId, result.label);
       // The line holds a management token: never keep it once sent.
       setInvitation("");
+      const managed = txNow("{from} can manage {to}. Check agent access on the machine card.", {
+        from: hereLabel,
+        to: addedName,
+      });
       setAdded(
-        result.change === "added"
-          ? txNow("{from} can manage {to}. Agent access is unchanged.", {
-              from: hereLabel,
-              to: addedName,
-            })
-          : result.previousUrl
-            ? txNow("{machine} now answers at its new address. Agent access is unchanged.", {
-                machine: addedName,
-              })
-            : txNow("{from} can manage {to}. Agent access is unchanged.", {
-                from: hereLabel,
-                to: addedName,
-              }),
+        result.change === "updated" && result.previousUrl
+          ? `${txNow("{machine} now answers at its new address.", { machine: addedName })} ${managed}`
+          : managed,
       );
     } catch (failure) {
       setError(actionError(failure));
@@ -623,10 +622,7 @@ export function StudioFleetConnections({
       inviteDialog={
         <FleetInviteArea
           environmentId={environmentId}
-          defaultName={
-            environments.find((environment) => environment.environmentId === environmentId)
-              ?.label ?? null
-          }
+          defaultName={hereLabel}
           canManage={canManageWorkers}
           open={inviteOpen}
           onOpenChange={setInviteOpen}
@@ -1121,7 +1117,7 @@ export function StudioFleetRoster({
               <div className="min-w-0">
                 <span className="block text-sm">{tx("Add a machine")}</span>
                 <span className="mt-0.5 block text-xs text-muted-foreground">
-                  {tx("Add a management key. You can allow agent work separately.")}
+                  {tx("Allow agent work separately. A new key can clear existing limits.")}
                 </span>
               </div>
               <p className="text-xs text-muted-foreground">

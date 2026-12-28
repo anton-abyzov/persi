@@ -1,6 +1,5 @@
 import { renderRich } from "../../i18n/rich";
 import { useLocale, useTx } from "../../i18n";
-import { formatTime } from "./machineWorkGrants.logic";
 import { workersAllowed } from "./machineDirections.logic";
 import { actionError, beginMachineAction, useMachineAction, workKey } from "./machineAction";
 import { useState } from "react";
@@ -32,6 +31,7 @@ import { InlineDeviceApprovalCode } from "../devices/inlineApprovalCode";
 import { Button } from "../ui/button";
 import {
   managementAccess,
+  pairingWarnings,
   reverseUnchanged,
   secretAccess,
   workAccessResult,
@@ -329,21 +329,7 @@ export function useIncomingWorkerAllow({
     try {
       // A management pairing normalizes the destination policy to every project
       // and sign-in with no end date. Even first run needs an explicit choice here.
-      const limits = [
-        previous?.owner === "other" ? tx("Someone else's machine") : null,
-        previous?.status === "revoked" ? tx("Stopped. New work is refused") : null,
-        previous?.projects?.kind === "linked"
-          ? tx("Linked projects")
-          : previous?.projects?.kind === "listed"
-            ? tx("Chosen projects")
-            : null,
-        previous?.accounts?.kind === "none"
-          ? tx("No sign-ins")
-          : previous?.accounts?.kind === "listed"
-            ? tx("Chosen sign-ins")
-            : null,
-        previous?.endsAt ? tx("until {date}", { date: formatTime(previous.endsAt) }) : null,
-      ].filter(Boolean);
+      const limits = pairingWarnings(previous, coordinatorLabel, hereLabel, tx);
       if (confirm !== false || limits.length) {
         const cap =
           FLEET_WORKER_ACCESS_CHOICES.find((choice) => choice.value === access)?.label ?? access;
@@ -360,22 +346,7 @@ export function useIncomingWorkerAllow({
             }),
             reverseUnchanged(coordinatorLabel, hereLabel, tx),
             managementAccess(coordinatorLabel, hereLabel, tx),
-            ...(limits.length
-              ? [
-                  tx("This removes these limits on {to}: {limits}.", {
-                    to: hereLabel,
-                    limits: limits.join(" · "),
-                  }),
-                ]
-              : []),
-            ...(previous?.owner === "other"
-              ? [
-                  tx(
-                    "Persi will treat {from} as your own machine. It can forward work from another machine to {to} and may gain permission to manage schedules there.",
-                    { from: coordinatorLabel, to: hereLabel },
-                  ),
-                ]
-              : []),
+            ...limits,
             tx("This allows every project and sign-in on {to} and clears previous limits.", {
               to: hereLabel,
             }),
