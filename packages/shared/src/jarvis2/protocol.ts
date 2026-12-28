@@ -14,8 +14,9 @@ export const JARVIS2_SPEND_FILE = "jarvis2-spend.json";
 /** Content-free per-turn stage timings (ids, kinds, decisions and milliseconds only). */
 export const JARVIS2_TIMINGS_FILE = "jarvis2-timings.jsonl";
 /**
- * Default monthly cap on estimated per-token planner spend, in USD. 0 sends no per-token call:
- * per-token spending stays off until the owner sets a cap in Settings > Persi Jarvis.
+ * Default monthly cap on estimated per-token planner spend, in USD. 0 sends no per-token planner
+ * call: planner spending stays off until the owner sets a cap in Settings > Persi Jarvis. Cloud
+ * voice output is not metered; its provider bills the owner's own key separately.
  */
 export const JARVIS2_DEFAULT_MONTHLY_SPEND_CAP_USD = 0;
 /** Highest cap Settings accepts, in USD. */
@@ -417,6 +418,13 @@ export interface Jarvis2VoiceOutputDescriptor {
   readonly notes: string;
 }
 
+/**
+ * Cloud voice output (OpenAI TTS, ElevenLabs) is billed by its provider per character and does
+ * not pass the Jarvis 2 spend meter: the monthly cap covers planner calls only.
+ */
+export const JARVIS2_CLOUD_VOICE_BILLING_NOTE =
+  "Cloud voice output (OpenAI TTS or ElevenLabs) is off by default and is not counted toward the monthly spend cap, which covers planner calls only: when you turn it on with your own key, its provider bills you separately per character.";
+
 export const JARVIS2_VOICE_OUTPUT_CATALOG: Readonly<
   Record<Jarvis2VoiceOutputId, Jarvis2VoiceOutputDescriptor>
 > = {
@@ -448,7 +456,7 @@ export const JARVIS2_VOICE_OUTPUT_CATALOG: Readonly<
     secretSlot: JARVIS2_SECRET_SLOTS.elevenlabsTts,
     requiresLocalWeights: false,
     status: "verified",
-    notes: "Cloud voice output using isolated jarvis2-elevenlabs-tts secret slot; never silent fallback.",
+    notes: `Cloud voice output using isolated jarvis2-elevenlabs-tts secret slot; never silent fallback. ${JARVIS2_CLOUD_VOICE_BILLING_NOTE}`,
   },
   "openai-tts": {
     id: "openai-tts",
@@ -458,7 +466,7 @@ export const JARVIS2_VOICE_OUTPUT_CATALOG: Readonly<
     secretSlot: JARVIS2_SECRET_SLOTS.openaiTts,
     requiresLocalWeights: false,
     status: "verified",
-    notes: "Cloud voice output using isolated jarvis2-openai-tts secret slot; never silent fallback.",
+    notes: `Cloud voice output using isolated jarvis2-openai-tts secret slot; never silent fallback. ${JARVIS2_CLOUD_VOICE_BILLING_NOTE}`,
   },
 };
 

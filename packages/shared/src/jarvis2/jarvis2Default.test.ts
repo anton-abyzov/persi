@@ -2,7 +2,9 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  JARVIS2_CLOUD_VOICE_BILLING_NOTE,
   JARVIS2_DEFAULT_CONFIG,
+  JARVIS2_VOICE_OUTPUT_CATALOG,
   Jarvis2ConfigSchema,
   applyJarvis2ConfigPatch,
   jarvis2ConsentValid,
@@ -103,6 +105,22 @@ describe("Jarvis 2 default on for macOS", () => {
     expect(jarvis2ConsentValid(enabled)).toBe(false);
     const on = applyJarvis2ConfigPatch(JARVIS2_DEFAULT_CONFIG, { previewEnabled: true }, 1);
     expect(on.ok && on.config.consent).toBe(null);
+  });
+
+  it("keeps cloud voice output off by default and says it is billed outside the planner cap", () => {
+    // Cloud voice output is billed per character by its provider and never passes the spend meter,
+    // so the default must stay a local, free voice, also after turning Persi Jarvis on.
+    expect(JARVIS2_DEFAULT_CONFIG.voiceOutput).toBe("macos-avspeech");
+    expect(JARVIS2_VOICE_OUTPUT_CATALOG[JARVIS2_DEFAULT_CONFIG.voiceOutput].billing).toBe("local_free");
+    expect(JARVIS2_VOICE_OUTPUT_CATALOG[JARVIS2_DEFAULT_CONFIG.voiceOutput].secretSlot).toBeNull();
+    const on = applyJarvis2ConfigPatch(JARVIS2_DEFAULT_CONFIG, { previewEnabled: true }, 1);
+    expect(on.ok && on.config.voiceOutput).toBe("macos-avspeech");
+    for (const id of ["openai-tts", "elevenlabs-tts"] as const) {
+      expect(JARVIS2_VOICE_OUTPUT_CATALOG[id].billing).toBe("api_key");
+      expect(JARVIS2_VOICE_OUTPUT_CATALOG[id].notes).toContain(JARVIS2_CLOUD_VOICE_BILLING_NOTE);
+    }
+    expect(JARVIS2_CLOUD_VOICE_BILLING_NOTE).toMatch(/covers planner calls only/);
+    expect(JARVIS2_CLOUD_VOICE_BILLING_NOTE).toMatch(/bills you separately/);
   });
 
   it("writes a file both the new and the older schema decode", () => {
