@@ -22,6 +22,11 @@ import * as DesktopWindow from "./DesktopWindow.ts";
 import { openLiveControl } from "./LiveControl.ts";
 import { DesktopLiveSelection } from "../app/DesktopLiveSelection.ts";
 import { DesktopLiveAgent } from "../liveAgent/liveAgentIpc.ts";
+import {
+  DesktopJarvis2,
+  JARVIS2_MENU_ITEM_IDS,
+  JARVIS2_TYPE_REQUEST_ACTION,
+} from "../jarvis2/Jarvis2DesktopService.ts";
 import { LIVE_AGENT_MENU_LABEL } from "@specweave-studio/shared/liveAgent/names";
 import {
   LIVE_AGENT_WINDOWS,
@@ -148,6 +153,7 @@ export const make = Effect.gen(function* () {
     yield* Effect.serviceOption(DesktopLiveSelection),
   );
   const liveAgent = Option.getOrUndefined(yield* Effect.serviceOption(DesktopLiveAgent));
+  const jarvis2 = Option.getOrUndefined(yield* Effect.serviceOption(DesktopJarvis2));
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   // Off macOS Electron's app name stays on the pre-rename identity (see
   // DesktopEnvironment), so the menu names the product from the display name.
@@ -224,6 +230,33 @@ export const make = Effect.gen(function* () {
     const settingsClick = () => {
       runMenuEffect("open-settings", dispatchMenuAction("open-settings"));
     };
+    // Jarvis 2 (macOS, shown only while it is on): the talk toggle and a typed request. No
+    // accelerator: its talk shortcut is global, and a menu chord would keep the registry from it.
+    const jarvis2Items: Electron.MenuItemConstructorOptions[] =
+      environment.platform === "darwin" && jarvis2
+        ? [
+            {
+              id: JARVIS2_MENU_ITEM_IDS.talk,
+              label: "Talk to Persi Jarvis",
+              visible: jarvis2.entry.menuVisible(),
+              click: () => void jarvis2.entry.talk(),
+            },
+            {
+              id: JARVIS2_MENU_ITEM_IDS.typeRequest,
+              label: "Type a request to Persi Jarvis…",
+              visible: jarvis2.entry.menuVisible(),
+              click: () => {
+                runMenuEffect(
+                  JARVIS2_TYPE_REQUEST_ACTION,
+                  dispatchMenuAction(JARVIS2_TYPE_REQUEST_ACTION),
+                );
+              },
+            },
+          ]
+        : [];
+    jarvis2?.entry.setOpenSettings(() => {
+      runMenuEffect("open-jarvis-preferences", dispatchMenuAction("open-jarvis-preferences"));
+    });
     const handOffMachineClick = () => {
       runMenuEffect(HANDOFF_MACHINE_ACTION, dispatchMenuAction(HANDOFF_MACHINE_ACTION));
     };
@@ -322,6 +355,7 @@ export const make = Effect.gen(function* () {
                 },
               ]
             : []),
+          ...jarvis2Items,
           { type: "separator" as const },
           { label: "Move Running Threads...", click: handOffMachineClick },
           { label: "Leave This Machine...", click: awayClick(DESKTOP_AWAY_START_ACTION) },

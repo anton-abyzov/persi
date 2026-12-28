@@ -9,10 +9,11 @@
  *   leases so old Jarvis and Jarvis 2 can never hold control at once and a stale turn can never
  *   release a newer session's lock.
  * - On by default for macOS (the server resolves the effective `previewEnabled`, honouring the
- *   user's explicit choice and "Use classic Persi Jarvis"). Being on only makes Jarvis 2
- *   available: it registers zero global hotkeys, opens zero HUD windows and keeps zero native
- *   helpers running until the user starts a session (Settings may run a one-shot,
- *   non-prompting permission probe). While off, not even permission probes run.
+ *   user's explicit choice and "Use classic Persi Jarvis"). Being on makes Jarvis 2 available
+ *   and registers only its talk shortcut (`Jarvis2TalkShortcut.ts`), which yields to Persi
+ *   Jarvis and every other owner of the same chord. It opens zero HUD windows and keeps zero
+ *   native helpers running until the user starts a session (Settings may run a one-shot,
+ *   non-prompting permission probe). While off, no shortcut and not even permission probes run.
  * - Never triggers macOS TCC permission prompts automatically.
  */
 import * as NodeChildProcess from "node:child_process";
@@ -41,6 +42,7 @@ import {
   type Jarvis2Config,
   type Jarvis2PlatformRollout,
   type Jarvis2SpeechInputId,
+  type Jarvis2TalkShortcutPreference,
 } from "@specweave-studio/shared/jarvis2/protocol";
 import {
   decodeJarvis2ServerPlanResponse,
@@ -63,6 +65,7 @@ import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import { localSpeechModelFolder } from "../liveAgent/localSpeechModel.ts";
 import { DesktopWindow } from "../window/DesktopWindow.ts";
+import { appGlobalShortcuts } from "../quickEntry/appGlobalShortcuts.ts";
 import { liveControlGate } from "../window/liveControlGate.ts";
 import {
   createMacHelperAdapter,
@@ -70,6 +73,12 @@ import {
   type Jarvis2VoicePermissionRequestResult,
 } from "./Jarvis2HelperPipe.ts";
 import { Jarvis2NativeProcess, resolveJarvis2NativeBinary } from "./Jarvis2NativeProcess.ts";
+import {
+  makeJarvis2TalkShortcut,
+  makeJarvis2TalkToggle,
+  type Jarvis2ShortcutRegistry,
+  type Jarvis2TalkShortcutStatus,
+} from "./Jarvis2TalkShortcut.ts";
 import {
   Jarvis2TurnEngine,
   type Jarvis2ControlLease,
@@ -92,6 +101,7 @@ export interface Jarvis2DesktopStatus {
   readonly separateFromLiveAgent: true;
   readonly platform: Jarvis2PlatformRollout;
   readonly lockOwner: "none" | "legacy" | "jarvis2";
+  readonly talkShortcut: Jarvis2TalkShortcutStatus;
 }
 
 export interface Jarvis2LiveControlGateLock extends Jarvis2ControlLock {
@@ -503,18 +513,91 @@ export async function resolveVoiceStartPermissions(input: {
   };
 }
 
-class DesktopJarvis2 extends Context.Service<
+export class DesktopJarvis2 extends Context.Service<
   DesktopJarvis2,
   {
     readonly status: Effect.Effect<Jarvis2DesktopStatus>;
+    /** The entry outside Settings: the app menu's items, on macOS. */
+    readonly entry: {
+      /** "Talk to Persi Jarvis": the same toggle as the talk shortcut. */
+      readonly talk: () => Promise<void>;
+      /** Whether the menu items show now: Jarvis 2 is on. */
+      readonly menuVisible: () => boolean;
+      /** How a press that needs Settings opens it; the menu provides this. */
+      readonly setOpenSettings: (open: () => void) => void;
+    };
   }
 >()("@specweave-studio/desktop/jarvis2/Jarvis2DesktopService/DesktopJarvis2") {}
+
+/** The registry the talk shortcut uses: the app's one registry, or a fake in tests. */
+export class Jarvis2ShortcutRegistryRef extends Context.Reference<() => Jarvis2ShortcutRegistry>(
+  "@specweave-studio/desktop/jarvis2/Jarvis2DesktopService/Jarvis2ShortcutRegistryRef",
+  { defaultValue: () => appGlobalShortcuts },
+) {}
+
+/** Menu item ids for the Jarvis 2 entry, so the service can show them only while it is on. */
+export const JARVIS2_MENU_ITEM_IDS = {
+  talk: "jarvis2-talk",
+  typeRequest: "jarvis2-type-request",
+} as const;
+/** The renderer action that opens the typed-request panel. */
+export const JARVIS2_TYPE_REQUEST_ACTION = "jarvis2-type-request";
+
+function setJarvis2MenuItemsVisible(visible: boolean): void {
+  try {
+    const menu = Electron.Menu?.getApplicationMenu?.();
+    for (const id of Object.values(JARVIS2_MENU_ITEM_IDS)) {
+      const item = menu?.getMenuItemById(id);
+      if (item) item.visible = visible;
+    }
+  } catch {
+    // The menu is best-effort; the Settings card stays the way in.
+  }
+}
+
+/** The talk shortcut preference in a `GET /api/jarvis2/config` answer, or null. */
+export function talkShortcutPreferenceOf(value: unknown): Jarvis2TalkShortcutPreference | null {
+  if (typeof value !== "object" || value === null || !("talkShortcut" in value)) return null;
+  const pref = (value as { readonly talkShortcut?: unknown }).talkShortcut;
+  if (typeof pref !== "object" || pref === null) return null;
+  const { accelerator, source, persiJarvis } = pref as Record<string, unknown>;
+  if (typeof accelerator !== "string") return null;
+  if (source !== "jarvis2" && source !== "persi-jarvis" && source !== "default") return null;
+  const legacy =
+    typeof persiJarvis === "object" && persiJarvis !== null
+      ? (persiJarvis as { readonly enabled?: unknown; readonly shortcut?: unknown })
+      : null;
+  return {
+    accelerator,
+    source,
+    persiJarvis:
+      legacy === null
+        ? null
+        : {
+            enabled: legacy.enabled === true,
+            shortcut: typeof legacy.shortcut === "string" ? legacy.shortcut : null,
+          },
+  };
+}
 
 const make = Effect.gen(function* () {
   const hostEnv = yield* HostProcessEnvironment;
   const hostPlatform = yield* HostProcessPlatform;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  const ipc = yield* DesktopIpc.DesktopIpc;
+  const baseIpc = yield* DesktopIpc.DesktopIpc;
+  // The entry outside Settings runs the very same handlers (and so the same gates) as Settings.
+  const entryHandlers = new Map<string, (raw: unknown) => Effect.Effect<unknown, never, never>>();
+  const ipc: typeof baseIpc = {
+    ...baseIpc,
+    handle: (input) => {
+      entryHandlers.set(
+        input.channel,
+        input.handler as (raw: unknown) => Effect.Effect<unknown, never, never>,
+      );
+      return baseIpc.handle(input);
+    },
+  };
+  const shortcutRegistry = yield* Jarvis2ShortcutRegistryRef;
   const shell = yield* ElectronShell.ElectronShell;
   const place = yield* makeLocalPlace;
   const localAuth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
@@ -544,6 +627,8 @@ const make = Effect.gen(function* () {
   let stopInFlight: Promise<void> | null = null;
   let approvalSeq = 0;
   let audioSeq = 0;
+  let openSettingsFromEntry: () => void = () => undefined;
+  let menuVisible = false;
 
   const pendingApprovals = new Map<
     string,
@@ -641,6 +726,7 @@ const make = Effect.gen(function* () {
       ) {
         const cfg = (raw.value as { readonly config: Jarvis2Config }).config;
         previewEnabledCached = cfg.previewEnabled || envEnabled;
+        syncTalkShortcut(cfg, raw.value);
         return { config: cfg, raw };
       }
       return { config: JARVIS2_DEFAULT_CONFIG, raw };
@@ -1075,6 +1161,36 @@ const make = Effect.gen(function* () {
 
   yield* Effect.addFinalizer(() => Effect.promise(() => stopSessionAsync("App closing.")));
 
+  // Set inside the macOS block below, where the start handler lives.
+  let toggleFromEntry: () => Promise<void> = async () => undefined;
+  const talkShortcut = makeJarvis2TalkShortcut({
+    registry: shortcutRegistry,
+    platform: hostPlatform,
+    onPress: () => {
+      void toggleFromEntry();
+    },
+    onChanged: (state) => {
+      if (state.kind === "in_use" || state.kind === "held_by_persi_jarvis") {
+        emitEvent("status", `Talk shortcut ${state.accelerator} is not active: ${talkShortcut.status().message ?? "in use"}`);
+      }
+    },
+  });
+  // Quit and teardown let go of exactly the chord Jarvis 2 registered.
+  yield* Effect.addFinalizer(() => Effect.sync(() => talkShortcut.release()));
+  function syncTalkShortcut(config: Jarvis2Config, value: unknown): void {
+    if (hardDisabled || platform.platform !== "macos") return;
+    const enabled = config.previewEnabled || envEnabled;
+    try {
+      talkShortcut.sync({ enabled, preference: talkShortcutPreferenceOf(value) });
+    } catch {
+      // A failed registration leaves the in-app entry working.
+    }
+    if (menuVisible !== enabled) {
+      menuVisible = enabled;
+      setJarvis2MenuItemsVisible(enabled);
+    }
+  }
+
   const getStatusSync = (): Jarvis2DesktopStatus => ({
     flagName: JARVIS2_ENV_FLAG,
     enabled: previewEnabledCached && !hardDisabled,
@@ -1085,6 +1201,7 @@ const make = Effect.gen(function* () {
     separateFromLiveAgent: true as const,
     platform,
     lockOwner: gateLock.currentOwner,
+    talkShortcut: talkShortcut.status(),
   });
 
   if (platform.platform === "macos" && !hardDisabled) {
@@ -1093,6 +1210,60 @@ const make = Effect.gen(function* () {
       Effect.runPromiseWith(context)(serverRequest("POST", JARVIS2_ROUTES.turn, payload, signal));
     const runServerSpeakAsync = (payload: Record<string, unknown>, signal?: AbortSignal) =>
       Effect.runPromiseWith(context)(serverRequest("POST", JARVIS2_ROUTES.speak, payload, signal));
+    const runEntryHandler = async (channel: string, raw?: unknown): Promise<DesktopJarvis2Result> => {
+      const handler = entryHandlers.get(channel);
+      if (handler === undefined) return { ok: false, error: "entry_unavailable" };
+      try {
+        return (await Effect.runPromiseWith(context)(handler(raw))) as DesktopJarvis2Result;
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : "entry_failed" };
+      }
+    };
+    const talkToggle = makeJarvis2TalkToggle({
+      readGate: async () => {
+        const { config, raw } = await Effect.runPromiseWith(context)(readConfigSnapshot());
+        const consentValid =
+          raw.ok &&
+          typeof raw.value === "object" &&
+          raw.value !== null &&
+          (raw.value as { readonly consentValid?: unknown }).consentValid !== false;
+        return { enabled: raw.ok && (config.previewEnabled || envEnabled), consentValid };
+      },
+      isActive: () => sessionRunning || startupInFlightToken !== null || activeSessionLease !== null,
+      // The Settings start handler: same lease, gates and startup checks. `prompt: false` keeps
+      // macOS permission prompts on the explicit Start with Mic path only.
+      start: () => runEntryHandler(IpcChannels.JARVIS2_START_CHANNEL, { listen: true, prompt: false }),
+      stop: () => stopSessionAsync("Stopped by the talk shortcut."),
+      notify: (kind, detail) => emitEvent(kind, detail),
+      openSettings: () => openSettingsFromEntry(),
+    });
+    toggleFromEntry = async () => {
+      await talkToggle.toggle();
+    };
+    // The menu and the shortcut need the app ready and this Mac's service up; try a few times.
+    let shortcutTries = 0;
+    let shortcutRetry: ReturnType<typeof setTimeout> | undefined;
+    let shortcutCancelled = false;
+    const firstShortcutSync = async () => {
+      if (shortcutCancelled) return;
+      const { raw } = await Effect.runPromiseWith(context)(readConfigSnapshot());
+      if (shortcutCancelled || raw.ok) return;
+      if (++shortcutTries < 8) shortcutRetry = setTimeout(() => void firstShortcutSync(), 15_000);
+    };
+    const whenReady = (() => {
+      try {
+        return Electron.app?.whenReady?.();
+      } catch {
+        return undefined;
+      }
+    })();
+    if (whenReady !== undefined) void whenReady.then(firstShortcutSync).catch(() => undefined);
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        shortcutCancelled = true;
+        clearTimeout(shortcutRetry);
+      }),
+    );
 
     yield* ipc.handle({
       channel: IpcChannels.JARVIS2_STATUS_CHANNEL,
@@ -1223,6 +1394,12 @@ const make = Effect.gen(function* () {
             raw !== null &&
             "listen" in raw &&
             (raw as { listen?: unknown }).listen === true;
+          // The talk shortcut and menu pass `prompt: false`: they never open a macOS prompt.
+          const promptAllowed = !(
+            typeof raw === "object" &&
+            raw !== null &&
+            (raw as { prompt?: unknown }).prompt === false
+          );
 
           return yield* Effect.promise(async (): Promise<DesktopJarvis2Result> => {
             try {
@@ -1276,7 +1453,7 @@ const make = Effect.gen(function* () {
                   // to click "Allow" on the macOS prompt cannot trigger takeover and kill the helper.
                   const voicePerm = await resolveVoiceStartPermissions({
                     readPermissions: async () => (await helperAdapter?.permissions?.()) ?? null,
-                    ...(helperAdapter?.requestVoicePermissions
+                    ...(helperAdapter?.requestVoicePermissions && promptAllowed
                       ? { requestVoicePermissions: helperAdapter.requestVoicePermissions }
                       : {}),
                     // Local Parakeet needs only the microphone, never Speech Recognition.
@@ -1460,6 +1637,13 @@ const make = Effect.gen(function* () {
 
   return DesktopJarvis2.of({
     status: Effect.sync(getStatusSync),
+    entry: {
+      talk: () => toggleFromEntry(),
+      menuVisible: () => menuVisible,
+      setOpenSettings: (open) => {
+        openSettingsFromEntry = open;
+      },
+    },
   });
 });
 

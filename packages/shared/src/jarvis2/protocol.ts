@@ -471,6 +471,8 @@ export const Jarvis2ConfigSchema = Schema.Struct({
   // Additive and optional, so an older build still decodes a file this build wrote.
   enabledChoice: Schema.optional(Jarvis2EnabledChoiceSchema),
   enabledChoiceAtMs: Schema.optional(Schema.Number),
+  /** Explicit Jarvis 2 talk shortcut. Absent or null: keep Persi Jarvis's, else the default. */
+  talkShortcut: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type Jarvis2Config = typeof Jarvis2ConfigSchema.Type;
 
@@ -490,6 +492,7 @@ export const Jarvis2ConfigPatchSchema = Schema.Struct({
   speakReplies: Schema.optional(Schema.Boolean),
   halfDuplexEchoSafe: Schema.optional(Schema.Boolean),
   agreeRecipients: Schema.optional(Schema.Boolean),
+  talkShortcut: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type Jarvis2ConfigPatch = typeof Jarvis2ConfigPatchSchema.Type;
 
@@ -548,7 +551,12 @@ export type Jarvis2PatchResult =
   | { readonly ok: true; readonly config: Jarvis2Config; readonly warnings: readonly string[] }
   | {
       readonly ok: false;
-      readonly code: "blocked_tos" | "invalid_base_url" | "invalid_bypass" | "storage_write_failed";
+      readonly code:
+        | "blocked_tos"
+        | "invalid_base_url"
+        | "invalid_bypass"
+        | "invalid_shortcut"
+        | "storage_write_failed";
       readonly message: string;
     };
 
@@ -594,6 +602,25 @@ export function applyJarvis2ConfigPatch(
     };
   }
 
+  const nextTalkShortcut =
+    patch.talkShortcut !== undefined
+      ? patch.talkShortcut === null
+        ? null
+        : patch.talkShortcut.trim()
+      : current.talkShortcut;
+  if (
+    patch.talkShortcut !== undefined &&
+    nextTalkShortcut !== null &&
+    nextTalkShortcut !== undefined &&
+    !isJarvis2ShortcutShape(nextTalkShortcut)
+  ) {
+    return {
+      ok: false,
+      code: "invalid_shortcut",
+      message: "The talk shortcut needs at least one modifier key and one other key, like Control+Alt+H.",
+    };
+  }
+
   const providerChanged = nextProvider !== current.modelProvider;
   const nextModelName =
     patch.modelName !== undefined
@@ -633,6 +660,7 @@ export function applyJarvis2ConfigPatch(
             ? { enabledChoiceAtMs: current.enabledChoiceAtMs }
             : {}),
         }),
+    ...(nextTalkShortcut !== undefined ? { talkShortcut: nextTalkShortcut } : {}),
   };
 
   const prevRecipients = jarvis2RecipientsOf(current).join("|");
@@ -674,4 +702,101 @@ export function applyJarvis2ConfigPatch(
     config: { ...candidate, consent: finalConsent },
     warnings,
   };
+}
+
+/** Persi Jarvis's default talk shortcut (`LIVE_AGENT_DEFAULT_SHORTCUT`), repeated without importing it. */
+export const JARVIS2_DEFAULT_TALK_SHORTCUT = "Control+Alt+H";
+/** Persi Jarvis's settings file in the same state folder. Jarvis 2 only ever reads it. */
+export const JARVIS2_PERSI_JARVIS_CONFIG_FILE = "live-agent.json";
+
+export type Jarvis2TalkShortcutSource = "jarvis2" | "persi-jarvis" | "default";
+
+export interface Jarvis2PersiJarvisShortcut {
+  readonly enabled: boolean;
+  /** The saved chord; null when the file has none, which Persi Jarvis reads as its default. */
+  readonly shortcut: string | null;
+}
+
+export interface Jarvis2TalkShortcutPreference {
+  readonly accelerator: string;
+  readonly source: Jarvis2TalkShortcutSource;
+  /** Persi Jarvis's own switch and chord, read from its file; null when the file is missing or damaged. */
+  readonly persiJarvis: Jarvis2PersiJarvisShortcut | null;
+}
+
+const SHORTCUT_MODIFIERS = new Set([
+  "command",
+  "cmd",
+  "control",
+  "ctrl",
+  "commandorcontrol",
+  "cmdorctrl",
+  "alt",
+  "option",
+  "shift",
+  "super",
+  "meta",
+]);
+
+/** A chord shape the app could register: one or more modifiers, then exactly one key. */
+export function isJarvis2ShortcutShape(accelerator: string): boolean {
+  if (accelerator.length === 0 || accelerator.length > 64) return false;
+  const parts = accelerator.split("+");
+  const key = parts.pop();
+  if (key === undefined || key.length === 0 || parts.length === 0) return false;
+  if (SHORTCUT_MODIFIERS.has(key.toLowerCase())) return false;
+  const seen = new Set<string>();
+  for (const part of parts) {
+    const lower = part.toLowerCase();
+    if (!SHORTCUT_MODIFIERS.has(lower) || seen.has(lower)) return false;
+    seen.add(lower);
+  }
+  return /^[A-Za-z0-9]$|^F([1-9]|1[0-9]|2[0-4])$|^(Space|Tab|Enter|Return|Escape|Esc|Up|Down|Left|Right|Home|End|PageUp|PageDown|Delete|Backspace|Insert|Plus|[-=,./;'`\\[\]])$/i.test(
+    key,
+  );
+}
+
+/**
+ * Persi Jarvis's switch and talk shortcut from the text of its settings file, or null when the
+ * text is missing or damaged. Only these two fields are read; nothing is ever written back.
+ */
+export function parsePersiJarvisShortcut(text: string | null): Jarvis2PersiJarvisShortcut | null {
+  if (text === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  const fields = parsed as { readonly enabled?: unknown; readonly shortcut?: unknown };
+  const shortcut =
+    typeof fields.shortcut === "string" && isJarvis2ShortcutShape(fields.shortcut)
+      ? fields.shortcut
+      : null;
+  return { enabled: fields.enabled === true, shortcut };
+}
+
+/** The chord Persi Jarvis holds while it is on, or null while it is off. */
+export function persiJarvisHeldShortcut(persiJarvis: Jarvis2PersiJarvisShortcut | null): string | null {
+  if (persiJarvis === null || !persiJarvis.enabled) return null;
+  return persiJarvis.shortcut ?? JARVIS2_DEFAULT_TALK_SHORTCUT;
+}
+
+/**
+ * The talk shortcut Jarvis 2 asks for: its own explicit setting, else the one the user already
+ * has in Persi Jarvis, else the Persi Jarvis default.
+ */
+export function resolveJarvis2TalkShortcut(
+  config: Pick<Jarvis2Config, "talkShortcut">,
+  persiJarvis: Jarvis2PersiJarvisShortcut | null,
+): Jarvis2TalkShortcutPreference {
+  const explicit = config.talkShortcut;
+  if (typeof explicit === "string" && isJarvis2ShortcutShape(explicit)) {
+    return { accelerator: explicit, source: "jarvis2", persiJarvis };
+  }
+  if (persiJarvis?.shortcut != null) {
+    return { accelerator: persiJarvis.shortcut, source: "persi-jarvis", persiJarvis };
+  }
+  return { accelerator: JARVIS2_DEFAULT_TALK_SHORTCUT, source: "default", persiJarvis };
 }

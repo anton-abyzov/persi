@@ -249,6 +249,21 @@ describe("Jarvis2DesktopService start-handler voice authorization lifecycle", ()
     ),
   );
 
+  it.effect("the talk shortcut's start (prompt: false) never sends a macOS voice permission prompt", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* bootService("grant");
+        const res = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, {
+          listen: true,
+          prompt: false,
+        });
+        expect(res.ok).toBe(true);
+        expect(harness.sentOps).not.toContain("request_voice_permissions");
+        expect(harness.sentOps).toContain("start_takeover_monitor");
+      }),
+    ),
+  );
+
   it.effect("keeps the session running in text-turn mode when request_voice_permissions times out", () =>
     Effect.scoped(
       Effect.gen(function* () {

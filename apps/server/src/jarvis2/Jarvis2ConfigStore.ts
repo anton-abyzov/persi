@@ -2,7 +2,9 @@
  * Isolated Jarvis 2 configuration and secret-slot store.
  *
  * - Reads and writes only `<stateDir>/jarvis2-config.json` and `jarvis2-*` slots in
- *   `ServerSecretStore`. Never reads, mutates, or shares legacy `liveAgent` config or secrets.
+ *   `ServerSecretStore`. Never mutates or shares legacy `liveAgent` config or secrets; the one
+ *   thing it reads from Persi Jarvis is the switch and talk shortcut in `live-agent.json`, so
+ *   Jarvis 2 keeps the shortcut the user already chose. That file is never written.
  * - Never falls back to environment variables (`OPENAI_API_KEY`, etc.) or other providers' keys.
  * - Read snapshots expose only boolean `hasKey` presence per slot, never secret values.
  * - Reports storage write/remove failures explicitly instead of claiming success.
@@ -14,17 +16,21 @@
 import {
   JARVIS2_CONFIG_FILE,
   JARVIS2_DEFAULT_CONFIG,
+  JARVIS2_PERSI_JARVIS_CONFIG_FILE,
   JARVIS2_SECRET_SLOTS,
   Jarvis2ConfigSchema,
   applyJarvis2ConfigPatch,
   jarvis2ConsentValid,
   jarvis2RecipientsOf,
   resolveJarvis2Enabled,
+  parsePersiJarvisShortcut,
+  resolveJarvis2TalkShortcut,
   type Jarvis2Config,
   type Jarvis2ConfigPatch,
   type Jarvis2EnabledSource,
   type Jarvis2PatchResult,
   type Jarvis2SecretSlot,
+  type Jarvis2TalkShortcutPreference,
 } from "@specweave-studio/shared/jarvis2/protocol";
 import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as Clock from "effect/Clock";
@@ -48,6 +54,7 @@ export interface Jarvis2ConfigSnapshot {
   readonly recipients: readonly string[];
   readonly keys: Jarvis2KeyPresence;
   readonly enabledSource: Jarvis2EnabledSource;
+  readonly talkShortcut: Jarvis2TalkShortcutPreference;
 }
 
 const ConfigJson = Schema.fromJsonString(Jarvis2ConfigSchema);
@@ -80,6 +87,13 @@ const make = Effect.gen(function* () {
   const lock = yield* Semaphore.make(1);
 
   const filePath = path.join(serverConfig.stateDir, JARVIS2_CONFIG_FILE);
+  const persiJarvisFilePath = path.join(serverConfig.stateDir, JARVIS2_PERSI_JARVIS_CONFIG_FILE);
+
+  // Read only: Persi Jarvis owns this file and Jarvis 2 never writes it.
+  const readPersiJarvisShortcut = fs.readFileString(persiJarvisFilePath).pipe(
+    Effect.map((text) => parsePersiJarvisShortcut(text)),
+    Effect.orElseSucceed(() => null),
+  );
 
   const loadStoredConfig = Effect.gen(function* () {
     const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
@@ -125,12 +139,14 @@ const make = Effect.gen(function* () {
   const makeSnapshot = (config: Jarvis2Config, enabledSource: Jarvis2EnabledSource) =>
     Effect.gen(function* () {
       const keys = yield* readKeys;
+      const persiJarvis = yield* readPersiJarvisShortcut;
       return {
         config,
         consentValid: jarvis2ConsentValid(config),
         recipients: jarvis2RecipientsOf(config),
         keys,
         enabledSource,
+        talkShortcut: resolveJarvis2TalkShortcut(config, persiJarvis),
       } satisfies Jarvis2ConfigSnapshot;
     });
 
