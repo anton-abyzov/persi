@@ -19,7 +19,8 @@ import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
+import { beforeEach, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
   shell: null as null | {
@@ -337,15 +338,16 @@ describe("passive worktree branch defaults", () => {
     });
     expect(state.overrides).toEqual(["main"]);
   });
-  it("carries the actual automatic callback guards through the real client command transport", async () => {
-    surface();
-    runEffects();
-    const input = state.commands[0]?.input;
-    expect(input).toBeDefined();
-    if (!input) throw new Error("Actual selector did not issue its empty-thread default");
-    const dispatched: OrchestrationV2Command[] = [];
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect(
+    "carries the actual automatic callback guards through the real client command transport",
+    () => {
+      surface();
+      runEffects();
+      const input = state.commands[0]?.input;
+      expect(input).toBeDefined();
+      if (!input) throw new Error("Actual selector did not issue its empty-thread default");
+      const dispatched: OrchestrationV2Command[] = [];
+      return Effect.gen(function* () {
         const client = {
           [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
             Effect.sync(() => {
@@ -378,6 +380,13 @@ describe("passive worktree branch defaults", () => {
         yield* updateThreadMetadata(input).pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         );
+        expect(dispatched[0]).toMatchObject({
+          type: "thread.metadata.update",
+          branch: "main",
+          worktreePath: null,
+          expectedWorktreePath: null,
+          expectedEmpty: true,
+        });
       }).pipe(
         Effect.provideService(
           Crypto.Crypto,
@@ -386,14 +395,7 @@ describe("passive worktree branch defaults", () => {
             digest: (_algorithm, data) => Effect.succeed(data),
           }),
         ),
-      ),
-    );
-    expect(dispatched[0]).toMatchObject({
-      type: "thread.metadata.update",
-      branch: "main",
-      worktreePath: null,
-      expectedWorktreePath: null,
-      expectedEmpty: true,
-    });
-  });
+      );
+    },
+  );
 });
