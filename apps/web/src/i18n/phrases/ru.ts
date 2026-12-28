@@ -6046,10 +6046,15 @@ export const ru: PhraseCatalog = {
   "{from} can't start work on {to}": "{from} не может начинать работу на {to}",
   "Allow it on {there} in Settings > Machines": "Разрешите это на {there} в «Настройки > Машины»",
   "Set up {here} to start work on {there}": "Настроить {here}, чтобы начинать работу на {there}",
-  "Change what {here} may do on {there}": "Изменить, что {here} можно на {there}",
+  "Ends {date}. {here} cannot renew it by itself.":
+    "Закончится {date}. {here} не может продлить это автоматически.",
+  Extend: "Продлить",
+  "Extend {here}'s access to {there}": "Продлить доступ {here} к {there}",
+  "Pairing code made on {there}": "Код связывания, созданный на {there}",
+  "Code made on {there} for this machine": "Код, созданный на {there} для этой машины",
   "Only on {machine}": "Только на {machine}",
-  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access {there} allows.":
-    "{there} может начинать работу на {here}: агенты на {there} могут запускать треды в проектах {here}. «Остановить» сразу отклоняет новую работу; уже запущенные треды останавливаются через 2 минуты. {here} может начинать работу на {there}: агенты на {here} могут запускать там треды в пределах доступа, который разрешает {there}.",
+  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
+    "{there} может начинать работу на {here}: агенты на {there} могут запускать треды в проектах {here}. «Остановить» сразу отклоняет новую работу; уже запущенные треды останавливаются через 2 минуты. {here} может начинать работу на {there}: агенты на {here} могут запускать там треды в пределах доступа, выбранного в этой строке. Его можно выбрать на любой из двух машин.",
   "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
     "Разрешить это может только {machineLabel}. На {machineLabel} откройте «Настройки > Машины» и найдите карточку {hereLabel}: если там есть «Подключить», сначала подключите, затем нажмите «Разрешить…».",
   "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":

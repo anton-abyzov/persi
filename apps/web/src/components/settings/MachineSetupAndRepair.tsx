@@ -38,7 +38,7 @@ export function MachineSetupAndRepair({
   nickname: string;
   /** This machine's name, so each step names its direction. */
   hereLabel: string;
-  /** The access control for agents here, once this machine's server lists the other one. */
+  /** The first Allow for agents here, once this machine's server lists the other one. */
   workersControl: ReactNode;
   addForAgents: ReactNode;
   allowBack: ReactNode;
@@ -55,7 +55,7 @@ export function MachineSetupAndRepair({
         {tx("Connection details")}
         <SettingHelp label={tx("Connection details")}>
           {tx(
-            "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access {there} allows.",
+            "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.",
             { there: nickname, here: hereLabel },
           )}
         </SettingHelp>

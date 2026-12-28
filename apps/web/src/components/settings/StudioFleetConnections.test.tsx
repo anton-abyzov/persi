@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@specweave-studio/contracts";
-import type { StudioFleetSnapshot } from "@specweave-studio/contracts/studioFleet";
+import type {
+  StudioFleetMachine,
+  StudioFleetSnapshot,
+} from "@specweave-studio/contracts/studioFleet";
 import { visitElements } from "../../test/reactElementTree";
 import { reactHookHarness as hooks } from "../../test/reactHookHarness";
 const runtime = vi.hoisted(() => ({
@@ -935,6 +938,133 @@ describe("workers on private machines", () => {
         onAction: onWorkers,
       }),
     ).toBeNull();
+  });
+});
+describe("the access level on a composed card's outgoing line", () => {
+  const dated = {
+    status: "allowed" as const,
+    access: "auto" as const,
+    expiresAt: "2027-01-26T15:00:00.000Z",
+    renewable: false,
+    problem: null,
+  };
+  const withGrant = (workers: StudioFleetMachine["workers"]): StudioFleetSnapshot => ({
+    ...snapshot,
+    machines: [snapshot.machines[0]!, { ...snapshot.machines[1]!, ...(workers && { workers }) }],
+  });
+  /** The page as it reads now: the other machine's setup step, its line and the bottom error. */
+  const read = () => {
+    let step: unknown = null;
+    const cards: Array<FleetMachineCardExtras | undefined> = [];
+    hooks.beginRender();
+    const wrapper = StudioFleetConnections({
+      environmentId: m4,
+      savedEnvironmentIds: [],
+      renderMachine: (id, _controls, workers, extras) => {
+        if (id === m1) {
+          step = workers;
+          cards.push(extras);
+        }
+        return null;
+      },
+    });
+    const roster = StudioFleetRoster(wrapper.props);
+    const bottom = visitElements(roster, (element) => element.props.role === "alert");
+    return { step, line: cards.at(-1)?.outgoing ?? null, bottom: bottom?.props.children ?? null };
+  };
+  beforeEach(() => {
+    hooks.reset();
+    runtime.snapshot = withGrant(dated);
+    runtime.allowWorkers.mockReset();
+  });
+
+  it("takes the place of the Allow step once that machine allowed this one", () => {
+    expect(read()).toMatchObject({ step: null, line: { view: { confirm: "extend" } } });
+    runtime.snapshot = withGrant({ ...dated, status: "revoked" });
+    const revoked = read();
+    expect(revoked.line).toBeNull();
+    expect(revoked.step).not.toBeNull();
+  });
+
+  it("writes only on the confirm press, then shows the answer with the pick gone", async () => {
+    const answer = { ...dated, access: "full-access" as const, expiresAt: "2027-02-20T15:00:00Z" };
+    runtime.allowWorkers.mockResolvedValue({ id: "m1", workers: answer });
+    read().line!.onPick("full-access");
+    expect(runtime.allowWorkers).not.toHaveBeenCalled();
+    expect(read().line!.view).toMatchObject({ level: "full-access", confirm: "change" });
+    read().line!.onConfirm();
+    await vi.waitFor(() => expect(read().line!.workers).toEqual(answer));
+    expect(runtime.allowWorkers).toHaveBeenCalledExactlyOnceWith(m4, {
+      id: "m1",
+      access: "full-access",
+    });
+    // The next read of the list is what counts, even when the level changed there meanwhile.
+    runtime.snapshot = withGrant({ ...dated, access: "approval-required" });
+    expect(read().line!.view).toMatchObject({ level: "approval-required", confirm: "extend" });
+  });
+
+  it("extends at the level in force", async () => {
+    runtime.allowWorkers.mockResolvedValue({ id: "m1", workers: dated });
+    read().line!.onConfirm();
+    await vi.waitFor(() =>
+      expect(runtime.allowWorkers).toHaveBeenCalledExactlyOnceWith(m4, {
+        id: "m1",
+        access: "auto",
+      }),
+    );
+  });
+
+  it("goes back to the level in force after a refusal, with the reason on the line", async () => {
+    const wait = "Wait a minute before allowing workers on this machine again.";
+    runtime.allowWorkers.mockRejectedValue(new Error(wait));
+    read().line!.onPick("full-access");
+    read().line!.onConfirm();
+    await vi.waitFor(() => expect(read().line!.error).toBe(wait));
+    await vi.waitFor(() => expect(read().line!.busy).toBe(false));
+    expect(read()).toMatchObject({
+      line: { view: { level: "auto", confirm: "extend", ready: true } },
+      bottom: null,
+    });
+    // The grant ended meanwhile, and its line with it: the reason is still said.
+    const allowed = runtime.snapshot;
+    runtime.snapshot = withGrant({ ...dated, status: "revoked" });
+    expect(read()).toMatchObject({ line: null, bottom: wait });
+    // The next pick starts afresh.
+    runtime.snapshot = allowed;
+    read().line!.onPick("full-access");
+    expect(read().line!.error).toBeNull();
+  });
+
+  it("asks for a code when that machine refused the one made here, and sends it once", async () => {
+    const refused = { ...dated, problem: "pairing_unavailable" as const };
+    runtime.allowWorkers.mockResolvedValue({ id: "m1", workers: refused });
+    read().line!.onConfirm();
+    await vi.waitFor(() => expect(read().line!.view).toMatchObject({ needsCode: true }));
+    await vi.waitFor(() => expect(read().line!.busy).toBe(false));
+    expect(read().line!.error).toContain("did not allow workers from this machine");
+    read().line!.onPairingCode(" code ");
+    expect(read().line!.view).toMatchObject({ confirm: "extend", ready: true });
+    read().line!.onConfirm();
+    await vi.waitFor(() =>
+      expect(runtime.allowWorkers).toHaveBeenLastCalledWith(m4, {
+        id: "m1",
+        access: "auto",
+        pairingCode: "code",
+      }),
+    );
+    await vi.waitFor(() => expect(read().line!.pairingCode).toBe(""));
+  });
+
+  it("keeps the level picked for a first Allow that was refused", async () => {
+    const notYet = { ...dated, status: "not_allowed" as const, access: null };
+    runtime.snapshot = withGrant(notYet);
+    runtime.allowWorkers.mockResolvedValue({ id: "m1", workers: notYet });
+    const row = () =>
+      visitElements(read().step, (element) => element.type === FleetWorkersRow)!
+        .props as unknown as Parameters<typeof FleetWorkersRow>[0];
+    row().onDraftChange({ access: "auto", pairingCode: "code" });
+    row().onAction("allow");
+    await vi.waitFor(() => expect(row().draft).toMatchObject({ access: "auto", pairingCode: "" }));
   });
 });
 describe("inviting this machine from its own roster", () => {

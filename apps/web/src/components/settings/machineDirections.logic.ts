@@ -1,13 +1,18 @@
 /**
  * The two direction lines on a machine card, each one sentence naming both machines,
- * with at most one action: "m4 can start work on linux-mini · All projects · until Nov 20 · Stop"
- * and "linux-mini can start work on m4 · Full access · Change…". A stopped or ended
+ * with at most one action: "m4 can start work on linux-mini · All projects · until Nov 20 · Stop".
+ * An allowed outgoing line carries its access level instead: a pick is a draft until
+ * Change access is pressed, and a grant that cannot renew offers Extend. A stopped or ended
  * direction says what happened and offers the one action that undoes it. A direction this
  * app cannot set up says on which machine it is allowed instead of showing a button.
  * Each function takes the screen's `tx` last; without one it says it in English.
  */
 import { englishPhrase, type TranslatePhrase } from "../../i18n";
-import { accessLabel } from "../../studio/fleetWorkers";
+import type {
+  StudioFleetWorkerAccess,
+  StudioFleetWorkers,
+} from "@specweave-studio/contracts/studioFleet";
+import { accessLabel, fleetWorkersView } from "../../studio/fleetWorkers";
 import type { MachineWorkerGrant, MachineWorkHere } from "./machinesSettings.logic";
 import {
   workGrantAllowsNoProject,
@@ -17,10 +22,10 @@ import {
 
 /**
  * stop: Stop now. allow: Allow… with the time limits. allow-setup: Allow… for a machine
- * that was never allowed, through its setup. set-up / change: open Connection details,
- * where this machine's access to that one is set.
+ * that was never allowed, through its setup. set-up: open Connection details, where this
+ * machine is first allowed on that one.
  */
-export type DirectionAction = "stop" | "allow" | "allow-setup" | "set-up" | "change";
+export type DirectionAction = "stop" | "allow" | "allow-setup" | "set-up";
 
 export interface DirectionLine {
   readonly allowed: boolean;
@@ -35,6 +40,8 @@ export interface DirectionLine {
 
 const dateOf = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+const longDateOf = (iso: string) =>
+  new Date(iso).toLocaleDateString(undefined, { month: "long", day: "numeric" });
 const timeOf = (iso: string) =>
   new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
@@ -141,6 +148,8 @@ export function outgoingLine(
      * that machine can allow it (its Allow… on this machine's card), and the line says so.
      */
     readonly canSetUp: boolean;
+    /** The access control sits on the line and shows the level, so the words leave it out. */
+    readonly levelOnLine: boolean;
   },
   tx: TranslatePhrase = englishPhrase,
 ): DirectionLine {
@@ -180,18 +189,110 @@ export function outgoingLine(
               : tx("{there} has not allowed it yet.", { there }),
       action: input.canSetUp ? "set-up" : null,
     };
-  const access = grant.access === null ? tx("Allowed") : tx(accessLabel(grant.access));
-  const until = grant.renewable
-    ? tx("renews by itself")
-    : grant.expiresAt
-      ? tx("until {date}", { date: dateOf(grant.expiresAt) })
-      : null;
+  const facts = [
+    input.levelOnLine
+      ? null
+      : grant.access === null
+        ? tx("Allowed")
+        : tx(accessLabel(grant.access)),
+    grant.renewable ? tx("renews by itself") : null,
+  ].filter((fact): fact is string => fact !== null);
   return {
     allowed: true,
     sentence: tx("{from} can start work on {to}", { from: here, to: there }),
-    facts: until ? [access, until] : [access],
-    note: null,
-    action: "change",
+    facts,
+    note:
+      !grant.renewable && grant.expiresAt
+        ? tx("Ends {date}. {here} cannot renew it by itself.", {
+            date: longDateOf(grant.expiresAt),
+            here,
+          })
+        : null,
+    action: null,
+  };
+}
+
+/** An access level picked for a machine, not sent yet. */
+export interface AccessDraft {
+  readonly access: StudioFleetWorkerAccess;
+  /** A one-time code made on that machine, for when this server cannot make one. */
+  readonly pairingCode: string;
+  /**
+   * The level in force when it was picked, null with none. A draft from another level is
+   * out of date and is ignored. Absent on the standalone roster, which keeps its drafts.
+   */
+  readonly over?: StudioFleetWorkerAccess | null;
+}
+
+export const workersAllowed = (workers: Pick<StudioFleetWorkers, "status"> | undefined): boolean =>
+  workers?.status === "allowed" || workers?.status === "expiring";
+
+/** The level in force there; null while nothing is allowed. */
+export const accessInForce = (
+  workers: Pick<StudioFleetWorkers, "status" | "access"> | undefined,
+): StudioFleetWorkerAccess | null => (workers && workersAllowed(workers) ? workers.access : null);
+
+/** The draft, unless the grant changed since it was picked. */
+export function liveDraft<Draft extends AccessDraft>(
+  draft: Draft | undefined,
+  workers: Pick<StudioFleetWorkers, "status" | "access"> | undefined,
+): Draft | undefined {
+  return draft?.over !== undefined && draft.over !== accessInForce(workers) ? undefined : draft;
+}
+
+/**
+ * The drafts once a change from the outgoing line was answered, taken or refused: that
+ * machine's is gone, so the line shows the level in force again.
+ */
+export function draftsAfterAnswer<Draft extends AccessDraft>(
+  drafts: Readonly<Record<string, Draft>>,
+  machineId: string,
+): Readonly<Record<string, Draft>> {
+  return Object.fromEntries(Object.entries(drafts).filter(([id]) => id !== machineId));
+}
+
+/** What the access control on an allowed outgoing line shows and offers. */
+export interface OutgoingAccess {
+  /** The level shown: the draft, else the one in force; null when that is not known. */
+  readonly level: StudioFleetWorkerAccess | null;
+  /**
+   * The one button: change sends the picked level, extend sends the level in force again.
+   * Null when there is nothing to send, or this window may not send it.
+   */
+  readonly confirm: "change" | "extend" | null;
+  /** The button needs a one-time code made on that machine. */
+  readonly needsCode: boolean;
+  /** Nothing is missing for the button. */
+  readonly ready: boolean;
+}
+
+export function outgoingAccess(input: {
+  readonly workers: StudioFleetWorkers;
+  /** This server holds a key on that machine and makes the code itself. */
+  readonly pairingConfigured: boolean;
+  readonly draft: AccessDraft | undefined;
+  /** This window has Manage access here and no team rule refuses the change. */
+  readonly canChange: boolean;
+}): OutgoingAccess {
+  const { workers, canChange } = input;
+  const inForce = workers.access;
+  const draft = canChange ? liveDraft(input.draft, workers) : undefined;
+  const level = draft?.access ?? inForce;
+  const confirm =
+    !canChange || level === null
+      ? null
+      : level !== inForce
+        ? "change"
+        : workers.renewable
+          ? null
+          : "extend";
+  const needsCode =
+    confirm !== null && fleetWorkersView(workers, input.pairingConfigured).changeCodeNeeded;
+  return {
+    level,
+    confirm,
+    needsCode,
+    ready: confirm !== null && (!needsCode || Boolean(draft?.pairingCode.trim())),
   };
 }
 
@@ -201,5 +302,4 @@ export const DIRECTION_ACTION_LABELS: Readonly<Record<DirectionAction, string>> 
   allow: "Allow…",
   "allow-setup": "Allow…",
   "set-up": "Set up…",
-  change: "Change…",
 };

@@ -6074,10 +6074,15 @@ export const es: PhraseCatalog = {
   "{from} can't start work on {to}": "{from} no puede empezar trabajo en {to}",
   "Allow it on {there} in Settings > Machines": "Permítelo en {there} en Ajustes > Máquinas",
   "Set up {here} to start work on {there}": "Configurar {here} para empezar trabajo en {there}",
-  "Change what {here} may do on {there}": "Cambiar lo que {here} puede hacer en {there}",
+  "Ends {date}. {here} cannot renew it by itself.":
+    "Termina el {date}. {here} no puede renovarlo por sí solo.",
+  Extend: "Prolongar",
+  "Extend {here}'s access to {there}": "Prolongar el acceso de {here} a {there}",
+  "Pairing code made on {there}": "Código de vinculación creado en {there}",
+  "Code made on {there} for this machine": "Código creado en {there} para esta máquina",
   "Only on {machine}": "Solo en {machine}",
-  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access {there} allows.":
-    "{there} puede empezar trabajo en {here}: los agentes de {there} pueden iniciar hilos en los proyectos de {here}. Detener rechaza el trabajo nuevo al instante; los hilos que ya ejecuta se detienen 2 minutos después. {here} puede empezar trabajo en {there}: los agentes de {here} pueden iniciar hilos allí, hasta el acceso que {there} permita.",
+  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
+    "{there} puede empezar trabajo en {here}: los agentes de {there} pueden iniciar hilos en los proyectos de {here}. Detener rechaza el trabajo nuevo al instante; los hilos que ya ejecuta se detienen 2 minutos después. {here} puede empezar trabajo en {there}: los agentes de {here} pueden iniciar hilos allí, hasta el acceso elegido en esa línea. Puedes elegirlo en cualquiera de las dos máquinas.",
   "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
     "Solo {machineLabel} puede permitirlo. En {machineLabel}, abre Ajustes > Máquinas y busca la tarjeta de {hereLabel}: si ofrece Conectar, conéctala primero y luego elige Permitir… allí.",
   "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":

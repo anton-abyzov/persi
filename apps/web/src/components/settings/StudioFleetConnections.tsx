@@ -12,6 +12,7 @@ import {
 import type {
   StudioFleetMachine,
   StudioFleetSnapshot,
+  StudioFleetWorkers,
 } from "@specweave-studio/contracts/studioFleet";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import {
@@ -64,6 +65,7 @@ import {
   fleetConnectionReason,
   fleetMachineActions,
   fleetMachineGone,
+  fleetMachineOutgoing,
   fleetMachineStatusLines,
   fleetMachineToolPanels,
   fleetMachineTools,
@@ -71,6 +73,8 @@ import {
   fleetWorkerDraft,
   type WorkerDraft,
 } from "./fleetMachineParts";
+import type { OutgoingAccessLine } from "./MachineCardDirections";
+import { draftsAfterAnswer, workersAllowed } from "./machineDirections.logic";
 import {
   ADD_DEVICE_WITH_CODE_ROW_ID,
   AddDeviceWithCodeRow,
@@ -115,9 +119,9 @@ const NO_MACHINE_STATUSES: Readonly<Record<string, FleetMachineConnection>> = {}
 
 export interface FleetInventoryComposition {
   /**
-   * Wraps a machine's controls. `workers` is that machine's Allow workers
-   * control: when composed, the card shows it on its own access line, so it
-   * is left out of `controls`.
+   * Wraps a machine's controls. `workers` is that machine's first Allow
+   * workers step, null once it is allowed: from then on `card.outgoing` is
+   * the access level for the card's outgoing line. Neither is in `controls`.
    */
   renderMachine?: (
     environmentId: EnvironmentId,
@@ -130,6 +134,8 @@ export interface FleetInventoryComposition {
 
 /** What a composed machine card places itself, so it is left out of `controls`. */
 export interface FleetMachineCardExtras {
+  /** The access level for the card's outgoing line; null until that machine allows it. */
+  readonly outgoing: OutgoingAccessLine | null;
   /** Stop workers and Remove machine; the card shows them at the end of Connection details. */
   readonly actions: ReactNode;
   /** Says the machine no longer answers and offers Remove; null while it answers. */
@@ -151,6 +157,17 @@ export function StudioFleetConnections({
 }: Props) {
   const { snapshot: rawSnapshot, loading, failed, refresh } = useStudioFleet(environmentId);
   const nickname = useMachineNicknames();
+  // What a change from a card's outgoing line was answered with, until the list is read again.
+  const [answered, setAnswered] = useState<{
+    readonly before: StudioFleetSnapshot | null;
+    readonly id: string;
+    readonly workers: StudioFleetWorkers;
+  } | null>(null);
+  // Why the last change from a card's outgoing line did not take; it shows on that line.
+  const [lineError, setLineError] = useState<{
+    readonly id: string;
+    readonly text: string;
+  } | null>(null);
   // Every machine below is named by its nickname; the roster and its rows
   // render machine.label as-is.
   const snapshot = rawSnapshot
@@ -158,7 +175,10 @@ export function StudioFleetConnections({
         ...rawSnapshot,
         machines: rawSnapshot.machines.map((machine) => {
           const label = nickname(machine.environmentId, machine.label);
-          return label === machine.label ? machine : { ...machine, label };
+          const named = label === machine.label ? machine : { ...machine, label };
+          return answered?.before === rawSnapshot && answered.id === machine.id
+            ? { ...named, workers: answered.workers }
+            : named;
         }),
       }
     : rawSnapshot;
@@ -258,8 +278,14 @@ export function StudioFleetConnections({
   async function changeWorkers(machine: StudioFleetMachine, action: "allow" | "stop") {
     if (pending || !canManageWorkers) return;
     const draft = fleetWorkerDraft(machine, workerDrafts);
+    const composed = renderMachine !== undefined;
+    // Pressed on a card's outgoing line, which shows the level in force and its own errors.
+    const onLine = composed && action === "allow" && workersAllowed(machine.workers);
+    const fail = (text: string | null) =>
+      onLine ? setLineError(text === null ? null : { id: machine.id, text }) : setError(text);
     setPending(`workers:${machine.id}`);
     setError(null);
+    setLineError(null);
     setNotice(null);
     setRemovedLabel(null);
     try {
@@ -275,16 +301,20 @@ export function StudioFleetConnections({
           access: draft.access,
           ...(draft.pairingCode.trim() ? { pairingCode: draft.pairingCode.trim() } : {}),
         });
-        setError(fleetWorkersAllowFailure(allowed.workers, machine.label));
+        fail(fleetWorkersAllowFailure(allowed.workers, machine.label));
+        if (onLine) setAnswered({ before: rawSnapshot, id: machine.id, workers: allowed.workers });
       }
-      // A pasted code is single-use: never keep it once sent.
-      setWorkerDrafts((current) => ({
-        ...current,
-        [machine.id]: { ...draft, pairingCode: "" },
-      }));
+      // A pasted code is single-use: never keep it once sent. A first Allow that was refused
+      // keeps its level: without it the step would go back to Full access.
+      if (!onLine)
+        setWorkerDrafts((current) => ({
+          ...current,
+          [machine.id]: { ...draft, pairingCode: "", ...(composed ? { over: null } : {}) },
+        }));
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not change workers there.");
+      fail(failure instanceof Error ? failure.message : "Could not change workers there.");
     } finally {
+      if (onLine) setWorkerDrafts((current) => draftsAfterAnswer(current, machine.id));
       setPending(null);
     }
   }
@@ -427,6 +457,7 @@ export function StudioFleetConnections({
       rejectedEnvironmentIds={[...rejected]}
       pending={pending}
       error={error}
+      lineError={lineError}
       autoConnect={autoConnect}
       onAutoConnectChange={(checked) =>
         void updateClientSettings({ autoConnectPrivateMachines: checked })
@@ -440,9 +471,10 @@ export function StudioFleetConnections({
       notice={notice}
       added={added}
       removedLabel={removedLabel}
-      onWorkerDraftChange={(id, draft) =>
-        setWorkerDrafts((current) => ({ ...current, [id]: draft }))
-      }
+      onWorkerDraftChange={(id, draft) => {
+        setLineError((current) => (current?.id === id ? null : current));
+        setWorkerDrafts((current) => ({ ...current, [id]: draft }));
+      }}
       onWorkers={(machine, action) => void changeWorkers(machine, action)}
       {...(removeSupported
         ? { onRemove: (machine: StudioFleetMachine) => void remove(machine) }
@@ -523,6 +555,7 @@ export function StudioFleetRoster({
   rejectedEnvironmentIds = NO_REJECTED_ENVIRONMENTS,
   pending,
   error,
+  lineError = null,
   autoConnect = false,
   onAutoConnectChange,
   onRefresh,
@@ -563,6 +596,8 @@ export function StudioFleetRoster({
   rejectedEnvironmentIds?: ReadonlyArray<string>;
   pending: string | null;
   error: string | null;
+  /** Why a change from a composed card's outgoing line did not take, for that line. */
+  lineError?: { readonly id: string; readonly text: string } | null;
   autoConnect?: boolean;
   onAutoConnectChange?: (checked: boolean) => void;
   onRefresh: () => void;
@@ -608,6 +643,16 @@ export function StudioFleetRoster({
   const [terminalFor, setTerminalFor] = useState<string | null>(null);
   const closeMachineTerminal = useCloseMachineTerminal();
   const linkLock = teamRulesMachineLinkLock(teamRules);
+  // With its line gone, such as a grant that ended meanwhile, its error shows with the others.
+  const shownError =
+    error ??
+    (lineError &&
+    (failed ||
+      !snapshot?.machines.some(
+        (machine) => machine.id === lineError.id && workersAllowed(machine.workers),
+      ))
+      ? lineError.text
+      : null);
   return (
     <SettingsSection
       id={renderMachine ? "machines" : "private-machines"}
@@ -677,18 +722,35 @@ export function StudioFleetRoster({
                   })
                 : linkLock;
             const removing = pending === `remove:${machine.id}`;
-            const workersRow = current
-              ? null
-              : fleetMachineWorkers({
-                  machine,
-                  lock: machineLock,
-                  bare: renderMachine !== undefined,
-                  disabled: busy,
-                  canManage: canManageWorkers,
-                  draft: fleetWorkerDraft(machine, workerDrafts, defaultWorkerDraft),
-                  onDraftChange: onWorkerDraftChange,
-                  onWorkers,
-                });
+            const lockMessage = machineLock && !linkLock ? machineLock.message : null;
+            const outgoing =
+              current || !renderMachine
+                ? null
+                : fleetMachineOutgoing({
+                    machine,
+                    lock: machineLock,
+                    lockMessage,
+                    busy,
+                    canManage: canManageWorkers,
+                    drafts: workerDrafts,
+                    error: lineError?.id === machine.id ? lineError.text : null,
+                    onDraftChange: onWorkerDraftChange,
+                    onWorkers,
+                  });
+            // An allowed machine's access is on its card's outgoing line instead.
+            const workersRow =
+              current || outgoing
+                ? null
+                : fleetMachineWorkers({
+                    machine,
+                    lock: machineLock,
+                    bare: renderMachine !== undefined,
+                    disabled: busy,
+                    canManage: canManageWorkers,
+                    draft: fleetWorkerDraft(machine, workerDrafts, defaultWorkerDraft),
+                    onDraftChange: onWorkerDraftChange,
+                    onWorkers,
+                  });
             // Stop workers and Remove machine. A composed card puts them under these controls.
             const actions = fleetMachineActions({
               tx,
@@ -735,7 +797,7 @@ export function StudioFleetRoster({
                       current,
                       saved,
                       own,
-                      lockMessage: machineLock && !linkLock ? machineLock.message : null,
+                      lockMessage,
                     })}
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
@@ -795,7 +857,11 @@ export function StudioFleetRoster({
               </li>
             );
             return renderMachine
-              ? renderMachine(machine.environmentId, controls, workersRow, { actions, gone })
+              ? renderMachine(machine.environmentId, controls, workersRow, {
+                  outgoing,
+                  actions,
+                  gone,
+                })
               : controls;
           })}
         </ul>
@@ -1047,7 +1113,7 @@ export function StudioFleetRoster({
           {removeUnavailable}
         </p>
       ) : null}
-      {added || notice || error || removedLabel ? (
+      {added || notice || shownError || removedLabel ? (
         <div className="space-y-1 border-t border-border/60 px-3 py-2 text-xs sm:px-4">
           {added ? (
             <p role="status" className="text-muted-foreground">
@@ -1060,9 +1126,9 @@ export function StudioFleetRoster({
             </p>
           ) : null}
           {removedLabel ? <ConnectDeregisterHint label={removedLabel} /> : null}
-          {error ? (
+          {shownError ? (
             <p role="alert" className="text-destructive-foreground">
-              {tx(error)}
+              {tx(shownError)}
             </p>
           ) : null}
         </div>

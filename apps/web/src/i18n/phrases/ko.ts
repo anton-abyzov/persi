@@ -5983,10 +5983,15 @@ export const ko: PhraseCatalog = {
   "{from} can't start work on {to}": "{from}은(는) {to}에서 작업을 시작할 수 없습니다",
   "Allow it on {there} in Settings > Machines": "{there}의 설정 > 머신에서 허용하세요",
   "Set up {here} to start work on {there}": "{here}이(가) {there}에서 작업을 시작하도록 설정",
-  "Change what {here} may do on {there}": "{here}이(가) {there}에서 할 수 있는 것 변경",
+  "Ends {date}. {here} cannot renew it by itself.":
+    "{date}에 끝납니다. {here}에서 자동으로 갱신할 수 없습니다.",
+  Extend: "연장",
+  "Extend {here}'s access to {there}": "{there}에 대한 {here}의 권한 연장",
+  "Pairing code made on {there}": "{there}에서 만든 페어링 코드",
+  "Code made on {there} for this machine": "{there}에서 이 컴퓨터용으로 만든 코드",
   "Only on {machine}": "{machine}에만 있음",
-  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access {there} allows.":
-    "{there}은(는) {here}에서 작업을 시작할 수 있습니다: {there}의 에이전트가 {here}의 프로젝트에서 스레드를 시작할 수 있습니다. 중지하면 새 작업은 즉시 거부되고, 이미 실행 중인 스레드는 2분 후 중지됩니다. {here}은(는) {there}에서 작업을 시작할 수 있습니다: {here}의 에이전트가 {there}이(가) 허용하는 접근 범위 안에서 그곳에서 스레드를 시작할 수 있습니다.",
+  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
+    "{there}은(는) {here}에서 작업을 시작할 수 있습니다: {there}의 에이전트가 {here}의 프로젝트에서 스레드를 시작할 수 있습니다. 중지하면 새 작업은 즉시 거부되고, 이미 실행 중인 스레드는 2분 후 중지됩니다. {here}은(는) {there}에서 작업을 시작할 수 있습니다: {here}의 에이전트가 해당 줄에서 선택한 권한 범위 안에서 그곳에서 스레드를 시작할 수 있습니다. 권한은 두 컴퓨터 어디에서나 선택할 수 있습니다.",
   "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
     "{machineLabel}만 허용할 수 있습니다. {machineLabel}에서 설정 > 머신을 열고 {hereLabel}의 카드를 찾으세요. 연결이 보이면 먼저 연결한 다음 허용…을 선택하세요.",
   "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":

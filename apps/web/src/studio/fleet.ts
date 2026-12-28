@@ -461,7 +461,14 @@ export async function allowStudioFleetWorkers(
   });
   appAtomRegistry.refresh(fleetAtom(environmentId));
   if (result._tag === "Failure")
-    throw new Error("Could not allow workers on this machine. Refresh, then retry.");
+    // The server says when to press again: a second change within a minute is refused.
+    throw new Error(
+      messageOfDeclared(result.cause, [
+        "EnvironmentHttpBadRequestError",
+        "EnvironmentHttpForbiddenError",
+        "EnvironmentHttpInternalServerError",
+      ]) ?? "Could not allow workers on this machine. Refresh, then retry.",
+    );
   return result.value;
 }
 

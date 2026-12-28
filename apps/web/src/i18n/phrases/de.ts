@@ -6091,10 +6091,15 @@ export const de: PhraseCatalog = {
   "Allow it on {there} in Settings > Machines":
     "Erlaube es auf {there} unter Einstellungen > Rechner",
   "Set up {here} to start work on {there}": "{here} einrichten, um Arbeit auf {there} zu starten",
-  "Change what {here} may do on {there}": "Ändern, was {here} auf {there} darf",
+  "Ends {date}. {here} cannot renew it by itself.":
+    "Endet am {date}. {here} kann das nicht selbst erneuern.",
+  Extend: "Verlängern",
+  "Extend {here}'s access to {there}": "Zugriff von {here} auf {there} verlängern",
+  "Pairing code made on {there}": "Auf {there} erstellter Kopplungscode",
+  "Code made on {there} for this machine": "Auf {there} für diesen Rechner erstellter Code",
   "Only on {machine}": "Nur auf {machine}",
-  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access {there} allows.":
-    "{there} kann Arbeit auf {here} starten: Agents auf {there} dürfen Threads in den Projekten von {here} starten. Stoppen lehnt neue Arbeit sofort ab; Threads, die schon laufen, stoppen 2 Minuten später. {here} kann Arbeit auf {there} starten: Agents auf {here} dürfen dort Threads starten, bis zu dem Zugriff, den {there} erlaubt.",
+  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
+    "{there} kann Arbeit auf {here} starten: Agents auf {there} dürfen Threads in den Projekten von {here} starten. Stoppen lehnt neue Arbeit sofort ab; Threads, die schon laufen, stoppen 2 Minuten später. {here} kann Arbeit auf {there} starten: Agents auf {here} dürfen dort Threads starten, bis zu dem Zugriff, der in dieser Zeile gewählt ist. Du kannst ihn auf beiden Rechnern wählen.",
   "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
     "Nur {machineLabel} kann das erlauben. Öffne auf {machineLabel} Einstellungen > Rechner und suche die Karte von {hereLabel}: Bietet sie „Verbinden“ an, verbinde zuerst, dann wähle „Erlauben…“.",
   "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":

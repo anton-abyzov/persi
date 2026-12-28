@@ -5797,10 +5797,14 @@ export const zh: PhraseCatalog = {
   "{from} can't start work on {to}": "{from} 不能在 {to} 上开始工作",
   "Allow it on {there} in Settings > Machines": "请在 {there} 的 设置 > 机器 中允许",
   "Set up {here} to start work on {there}": "设置 {here}，使其可以在 {there} 上开始工作",
-  "Change what {here} may do on {there}": "更改 {here} 在 {there} 上可以做的事",
+  "Ends {date}. {here} cannot renew it by itself.": "{date} 结束。{here} 无法自动续期。",
+  Extend: "延长",
+  "Extend {here}'s access to {there}": "延长 {here} 对 {there} 的访问权限",
+  "Pairing code made on {there}": "在 {there} 上生成的配对码",
+  "Code made on {there} for this machine": "在 {there} 上为这台电脑生成的代码",
   "Only on {machine}": "仅在 {machine} 上",
-  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access {there} allows.":
-    "{there} 可以在 {here} 上开始工作：{there} 上的智能体可以在 {here} 的项目中开始线程。停止会立即拒绝新工作；已在运行的线程会在 2 分钟后停止。{here} 可以在 {there} 上开始工作：{here} 上的智能体可以在那里开始线程，权限以 {there} 允许的为上限。",
+  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
+    "{there} 可以在 {here} 上开始工作：{there} 上的智能体可以在 {here} 的项目中开始线程。停止会立即拒绝新工作；已在运行的线程会在 2 分钟后停止。{here} 可以在 {there} 上开始工作：{here} 上的智能体可以在那里开始线程，权限以该行所选的为上限。你可以在任意一台电脑上选择。",
   "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
     "只有 {machineLabel} 能允许此操作。在 {machineLabel} 上打开 设置 > 机器，找到 {hereLabel} 的卡片：如果它显示“连接”，先连接，再选择“允许…”。",
   "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":

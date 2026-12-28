@@ -33,6 +33,9 @@ import { AccountsLine } from "./MachineAccountsLine";
 import {
   DirectionRow,
   IncomingButton,
+  OutgoingAccessControls,
+  type OutgoingAccessLine,
+  OutgoingAccessNotes,
   OutgoingButton,
   type WorkGrantChanges,
 } from "./MachineCardDirections";
@@ -294,6 +297,7 @@ export function MachineRow({
   remoteControl,
   screenReadiness,
   workersControl,
+  outgoingAccess = null,
   actions,
   gone,
   details,
@@ -319,8 +323,10 @@ export function MachineRow({
   remoteControl?: ReactNode;
   /** What this machine still needs before it can be viewed and controlled (1519). */
   screenReadiness?: ReactNode;
-  /** The Allow workers control for agents here; it sits on the first access line. */
+  /** The first Allow for agents here, a step in Connection details until that machine allows it. */
   workersControl?: ReactNode;
+  /** The access level on the outgoing line once allowed; null where the card has no controls. */
+  outgoingAccess?: OutgoingAccessLine | null | undefined;
   /** Stop workers and Remove machine, in their own menu at the end of Connection details. */
   actions?: ReactNode;
   /** Shown under the header when the machine no longer answers: says so and offers Remove. */
@@ -358,7 +364,7 @@ export function MachineRow({
   const panelIds = useId();
   const detailsPanel = { id: `${panelIds}-details`, open: detailsOpen };
   const panelRef = useRef<HTMLDivElement>(null);
-  // A row's Set up…, Change… or first-time Allow…: which step in the panel to bring into view.
+  // A row's Set up… or first-time Allow…: which step in the panel to bring into view.
   // `run` also presses the step's own action, so the row's Allow… asks at once (1606).
   const [goTo, setGoTo] = useState<{
     slot: "incoming" | "outgoing";
@@ -407,11 +413,15 @@ export function MachineRow({
     },
     tx,
   );
+  // Only for a grant in force: until then the line offers Set up… and the panel its step.
+  const access =
+    row.workers && row.workers.status !== "not-allowed" ? (outgoingAccess ?? null) : null;
   const outgoing = outgoingLine(
     {
       there: nickname,
       here: hereLabel,
-      workers: row.workers,
+      workers: row.workers && access ? { ...row.workers, workers: access.workers } : row.workers,
+      levelOnLine: access !== null,
       canSetUp: addHere || Boolean(row.workers && workersControl),
     },
     tx,
@@ -434,7 +444,7 @@ export function MachineRow({
   const foldable = !bare && !thisMachine;
   const [open, setOpen] = useState(useContext(MachineCardsStartOpen));
   // An error about this machine keeps the card open, with no fold button to press in vain.
-  const forcedOpen = Boolean(message?.alert);
+  const forcedOpen = Boolean(message?.alert) || Boolean(access?.error);
   const expanded = !foldable || open || detailsOpen || forcedOpen;
   const bodyId = `${panelIds}-body`;
   // Allowed directions, or what stopped one; with neither, the first "can't" line, so a
@@ -621,16 +631,23 @@ export function MachineRow({
               <DirectionRow
                 direction="outgoing"
                 line={outgoing}
+                wide={access !== null}
                 button={
-                  <OutgoingButton
-                    line={outgoing}
-                    here={hereLabel}
-                    there={nickname}
-                    details={detailsPanel}
-                    onOpen={() => openAt("outgoing")}
-                  />
+                  access ? (
+                    <OutgoingAccessControls access={access} here={hereLabel} there={nickname} />
+                  ) : (
+                    <OutgoingButton
+                      line={outgoing}
+                      here={hereLabel}
+                      there={nickname}
+                      details={detailsPanel}
+                      onOpen={() => openAt("outgoing")}
+                    />
+                  )
                 }
-              />
+              >
+                {access ? <OutgoingAccessNotes access={access} /> : null}
+              </DirectionRow>
             </div>
           )}
 

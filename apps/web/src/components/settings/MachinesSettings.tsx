@@ -184,6 +184,7 @@ export function MachinesSettingsPanel() {
       grantChanges={grantChanges}
       durations={grants.snapshot?.durations === true}
       workersControl={workersControl}
+      outgoingAccess={card?.outgoing}
       actions={card?.actions}
       gone={card?.gone}
       pending={pending}

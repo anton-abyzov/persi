@@ -2,19 +2,27 @@ import { renderRich } from "../../i18n/rich";
 import { type TranslatePhrase, useTx } from "../../i18n";
 import type { ReactNode } from "react";
 import { EllipsisIcon, ListChecksIcon } from "lucide-react";
-import type {
-  StudioFleetMachine,
-  StudioFleetWorkerAccess,
-} from "@specweave-studio/contracts/studioFleet";
+import type { StudioFleetMachine } from "@specweave-studio/contracts/studioFleet";
 import {
   DEFAULT_FLEET_WORKER_ACCESS,
-  FLEET_WORKER_ACCESS_CHOICES,
   fleetWorkersHelp,
   fleetWorkerDraftAccess,
   fleetWorkersView,
 } from "../../studio/fleetWorkers";
 import { readableConnectionReason } from "../../lib/machineStatus";
 import type { TeamRulesLock } from "../../teamRules/teamRulesView";
+import {
+  type OutgoingAccessLine,
+  WorkerAccessHelp,
+  WorkerAccessSelect,
+} from "./MachineCardDirections";
+import {
+  type AccessDraft,
+  accessInForce,
+  liveDraft,
+  outgoingAccess,
+  workersAllowed,
+} from "./machineDirections.logic";
 import { MachineReadinessChecklist } from "./MachineReadinessChecklist";
 import { MachineTerminal, MachineTerminalButton } from "./MachineTerminal";
 import { ConnectionReason } from "./ConnectionReason";
@@ -22,15 +30,6 @@ import { ProvisionMachineButton } from "./ProvisionMachineSheet";
 import { SettingHelp } from "./SettingHelp";
 import { TeamRulesInert } from "./TeamRulesLock";
 import { Button } from "../ui/button";
-import {
-  Select,
-  SelectGroup,
-  SelectGroupLabel,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-} from "../ui/select";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 
 /*
@@ -52,11 +51,7 @@ export interface FleetMachineConnection {
   /** "muted" when the reason is not a failure, such as a machine needing an app update. */
   readonly tone: "error" | "muted";
 }
-export interface WorkerDraft {
-  readonly access: StudioFleetWorkerAccess;
-  /** A one-time code made on that machine, for when this server cannot make one. */
-  readonly pairingCode: string;
-}
+export type WorkerDraft = AccessDraft;
 /** Full access on the owner's own machines; the Workers row's select can lower it. */
 export const DEFAULT_WORKER_DRAFT: WorkerDraft = {
   access: DEFAULT_FLEET_WORKER_ACCESS,
@@ -72,7 +67,7 @@ export function fleetWorkerDraft(
   fallback: WorkerDraft = DEFAULT_WORKER_DRAFT,
 ): WorkerDraft {
   return (
-    drafts[machine.id] ?? {
+    liveDraft(drafts[machine.id], machine.workers) ?? {
       ...fallback,
       access: fleetWorkerDraftAccess(machine.workers, fallback.access),
     }
@@ -136,52 +131,13 @@ export function FleetWorkersRow({
       {view.problem ? <p className="text-xs text-warning-foreground">{view.problem}</p> : null}
       {canManage ? (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <Select
-            value={draft.access}
+          <WorkerAccessSelect
+            level={draft.access}
             disabled={busy}
-            onValueChange={(value) => {
-              if (value) onDraftChange({ ...draft, access: value as StudioFleetWorkerAccess });
-            }}
-          >
-            <SelectTrigger
-              size="xs"
-              className="w-auto min-w-0"
-              aria-label={`Most access for workers on ${machine.label}`}
-            >
-              <SelectValue>
-                {FLEET_WORKER_ACCESS_CHOICES.find((choice) => choice.value === draft.access)
-                  ?.label ?? draft.access}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="start" alignItemWithTrigger={false}>
-              <SelectGroup>
-                <SelectGroupLabel>{tx("Most access a worker gets")}</SelectGroupLabel>
-                {FLEET_WORKER_ACCESS_CHOICES.map((choice) => (
-                  <SelectItem key={choice.value} value={choice.value}>
-                    {choice.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectPopup>
-          </Select>
-          <SettingHelp label={tx("the most access a worker gets")}>
-            <p className="mb-1.5">
-              {renderRich(
-                tx(
-                  "The most a worker started on {label} may do, even when its coordinator has more.",
-                ),
-                { label: machine.label },
-              )}
-            </p>
-            <dl className="space-y-1">
-              {FLEET_WORKER_ACCESS_CHOICES.map((choice) => (
-                <div key={choice.value}>
-                  <dt className="inline font-medium">{choice.label}: </dt>
-                  <dd className="inline text-muted-foreground">{choice.description}</dd>
-                </div>
-              ))}
-            </dl>
-          </SettingHelp>
+            label={`Most access for workers on ${machine.label}`}
+            onPick={(access) => onDraftChange({ ...draft, access })}
+          />
+          <WorkerAccessHelp machineLabel={machine.label} />
           {codeNeeded ? (
             <input
               aria-label={`Pairing code made on ${machine.label}`}
@@ -412,11 +368,61 @@ export function fleetMachineWorkers({
         disabled={disabled}
         canManage={canManage}
         draft={draft}
-        onDraftChange={(next) => onDraftChange(machine.id, next)}
+        onDraftChange={(next) =>
+          onDraftChange(machine.id, bare ? { ...next, over: accessInForce(machine.workers) } : next)
+        }
         onAction={(action) => onWorkers(machine, action)}
       />
     </TeamRulesInert>
   );
+}
+
+/** A composed card's access level on its outgoing line; null until that machine allows it. */
+export function fleetMachineOutgoing({
+  machine,
+  lock,
+  lockMessage,
+  busy,
+  canManage,
+  drafts,
+  error,
+  onDraftChange,
+  onWorkers,
+}: {
+  machine: StudioFleetMachine;
+  lock: TeamRulesLock | null;
+  lockMessage: string | null;
+  busy: boolean;
+  canManage: boolean;
+  drafts: Readonly<Record<string, WorkerDraft>>;
+  error: string | null;
+  onDraftChange: ((id: string, draft: WorkerDraft) => void) | undefined;
+  onWorkers: ((machine: StudioFleetMachine, action: "allow" | "stop") => void) | undefined;
+}): OutgoingAccessLine | null {
+  const workers = machine.workers;
+  if (!onWorkers || !onDraftChange || !workers || !workersAllowed(workers)) return null;
+  const draft = fleetWorkerDraft(machine, drafts);
+  const change = (next: Partial<WorkerDraft>) =>
+    onDraftChange(machine.id, { ...draft, ...next, over: accessInForce(workers) });
+  return {
+    workers,
+    view: outgoingAccess({
+      workers,
+      pairingConfigured: machine.pairingConfigured,
+      draft: drafts[machine.id],
+      canChange: canManage && lock === null,
+    }),
+    pairingCode: draft.pairingCode,
+    busy,
+    canManage,
+    lock,
+    lockMessage,
+    error,
+    problem: fleetWorkersView(workers, machine.pairingConfigured).problem,
+    onPick: (access) => change({ access }),
+    onPairingCode: (pairingCode) => change({ pairingCode }),
+    onConfirm: () => onWorkers(machine, "allow"),
+  };
 }
 
 interface FleetMachineRemoval {

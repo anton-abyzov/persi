@@ -25,7 +25,7 @@ const runtime = vi.hoisted(() => ({
   createCredential: vi.fn(),
   // What the fleet roster hands a composed card: its controls and its own extras.
   controls: null as ReactNode,
-  card: undefined as { actions: ReactNode; gone: ReactNode } | undefined,
+  card: undefined as Partial<FleetMachineCardExtras> | undefined,
   // The one next step the page read for this machine, and whether this build has Connect.
   step: "add-phone" as "sign-in" | "turn-on" | "add-phone" | "done" | "loading",
   connectKind: "on" as "on" | "unknown" | "unavailable",
@@ -242,6 +242,8 @@ vi.mock("./ThisMachineAdvanced", () => ({
 import { MachineCardsStartOpen } from "./MachineRow";
 import { AddForAgentsView } from "./MachineSetupAndRepair";
 import { ConnectBothWaysView, MachinesSettingsPanel } from "./MachinesSettings";
+import type { OutgoingAccessLine } from "./MachineCardDirections";
+import type { FleetMachineCardExtras } from "./StudioFleetConnections";
 
 /** Other machines' cards start folded; most tests here read what is inside them. */
 function OpenCardsPanel() {
@@ -583,6 +585,8 @@ describe("Settings > Machines", () => {
       credential: "pairing-secret",
       expiresAt: { epochMillis: Date.UTC(2026, 9, 19, 12, 5) },
     });
+    // MacBook Pro holds no grant here, so its card has a step to open.
+    runtime.grants = { grants: [], projects: [], accounts: [] };
     await act(async () => {
       rendered = create(<OpenCardsPanel />);
     });
@@ -594,7 +598,10 @@ describe("Settings > Machines", () => {
     expect(runtime.createCredential).toHaveBeenCalledWith(
       expect.objectContaining({ label: "App on MacBook Pro" }),
     );
-    const input = rendered!.root.findByType("input");
+    // The step beside it has inputs of its own.
+    const input = rendered!.root
+      .findAllByType("input")
+      .find((field) => String(field.props.value).startsWith("https://"))!;
     expect(input.props.value).toBe("https://m4max.tailnet.ts.net/pair#token=pairing-secret");
     expect(JSON.stringify(rendered!.toJSON())).toContain(
       "On MacBook Pro, open Settings > Machines > Advanced > Saved connections > Add connection > Remote link and paste this link.",
@@ -617,15 +624,117 @@ describe("Settings > Machines", () => {
   });
 });
 
-/** Opens every card's Connection details through its direction rows' Set up… or Change…. */
+/** Opens Connection details through the direction rows' Set up… or first-time Allow…. */
 async function openConnectionDetails() {
   const openers = rendered!.root
     .findAllByType("button")
-    .filter((button) =>
-      ["allow-setup", "set-up", "change"].includes(button.props["data-direction-action"]),
-    );
+    .filter((button) => ["allow-setup", "set-up"].includes(button.props["data-direction-action"]));
   for (const opener of openers) await act(async () => opener.props.onClick());
 }
+
+describe("the access level on the outgoing line", () => {
+  const access = (extra: Partial<OutgoingAccessLine> = {}): OutgoingAccessLine => ({
+    workers: {
+      status: "allowed",
+      access: "auto",
+      expiresAt: "2027-01-26T15:00:00.000Z",
+      renewable: false,
+      problem: null,
+    },
+    view: { level: "auto", confirm: "extend", needsCode: false, ready: true },
+    pairingCode: "",
+    busy: false,
+    canManage: true,
+    lock: null,
+    lockMessage: null,
+    error: null,
+    problem: null,
+    onPick: vi.fn(),
+    onPairingCode: vi.fn(),
+    onConfirm: vi.fn(),
+    ...extra,
+  });
+  const mount = async (line: OutgoingAccessLine | null) => {
+    setUp();
+    runtime.fleet = {
+      ...(runtime.fleet as object),
+      snapshot: { ...snapshot, machines: [snapshot.machines[0]!] },
+    };
+    if (line) runtime.card = { outgoing: line };
+    const { createRoot } = await import("react-dom/client");
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<OpenCardsPanel />));
+    const card = container.querySelector<HTMLElement>('li[aria-label="MacBook Pro"]')!;
+    return {
+      card,
+      outgoing: card.querySelector<HTMLElement>('[data-direction="outgoing"]')!,
+      done: async () => {
+        await act(async () => root.unmount());
+        container.remove();
+      },
+    };
+  };
+  const level = (row: HTMLElement) =>
+    row.querySelector<HTMLButtonElement>('[aria-label="Most access for agents from M4MAX"]');
+
+  it("carries the level, the end date and Extend, and nothing opens the panel", async () => {
+    const line = access();
+    const { card, outgoing, done } = await mount(line);
+    expect(outgoing.dataset.directionAllowed).toBe("yes");
+    expect(level(outgoing)!.textContent).toBe("Auto");
+    expect(outgoing.textContent).toMatch(/Ends January 2\d\. M4MAX cannot renew it by itself\./u);
+    const extend = outgoing.querySelector<HTMLButtonElement>('[data-direction-action="extend"]')!;
+    expect(extend.textContent).toBe("Extend");
+    await act(async () => extend.click());
+    expect(line.onConfirm).toHaveBeenCalledTimes(1);
+    expect(outgoing.querySelector("[aria-controls$='-details']")).toBeNull();
+    expect(card.querySelector('[data-setup-step="outgoing"]')).toBeNull();
+    await done();
+  });
+
+  it("asks for the code beside the confirm button and says why a change did not take", async () => {
+    const { outgoing, done } = await mount(
+      access({
+        view: { level: "full-access", confirm: "change", needsCode: true, ready: false },
+        error: "Wait a minute.",
+      }),
+    );
+    expect(level(outgoing)!.textContent).toBe("Full access");
+    const code = outgoing.querySelector('[aria-label="Pairing code made on MacBook Pro"]')!;
+    expect(code.getAttribute("placeholder")).toBe("Code made on MacBook Pro for this machine");
+    const change = outgoing.querySelector<HTMLButtonElement>(
+      '[data-direction-action="change-access"]',
+    )!;
+    expect(change.textContent).toBe("Change access");
+    expect(change.disabled).toBe(true);
+    expect(outgoing.querySelector('[role="alert"]')!.textContent).toBe("Wait a minute.");
+    await done();
+  });
+
+  it("is turned off with the reason, and has no button, without Manage access", async () => {
+    const { outgoing, done } = await mount(
+      access({
+        canManage: false,
+        view: { level: "auto", confirm: null, needsCode: false, ready: false },
+      }),
+    );
+    expect(level(outgoing)!.hasAttribute("data-disabled")).toBe(true);
+    expect(outgoing.querySelector("[data-direction-action]")).toBeNull();
+    expect(outgoing.textContent).toContain("Changing this needs Manage access on this machine.");
+    await done();
+  });
+
+  it("says the level in words on a card without controls", async () => {
+    const { outgoing, done } = await mount(null);
+    expect(outgoing.textContent).toBe(
+      "M4MAX can start work on MacBook Pro · Auto · renews by itself",
+    );
+    expect(outgoing.querySelector("button")).toBeNull();
+    await done();
+  });
+});
 
 describe("Add for agents", () => {
   const view = (allowed: boolean, error: string | null = null) =>

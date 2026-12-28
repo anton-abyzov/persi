@@ -1,8 +1,9 @@
 /**
  * The machine card's two direction rows and the grant changes behind them. Each row
  * is one sentence with at most one button: Stop, Allow… (1 hour, 1 day, 1 week, Until I
- * stop it), Set up… or Change…. A stopped or ended row says what happened above its button.
- * Set up…, Change… and the first-time Allow… open Connection details and move focus to
+ * stop it) or Set up…. A stopped or ended row says what happened above its button. An
+ * allowed outgoing row carries its access level, with Change access or Extend beside it.
+ * Set up… and the first-time Allow… open Connection details and move focus to
  * the step there, so a press always lands somewhere, even with the panel already open.
  * The first-time Allow… also presses that step's Allow, so its confirmation opens at once;
  * a step that cannot run only takes the focus and says why.
@@ -12,16 +13,31 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AuthAccessWriteScope, type EnvironmentId } from "@specweave-studio/contracts";
 import type {
+  StudioFleetWorkerAccess,
+  StudioFleetWorkers,
   StudioWorkGrantDuration,
   StudioWorkGrantUpdateInput,
 } from "@specweave-studio/contracts/studioFleet";
 import { useTx } from "../../i18n";
+import { renderRich } from "../../i18n/rich";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { changeMachineWorkGrant, type useMachineWorkGrants } from "../../studio/fleet";
+import { FLEET_WORKER_ACCESS_CHOICES } from "../../studio/fleetWorkers";
 import { machineNickname } from "../../studio/machineNickname";
 import { useEnvironmentScope } from "../../state/session";
+import type { TeamRulesLock } from "../../teamRules/teamRulesView";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import {
+  Select,
+  SelectGroup,
+  SelectGroupLabel,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../ui/select";
 import {
   DEFAULT_WORK_GRANT_DURATION,
   WORK_GRANT_DURATION_CHOICES,
@@ -29,7 +45,13 @@ import {
   workGrantMachineLabel,
   workGrantNeedsRejoin,
 } from "./machineWorkGrants.logic";
-import { DIRECTION_ACTION_LABELS, type DirectionLine } from "./machineDirections.logic";
+import {
+  DIRECTION_ACTION_LABELS,
+  type DirectionLine,
+  type OutgoingAccess,
+} from "./machineDirections.logic";
+import { SettingHelp } from "./SettingHelp";
+import { TeamRulesInert } from "./TeamRulesLock";
 
 export type GrantChange =
   | { readonly action: "update"; readonly input: StudioWorkGrantUpdateInput }
@@ -163,11 +185,17 @@ export function DirectionRow({
   direction,
   button,
   message,
+  wide = false,
+  children,
 }: {
   line: DirectionLine;
   direction: "incoming" | "outgoing";
   /** The row's one action; null when there is nothing to do from here. */
   button: ReactNode;
+  /** `button` is a group of controls, which goes under the sentence when it does not fit. */
+  wide?: boolean;
+  /** More lines under the row, such as why its control cannot be used. */
+  children?: ReactNode;
   /** The answer to the last change made from this row. */
   message?: { readonly text: string; readonly alert: boolean } | null;
 }) {
@@ -177,12 +205,12 @@ export function DirectionRow({
       data-direction={direction}
       data-direction-allowed={line.allowed ? "yes" : "no"}
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className={`flex min-w-0 items-center gap-2${wide ? " flex-wrap" : ""}`}>
         <span
           aria-hidden
           className={`size-1.5 shrink-0 rounded-full ${line.allowed ? "bg-success" : "bg-muted-foreground/40"}`}
         />
-        <p className="min-w-0 flex-1 text-xs">
+        <p className={`flex-1 text-xs ${wide ? "min-w-40" : "min-w-0"}`}>
           <span className={line.allowed ? "text-foreground" : "text-foreground/80"}>
             {line.sentence}
           </span>
@@ -208,6 +236,7 @@ export function DirectionRow({
           {message.text}
         </p>
       ) : null}
+      {children}
     </div>
   );
 }
@@ -304,8 +333,8 @@ export interface DetailsPanel {
 }
 
 /**
- * The outgoing row's button: Set up… or Change…, both opening Connection details and
- * moving focus to the step there.
+ * The outgoing row's button while that machine has not allowed this one: Set up…, which
+ * opens Connection details and moves focus to the step there.
  */
 export function OutgoingButton({
   line,
@@ -322,17 +351,13 @@ export function OutgoingButton({
   onOpen: () => void;
 }) {
   const tx = useTx();
-  if (line.action !== "set-up" && line.action !== "change") return null;
+  if (line.action !== "set-up") return null;
   return (
     <Button
       size="xs"
       variant="outline"
       className="shrink-0"
-      aria-label={
-        line.action === "set-up"
-          ? tx("Set up {here} to start work on {there}", { here, there })
-          : tx("Change what {here} may do on {there}", { here, there })
-      }
+      aria-label={tx("Set up {here} to start work on {there}", { here, there })}
       aria-expanded={details.open}
       aria-controls={details.id}
       data-direction-action={line.action}
@@ -340,5 +365,173 @@ export function OutgoingButton({
     >
       {tx(DIRECTION_ACTION_LABELS[line.action])}
     </Button>
+  );
+}
+
+/** The access levels to pick from, by the names the composer's permission picker uses. */
+export function WorkerAccessSelect({
+  level,
+  disabled,
+  label,
+  onPick,
+}: {
+  /** Null when the level in force is not known. */
+  level: StudioFleetWorkerAccess | null;
+  disabled: boolean;
+  /** The control's accessible name. */
+  label: string;
+  onPick: (level: StudioFleetWorkerAccess) => void;
+}) {
+  const tx = useTx();
+  const chosen = FLEET_WORKER_ACCESS_CHOICES.find((choice) => choice.value === level);
+  return (
+    <Select
+      value={level}
+      disabled={disabled}
+      onValueChange={(value) => {
+        if (value) onPick(value);
+      }}
+    >
+      <SelectTrigger size="xs" className="w-auto min-w-0" aria-label={label}>
+        <SelectValue>{tx(chosen?.label ?? "Allowed")}</SelectValue>
+      </SelectTrigger>
+      <SelectPopup align="start" alignItemWithTrigger={false}>
+        <SelectGroup>
+          <SelectGroupLabel>{tx("Most access a worker gets")}</SelectGroupLabel>
+          {FLEET_WORKER_ACCESS_CHOICES.map((choice) => (
+            <SelectItem key={choice.value} value={choice.value}>
+              {tx(choice.label)}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectPopup>
+    </Select>
+  );
+}
+
+/** What the access level limits, and what each level allows. */
+export function WorkerAccessHelp({ machineLabel }: { machineLabel: string }) {
+  const tx = useTx();
+  return (
+    <SettingHelp label={tx("the most access a worker gets")}>
+      <p className="mb-1.5">
+        {renderRich(
+          tx("The most a worker started on {label} may do, even when its coordinator has more."),
+          { label: machineLabel },
+        )}
+      </p>
+      <dl className="space-y-1">
+        {FLEET_WORKER_ACCESS_CHOICES.map((choice) => (
+          <div key={choice.value}>
+            <dt className="inline font-medium">{choice.label}: </dt>
+            <dd className="inline text-muted-foreground">{choice.description}</dd>
+          </div>
+        ))}
+      </dl>
+    </SettingHelp>
+  );
+}
+
+/** An allowed outgoing line's access level: its state and what each press does. */
+export interface OutgoingAccessLine {
+  /** The grant as last answered, which can be newer than the list the card was built from. */
+  readonly workers: StudioFleetWorkers;
+  readonly view: OutgoingAccess;
+  readonly pairingCode: string;
+  /** Another change is under way. */
+  readonly busy: boolean;
+  /** This window may change access here. */
+  readonly canManage: boolean;
+  readonly lock: TeamRulesLock | null;
+  /** Why team rules refuse this one machine; null when the page already says it for all. */
+  readonly lockMessage: string | null;
+  /** Why the last change from this line did not take. */
+  readonly error: string | null;
+  /** What is wrong with the grant there, when nothing was just refused. */
+  readonly problem: string | null;
+  readonly onPick: (level: StudioFleetWorkerAccess) => void;
+  readonly onPairingCode: (code: string) => void;
+  /** Sends the level shown. */
+  readonly onConfirm: () => void;
+}
+
+/** The level on an allowed outgoing line, the code it may need, and Change access or Extend. */
+export function OutgoingAccessControls({
+  access,
+  here,
+  there,
+}: {
+  access: OutgoingAccessLine;
+  here: string;
+  there: string;
+}) {
+  const tx = useTx();
+  const { view, busy } = access;
+  return (
+    <TeamRulesInert lock={access.lock}>
+      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+        <WorkerAccessSelect
+          level={view.level}
+          disabled={busy || !access.canManage || access.lock !== null}
+          label={tx("Most access for agents from {hereLabel}", { hereLabel: here })}
+          onPick={access.onPick}
+        />
+        <WorkerAccessHelp machineLabel={there} />
+        {view.needsCode ? (
+          <Input
+            size="compact"
+            font="mono"
+            className="w-64 max-w-full"
+            aria-label={tx("Pairing code made on {there}", { there })}
+            placeholder={tx("Code made on {there} for this machine", { there })}
+            autoComplete="off"
+            spellCheck={false}
+            value={access.pairingCode}
+            disabled={busy}
+            onChange={(event) => access.onPairingCode(event.currentTarget.value)}
+          />
+        ) : null}
+        {view.confirm === null ? null : (
+          <Button
+            size="xs"
+            variant={view.confirm === "change" ? "default" : "outline"}
+            className="shrink-0"
+            disabled={busy || !view.ready}
+            aria-label={
+              view.confirm === "extend"
+                ? tx("Extend {here}'s access to {there}", { here, there })
+                : undefined
+            }
+            data-direction-action={view.confirm === "extend" ? "extend" : "change-access"}
+            onClick={access.onConfirm}
+          >
+            {view.confirm === "extend" ? tx("Extend") : tx("Change access")}
+          </Button>
+        )}
+      </div>
+    </TeamRulesInert>
+  );
+}
+
+/** Under an allowed outgoing line: why the last change did not take, or why none can be made. */
+export function OutgoingAccessNotes({ access }: { access: OutgoingAccessLine }) {
+  const tx = useTx();
+  return (
+    <>
+      {access.error ? (
+        <p role="alert" className="pl-3.5 text-xs text-destructive-foreground">
+          {tx(access.error)}
+        </p>
+      ) : access.problem ? (
+        <p className="pl-3.5 text-xs text-warning-foreground">{tx(access.problem)}</p>
+      ) : null}
+      {access.lockMessage ? (
+        <p className="pl-3.5 text-xs text-muted-foreground">{access.lockMessage}</p>
+      ) : !access.canManage ? (
+        <p className="pl-3.5 text-xs text-muted-foreground">
+          {tx("Changing this needs Manage access on this machine.")}
+        </p>
+      ) : null}
+    </>
   );
 }
