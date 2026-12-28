@@ -56,6 +56,19 @@ const onClose = vi.fn();
 const button = (text: string) =>
   [...document.querySelectorAll("button")].find((each) => each.textContent === text);
 const press = (text: string) => act(async () => button(text)!.click());
+const pressEscape = () =>
+  act(async () => {
+    (document.activeElement ?? document.body).dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+  });
+const clickBeside = () =>
+  act(async () => {
+    const backdrop = document.querySelector<HTMLElement>('[data-slot="dialog-backdrop"]')!;
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+      backdrop.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+    }
+  });
 const card = () => document.querySelector<HTMLElement>("[data-card]");
 const discards = () => state.install.mock.calls.filter(([call]) => call.input.discard === true);
 const open = () =>
@@ -111,20 +124,68 @@ it("has it taken away once when declined, says so and closes", async () => {
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
-it("says a declined mod stays pending when its folder could not go", async () => {
+it("claims no state for a declined mod the machine kept", async () => {
+  // Approved or turned off in Settings while the notice was open: the folder stays.
   state.install.mockResolvedValueOnce(review({ saved: true, created: true }));
   state.install.mockResolvedValueOnce(answer({ status: "discarded", name: SLUG, removed: false }));
   await open();
   await press("Decline");
-  expect(state.toast).toHaveBeenCalledWith(
-    expect.objectContaining({
-      description:
-        "It stays pending and does not run. You can still approve it in Settings > Mods.",
-    }),
-  );
+  expect(state.toast).toHaveBeenCalledTimes(1);
+  expect(state.toast).toHaveBeenCalledWith({
+    type: "info",
+    title: `${SLUG} was kept`,
+    description: "Its files were left in your mods folder. Check its status in Settings > Mods.",
+  });
   expect(discards()).toHaveLength(1);
   expect(onClose).toHaveBeenCalledTimes(1);
 });
+
+it("says the files are still there when the machine could not be asked to remove them", async () => {
+  state.install.mockResolvedValueOnce(review({ saved: true, created: true }));
+  state.install.mockResolvedValueOnce(
+    AsyncResult.failure(Cause.fail(new Error("The connection was lost."))),
+  );
+  await open();
+  await press("Decline");
+  expect(state.toast).toHaveBeenCalledTimes(1);
+  expect(state.toast).toHaveBeenCalledWith({
+    type: "error",
+    title: `${SLUG} could not be removed`,
+    description:
+      "This machine could not be asked to remove its files, so they are still in your mods folder. Check its status in Settings > Mods.",
+  });
+  expect(discards()).toHaveLength(1);
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+// The two ways a dialog closes without a button.
+const DISMISSALS: Array<[string, () => Promise<void>]> = [
+  ["Escape", pressEscape],
+  ["a click beside it", clickBeside],
+];
+
+it.each(DISMISSALS)(
+  "has a folder the link made taken away once when closed by %s",
+  async (_name, dismiss) => {
+    state.install.mockResolvedValueOnce(review({ saved: true, created: true }));
+    await open();
+    await dismiss();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(discards()).toEqual([[DISCARD]]);
+  },
+);
+
+it.each(DISMISSALS)(
+  "takes nothing away when a replaced folder's notice is closed by %s",
+  async (_name, dismiss) => {
+    state.install.mockResolvedValueOnce(review({ saved: true }));
+    await open();
+    await dismiss();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(discards()).toEqual([]);
+    expect(state.install).toHaveBeenCalledTimes(1);
+  },
+);
 
 it("approves the card's name and hash and then takes nothing away", async () => {
   state.install.mockResolvedValueOnce(review({ saved: true, created: true }));

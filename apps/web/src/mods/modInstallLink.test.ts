@@ -50,9 +50,17 @@ describe("the notice of a mod install link", () => {
       tone: "info",
       text: "Its files were removed from your mods folder again.",
     });
-    assert.deepInclude(of(false), {
-      text: "It stays pending and does not run. You can still approve it in Settings > Mods.",
+    // Kept because a person approved it, turned it off or changed it: nothing
+    // is claimed about a state only the machine knows.
+    const kept = of(false);
+    assert.deepInclude(kept, {
+      tone: "info",
+      title: "pr-board was kept",
+      text: "Its files were left in your mods folder. Check its status in Settings > Mods.",
     });
+    if (kept.kind === "message") {
+      assert.notMatch(`${kept.title} ${kept.text}`, /not installed|pending|does not run/u);
+    }
   });
 
   it("asks before another mod of the name is replaced, with both hashes", () => {

@@ -79,13 +79,15 @@ export function modInstallView(result: ModInstallLinkResult): ModInstallView {
         showInSettings: result.name,
       };
     case "discarded":
+      // Kept for a reason only the machine knows: a person approved it, turned
+      // it off or changed it meanwhile, so nothing is said about its state.
       return {
         kind: "message",
         tone: "info",
-        title: `${result.name} was not installed`,
+        title: result.removed ? `${result.name} was not installed` : `${result.name} was kept`,
         text: result.removed
           ? "Its files were removed from your mods folder again."
-          : "It stays pending and does not run. You can still approve it in Settings > Mods.",
+          : "Its files were left in your mods folder. Check its status in Settings > Mods.",
       };
     case "refused":
       return {
@@ -96,6 +98,14 @@ export function modInstallView(result: ModInstallLinkResult): ModInstallView {
       };
   }
 }
+
+/** The machine could not be asked to take a declined mod's folder away, so it is still there. */
+export const modDiscardFailedView = (name: string): ModInstallView => ({
+  kind: "message",
+  tone: "error",
+  title: `${name} could not be removed`,
+  text: "This machine could not be asked to remove its files, so they are still in your mods folder. Check its status in Settings > Mods.",
+});
 
 /** A link waiting for its notice: the same mod at the same hash is asked about once. */
 export function queueModLink<

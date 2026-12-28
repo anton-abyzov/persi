@@ -38,6 +38,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { ModApprovalCard } from "./ModApprovalCard";
 import {
   type ModInstallAnswer,
+  modDiscardFailedView,
   modInstallCardItem,
   modInstallView,
   type ModInstallView,
@@ -135,7 +136,19 @@ export function ModInstallNotice(props: {
         // Declined: the folder this link made goes, and the notice says what
         // became of it instead of leaving a card for a mod that is gone.
         discarded.current = true;
-        show(await ask({ slug, sha256, discard: true }));
+        const result = await install({ environmentId, input: { slug, sha256, discard: true } });
+        if (result._tag === "Success") {
+          show(
+            result.value.status === "discarded"
+              ? modInstallView(result.value)
+              : modDiscardFailedView(slug),
+          );
+        } else if (isAtomCommandInterrupted(result)) {
+          show(null);
+        } else {
+          // The files were saved and are still there: never "nothing was saved".
+          show(modDiscardFailedView(slug));
+        }
         return null;
       }
       setAnswer("declined");

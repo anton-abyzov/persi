@@ -13,6 +13,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import { refusesOwnerOnlyRpc, requiredScopeForRpcMethod } from "../auth/RpcAuthorization.ts";
@@ -138,6 +139,10 @@ const withMachine = <A, E>(
     readonly projects?: Readonly<Record<string, Seeds>>;
     /** Runs inside a save, as its files are staged: after the folder was looked at the first time. */
     readonly whileStaging?: (modsDir: string) => Effect.Effect<void>;
+    /** Whether moving staged files into place fails now, as on a disk that refuses it. */
+    readonly failMove?: () => boolean;
+    /** Called each time windows are told to list the mods again. */
+    readonly onNotify?: () => void;
   },
   body: (machine: Machine) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
 ) =>
@@ -201,7 +206,17 @@ const withMachine = <A, E>(
     }).pipe(
       Effect.provide(
         StudioMods.layer.pipe(
-          Layer.provide(ModsWatcher.layerSilent),
+          Layer.provide(
+            Layer.succeed(
+              ModsWatcher.ModsWatcher,
+              ModsWatcher.ModsWatcher.of({
+                changes: Stream.empty,
+                notify: Effect.sync(() => input.onNotify?.()),
+                watch: () => Effect.void,
+                sync: () => Effect.void,
+              }),
+            ),
+          ),
           Layer.provide(ProjectMods.layerOf(projects)),
           Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
           Layer.provide(
@@ -212,6 +227,10 @@ const withMachine = <A, E>(
                   ? input.whileStaging(modsDir)
                   : Effect.void
                 ).pipe(Effect.andThen(fs.makeDirectory(target, options))),
+              rename: (from, to) =>
+                input.failMove?.() === true && path.basename(from).startsWith(".proposal-")
+                  ? Effect.fail(new Error("EACCES: permission denied") as never)
+                  : fs.rename(from, to),
             }),
           ),
         ),
@@ -1063,6 +1082,48 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
           }),
       );
     });
+  });
+
+  it.effect("has windows list again when a write fails after the approval record went", () => {
+    const mine = filesOf(
+      { name: SLUG, version: "0.9.0", main: "register.js" },
+      `${MODULE}// my own edits\n`,
+    );
+    let failMove = false;
+    let notified = 0;
+    return withMachine(
+      {
+        failMove: () => failMove,
+        onNotify: () => {
+          notified += 1;
+        },
+      },
+      (machine) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          // Approved at the link's contents, then edited: the record names the link's hash.
+          yield* machine.install(LINK, serving(MOD).fetcher);
+          yield* machine.mods.approve({ name: SLUG, sha256: MOD.sha256 });
+          yield* fs.writeFileString(path.join(machine.modsDir, SLUG, "mod.json"), mine.manifest);
+          yield* fs.writeFileString(path.join(machine.modsDir, SLUG, "register.js"), mine.source);
+          // The link again, agreed to: the record is dropped, then the disk refuses the move.
+          failMove = true;
+          const before = notified;
+          const failure = yield* machine
+            .install({ ...LINK, replace: mine.sha256 }, serving(MOD).fetcher)
+            .pipe(Effect.flip);
+          failMove = false;
+          assert.strictEqual(failure.detail, "Could not write the mod's files.");
+          assert.strictEqual(notified, before + 1);
+          // No leftover of the save, and the place for the next link is free.
+          assert.deepEqual(
+            (yield* machine.entries).filter((entry) => entry.startsWith(".")),
+            [],
+          );
+          assert.isTrue(machine.state.enter(0));
+        }),
+    );
   });
 
   it.effect("gives its place back when a link's call is interrupted", () =>

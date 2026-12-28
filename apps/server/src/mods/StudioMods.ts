@@ -835,6 +835,10 @@ const make = Effect.gen(function* () {
         }).pipe(
           Effect.ensuring(fs.remove(staging, { recursive: true, force: true }).pipe(Effect.ignore)),
           Effect.mapError(proposalFailure),
+          // The record went and the write then failed outright: windows list again.
+          Effect.tapError(() =>
+            approvalForgotten && shared === null ? watcher.notify : Effect.void,
+          ),
         );
         const written = yield* write;
         if (existingChanged || written.problems.length > 0 || written.sha256 === null) {
