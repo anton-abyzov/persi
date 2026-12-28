@@ -6377,4 +6377,5 @@ export const de: PhraseCatalog = {
     "Persi braucht auf diesem Mac {permission}, bevor er gesteuert werden kann.",
   "Turn on…": "Einschalten…",
   "Open Screen sharing": "Bildschirmfreigabe öffnen",
+  "{device} wants to control this Mac": "{device} möchte diesen Mac steuern",
 };

@@ -6268,4 +6268,58 @@ export const ru: PhraseCatalog = {
   "Permission required": "Требуется разрешение",
   "Existing copies on {machine} have not been checked yet.":
     "Существующие копии на {machine} ещё не проверены.",
+  "Screen sharing:": "Общий экран:",
+  "You can't view {machine}'s screen yet": "Пока нельзя посмотреть экран {machine}",
+  "Remind me on {machine}": "Напомнить на {machine}",
+  "Screen sharing is off there. It is turned on at {machine}, with Touch ID or the password.":
+    "Общий экран там выключен. Его включают на {machine} с помощью Touch ID или пароля.",
+  "Persi needs Screen Recording there. At {machine}, allow it in System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen Persi.":
+    "Persi там нужна «Запись экрана». На {machine} разрешите её в разделе «Системные настройки > Конфиденциальность и безопасность > Запись экрана и системного аудио», затем закройте и снова откройте Persi.",
+  "Persi is not open on {machine}. Open it there.":
+    "Persi не открыт на {machine}. Откройте его там.",
+  "Update Persi there.": "Обновите Persi там.",
+  "Connect a display there.": "Подключите там дисплей.",
+  "Go back to your own session there.": "Вернитесь там в свой сеанс.",
+  "Sign in there.": "Войдите там в систему.",
+  "Screen sharing is off on {machine}.": "Общий экран на {machine} выключен.",
+  "Screen sharing is not running on {machine}.": "Общий экран на {machine} не работает.",
+  "{machine} cannot show its screen right now.": "{machine} сейчас не может показать свой экран.",
+  "No display is connected to {machine}.": "К {machine} не подключён дисплей.",
+  "Another session is in front on {machine}.": "На {machine} сейчас активен другой сеанс.",
+  "{machine} is at its login screen.": "На {machine} открыт экран входа.",
+  "Reminder waiting on {machine}": "Напоминание ждёт на {machine}",
+  "Nobody has seen it yet.": "Его ещё никто не видел.",
+  "Seen on {machine}": "Просмотрено на {machine}",
+  "Persi showed it there just now.": "Persi только что показал его там.",
+  "Update Persi on {machine} first": "Сначала обновите Persi на {machine}",
+  "It got one macOS notification, which may not show. A newer Persi keeps the reminder in its window.":
+    "Туда пришло одно уведомление macOS, и оно могло не показаться. Более новая версия Persi держит напоминание в своём окне.",
+  "Persi is not open on {machine}": "Persi не открыт на {machine}",
+  "The reminder will show when it opens.": "Напоминание появится, когда он откроется.",
+  "Persi is not open on {machine}.": "Persi не открыт на {machine}.",
+  "{machine} cannot show a reminder": "{machine} не может показать напоминание",
+  "Turn screen sharing on at that machine.": "Включите общий экран на той машине.",
+  "Persi on {machine} did not answer": "Persi на {machine} не ответил",
+  "You can remind it again now.": "Напомнить снова можно уже сейчас.",
+  "Already asked. You can remind {machine} again in 1 minute.":
+    "Запрос уже отправлен. Напомнить на {machine} снова можно через 1 минуту.",
+  "Already asked. You can remind {machine} again in {minutes} minutes.":
+    "Запрос уже отправлен. Напомнить на {machine} снова можно через {minutes} мин.",
+  "Update Persi on {machine} first.": "Сначала обновите Persi на {machine}.",
+  "{machine} is already set up.": "На {machine} уже всё настроено.",
+  "This device is not on {machine}'s approved list.":
+    "Этого устройства нет в списке одобренных на {machine}.",
+  "Could not reach {machine}.": "Не удалось связаться с {machine}.",
+  "Sent {time}. Nobody has seen it yet.": "Отправлено: {time}. Его ещё никто не видел.",
+  "Shown in Persi at {time}.": "Показано в Persi: {time}.",
+  "{device} wants to view this Mac's screen": "{device} хочет посмотреть экран этого Mac",
+  "Screen sharing is off here. Turning it on asks for Touch ID or your password.":
+    "Общий экран здесь выключен. Чтобы включить его, понадобится Touch ID или ваш пароль.",
+  "Persi needs Screen Recording on this Mac before its screen can be shown.":
+    "Чтобы показать экран этого Mac, Persi нужна «Запись экрана».",
+  "Persi needs {permission} on this Mac before it can be controlled.":
+    "Чтобы этим Mac можно было управлять, Persi нужно разрешение «{permission}».",
+  "Turn on…": "Включить…",
+  "Open Screen sharing": "Открыть «Общий экран»",
+  "{device} wants to control this Mac": "{device} хочет управлять этим Mac",
 };

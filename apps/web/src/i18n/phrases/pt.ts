@@ -6270,4 +6270,59 @@ export const pt: PhraseCatalog = {
   "Permission required": "Permissão necessária",
   "Existing copies on {machine} have not been checked yet.":
     "As cópias existentes em {machine} ainda não foram verificadas.",
+  "Screen sharing:": "Compartilhamento de tela:",
+  "You can't view {machine}'s screen yet": "Você ainda não pode ver a tela de {machine}",
+  "Remind me on {machine}": "Lembrar em {machine}",
+  "Screen sharing is off there. It is turned on at {machine}, with Touch ID or the password.":
+    "O compartilhamento de tela está desativado lá. Ele é ativado em {machine}, com Touch ID ou a senha.",
+  "Persi needs Screen Recording there. At {machine}, allow it in System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen Persi.":
+    "O Persi precisa de Gravação de Tela lá. Em {machine}, permita em Ajustes do Sistema > Privacidade e Segurança > Gravação de Tela e Áudio do Sistema, depois encerre e reabra o Persi.",
+  "Persi is not open on {machine}. Open it there.":
+    "O Persi não está aberto em {machine}. Abra-o lá.",
+  "Update Persi there.": "Atualize o Persi lá.",
+  "Connect a display there.": "Conecte uma tela lá.",
+  "Go back to your own session there.": "Volte para a sua própria sessão lá.",
+  "Sign in there.": "Inicie sessão lá.",
+  "Screen sharing is off on {machine}.": "O compartilhamento de tela está desativado em {machine}.",
+  "Screen sharing is not running on {machine}.":
+    "O compartilhamento de tela não está em execução em {machine}.",
+  "{machine} cannot show its screen right now.": "{machine} não pode mostrar a tela agora.",
+  "No display is connected to {machine}.": "Nenhuma tela está conectada a {machine}.",
+  "Another session is in front on {machine}.": "Outra sessão está em primeiro plano em {machine}.",
+  "{machine} is at its login screen.": "{machine} está na tela de início de sessão.",
+  "Reminder waiting on {machine}": "Lembrete aguardando em {machine}",
+  "Nobody has seen it yet.": "Ninguém viu ainda.",
+  "Seen on {machine}": "Visto em {machine}",
+  "Persi showed it there just now.": "O Persi acabou de mostrá-lo lá.",
+  "Update Persi on {machine} first": "Atualize primeiro o Persi em {machine}",
+  "It got one macOS notification, which may not show. A newer Persi keeps the reminder in its window.":
+    "A máquina recebeu uma única notificação do macOS, que pode não aparecer. Uma versão mais nova do Persi mantém o lembrete na janela.",
+  "Persi is not open on {machine}": "O Persi não está aberto em {machine}",
+  "The reminder will show when it opens.": "O lembrete vai aparecer quando ele abrir.",
+  "Persi is not open on {machine}.": "O Persi não está aberto em {machine}.",
+  "{machine} cannot show a reminder": "{machine} não pode mostrar um lembrete",
+  "Turn screen sharing on at that machine.": "Ative o compartilhamento de tela nessa máquina.",
+  "Persi on {machine} did not answer": "O Persi em {machine} não respondeu",
+  "You can remind it again now.": "Você já pode enviar o lembrete de novo.",
+  "Already asked. You can remind {machine} again in 1 minute.":
+    "Já foi pedido. Você pode enviar outro lembrete a {machine} em 1 minuto.",
+  "Already asked. You can remind {machine} again in {minutes} minutes.":
+    "Já foi pedido. Você pode enviar outro lembrete a {machine} em {minutes} minutos.",
+  "Update Persi on {machine} first.": "Atualize primeiro o Persi em {machine}.",
+  "{machine} is already set up.": "{machine} já está configurado.",
+  "This device is not on {machine}'s approved list.":
+    "Este dispositivo não está na lista de aprovados de {machine}.",
+  "Could not reach {machine}.": "Não foi possível acessar {machine}.",
+  "Sent {time}. Nobody has seen it yet.": "Enviado: {time}. Ninguém viu ainda.",
+  "Shown in Persi at {time}.": "Mostrado no Persi: {time}.",
+  "{device} wants to view this Mac's screen": "{device} quer ver a tela deste Mac",
+  "Screen sharing is off here. Turning it on asks for Touch ID or your password.":
+    "O compartilhamento de tela está desativado aqui. Para ativar, é preciso usar Touch ID ou a sua senha.",
+  "Persi needs Screen Recording on this Mac before its screen can be shown.":
+    "O Persi precisa de Gravação de Tela neste Mac para que a tela possa ser mostrada.",
+  "Persi needs {permission} on this Mac before it can be controlled.":
+    "O Persi precisa de {permission} neste Mac para que ele possa ser controlado.",
+  "Turn on…": "Ativar…",
+  "Open Screen sharing": "Abrir Compartilhamento de tela",
+  "{device} wants to control this Mac": "{device} quer controlar este Mac",
 };

@@ -22,10 +22,8 @@ export interface ScreenShareReminderModel {
 const OPEN_SETTINGS = { kind: "open-settings", label: "Open Screen sharing" } as const;
 
 export function screenShareReminderModel(ask: ScreenSharePendingAsk): ScreenShareReminderModel {
-  const title: ReadinessWords = {
-    text: "{device} wants to view this Mac's screen",
-    params: { device: ask.label },
-  };
+  const params = { device: ask.label };
+  const title: ReadinessWords = { text: "{device} wants to view this Mac's screen", params };
   switch (ask.missing) {
     case "off":
       return {
@@ -43,7 +41,8 @@ export function screenShareReminderModel(ask: ScreenSharePendingAsk): ScreenShar
       };
     case "control":
       return {
-        title,
+        // Only control is missing, so viewing already works.
+        title: { text: "{device} wants to control this Mac", params },
         body: {
           text: "Persi needs {permission} on this Mac before it can be controlled.",
           params: { permission: screenShareControlListName(ask.controlList) },

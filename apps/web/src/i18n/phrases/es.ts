@@ -6352,4 +6352,5 @@ export const es: PhraseCatalog = {
     "Persi necesita {permission} en este Mac para poder controlarlo.",
   "Turn on…": "Activar…",
   "Open Screen sharing": "Abrir Compartir pantalla",
+  "{device} wants to control this Mac": "{device} quiere controlar este Mac",
 };

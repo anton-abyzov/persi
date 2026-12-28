@@ -56,8 +56,11 @@ async function words(page, name) {
   return text;
 }
 
-/** Opens one scene on a fresh page, runs its checks, and reports what the page threw. */
-async function scene(name, query, run) {
+/**
+ * Opens one scene on a fresh page, runs its checks, and reports what the page threw. `now` stops
+ * the page's clock there.
+ */
+async function scene(name, query, run, now) {
   const context = await browser.newContext({
     viewport: { width: 1280, height: 420 },
     deviceScaleFactor: 2,
@@ -70,6 +73,7 @@ async function scene(name, query, run) {
   const errors = [];
   page.on("pageerror", (error) => errors.push(String(error)));
   try {
+    if (now !== undefined) await page.clock.setFixedTime(now);
     await page.goto(`${origin}/?${query}`);
     await page.locator("#root > *").first().waitFor();
     await run(page);
@@ -112,16 +116,20 @@ const answered = (page) =>
   check("lane: same classes as AppSidebarLayout", lane !== undefined && shell.includes(lane));
 }
 
+const WANTS_VIEW = "Work laptop wants to view this Mac's screen";
 const REMINDERS = {
   off: {
+    title: WANTS_VIEW,
     body: "Screen sharing is off here. Turning it on asks for Touch ID or your password.",
     action: ["turn-on", "Turn on…"],
   },
   screen_recording: {
+    title: WANTS_VIEW,
     body: "Persi needs Screen Recording on this Mac before its screen can be shown.",
     action: ["open-settings", "Open Screen sharing"],
   },
   control: {
+    title: "Work laptop wants to control this Mac",
     body: "Persi needs Accessibility on this Mac before it can be controlled.",
     action: ["open-settings", "Open Screen sharing"],
   },
@@ -135,7 +143,7 @@ for (const theme of ["light", "dark"]) {
       equal(
         `${name}: title names the device`,
         await reminder(page).locator("[data-slot=alert-title]").innerText(),
-        "Work laptop wants to view this Mac's screen",
+        want.title,
       );
       check(`${name}: says what is missing`, (await words(page, name)).includes(want.body));
       equal(
@@ -288,9 +296,9 @@ const fits = (page) =>
       .every((element) => element.scrollWidth <= element.clientWidth + 1),
   );
 
-const CANNOT_VIEW = "You can't view Studio Mac's screen yet";
 const OFF_THERE =
   "Screen sharing is off there. It is turned on at Studio Mac, with Touch ID or the password.";
+const NOT_OPEN = "Persi is not open on Studio Mac. Open it there.";
 const QUEUED = [
   "queued",
   "Reminder waiting on Studio Mac",
@@ -310,6 +318,18 @@ const CARDS = {
   },
   "ask-queued": { missing: OFF_THERE, steps: [], button: true, ask: QUEUED },
   "ask-shown": { missing: OFF_THERE, steps: [], button: true, ask: SHOWN },
+  // Persi is closed there and has no ask yet: that machine would keep one until Persi opens.
+  closed: { missing: NOT_OPEN, steps: [], button: true },
+  // A screen service has no window to remind in, so the card only says what to do there.
+  "linux-off": {
+    machine: "Office Linux",
+    missing: "Screen sharing is off on Office Linux.",
+    steps: [
+      "On Office Linux: turn on Screen sharing in Persi > Settings > Machines. It asks for the administrator password there.",
+      "On Office Linux: if there is no switch, install the latest Persi from the .deb package. The AppImage cannot share the screen.",
+    ],
+    button: false,
+  },
   // Persi is not open there: the kept reminder says so, and there is nobody to ask again.
   "ask-held": { steps: [], button: false, ask: HELD },
 };
@@ -319,7 +339,11 @@ for (const theme of ["light", "dark"]) {
     await scene(name, `scene=card&state=${state}&theme=${theme}`, async (page) => {
       await page.locator("[data-screen-share-readiness=missing]").waitFor();
       const text = await words(page, name);
-      check(`${name}: summary`, text.includes(CANNOT_VIEW), text);
+      check(
+        `${name}: summary`,
+        text.includes(`You can't view ${want.machine ?? "Studio Mac"}'s screen yet`),
+        text,
+      );
       equal(
         `${name}: one sentence`,
         await page.locator("[data-screen-share-missing]").allInnerTexts(),
@@ -351,6 +375,24 @@ for (const theme of ["light", "dark"]) {
   }
 }
 
+// The fixture's asks are from December 10, 2026: read that same day, the line needs no date.
+for (const [state, day, want] of [
+  ["ask-queued", "2026-12-10", "Sent 9:01 AM. Nobody has seen it yet."],
+  ["ask-shown", "2026-12-10", "Shown in Persi at 9:04 AM."],
+  ["ask-queued", "2026-12-11", "Sent Dec 10, 9:01 AM. Nobody has seen it yet."],
+]) {
+  const name = `time, ${state} on ${day}`;
+  await scene(
+    name,
+    `scene=card&state=${state}`,
+    async (page) => {
+      await askState(page).waitFor();
+      equal(name, (await lines(askState(page)))[1], want);
+    },
+    new Date(`${day}T09:30:00.000Z`),
+  );
+}
+
 /** Each answer to a press: the toast, and the card's line after it. */
 const PRESSES = {
   queued: {
@@ -362,16 +404,10 @@ const PRESSES = {
     ask: SHOWN,
   },
   held: {
+    state: "closed",
+    missing: NOT_OPEN,
     toast: ["info", "Persi is not open on Studio Mac", "The reminder will show when it opens."],
     ask: HELD,
-  },
-  cannot: {
-    machine: "Office Linux",
-    toast: [
-      "info",
-      "Office Linux cannot show a reminder",
-      "Turn screen sharing on at that machine.",
-    ],
   },
   no_answer: {
     toast: ["error", "Persi on Studio Mac did not answer", "You can remind it again now."],
@@ -403,46 +439,57 @@ const PRESSES = {
 };
 for (const [answer, want] of Object.entries(PRESSES)) {
   const name = `press, ${answer}`;
-  await scene(name, `scene=card&state=one-step&answer=${answer}`, async (page) => {
-    equal(
-      `${name}: button`,
-      await askButton(page).innerText(),
-      `Remind me on ${want.machine ?? "Studio Mac"}`,
-    );
-    const reads = await page.evaluate(() => window.fixture.calls.reads);
-    await askButton(page).click();
-    await drawn(page);
-    check(`${name}: waits for the answer`, await askButton(page).isDisabled());
-    const toast = page.locator("[data-fixture-toast]");
-    await toast.first().waitFor();
-    await page.waitForFunction((before) => window.fixture.calls.reads > before, reads);
-    await drawn(page);
-    equal(
-      `${name}: toast`,
-      [
-        await toast.getAttribute("data-fixture-toast"),
-        ...(await toast.locator("p").allInnerTexts()),
-      ],
-      want.toast,
-    );
-    equal(`${name}: asked once`, await page.evaluate(() => window.fixture.calls.asks), 1);
-    equal(
-      `${name}: line after it`,
-      (await askState(page).count())
-        ? [
-            await askState(page).getAttribute("data-screen-share-ask-state"),
-            ...(await lines(askState(page))),
-          ]
-        : [],
-      want.ask ?? [],
-    );
-    if (want.summary !== undefined) {
-      const shown = await page.locator("[data-screen-share-readiness=unknown]").innerText();
-      equal(`${name}: summary after it`, shown.trim(), want.summary);
-    } else if (want.ask?.[0] !== "held")
-      check(`${name}: may press again`, await askButton(page).isEnabled());
-    check(`${name}: fits its card`, await fits(page));
-  });
+  await scene(
+    name,
+    `scene=card&state=${want.state ?? "one-step"}&answer=${answer}`,
+    async (page) => {
+      equal(`${name}: button`, await askButton(page).innerText(), "Remind me on Studio Mac");
+      equal(
+        `${name}: line before it`,
+        await page.locator("[data-screen-share-missing]").innerText(),
+        want.missing ?? OFF_THERE,
+      );
+      const reads = await page.evaluate(() => window.fixture.calls.reads);
+      await askButton(page).click();
+      await drawn(page);
+      check(`${name}: waits for the answer`, await askButton(page).isDisabled());
+      const toast = page.locator("[data-fixture-toast]");
+      await toast.first().waitFor();
+      await page.waitForFunction((before) => window.fixture.calls.reads > before, reads);
+      await drawn(page);
+      equal(
+        `${name}: toast`,
+        [
+          await toast.getAttribute("data-fixture-toast"),
+          ...(await toast.locator("p").allInnerTexts()),
+        ],
+        want.toast,
+      );
+      equal(`${name}: asked once`, await page.evaluate(() => window.fixture.calls.asks), 1);
+      equal(
+        `${name}: line after it`,
+        (await askState(page).count())
+          ? [
+              await askState(page).getAttribute("data-screen-share-ask-state"),
+              ...(await lines(askState(page))),
+            ]
+          : [],
+        want.ask ?? [],
+      );
+      if (want.summary !== undefined) {
+        const shown = await page.locator("[data-screen-share-readiness=unknown]").innerText();
+        equal(`${name}: summary after it`, shown.trim(), want.summary);
+      } else if (want.ask?.[0] === "held") {
+        equal(`${name}: nobody to ask again`, await askButton(page).count(), 0);
+        equal(
+          `${name}: says it once`,
+          await page.locator("[data-screen-share-missing]").count(),
+          0,
+        );
+      } else check(`${name}: may press again`, await askButton(page).isEnabled());
+      check(`${name}: fits its card`, await fits(page));
+    },
+  );
 }
 
 await browser.close();

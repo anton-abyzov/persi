@@ -33,10 +33,16 @@ describe("screenShareReminderModel (2081)", () => {
     const settings = { kind: "open-settings", label: "Open Screen sharing" };
     const recording = screenShareReminderModel(ask({ missing: "screen_recording" }));
     expect(recording.body.text).toContain("Screen Recording");
+    expect(recording.title.text).toBe("{device} wants to view this Mac's screen");
     expect(recording.action).toEqual(settings);
     const control = screenShareReminderModel(
       ask({ missing: "control", controlList: "accessibility" }),
     );
+    // Viewing already works there.
+    expect(control.title).toEqual({
+      text: "{device} wants to control this Mac",
+      params: { device: "Work laptop" },
+    });
     expect(control.body.params).toEqual({ permission: "Accessibility" });
     expect(control.action).toEqual(settings);
     // An app that does not name the list still gets a sentence.

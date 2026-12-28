@@ -15,11 +15,11 @@ import { useTx, useT, useLocale } from "../../i18n";
 import { useServerConfigs } from "../../state/entities";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
-import { formatTime } from "../settings/machineWorkGrants.logic";
 import { askMachineToSetUp, readMachineReadiness } from "./screenShareBrowser";
 import {
   askSetupWords,
   askStateLine,
+  askTime,
   CANNOT_VIEW,
   machineReadinessModel,
   type MachineReadinessAnswer,
@@ -39,6 +39,7 @@ export function MachineScreenReadinessView({
   answer,
   machine,
   os,
+  readAt = 0,
   asking,
   onAsk,
 }: {
@@ -47,6 +48,8 @@ export function MachineScreenReadinessView({
   readonly machine: string;
   /** The machine's system, for when its answer names none. */
   readonly os?: string | undefined;
+  /** When `answer` was read, in epoch milliseconds: decides whether an ask was today. */
+  readonly readAt?: number;
   readonly asking: boolean;
   readonly onAsk: () => void;
 }) {
@@ -54,9 +57,7 @@ export function MachineScreenReadinessView({
   if (answer === undefined) return null;
   const model = machineReadinessModel(answer, machine, os);
   const asked =
-    model.tone === "missing"
-      ? askStateLine(answer, machine, (at) => formatTime(new Date(at).toISOString()))
-      : null;
+    model.tone === "missing" ? askStateLine(answer, machine, (at) => askTime(at, readAt)) : null;
   return (
     <div className="flex min-w-0 flex-col gap-1 text-xs" data-screen-share-readiness={model.tone}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -122,6 +123,7 @@ export function MachineScreenReadiness({
   const capability = environment?.capabilities;
   const shares = capability?.screenShare === true;
   const [answer, setAnswer] = useState<MachineReadinessAnswer | undefined>(undefined);
+  const [readAt, setReadAt] = useState(0);
   const [asking, setAsking] = useState(false);
   /** Reads at once after an ask was answered, so the card shows where it stands. */
   const readAfterAsk = useRef(() => {});
@@ -146,6 +148,7 @@ export function MachineScreenReadiness({
           refused = next === "refused";
           if (gone) return;
           setAnswer(next);
+          setReadAt(Date.now());
           if (again) {
             again = false;
             refresh();
@@ -207,6 +210,7 @@ export function MachineScreenReadiness({
         answer={answer}
         machine={name}
         os={environment?.platform.os}
+        readAt={readAt}
         asking={asking}
         onAsk={ask}
       />

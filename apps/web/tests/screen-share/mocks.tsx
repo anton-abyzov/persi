@@ -14,8 +14,8 @@ import type {
 
 const params = new URLSearchParams(location.search);
 const answerKind = params.get("answer") ?? "queued";
-/** A screen service has no window to remind in, so that answer comes from a Linux machine. */
-const linux = answerKind === "cannot";
+const state = params.get("state") ?? "one-step";
+const linux = state === "linux-off";
 export const MACHINE = linux ? "Office Linux" : "Studio Mac";
 
 const SENT = Date.parse("2026-12-10T09:01:00.000Z");
@@ -42,8 +42,8 @@ const CLOSED: ScreenShareMachineReadiness = {
   app: "not_running",
   supported: false,
   enabled: false,
-  ask: HELD,
 };
+const CLOSED_HELD: ScreenShareMachineReadiness = { ...CLOSED, ask: HELD };
 const LINUX_OFF: ScreenShareMachineReadiness = {
   app: "attached",
   supported: true,
@@ -59,9 +59,11 @@ const LINUX_OFF: ScreenShareMachineReadiness = {
 };
 
 const STATES: Record<string, MachineReadinessAnswer> = {
-  "one-step": linux ? LINUX_OFF : OFF,
+  "one-step": OFF,
   "two-steps": { ...OFF, readiness: mac(false) },
-  "ask-held": CLOSED,
+  closed: CLOSED,
+  "linux-off": LINUX_OFF,
+  "ask-held": CLOSED_HELD,
   "ask-queued": { ...OFF, ask: QUEUED },
   "ask-shown": { ...OFF, ask: SHOWN },
 };
@@ -73,8 +75,7 @@ const ANSWERS: Record<
 > = {
   queued: { result: { asked: true, delivery: "queued" }, after: { ...OFF, ask: QUEUED } },
   shown: { result: { asked: true, delivery: "shown" }, after: { ...OFF, ask: SHOWN } },
-  held: { result: { asked: false, reason: "not_running", delivery: "held" }, after: CLOSED },
-  cannot: { result: { asked: false, reason: "not_running", delivery: "cannot" } },
+  held: { result: { asked: false, reason: "not_running", delivery: "held" }, after: CLOSED_HELD },
   no_answer: { result: { asked: false, reason: "not_running", delivery: "no_answer" } },
   too_soon: {
     result: { asked: false, reason: "too_soon", retryInMs: 7 * 60_000 },
@@ -86,7 +87,7 @@ const ANSWERS: Record<
   not_connected: { result: null, after: "unreachable" },
 };
 
-let readiness: MachineReadinessAnswer = STATES[params.get("state") ?? "one-step"]!;
+let readiness: MachineReadinessAnswer = STATES[state]!;
 
 /** Read by verify.mjs. */
 export const calls = { reads: 0, asks: 0 };

@@ -1,7 +1,7 @@
 // The screen sharing reminder and the asking card's screen line (increment 2081), on synthetic
 // data. Query:
 //   ?scene=reminder&missing=off|screen_recording|control|none&turnOn=accept|refuse|same&covered=1
-//   ?scene=card&state=one-step|two-steps|ask-held|ask-queued|ask-shown&answer=<see mocks.tsx>
+//   ?scene=card&state=one-step|two-steps|closed|linux-off|ask-held|ask-queued|ask-shown&answer=<see mocks.tsx>
 //   &theme=light|dark
 // verify.mjs presses the buttons, asserts the text and the calls, and screenshots the scenes.
 import {

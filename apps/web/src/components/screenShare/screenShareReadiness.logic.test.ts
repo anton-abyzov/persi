@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   askSetupWords,
   askStateLine,
+  askTime,
   machineReadinessModel,
   readinessWithoutAsking,
 } from "./screenShareReadiness.logic";
@@ -75,7 +76,7 @@ describe("machineReadinessModel (1519)", () => {
       MACHINE,
     );
     expect(closed.steps.map(fill)).toEqual(["On Mac Studio: open Persi."]);
-    expect(closed.askable).toBe(false);
+    expect(closed.askable).toBe(true);
     expect(machineReadinessModel(attached({ supported: false }), MACHINE).summary.text).toContain(
       "cannot share",
     );
@@ -119,6 +120,26 @@ describe("one missing step (2081)", () => {
   });
 });
 
+describe("reminding a machine whose Persi is closed (2081)", () => {
+  const closed = { app: "not_running", supported: false, enabled: false } as const;
+  const askable = (over: Partial<ScreenShareMachineReadiness> = {}, os = "darwin") =>
+    machineReadinessModel({ ...closed, ...over }, MACHINE, os).askable;
+
+  it("offers it on a Mac until that machine has an ask", () => {
+    expect(askable()).toBe(true);
+    expect(askable({ ask: { state: "held", at: 1 } })).toBe(false);
+    expect(askable({ ask: { state: "queued", at: 1 } })).toBe(false);
+    expect(askable({ ask: { state: "shown", at: 1, seenAt: 2 } })).toBe(false);
+  });
+
+  it("does not offer it to a Linux machine or while the app connects", () => {
+    expect(askable({}, "linux")).toBe(false);
+    expect(askable({ platform: "linux" })).toBe(false);
+    expect(askable({ app: "connecting" })).toBe(false);
+    expect(askable({ app: "connecting" }, "linux")).toBe(false);
+  });
+});
+
 describe("a Linux machine's readiness (2018)", () => {
   const linux = (
     readiness: Partial<ScreenShareReadiness> = {},
@@ -147,9 +168,12 @@ describe("a Linux machine's readiness (2018)", () => {
     }
   });
 
-  it("offers the reminder only where that machine would not answer nothing_missing (2081)", () => {
-    expect(linux({}, { enabled: false }).askable).toBe(true);
+  it("offers no reminder, which has no window to show in, and says what to do there (2081)", () => {
+    const off = linux({}, { enabled: false });
+    expect(off.askable).toBe(false);
+    expect(fill(off.steps[0]!)).toContain("On tower: turn on Screen sharing in Persi");
     expect(linux({}, { enabled: false, supported: false }).askable).toBe(false);
+    expect(linux({ reason: "no_display" }).askable).toBe(false);
   });
 
   it("keeps its reason when the screen cannot be viewed (2081)", () => {
@@ -269,6 +293,30 @@ describe("askStateLine (2081)", () => {
     ]);
     expect(line()).toBeNull();
     expect(askStateLine("unreachable", MACHINE, String)).toBeNull();
+  });
+});
+
+describe("askTime (2081)", () => {
+  // Local times, so this holds in every time zone.
+  const now = new Date(2026, 11, 10, 9, 30).getTime();
+  const at = (day: number, hour: number, minute: number) =>
+    askTime(new Date(2026, 11, day, hour, minute).getTime(), now, "en-US").replace(/\s/gu, " ");
+
+  it("is only the time today", () => {
+    expect(at(10, 9, 2)).toBe("9:02 AM");
+    expect(at(10, 0, 0)).toBe("12:00 AM");
+  });
+
+  it("names the day otherwise, even less than 24 hours ago", () => {
+    expect(at(9, 23, 59)).toBe("Dec 9, 11:59 PM");
+    expect(at(9, 9, 30)).toBe("Dec 9, 9:30 AM");
+  });
+
+  it("does not take the same day of another month or year for today", () => {
+    const other = (year: number, month: number) =>
+      askTime(new Date(year, month, 10, 9, 2).getTime(), now, "en-US");
+    expect(other(2026, 10)).toContain("Nov 10");
+    expect(other(2025, 11)).toContain("Dec 10");
   });
 });
 

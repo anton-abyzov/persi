@@ -81,7 +81,7 @@ function linuxReadinessModel(
   const missing = (
     reason: string,
     steps: ReadonlyArray<string>,
-    { fix, askable = false }: { readonly fix?: string; readonly askable?: boolean } = {},
+    { fix }: { readonly fix?: string } = {},
   ): MachineReadinessModel => ({
     tone: "missing",
     summary: { text: viewing ? reason : CANNOT_VIEW, params: at },
@@ -90,7 +90,8 @@ function linuxReadinessModel(
       text,
       params: at,
     })),
-    askable,
+    // Its screen service has no window to remind in: the relay could only answer "cannot".
+    askable: false,
   });
   const reason = ready?.reason ?? answer.reason;
   if (answer.app !== "attached" || !answer.supported || !answer.enabled || reason === "service_off")
@@ -102,12 +103,6 @@ function linuxReadinessModel(
         "On {machine}: turn on Screen sharing in Persi > Settings > Machines. It asks for the administrator password there.",
         "On {machine}: if there is no switch, install the latest Persi from the .deb package. The AppImage cannot share the screen.",
       ],
-      {
-        // A service that cannot share has nothing a reminder could fix: that machine would answer
-        // "already set up".
-        askable:
-          answer.app === "attached" && answer.supported && ready !== undefined && !answer.enabled,
-      },
     );
   if (ready === undefined)
     return {
@@ -228,7 +223,9 @@ export function machineReadinessModel(
         answer.ask?.state === "held"
           ? []
           : [{ text: "Persi is not open on {machine}. Open it there.", params: at }],
-      askable: false,
+      // The server there keeps an ask for 24 hours and hands it over when Persi opens. One it
+      // already has needs no second.
+      askable: answer.ask === undefined,
     };
   if (answer.app === "connecting")
     return {
@@ -400,6 +397,20 @@ export function askSetupWords(result: AskSetupAnswer | null, machine: string): A
     case "nothing_missing":
       return words("info", "{machine} is already set up.");
   }
+}
+
+/**
+ * When something happened, for the card's ask line: only the time when `at` is on the same local
+ * day as `now`, else the date too. Both in epoch milliseconds; `locale` defaults to the browser's.
+ */
+export function askTime(at: number, now: number, locale?: string): string {
+  const then = new Date(at);
+  const today = then.toDateString() === new Date(now).toDateString();
+  return then.toLocaleString(locale, {
+    ...(today ? {} : { month: "short", day: "numeric" }),
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 /**
