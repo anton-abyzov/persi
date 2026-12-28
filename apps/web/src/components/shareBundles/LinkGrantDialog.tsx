@@ -10,6 +10,7 @@ import { connectAccountStateAtom } from "../../cloud/connectAccountState";
 import { useEnvironmentSessionState, useEnvironmentScope } from "../../state/session";
 import { usePrimaryCloudLinkState } from "../../cloud/primaryCloudLinkState";
 import { createEnvironmentRpcCommand } from "@specweave-studio/client-runtime/state/runtime";
+import { useNavigate } from "@tanstack/react-router";
 import {
   WS_METHODS,
   type EnvironmentId,
@@ -27,7 +28,7 @@ import {
   useState,
 } from "react";
 import { connectionAtomRuntime } from "../../connection/runtime";
-import { useTx } from "../../i18n";
+import { useTx, type TranslatePhrase } from "../../i18n";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import {
@@ -40,25 +41,41 @@ import {
 } from "../ui/dialog";
 import { codeOf, unwrap } from "./sharingModel";
 import { errors } from "./sharePreviewModel";
+import { WebLinksSetting } from "./WebLinksSetting";
 
 const grant = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "share:grant",
   tag: WS_METHODS.shareBundlesGrant,
 });
 export type LinkChannel = "private-link" | "public-link";
+/** "person" is a private link that allows copies, for one recipient who keeps it in Persi. */
+export type LinkMode = LinkChannel | "person";
+/** The one thing that stops a link on this machine now. Each has its own sentence and action. */
+export type LinkBlocker = "signed-out" | "no-access" | "offline" | "web-links-off" | "not-linked";
+function blockerText(blocker: LinkBlocker, tx: TranslatePhrase) {
+  return blocker === "signed-out"
+    ? tx("Sign in to Connect to create links.")
+    : blocker === "no-access"
+      ? tx("Settings access on this machine is required to create links.")
+      : blocker === "offline"
+        ? tx("This machine is offline.")
+        : blocker === "web-links-off"
+          ? tx("Web links is off on this machine. Choose a link to turn it on.")
+          : tx("This machine is not linked to Connect. Links are served through Connect.");
+}
 type Props = {
   environmentId: EnvironmentId;
-  channel: LinkChannel;
+  channel: LinkMode;
   title: string;
   enabled: boolean;
-  connectionHint: string | null;
+  blocker: LinkBlocker | null;
   prepare: () => Promise<{ bundleId: ShareBundleId; rootHash: string }>;
   onClose: () => void;
   onCreated: () => void;
   onStale?: ((code: "not_found" | "preview_mismatch") => void) | undefined;
 };
 type Origin = { environmentId: EnvironmentId; machine: string; relayManaged: boolean };
-type Receipt = Origin & { title: string; url: string; passcode?: string };
+type Receipt = Origin & { title: string; url: string; passcode?: string; person?: boolean };
 type GrantNotice = Receipt | (Origin & { warning: string });
 const ReceiptContext = createContext<{
   enqueue: (receipt: GrantNotice) => void;
@@ -232,6 +249,13 @@ function CopyReceipt({ result, onClose }: { result: Receipt; onClose: () => void
                   </div>
                 ),
             )}
+            {result.person && (
+              <p className="rounded-lg border bg-muted/40 p-3">
+                {tx(
+                  "They open the link in a browser and choose Open in Persi to keep a copy. In Persi they can also paste it under Settings > Integrations > Sharing > Receive from a link.",
+                )}
+              </p>
+            )}
             <p role="status">{copied}</p>
 
             {error && <p role="alert">{error}</p>}
@@ -249,14 +273,19 @@ export function LinkGrantDialog({
   channel,
   title,
   enabled,
-  connectionHint,
+  blocker,
   prepare,
   onClose,
   onCreated,
   onStale,
 }: Props) {
   const tx = useTx();
-  const [permission, setPermission] = useState<ShareGrantInput["permission"]>("view");
+  const navigate = useNavigate();
+  const person = channel === "person";
+  // A recipient's app only takes a link that allows copies.
+  const [permission, setPermission] = useState<ShareGrantInput["permission"]>(
+    person ? "copy" : "view",
+  );
   const [expires, setExpires] = useState(604800);
   const [typed, setTyped] = useState("");
   const [pending, setPending] = useState(false),
@@ -285,14 +314,17 @@ export function LinkGrantDialog({
     let granting = false;
     try {
       const target = await prepare();
-      if (!active.current) return;
+      if (!active.current) {
+        setError(tx("Connection lost. Try again."));
+        return;
+      }
       granting = true;
       const value = unwrap(
         await run({
           environmentId,
           input: {
             ...target,
-            channel,
+            channel: person ? "private-link" : channel,
             permission,
             expiresInSeconds: expires,
             ...(isPublic ? { confirmedTitle: typed } : {}),
@@ -305,6 +337,8 @@ export function LinkGrantDialog({
         title,
         url: value.url,
         ...(value.passcode ? { passcode: value.passcode } : {}),
+        // A view-only link offers the recipient no copy, so no steps for keeping one.
+        ...(person && permission === "copy" ? { person } : {}),
       });
       onClose();
       onCreated();
@@ -355,16 +389,49 @@ export function LinkGrantDialog({
     >
       <DialogPopup showCloseButton={!pending}>
         <DialogHeader>
-          <DialogTitle>{isPublic ? tx("Public link") : tx("Private link")}</DialogTitle>
+          <DialogTitle>
+            {person ? tx("Share with a person") : isPublic ? tx("Public link") : tx("Private link")}
+          </DialogTitle>
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-4 text-sm">
-            <bdi className="block font-medium [overflow-wrap:anywhere]">{title}</bdi>
+            <bdi className="block font-medium whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {title}
+            </bdi>
             <p className="rounded-lg border bg-muted/40 p-3">
-              {isPublic
-                ? tx("Anyone with the link can open it without a passcode.")
-                : tx("Only people with the link and passcode can open it.")}
+              {person
+                ? tx(
+                    "This makes a private link and a passcode. Send them to the person separately. Anyone with both can open it. Sending to a named Persi account is not available yet.",
+                  )
+                : isPublic
+                  ? tx("Anyone with the link can open it without a passcode.")
+                  : tx("Only people with the link and passcode can open it.")}
             </p>
+            {blocker === "web-links-off" ? (
+              <>
+                <WebLinksSetting environmentId={environmentId} enabled={false} disabled={pending} />
+                <p className="text-muted-foreground">
+                  {tx("Turning Web links on also resumes paused links on this machine.")}
+                </p>
+              </>
+            ) : blocker === "not-linked" ? (
+              <div className="space-y-2 rounded-xl border bg-card p-4" role="alert">
+                <p>{blockerText(blocker, tx)}</p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={pending}
+                  onClick={() => {
+                    onClose();
+                    void navigate({ to: "/settings/machines", search: { machine: environmentId } });
+                  }}
+                >
+                  {tx("Open Machines settings")}
+                </Button>
+              </div>
+            ) : (
+              blocker && <p role="alert">{blockerText(blocker, tx)}</p>
+            )}
             <fieldset disabled={pending} className="space-y-4">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="font-medium">
@@ -416,7 +483,6 @@ export function LinkGrantDialog({
                 </label>
               )}
             </fieldset>
-            {connectionHint && <p role="alert">{connectionHint}</p>}
             {error && (
               <p role="alert" className="text-destructive-foreground">
                 {error}
@@ -451,7 +517,7 @@ export function useLinkEnvironment(environmentId: EnvironmentId) {
   const pending = primary && linked === undefined && cloud.isPending;
   const setting = environment?.serverConfig?.settings.shareWebLinks;
   const serving = setting && (pending ? undefined : (linked ?? true));
-  return { environment, setting, linked, serving };
+  return { environment, setting, linked, serving, pending };
 }
 
 export function LinkActions({
@@ -461,50 +527,67 @@ export function LinkActions({
   onCreated,
   onStale,
   disabled = false,
+  person = false,
+  size = "sm",
 }: Pick<Props, "environmentId" | "title" | "prepare" | "onCreated" | "onStale"> & {
   disabled?: boolean;
+  /** Also offer "Share with a person". */
+  person?: boolean;
+  size?: "sm" | "default";
 }) {
   const tx = useTx();
-  const [channel, setChannel] = useState<LinkChannel | null>(null);
-  const { environment, setting, linked, serving } = useLinkEnvironment(environmentId);
+  const [channel, setChannel] = useState<LinkMode | null>(null);
+  const { environment, setting, linked, pending } = useLinkEnvironment(environmentId);
   const canGrant = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   // Do not issue a one-time passcode that the queue would immediately discard.
   const receipts = useContext(ReceiptContext);
   const account = useAtomValue(connectAccountStateAtom);
   const signedOut =
     account === "signed-out" && (receipts?.hostedStatic || environment?.relayManaged);
-  const connectionHint = signedOut
-    ? tx("Sign in to Connect to create links.")
-    : setting === false || linked === false
-      ? tx("Turn on Web links and connect this machine to Connect.")
-      : null;
-  const enabled = !!(
-    !signedOut &&
-    serving &&
-    canGrant &&
-    !disabled &&
-    environment?.connection.phase === "connected"
-  );
+  // Unknown is not a reason: settings or Connect state still loading says nothing yet.
+  const loading = setting === undefined || pending;
+  const blocker: LinkBlocker | null = signedOut
+    ? "signed-out"
+    : loading
+      ? null
+      : !canGrant
+        ? "no-access"
+        : environment?.connection.phase !== "connected"
+          ? "offline"
+          : setting === false
+            ? "web-links-off"
+            : linked === false
+              ? "not-linked"
+              : null;
+  const enabled = !disabled && !loading && blocker === null;
+  // Web links and the Connect link are fixed from the form, so those two still open it.
+  const canOpen =
+    !disabled && !loading && (enabled || blocker === "web-links-off" || blocker === "not-linked");
+  const modes: LinkMode[] = person
+    ? ["private-link", "public-link", "person"]
+    : ["private-link", "public-link"];
   return (
     <>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={!enabled}
-        onClick={() => setChannel("private-link")}
-      >
-        {tx("Private link")}
-      </Button>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={!enabled}
-        onClick={() => setChannel("public-link")}
-      >
-        {tx("Public link")}
-      </Button>
-      {connectionHint && (signedOut || (!disabled && canGrant)) && (
-        <span className="w-full text-start text-xs text-muted-foreground">{connectionHint}</span>
+      {modes.map((mode) => (
+        <Button
+          key={mode}
+          size={size}
+          variant="outline"
+          disabled={!canOpen}
+          onClick={() => setChannel(mode)}
+        >
+          {mode === "person"
+            ? tx("Share with a person")
+            : mode === "public-link"
+              ? tx("Public link")
+              : tx("Private link")}
+        </Button>
+      ))}
+      {/* Offline also takes the preview and the connection away, so it is said regardless. */}
+      {blocker && (blocker === "signed-out" || blocker === "offline" || !disabled) && (
+        <span data-link-hint="" className="w-full text-start text-xs text-muted-foreground">
+          {blockerText(blocker, tx)}
+        </span>
       )}
       {channel && (
         <LinkGrantDialog
@@ -514,7 +597,7 @@ export function LinkActions({
             channel,
             prepare,
             enabled,
-            connectionHint,
+            blocker,
             onCreated,
             onStale,
           }}

@@ -25,7 +25,14 @@ vi.mock("../../../state/session", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../state/session")>()),
   useEnvironmentScope: () => true,
 }));
-vi.mock("../../../state/environments", () => ({ usePrimaryEnvironmentId: () => "env" }));
+// The share dialog's link buttons read the machine and its Connect link; neither is known here.
+vi.mock("../../../state/environments", () => ({
+  usePrimaryEnvironmentId: () => "env",
+  useEnvironment: () => null,
+}));
+vi.mock("../../../cloud/primaryCloudLinkState", () => ({
+  usePrimaryCloudLinkState: () => ({ target: null, data: null, isPending: false }),
+}));
 vi.mock("../../../state/query", () => ({
   useEnvironmentQuery: () => ({
     data: { specweave: false, hub: null, folders: [], artifacts: [], reports: [pick.report] },

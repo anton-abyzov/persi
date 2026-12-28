@@ -37,6 +37,8 @@ const calls = vi.hoisted(() => ({
   personal: false,
 }));
 vi.mock("../../studio/shareBundles", () => ({ shareBundles: calls }));
+vi.mock("../../state/server", () => ({ serverEnvironment: { updateSettings: {} } }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => () => {} }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: { label?: string }) =>
     command.label === "share:grant" ? calls.grant : command,
@@ -248,10 +250,13 @@ it("orders the channels, cancels before freeze and saves exactly the confirmed p
       .map((b) => [b.textContent, b.disabled]),
   ).toEqual([
     ["Save as zip", false],
-    ["Private link", true],
-    ["Public link", true],
-    ["Share with a person", true],
+    ["Private link", false],
+    ["Public link", false],
+    ["Share with a person", false],
   ]);
+  // Web links is off: the reason names that alone, and each channel opens its form.
+  expect(host.textContent).toContain("Web links is off on this machine");
+  expect(host.textContent).not.toContain("connect this machine to Connect");
   calls.pick.mockResolvedValueOnce(null);
   await click("Save as zip");
   expect(calls.freeze).not.toHaveBeenCalled();
@@ -812,6 +817,41 @@ it("freezes one reviewed bundle and grants its exact root hash", async () => {
     bundleId: "frozen",
     rootHash: "reviewed",
   });
+});
+it("restores the selection after the only page is left out", async () => {
+  const page = {
+    kind: "html-render",
+    threadId: ThreadId.make("thread"),
+    attachmentId: "page",
+  } as const;
+  calls.preview.mockResolvedValue(
+    success({
+      ...data,
+      files: [],
+      pages: [{ attachmentId: "page", size: 10 }],
+      generated: [{ path: "page-1.html", role: "view", size: 10 }],
+    }),
+  );
+  await render(<ShareDialog {...target} items={[page]} />);
+  await click("Leave out");
+  expect(host.textContent).toContain("No files selected");
+  await click("Restore selection");
+  await next();
+  expect(button("Leave out").disabled).toBe(false);
+  expect(calls.preview.mock.calls.at(-1)![0].input.items).toEqual([page]);
+});
+it("undoes the change that broke the preview", async () => {
+  await render();
+  calls.preview.mockRejectedValueOnce({ code: "too_large" });
+  await click("Leave out");
+  await next();
+  expect(host.textContent).toContain("The bundle exceeds 4 GB.");
+  expect(button("Leave out").disabled).toBe(true);
+  await click("Undo the last change");
+  await next();
+  expect(host.textContent).not.toContain("The bundle exceeds 4 GB.");
+  expect(button("Leave out").disabled).toBe(false);
+  expect(calls.preview.mock.calls.at(-1)![0].input.choices.remove).toEqual([]);
 });
 it("blocks link creation on a preview conflict", async () => {
   calls.links = true;

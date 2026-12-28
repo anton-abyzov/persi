@@ -228,4 +228,19 @@ export const shareBundlesZh = {
   "Anthropic key": "Anthropic 密钥",
   "OpenAI key": "OpenAI 密钥",
   "Could not share these files. Try again.": "无法分享文件，请重试。",
+  "Settings access on this machine is required to create links.":
+    "创建链接需要此设备的设置访问权限。",
+  "Web links is off on this machine. Choose a link to turn it on.":
+    "此设备已关闭网页链接。选择一个链接即可开启。",
+  "This machine is not linked to Connect. Links are served through Connect.":
+    "此设备未关联到 Connect。链接通过 Connect 提供。",
+  "They open the link in a browser and choose Open in Persi to keep a copy. In Persi they can also paste it under Settings > Integrations > Sharing > Receive from a link.":
+    "对方在浏览器中打开链接并选择“Open in Persi”以保留副本。在 Persi 中，也可以将链接粘贴到 设置 > 集成 > 共享 > 通过链接接收。",
+  "This makes a private link and a passcode. Send them to the person separately. Anyone with both can open it. Sending to a named Persi account is not available yet.":
+    "这会创建一个私密链接和一个口令。请分别发送给对方。同时拥有两者的任何人都可以打开。暂不支持发送到指定的 Persi 账号。",
+  "Open Machines settings": "打开电脑设置",
+  "Restore selection": "恢复选择",
+  "Undo the last change": "撤销上次更改",
+  "Turning Web links on also resumes paused links on this machine.":
+    "开启网页链接后，此设备上已暂停的链接也会恢复。",
 };

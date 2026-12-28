@@ -239,4 +239,19 @@ export const shareBundlesPt = {
   "OpenAI key": "Chave de OpenAI",
   "Could not share these files. Try again.":
     "Não foi possível compartilhar os arquivos. Tente novamente.",
+  "Settings access on this machine is required to create links.":
+    "É preciso ter acesso às configurações desta máquina para criar links.",
+  "Web links is off on this machine. Choose a link to turn it on.":
+    "Os links da web estão desativados nesta máquina. Escolha um link para ativá-los.",
+  "This machine is not linked to Connect. Links are served through Connect.":
+    "Esta máquina não está vinculada ao Connect. Os links são servidos pelo Connect.",
+  "They open the link in a browser and choose Open in Persi to keep a copy. In Persi they can also paste it under Settings > Integrations > Sharing > Receive from a link.":
+    "A pessoa abre o link em um navegador e escolhe “Open in Persi” para guardar uma cópia. No Persi, ela também pode colá-lo em Configurações > Integrações > Compartilhamento > Receber por link.",
+  "This makes a private link and a passcode. Send them to the person separately. Anyone with both can open it. Sending to a named Persi account is not available yet.":
+    "Isso cria um link privado e um código de acesso. Envie os dois à pessoa separadamente. Quem tiver ambos pode abrir. O envio para uma conta Persi específica ainda não está disponível.",
+  "Open Machines settings": "Abrir configurações de Máquinas",
+  "Restore selection": "Restaurar seleção",
+  "Undo the last change": "Desfazer a última alteração",
+  "Turning Web links on also resumes paused links on this machine.":
+    "Ativar os links da web também retoma os links pausados nesta máquina.",
 };
