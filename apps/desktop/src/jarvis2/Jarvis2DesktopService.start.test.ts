@@ -561,7 +561,9 @@ describe("Jarvis2DesktopService IPC trust, helper path and start gates", () => {
         let approvalId: string | undefined;
         for (let i = 0; i < 200 && approvalId === undefined; i++) {
           approvalId = emittedEvents.find((e) => e.kind === "approval_needed")?.approval?.id;
-          if (approvalId === undefined) yield* Effect.promise(() => new Promise((r) => setTimeout(r, 10)));
+          if (approvalId === undefined)
+            // @effect-diagnostics-next-line globalTimers:off -- Test polling for a helper event, outside the service runtime.
+            yield* Effect.promise(() => new Promise((r) => setTimeout(r, 10)));
         }
         expect(approvalId).toBeDefined();
         const approve = yield* harness.call(IpcChannels.JARVIS2_APPROVE_ACTION_CHANNEL, {
@@ -647,6 +649,7 @@ describe("Jarvis2DesktopService IPC trust, helper path and start gates", () => {
           const stoppedNotice = () =>
             emittedEvents.some((e) => e.detail.includes("this Mac locked, slept or switched user"));
           for (let i = 0; i < 200 && !stoppedNotice(); i++) {
+            // @effect-diagnostics-next-line globalTimers:off -- Test polling for a helper event, outside the service runtime.
             yield* Effect.promise(() => new Promise((r) => setTimeout(r, 10)));
           }
           expect(stoppedNotice()).toBe(true);
@@ -690,12 +693,14 @@ describe("Jarvis2DesktopService IPC trust, helper path and start gates", () => {
         const harness = yield* bootService("grant", { refuseSpeak: true });
         const started = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: false });
         expect(started).toMatchObject({ ok: true });
+        // @effect-diagnostics-next-line globalDate:off -- Measures wall time for the no-stall check.
         const t0 = Date.now();
         const turn = yield* harness.call(IpcChannels.JARVIS2_RUN_TURN_CHANNEL, {
           transcript: "Open Notes",
         });
         expect(turn.ok).toBe(true);
         expect(harness.sentOps).toContain("speak");
+        // @effect-diagnostics-next-line globalDate:off -- Measures wall time for the no-stall check.
         expect(Date.now() - t0).toBeLessThan(2_000);
       }),
     ),

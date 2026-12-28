@@ -740,6 +740,7 @@ setInterval(() => {}, 1000);
         (err: Error) => err.message,
       );
       for (let i = 0; i < 200 && !NodeFS.existsSync(pidPath); i++) {
+        // @effect-diagnostics-next-line globalTimers:off -- Test polling for a child process, outside any Effect runtime.
         await new Promise((r) => setTimeout(r, 10));
       }
       const pid = Number(NodeFS.readFileSync(pidPath, "utf8"));
@@ -755,6 +756,7 @@ setInterval(() => {}, 1000);
       };
       expect(alive()).toBe(true);
       for (let i = 0; i < 400 && alive(); i++) {
+        // @effect-diagnostics-next-line globalTimers:off -- Test polling for a child process, outside any Effect runtime.
         await new Promise((r) => setTimeout(r, 10));
       }
       expect(alive()).toBe(false);
@@ -798,6 +800,7 @@ setInterval(() => {}, 1000);
         createLiveJarvis2Transport({ readSecret: async () => null, fetchImpl: hanging, signal })(request),
       ),
     );
+    // @effect-diagnostics-next-line globalTimers:off -- Test polling for a child process, outside any Effect runtime.
     await new Promise((resolve) => setTimeout(resolve, 10));
     await Effect.runPromise(Fiber.interrupt(fiber));
     expect(aborted).toBe(true);

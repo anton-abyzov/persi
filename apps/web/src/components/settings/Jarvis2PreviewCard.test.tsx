@@ -470,7 +470,7 @@ describe("Jarvis2PreviewCard", () => {
 
     function apiBridge(keySaved: boolean) {
       const base = makeMockBridge(true);
-      const setKey = vi.fn(async () => ({ ok: true as const, value: {} }));
+      const setKey = vi.fn(async (_slot: unknown, _key: unknown) => ({ ok: true as const, value: {} }));
       let provider: string = "openai-api";
       const saveConfig = vi.fn(async (patch: Readonly<Record<string, unknown>>) => {
         if (typeof patch.modelProvider === "string") provider = patch.modelProvider;
@@ -610,7 +610,7 @@ describe("Jarvis2PreviewCard", () => {
 
     it("adds key entry and removal for the selected cloud voice output slot", async () => {
       const base = makeMockBridge(true);
-      const setKey = vi.fn(async () => ({ ok: true as const, value: {} }));
+      const setKey = vi.fn(async (_slot: unknown, _key: unknown) => ({ ok: true as const, value: {} }));
       let ttsSaved = false;
       const bridge: DesktopJarvis2Bridge = {
         ...base.bridge,

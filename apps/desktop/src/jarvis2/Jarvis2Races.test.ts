@@ -120,7 +120,7 @@ describe("Jarvis 2 native helper process races", () => {
     const events: string[] = [];
     proc.onEvent((event) => events.push(event.event));
     proc.start();
-    expect(await proc.send({ id: "s1", op: "speak", text: "hi" })).toMatchObject({ ok: true });
+    expect(await proc.send({ id: "s1", op: "speak", text: "hi", voiceName: null })).toMatchObject({ ok: true });
     expect(events).toEqual(["speech_done"]);
     // The fake helper emits one more speech_done while answering the shutdown request.
     await proc.stop();
