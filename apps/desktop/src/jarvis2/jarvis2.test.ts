@@ -762,6 +762,11 @@ describe("Jarvis 2 desktop turn engine, voice coordinator, and platform adapters
             ownerBundleId: "com.apple.Safari",
           };
         },
+        elementUnderPointer: async () => ({
+          role: "AXWebArea",
+          ownerAppName: "Safari",
+          ownerBundleId: "com.apple.Safari",
+        }),
         executeAction: async () => {
           stepCount++;
           currentTitle = "Settings - Safari";

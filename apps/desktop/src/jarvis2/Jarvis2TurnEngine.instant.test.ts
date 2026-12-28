@@ -66,6 +66,16 @@ function harness(options: HarnessOptions = {}) {
         if (req.op === "open_persi") {
           return { event: "response", id: req.id, ok: true, detail: "focused:Persi" };
         }
+        if (req.op === "element_under_pointer") {
+          // The pointer rests over the frontmost app unless a test says otherwise.
+          return {
+            event: "response",
+            id: req.id,
+            ok: true,
+            detail: "ok",
+            element: { role: "AXWebArea", ownerAppName: front.appName, ownerBundleId: front.bundleId },
+          };
+        }
         return { event: "response", id: req.id, ok: true, detail: "ok" };
       },
     },
@@ -643,6 +653,49 @@ describe("Jarvis 2 partial stop, corrections and post-approval checks", () => {
     }
   });
 
+  it("an approved pointer move is rechecked, and an unreadable target never counts as unchanged", async () => {
+    const icon = { role: "AXDockItem", title: "Notes", ownerAppName: "Dock", ownerBundleId: "com.apple.dock" };
+    const swapped = { ...icon, title: "Trash" };
+    for (const after of ["same", "changed", "unreadable"] as const) {
+      let approved = false;
+      const h = harness({
+        plan: async () => ({
+          replyText: "",
+          actions: [{ id: "m", kind: "move_pointer", x: 40, y: 900, irreversibleHint: true }],
+        }),
+        elementAtPoint: async () =>
+          !approved || after === "same" ? icon : after === "changed" ? swapped : null,
+        approval: async () => {
+          approved = true;
+          return { approved: true, method: "physical_click" };
+        },
+      });
+      const outcome = await h.engine.handleUtterance("move the pointer to the notes icon");
+      expect(h.approvals, after).toHaveLength(1);
+      if (after === "same") {
+        expect(outcome.status, after).toBe("completed_planned");
+        expect(h.executed.map((a) => a.id), after).toEqual(["m"]);
+      } else {
+        expect(outcome.status, after).toBe("cancelled_screen_changed");
+        expect(h.executed, after).toEqual([]);
+      }
+    }
+
+    // Nothing read before or after approval is not proof the click target stayed the same.
+    const blind = harness({
+      plan: async () => ({
+        replyText: "",
+        actions: [{ id: "c", kind: "click", x: 10, y: 10, label: "Archive", irreversibleHint: true }],
+      }),
+      elementAtPoint: async () => null,
+      approval: async () => ({ approved: true, method: "physical_click" }),
+    });
+    expect((await blind.engine.handleUtterance("archive this message for me")).status).toBe(
+      "cancelled_screen_changed",
+    );
+    expect(blind.executed).toEqual([]);
+  });
+
   it("classifies a scroll with the app under the pointer, not only the frontmost app", async () => {
     const persiUnder = { role: "AXGroup", ownerAppName: "Persi", ownerBundleId: "com.specweave.studio" };
     const vaultUnder = { role: "AXList", ownerAppName: "1Password", ownerBundleId: "com.1password.1password" };
@@ -712,20 +765,30 @@ describe("Jarvis 2 partial stop, corrections and post-approval checks", () => {
     }
   });
 
-  it("a planned scroll falls back to the frontmost app when the pointer helper fails", async () => {
-    // Before the fix the helper error rejected the whole turn.
+  it("a scroll fails closed when the app under the pointer cannot be read", async () => {
     const failing = async (): Promise<Jarvis2NativeElementInfo | null> => {
       throw new Error("helper_timeout");
     };
-    const safari = harness({
-      elementUnderPointer: failing,
-      plan: async () => ({ replyText: "Scrolled.", actions: [{ id: "s", kind: "scroll", deltaY: -120 }] }),
-    });
-    const ok = await safari.engine.handleUtterance("scroll down and read the next part");
-    expect(ok.status).toBe("completed_planned");
-    expect(safari.executed.map((a) => a.id)).toEqual(["s"]);
+    const unread = async (): Promise<Jarvis2NativeElementInfo | null> => null;
+    for (const elementUnderPointer of [failing, unread]) {
+      // Planned: the scroll waits for a physical click and never runs without one.
+      const planned = harness({
+        elementUnderPointer,
+        plan: async () => ({ replyText: "", actions: [{ id: "s", kind: "scroll", deltaY: -120 }] }),
+      });
+      const deniedPlanned = await planned.engine.handleUtterance("scroll down and read the next part");
+      expect(deniedPlanned.status).toBe("denied_approval");
+      expect(planned.approvals.map((a) => a.kind)).toEqual(["scroll"]);
+      expect(planned.executed).toEqual([]);
 
-    // Frontmost-only still keeps the guards: Persi in front blocks the scroll.
+      // Instant: the same, with no planner involved.
+      const instant = harness({ elementUnderPointer });
+      expect((await instant.engine.handleUtterance("scroll down")).status).toBe("denied_approval");
+      expect(instant.approvals.map((a) => a.kind)).toEqual(["scroll"]);
+      expect(instant.executed).toEqual([]);
+    }
+
+    // Persi in front still blocks outright.
     const persi = harness({
       elementUnderPointer: failing,
       plan: async () => ({ replyText: "", actions: [{ id: "s", kind: "scroll", deltaY: -120 }] }),
@@ -734,6 +797,7 @@ describe("Jarvis 2 partial stop, corrections and post-approval checks", () => {
     expect((await persi.engine.handleUtterance("scroll down and read the next part")).status).toBe(
       "denied_approval",
     );
+    expect(persi.approvals).toEqual([]);
     expect(persi.executed).toEqual([]);
   });
 

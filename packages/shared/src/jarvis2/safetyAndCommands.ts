@@ -1042,11 +1042,26 @@ export function classifyJarvis2Action(
       };
     }
 
-    case "scroll":
+    case "scroll": {
+      // A scroll lands on whatever is under the pointer: when that was looked up but its owner
+      // could not be read (no element, or the helper failed), fail closed like a gesture does.
+      if (
+        context?.elementUnderPointerChecked === true &&
+        ownerAppLower.length === 0 &&
+        ownerBundleLower.length === 0
+      ) {
+        return {
+          decision: "confirm_physical_click",
+          reason:
+            "The app under the pointer could not be verified for this scroll; physical click required.",
+          voiceApprovalAllowed: false,
+        };
+      }
       return {
         decision: "harmless_immediate",
         reason: "Deterministic harmless Mac step (scroll); executes without extra LLM risk check.",
       };
+    }
 
     case "hotkey": {
       const normalized = normalizeHotkeyChord(action.hotkey ?? "");

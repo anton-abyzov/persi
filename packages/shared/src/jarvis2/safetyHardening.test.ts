@@ -158,3 +158,25 @@ describe("Jarvis 2 open_url rebinding hosts", () => {
     expect(decision("http://127.0.0.1/")).toBe("blocked");
   });
 });
+
+describe("Jarvis 2 scroll target verification", () => {
+  const scroll = { id: "s", kind: "scroll" as const, deltaY: -120 };
+
+  it("asks for a physical click when the app under the pointer was looked up but not read", () => {
+    const verdict = classifyJarvis2Action(scroll, { ...SAFARI, elementUnderPointerChecked: true });
+    expect(verdict.decision).toBe("confirm_physical_click");
+    expect(verdict.voiceApprovalAllowed).toBe(false);
+  });
+
+  it("runs at once over a readable ordinary app, and with no pointer lookup at all", () => {
+    expect(
+      classifyJarvis2Action(scroll, {
+        ...SAFARI,
+        elementUnderPointerChecked: true,
+        elementUnderPointerOwnerApp: "Safari",
+        elementUnderPointerOwnerBundleId: "com.apple.Safari",
+      }).decision,
+    ).toBe("harmless_immediate");
+    expect(classifyJarvis2Action(scroll, SAFARI).decision).toBe("harmless_immediate");
+  });
+});
