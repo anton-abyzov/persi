@@ -1,3 +1,4 @@
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useTx } from "../../i18n";
 import {
   AuthSettingsWriteScope,
@@ -12,7 +13,7 @@ import {
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
 } from "@specweave-studio/contracts";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { useEnvironmentsWithScope } from "../../state/session";
@@ -39,6 +40,34 @@ import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { formatSettingValueFor } from "./settingValueLabels";
 import { useNamedEnvironments } from "./useNamedEnvironments";
 import { useRunScopedPlan, type ScopedPlanFeedback } from "./useScopedSettings";
+
+function OverrideActions({
+  reason,
+  children,
+}: {
+  reason: string | undefined;
+  children: ReactNode;
+}) {
+  if (!reason) return <>{children}</>;
+  // Disabled controls cannot receive focus. Keep their explanation reachable on the group.
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        tabIndex={0}
+        render={
+          <div
+            role="group"
+            aria-label={reason}
+            className="flex flex-wrap items-center gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipPopup>{reason}</TooltipPopup>
+    </Tooltip>
+  );
+}
 
 /** The Select value for a stored null, such as "Last selected" for the merge method. */
 const NULL_OPTION = "__null";
@@ -363,39 +392,8 @@ export function ProjectOverrides({
                         </span>
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2" title={reason}>
-                      {options ? (
-                        <Select
-                          value={optionValue(line.rawValue)}
-                          disabled={!lineWritable}
-                          onValueChange={(value) => {
-                            if (value === null || value === optionValue(line.rawValue)) return;
-                            const next = decodeOption(line, value);
-                            const shown = shownValue(group, next);
-                            void apply(
-                              group,
-                              line.machines,
-                              { set: next },
-                              (machines) => `${group.label} changed to ${shown} on ${machines}`,
-                            );
-                          }}
-                        >
-                          <SelectTrigger size="sm" aria-label={`${group.label} on ${where}`}>
-                            <SelectValue>
-                              {(value: string | null) =>
-                                shownValue(group, decodeOption(line, value))
-                              }
-                            </SelectValue>
-                          </SelectTrigger>
-                          <SelectPopup align="end" alignItemWithTrigger={false}>
-                            {options.map((option) => (
-                              <SelectItem key={option} value={option}>
-                                {shownValue(group, decodeOption(line, option))}
-                              </SelectItem>
-                            ))}
-                          </SelectPopup>
-                        </Select>
-                      ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!options ? (
                         <Button
                           size="sm"
                           variant="outline"
@@ -406,24 +404,58 @@ export function ProjectOverrides({
                         >
                           {tx("Edit")}
                         </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={!lineWritable}
-                        aria-label={`Use the app setting for ${group.label} on ${where}`}
-                        onClick={() =>
-                          void apply(
-                            group,
-                            line.machines,
-                            { clear: true },
-                            (machines) =>
-                              `${group.label} follows the app setting (${line.appValue}) on ${machines}`,
-                          )
-                        }
-                      >
-                        {tx("Use app setting")}
-                      </Button>
+                      ) : null}
+                      <OverrideActions reason={reason}>
+                        {options ? (
+                          <Select
+                            value={optionValue(line.rawValue)}
+                            disabled={!lineWritable}
+                            onValueChange={(value) => {
+                              if (value === null || value === optionValue(line.rawValue)) return;
+                              const next = decodeOption(line, value);
+                              const shown = shownValue(group, next);
+                              void apply(
+                                group,
+                                line.machines,
+                                { set: next },
+                                (machines) => `${group.label} changed to ${shown} on ${machines}`,
+                              );
+                            }}
+                          >
+                            <SelectTrigger size="sm" aria-label={`${group.label} on ${where}`}>
+                              <SelectValue>
+                                {(value: string | null) =>
+                                  shownValue(group, decodeOption(line, value))
+                                }
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectPopup align="end" alignItemWithTrigger={false}>
+                              {options.map((option) => (
+                                <SelectItem key={option} value={option}>
+                                  {shownValue(group, decodeOption(line, option))}
+                                </SelectItem>
+                              ))}
+                            </SelectPopup>
+                          </Select>
+                        ) : null}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={!lineWritable}
+                          aria-label={`Use the app setting for ${group.label} on ${where}`}
+                          onClick={() =>
+                            void apply(
+                              group,
+                              line.machines,
+                              { clear: true },
+                              (machines) =>
+                                `${group.label} follows the app setting (${line.appValue}) on ${machines}`,
+                            )
+                          }
+                        >
+                          {tx("Use app setting")}
+                        </Button>
+                      </OverrideActions>
                     </div>
                   </li>
                 );

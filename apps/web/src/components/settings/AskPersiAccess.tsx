@@ -8,7 +8,7 @@ import { EarIcon, EyeIcon, KeyboardIcon, MousePointer2Icon, type LucideIcon } fr
 import { useEffect, useRef } from "react";
 import { useTx } from "../../i18n";
 import { cn } from "../../lib/utils";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { reducedMotion } from "./askPersiMotion";
 import { speechGrantMet, type AppleSpeechRole } from "./speechAccess";
 
@@ -339,26 +339,14 @@ export function AccessRow({
         >
           <span role={denied ? "status" : undefined}>{note}</span>
           {pending && CAN_DRAG.has(pending.name) && (
-            <Button
-              size="sm"
-              variant="link"
-              className="h-auto px-1"
-              disabled={busy}
-              onClick={() => onReveal(pending.name)}
-            >
+            <InlineButton disabled={busy} onClick={() => onReveal(pending.name)}>
               {tx("Show in Finder")}
-            </Button>
+            </InlineButton>
           )}
           {state === "relaunch" && (
-            <Button
-              size="sm"
-              variant="link"
-              className="h-auto px-1"
-              disabled={busy}
-              onClick={() => onAllow(pending!.name)}
-            >
+            <InlineButton disabled={busy} onClick={() => onAllow(pending!.name)}>
               {tx("Open System Settings")}
-            </Button>
+            </InlineButton>
           )}
         </div>
       )}

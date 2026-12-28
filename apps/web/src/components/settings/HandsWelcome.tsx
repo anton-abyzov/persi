@@ -104,7 +104,7 @@ import { canHostVoiceCall } from "../../studio/voiceCallSupport";
 import { usePrimaryEnvironment } from "../../state/environments";
 import { StarOnGitHubButton } from "../github/StarOnGitHub";
 import { VoiceSettings } from "../studio/VoiceSettings";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
@@ -284,10 +284,10 @@ export default function HandsWelcome({
         initialFocus={popup}
         bottomStickOnMobile={false}
         // Above the toast stack, so an update notice never covers this window.
-        viewportClassName="z-[101]"
-        // Opaque, so its glass blur would show nothing; without it the hero's motion stays cheap.
+        // Keep the animated scene opaque without blurring the app underneath.
+        viewportClassName="z-[101] [--glass-opacity:100%] [--glass-blur:0px] [--glass-saturation:1]"
         // Only the page body scrolls (inside the steps), so Back and the way forward always show.
-        className="flex max-h-[calc(100dvh-2rem)] max-w-2xl flex-col overflow-hidden bg-popover p-0 [-webkit-backdrop-filter:none]! [backdrop-filter:none]! [&_[data-slot=dialog-close]]:bg-popover/90"
+        className="max-h-[calc(100dvh-2rem)] max-w-2xl overflow-hidden"
       >
         {bridge && local ? (
           <HandsSteps
@@ -309,6 +309,11 @@ export default function HandsWelcome({
         <div className="absolute end-14 top-4 z-10 max-sm:hidden sm:top-4.5">
           <StarOnGitHubButton />
         </div>
+        {/* Give the dialog's close icon a solid surface over the artwork. */}
+        <span
+          aria-hidden
+          className="pointer-events-none absolute end-4 top-4 z-10 size-9 rounded-lg bg-popover/90 sm:top-4.5 sm:size-8"
+        />
       </DialogPopup>
     </Dialog>
   );
@@ -2534,10 +2539,8 @@ export function HandsSteps({
       {missingKeyAlternatives({ provider: config.provider, jevReady }).map((decider, index) => (
         <Fragment key={decider}>
           {index > 0 && ` ${tx("or")} `}
-          <Button
-            size="sm"
-            variant="link"
-            className="h-auto p-0 align-baseline"
+          <InlineButton
+            className="align-baseline"
             disabled={busy}
             aria-label={tx("Use {check}", { check: deciderTitle(decider, tx) })}
             onClick={() =>
@@ -2549,7 +2552,7 @@ export function HandsSteps({
             {index === 0 && config.provider === PLAN
               ? tx("Use {check}", { check: deciderTitle(decider, tx) })
               : deciderTitle(decider, tx)}
-          </Button>
+          </InlineButton>
         </Fragment>
       ))}
       .
@@ -3039,16 +3042,13 @@ export function HandsSteps({
             <span className="text-warning-foreground">
               {tx("Hear is not allowed yet. You can type until it is.")}
             </span>
-            <Button
-              size="sm"
-              variant="link"
-              className="h-auto px-0"
+            <InlineButton
               disabled={busy}
               data-return="allow-hear"
               onClick={() => void run(() => openAccess())}
             >
               {tx("Allow Hear")}
-            </Button>
+            </InlineButton>
           </p>
         )}
       </section>
@@ -3096,11 +3096,11 @@ export function HandsSteps({
         <div data-slot="hands-body" className="min-h-0 flex-1 overflow-y-auto pb-8">
           <AskPersiHero compact phase={null} />
           <div className="flex flex-col items-center gap-2 px-6 pt-5 text-center sm:px-10">
-            <DialogTitle className="text-2xl font-semibold tracking-tight pe-0!">
-              {LIVE_AGENT_NAME}
+            <DialogTitle className="ms-8">
+              <span className="text-2xl tracking-tight">{LIVE_AGENT_NAME}</span>
             </DialogTitle>
-            <DialogDescription className="max-w-md text-base text-muted-foreground">
-              {tx("Checking what is still needed…")}
+            <DialogDescription className="max-w-md">
+              <span className="text-base">{tx("Checking what is still needed…")}</span>
             </DialogDescription>
           </div>
         </div>
@@ -3132,21 +3132,17 @@ export function HandsSteps({
           )}
           aria-live="polite"
         >
-          {/* A centred title needs no room for the close button, which sits above the hero. */}
-          <DialogTitle
-            className={cn("text-2xl font-semibold tracking-tight", !leftAligned && "pe-0!")}
-          >
-            {titles[page]}
+          {/* Balance the title's reserved close-button space when centred below the hero. */}
+          <DialogTitle className={cn(!leftAligned && "ms-8")}>
+            <span className="text-2xl tracking-tight">{titles[page]}</span>
           </DialogTitle>
           {/* What was recognized comes first, right under the result it belongs to. */}
           {/* Show what Persi Jarvis heard off: the practice keeps its result, not the words. */}
           {(page === "welcome" || page === "sample") && showsHeard(config ?? null) && (
             <HearingCheckWords phase={phase} said={said} />
           )}
-          <DialogDescription
-            className={cn("text-base text-muted-foreground", !leftAligned && "max-w-md")}
-          >
-            {explainKey ? resumeReason : copy[page]}
+          <DialogDescription className={cn(!leftAligned && "max-w-md")}>
+            <span className="text-base">{explainKey ? resumeReason : copy[page]}</span>
           </DialogDescription>
           {!explainKey && resumeReason}
           {/* Apple speech is OpenAI's backup: say what it does before it is asked for (unless the noPermission hint already says so). */}

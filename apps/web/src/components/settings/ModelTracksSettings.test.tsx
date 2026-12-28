@@ -66,7 +66,7 @@ vi.mock("../ui/tooltip", () => ({
 }));
 vi.mock("../ui/badge", () => ({
   Badge: ({ children, title }: { children?: ReactNode; title?: string }) => (
-    <span data-badge title={title}>
+    <span data-badge data-hint={title}>
       {children}
     </span>
   ),
@@ -279,7 +279,7 @@ describe("ModelTracksSettings Sources chip", () => {
     );
     // The Sources row and the Daily row that starts on Copilot.
     expect(badges).toHaveLength(2);
-    for (const badge of badges) expect(badge.props.title).toBe("included models still run");
+    for (const badge of badges) expect(badge.props["data-hint"]).toBe("included models still run");
     // The track row reads the note after the label; the Sources row shows it under the name.
     expect(badges.map(textOf)).toContain(
       "Limit until Thu, Dec 31, 7:00 PM, included models still run",

@@ -7,7 +7,7 @@ import { BlocksIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
 import { useTx } from "../../i18n";
 import { isProviderBrand, ProviderLogo } from "../ProviderLogo";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { Input } from "../ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { WizardPanel } from "../ui/wizard";
 import { DRIVER_OPTIONS } from "./providerDriverMeta";
 
@@ -97,16 +97,14 @@ export function ProviderDirectory({
   return (
     <WizardPanel>
       <div className="grid gap-5">
-        <div className="relative">
-          <SearchIcon
-            aria-hidden
-            className="pointer-events-none absolute left-3 top-1/2 z-10 size-4 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
+        <InputGroup>
+          <InputGroupAddon>
+            <SearchIcon aria-hidden />
+          </InputGroupAddon>
+          <InputGroupInput
             type="search"
             aria-label={tx("Search providers and models")}
             placeholder={tx("Search providers and models")}
-            className="pl-9"
             value={query}
             onChange={(event) => onQuery(event.target.value)}
             onKeyDown={(event) => {
@@ -114,7 +112,7 @@ export function ProviderDirectory({
                 sections[0]?.entries[0]?.select();
             }}
           />
-        </div>
+        </InputGroup>
         {sections.map(({ title, entries }) => (
           <section
             key={title}

@@ -647,9 +647,8 @@ export function CopyCommand({ command }: { command: string }) {
     <span className="inline-flex items-center gap-0.5 rounded-sm border bg-background ps-1.5 align-baseline font-mono text-compact">
       {command}
       <Button
-        size="xs"
+        size="icon-micro"
         variant="ghost"
-        className="h-5 px-1"
         aria-label={copied ? tx("Copied") : tx("Copy {command}", { command })}
         onClick={() => {
           void navigator.clipboard?.writeText(command).then(

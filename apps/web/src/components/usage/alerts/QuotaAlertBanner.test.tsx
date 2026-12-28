@@ -64,8 +64,13 @@ describe("QuotaAlertBanner", () => {
           {...props}
         />,
       );
-    expect(banner({ canBoost: () => true })).toContain(
-      "Use it for new worker threads until it resets",
+    const available = banner({ canBoost: () => true });
+    expect(available).toContain("Use it for new worker threads until it resets");
+    expect(available).toMatch(
+      /<button[^>]*aria-description="New worker threads start on Codex Pro until [^"]+\. Open threads and the coordinator keep their model\."[^>]*data-quota-boost-start/,
+    );
+    expect(available).toMatch(
+      /<button[^>]*aria-description="Hide until this subscription changes"[^>]*data-quota-alert-dismiss/,
     );
     expect(banner({ canBoost: () => false })).not.toContain("Use it for new worker threads");
     const running = banner({
@@ -284,8 +289,11 @@ describe("the banner names the account, masked (1713)", () => {
   });
 
   it("keeps the full address out of the page and its tooltip", () => {
-    expect(render()).not.toContain("adalovelace@example.com");
-    expect(render()).toContain('data-quota-alert-account="email"');
+    const html = render();
+    expect(html).not.toContain("adalovelace@example.com");
+    expect(html).toContain('data-quota-alert-account="email"');
+    expect(html).toContain('aria-label="ad••••ce@ex••••le.com"');
+    expect(html).toContain('aria-description="ad••••ce@ex••••le.com, signed in on m4, m5, mini"');
     const work = alertIdentity(accounts.b, alerts[1]!);
     expect(identityTip(work, ["win"])).toBe("Work · ja••••oe@w••••k.example, signed in on win");
   });

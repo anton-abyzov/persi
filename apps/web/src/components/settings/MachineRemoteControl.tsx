@@ -1,3 +1,4 @@
+import { Tip } from "../studio/shell/Tip";
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
 import { useMemo, useRef, useState } from "react";
@@ -94,19 +95,16 @@ type SheetFolder = RemoteSheetFolder<Checkout["project"], Checkout["search"]>;
 function FolderPath({ folder, fallback }: { folder: SheetFolder; fallback?: string }) {
   const value = folder.shortPath ?? fallback;
   if (!value) return null;
-  const className = "text-muted-foreground text-xs";
-  return isTemporaryWorkspace(folder.path) ? (
-    <span title={folder.path ?? undefined} className={cn("min-w-0 truncate", className)}>
-      {value}
+  const path = (
+    <span className="flex min-w-0 text-xs text-muted-foreground">
+      {isTemporaryWorkspace(folder.path) ? (
+        <span className="min-w-0 truncate">{value}</span>
+      ) : (
+        <MiddleTruncate value={value} showTitle={false} />
+      )}
     </span>
-  ) : (
-    <MiddleTruncate
-      value={value}
-      title={folder.path ?? undefined}
-      showTitle={false}
-      className={className}
-    />
   );
+  return folder.path ? <Tip label={folder.path}>{path}</Tip> : path;
 }
 
 function ProjectRow({ project, onNavigate }: { project: SheetProject; onNavigate: () => void }) {
@@ -130,15 +128,23 @@ function ProjectRow({ project, onNavigate }: { project: SheetProject; onNavigate
   );
   const icon = <FolderCodeIcon aria-hidden className="size-4 text-muted-foreground" />;
   const meta = (
-    <span className={META} title={threadCountLabel(project.threadCount)}>
-      {activityLabel(project.activityAt)}
-      <span className="sr-only">, {threadCountLabel(project.threadCount)}</span>
-    </span>
+    <Tip label={threadCountLabel(project.threadCount)}>
+      <span className={META}>
+        {activityLabel(project.activityAt)}
+        <span className="sr-only">, {threadCountLabel(project.threadCount)}</span>
+      </span>
+    </Tip>
   );
   if (project.folders.length === 1) {
     return (
       <li>
-        <Link to="/settings/projects" search={first.search} onClick={onNavigate} className={ROW}>
+        <Link
+          to="/settings/projects"
+          aria-description={first.path ?? undefined}
+          search={first.search}
+          onClick={onNavigate}
+          className={ROW}
+        >
           {icon}
           <span className="flex min-w-0 flex-col">
             {name}
@@ -179,6 +185,7 @@ function ProjectRow({ project, onNavigate }: { project: SheetProject; onNavigate
             <li key={folder.key}>
               <Link
                 to="/settings/projects"
+                aria-description={folder.path ?? undefined}
                 search={folder.search}
                 onClick={onNavigate}
                 className={ROW}
@@ -192,9 +199,12 @@ function ProjectRow({ project, onNavigate }: { project: SheetProject; onNavigate
                     </Badge>
                   ) : null}
                 </span>
-                <span className={META} title={threadCountLabel(folder.threadCount)}>
-                  {activityLabel(folder.activityAt)}
-                </span>
+                <Tip label={threadCountLabel(folder.threadCount)}>
+                  <span className={META}>
+                    {activityLabel(folder.activityAt)}
+                    <span className="sr-only">, {threadCountLabel(folder.threadCount)}</span>
+                  </span>
+                </Tip>
               </Link>
             </li>
           ))}
@@ -292,142 +302,144 @@ function MachineRemoteSheet({
 
   return (
     <>
-      <DialogPanel className="space-y-5">
-        {model.totalRows > SEARCH_THRESHOLD || query ? (
-          <InputGroup>
-            <InputGroupAddon>
-              <SearchIcon />
-            </InputGroupAddon>
-            <InputGroupInput
-              ref={searchRef}
-              aria-label={`Search projects and threads on ${name}`}
-              placeholder={tx("Search projects and threads")}
-              type="search"
-              size="sm"
-              value={query}
-              onChange={(event) => setQuery(event.currentTarget.value)}
-            />
-            {dictation.available ? (
-              <InputGroupAddon align="inline-end">
-                <FinderDictationButton dictation={dictation} label="projects and threads" />
+      <DialogPanel>
+        <div className="space-y-5">
+          {model.totalRows > SEARCH_THRESHOLD || query ? (
+            <InputGroup>
+              <InputGroupAddon>
+                <SearchIcon />
               </InputGroupAddon>
-            ) : null}
-          </InputGroup>
-        ) : null}
-        <FinderDictationStatus dictation={dictation} />
-        {nothingMatches ? (
-          <p className="px-2 text-muted-foreground text-sm">
-            {renderRich(tx("Nothing matches “{value}”."), { value: query.trim() })}
-          </p>
-        ) : null}
-        {!searching || model.projects.length + model.temporary.length > 0 ? (
-          <section aria-label={`Projects on ${name}`}>
-            <h3 className={SECTION_TITLE}>{tx("Projects")}</h3>
-            {model.projects.length > 0 ? (
-              <ul>
-                {visibleProjects.map((project) => (
-                  <ProjectRow key={project.key} project={project} onNavigate={onNavigate} />
-                ))}
-              </ul>
-            ) : searching ? null : (
-              <p className="px-2 text-muted-foreground text-sm">
-                {renderRich(tx("No projects on {name} yet."), { name: name })}
-              </p>
-            )}
-            {temporaryVisible && model.temporary.length > 0 ? (
-              <ul aria-label={tx("Temporary workspaces")} className="mt-1">
-                {model.temporary.map((project) => (
-                  <ProjectRow key={project.key} project={project} onNavigate={onNavigate} />
-                ))}
-              </ul>
-            ) : null}
-            {!searching &&
-            (model.projects.length > RECENT_PROJECTS || model.temporary.length > 0) ? (
-              <div className="mt-1 flex flex-wrap gap-1">
-                {model.projects.length > RECENT_PROJECTS ? (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => setShowAllProjects((value) => !value)}
-                  >
-                    {showAllProjects
-                      ? tx("Show fewer")
-                      : `Show all ${model.projects.length} projects`}
-                  </Button>
-                ) : null}
-                {model.temporary.length > 0 ? (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    aria-expanded={showTemporary}
-                    onClick={() => setShowTemporary((value) => !value)}
-                  >
-                    {showTemporary
-                      ? tx("Hide temporary workspaces")
-                      : `Show ${model.temporary.length} temporary ${
-                          model.temporary.length === 1 ? "workspace" : "workspaces"
-                        }`}
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
-          </section>
-        ) : null}
-        {!searching || model.threads.length > 0 ? (
-          <section aria-label={`Recent threads on ${name}`}>
-            <h3 className={SECTION_TITLE}>{tx("Recent threads")}</h3>
-            {visibleThreads.length > 0 ? (
-              <ul>
-                {visibleThreads.map((thread) => (
-                  <li key={thread.id}>
-                    <Link
-                      to="/$environmentId/$threadId"
-                      params={{ environmentId, threadId: thread.id }}
-                      onClick={onNavigate}
-                      className={ROW}
+              <InputGroupInput
+                ref={searchRef}
+                aria-label={`Search projects and threads on ${name}`}
+                placeholder={tx("Search projects and threads")}
+                type="search"
+                size="sm"
+                value={query}
+                onChange={(event) => setQuery(event.currentTarget.value)}
+              />
+              {dictation.available ? (
+                <InputGroupAddon align="inline-end">
+                  <FinderDictationButton dictation={dictation} label="projects and threads" />
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
+          ) : null}
+          <FinderDictationStatus dictation={dictation} />
+          {nothingMatches ? (
+            <p className="px-2 text-muted-foreground text-sm">
+              {renderRich(tx("Nothing matches “{value}”."), { value: query.trim() })}
+            </p>
+          ) : null}
+          {!searching || model.projects.length + model.temporary.length > 0 ? (
+            <section aria-label={`Projects on ${name}`}>
+              <h3 className={SECTION_TITLE}>{tx("Projects")}</h3>
+              {model.projects.length > 0 ? (
+                <ul>
+                  {visibleProjects.map((project) => (
+                    <ProjectRow key={project.key} project={project} onNavigate={onNavigate} />
+                  ))}
+                </ul>
+              ) : searching ? null : (
+                <p className="px-2 text-muted-foreground text-sm">
+                  {renderRich(tx("No projects on {name} yet."), { name: name })}
+                </p>
+              )}
+              {temporaryVisible && model.temporary.length > 0 ? (
+                <ul aria-label={tx("Temporary workspaces")} className="mt-1">
+                  {model.temporary.map((project) => (
+                    <ProjectRow key={project.key} project={project} onNavigate={onNavigate} />
+                  ))}
+                </ul>
+              ) : null}
+              {!searching &&
+              (model.projects.length > RECENT_PROJECTS || model.temporary.length > 0) ? (
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {model.projects.length > RECENT_PROJECTS ? (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => setShowAllProjects((value) => !value)}
                     >
-                      <MessageSquareIcon aria-hidden className="size-4 text-muted-foreground" />
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate text-sm">{thread.title}</span>
-                        {thread.repeats > 1 ? (
-                          <Badge
-                            size="sm"
-                            variant="secondary"
-                            title={`${thread.repeats} threads have this title. This opens the newest.`}
-                          >
-                            ×{thread.repeats}
-                          </Badge>
-                        ) : null}
-                      </span>
-                      <span className={cn(META, "flex min-w-0 max-w-36 gap-1.5 sm:max-w-56")}>
-                        {thread.projectName ? (
-                          <span className="hidden min-w-0 truncate sm:inline">
-                            {thread.projectName}
-                          </span>
-                        ) : null}
-                        <span className="shrink-0">{activityLabel(thread.activityAt)}</span>
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="px-2 text-muted-foreground text-sm">
-                {renderRich(tx("No threads on {name} yet."), { name: name })}
-              </p>
-            )}
-            {!searching && model.threads.length > RECENT_THREADS ? (
-              <Button
-                size="xs"
-                variant="outline"
-                className="mt-1"
-                onClick={() => setShowAllThreads((value) => !value)}
-              >
-                {showAllThreads ? tx("Show fewer") : `Show all ${model.threads.length}`}
-              </Button>
-            ) : null}
-          </section>
-        ) : null}
+                      {showAllProjects
+                        ? tx("Show fewer")
+                        : `Show all ${model.projects.length} projects`}
+                    </Button>
+                  ) : null}
+                  {model.temporary.length > 0 ? (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      aria-expanded={showTemporary}
+                      onClick={() => setShowTemporary((value) => !value)}
+                    >
+                      {showTemporary
+                        ? tx("Hide temporary workspaces")
+                        : `Show ${model.temporary.length} temporary ${
+                            model.temporary.length === 1 ? "workspace" : "workspaces"
+                          }`}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+          {!searching || model.threads.length > 0 ? (
+            <section aria-label={`Recent threads on ${name}`}>
+              <h3 className={SECTION_TITLE}>{tx("Recent threads")}</h3>
+              {visibleThreads.length > 0 ? (
+                <ul>
+                  {visibleThreads.map((thread) => (
+                    <li key={thread.id}>
+                      <Link
+                        to="/$environmentId/$threadId"
+                        params={{ environmentId, threadId: thread.id }}
+                        onClick={onNavigate}
+                        className={ROW}
+                      >
+                        <MessageSquareIcon aria-hidden className="size-4 text-muted-foreground" />
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-sm">{thread.title}</span>
+                          {thread.repeats > 1 ? (
+                            <Badge
+                              size="sm"
+                              variant="secondary"
+                              title={`${thread.repeats} threads have this title. This opens the newest.`}
+                            >
+                              ×{thread.repeats}
+                            </Badge>
+                          ) : null}
+                        </span>
+                        <span className={cn(META, "flex min-w-0 max-w-36 gap-1.5 sm:max-w-56")}>
+                          {thread.projectName ? (
+                            <span className="hidden min-w-0 truncate sm:inline">
+                              {thread.projectName}
+                            </span>
+                          ) : null}
+                          <span className="shrink-0">{activityLabel(thread.activityAt)}</span>
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="px-2 text-muted-foreground text-sm">
+                  {renderRich(tx("No threads on {name} yet."), { name: name })}
+                </p>
+              )}
+              {!searching && model.threads.length > RECENT_THREADS ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  className="mt-1"
+                  onClick={() => setShowAllThreads((value) => !value)}
+                >
+                  {showAllThreads ? tx("Show fewer") : `Show all ${model.threads.length}`}
+                </Button>
+              ) : null}
+            </section>
+          ) : null}
+        </div>
       </DialogPanel>
       <DialogFooter className="sm:items-center sm:justify-between">
         <Button
@@ -495,16 +507,18 @@ export function MachineRemoteControl({
             <DialogTitle>
               {availability.label} · {name}
             </DialogTitle>
-            <DialogDescription className="flex items-center gap-2">
-              <span
-                aria-hidden
-                className={cn(
-                  "inline-flex size-2 shrink-0 rounded-full",
-                  phase ? connectionPhaseDotClassName(phase) : "bg-muted-foreground/40",
-                )}
-              />
-              <span>
-                {phase === "connected" ? tx("Online") : tx("Offline")} · {availability.detail}
+            <DialogDescription>
+              <span className="flex items-center gap-2">
+                <span
+                  aria-hidden
+                  className={cn(
+                    "inline-flex size-2 shrink-0 rounded-full",
+                    phase ? connectionPhaseDotClassName(phase) : "bg-muted-foreground/40",
+                  )}
+                />
+                <span>
+                  {phase === "connected" ? tx("Online") : tx("Offline")} · {availability.detail}
+                </span>
               </span>
             </DialogDescription>
           </DialogHeader>

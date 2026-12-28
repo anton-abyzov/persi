@@ -217,8 +217,9 @@ export function ConnectBothWaysView({
           <div className="flex min-w-0 gap-2">
             <Input
               readOnly
-              size="sm"
-              className="min-w-0 flex-1 font-mono text-xs"
+              size="compact"
+              font="mono"
+              className="min-w-0 flex-1"
               aria-label={created.link ? tx("Connection link") : tx("Connection code")}
               value={created.link ?? created.code}
               onFocus={(event) => event.currentTarget.select()}

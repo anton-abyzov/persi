@@ -360,7 +360,7 @@ export function ScheduledTasksSettings(target: {
                     }
                   }}
                 >
-                  <SelectTrigger className={SETTINGS_PICKER_TRIGGER_CLASSNAME}>
+                  <SelectTrigger className="min-w-0 max-w-none shrink-0">
                     <SelectValue>
                       {activeCopy === null
                         ? tx("No machine chosen")

@@ -379,7 +379,7 @@ function FacetGroup({
         variant="default"
         size="compact"
         multiple
-        className="flex-wrap gap-1.5"
+        className="flex-wrap"
         value={[...value]}
         onValueChange={(next) => onChange(next as Array<string>)}
       >
