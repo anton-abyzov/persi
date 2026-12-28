@@ -9,7 +9,7 @@ import type {
 import { projectAttentionOf } from "@specweave-studio/client-runtime/state/projectAttentionGroups";
 import type { AttentionRaise } from "./attentionRaise";
 import { projectCoordinatorRole } from "./projectCoordinatorThreads";
-import { isAgentOwnedProjectThread } from "./projectPaneThreads";
+import { isProjectListedThread } from "./projectPaneThreads";
 import { isNestedSubagentThread } from "./threadSubagents";
 
 export interface AttentionProjectMember {
@@ -55,8 +55,7 @@ export function isAttentionRoot(
   if (role !== null) return role === "current";
   return (
     !isNestedSubagentThread(thread, coordinatorIdsOf(member)) &&
-    (member.includeUserRoots === true ||
-      isAgentOwnedProjectThread(thread, coordinatorThreadId, lookup))
+    (member.includeUserRoots === true || isProjectListedThread(thread, coordinatorThreadId, lookup))
   );
 }
 export function projectAttentionRoots(

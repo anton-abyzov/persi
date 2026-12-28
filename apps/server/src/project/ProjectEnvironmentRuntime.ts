@@ -190,7 +190,13 @@ export const makeEnvironmentRuntime = Effect.gen(function* () {
         : Effect.succeed(granted);
     const resolveFolders = (input: Binding) =>
       Effect.gen(function* () {
-        const found = yield* read(input.appThread.projectId);
+        // A chat that left a project goes on in the folders it worked in, so it keeps that
+        // project's. Its own project is the folder that holds every chat, which no chat gets.
+        const left = input.appThread.leftProject ?? null;
+        const found = yield* read(left?.projectId ?? input.appThread.projectId);
+        // Its old project is gone: only the thread's own folder is left to work in.
+        if (left !== null && (Option.isNone(found) || found.value.deletedAt !== null))
+          return undefined;
         if (Option.isNone(found))
           return yield* new ProjectEnvironmentError({
             projectId: input.appThread.projectId,
@@ -199,7 +205,20 @@ export const makeEnvironmentRuntime = Effect.gen(function* () {
         const project = found.value;
         if (projectExecutionIsFenced(project.workspaceSettings, project.id, input.threadId))
           return yield* new ProjectWorkspaceError({ projectId: project.id, code: "transferred" });
-        const environment = project.workspaceSettings?.environment ?? DEFAULT_PROJECT_ENVIRONMENT;
+        const current = project.workspaceSettings?.environment ?? DEFAULT_PROJECT_ENVIRONMENT;
+        // Only what it had when it left and the project still approves.
+        const environment =
+          left === null
+            ? current
+            : {
+                ...current,
+                additionalFolders: current.additionalFolders.filter((folder) =>
+                  left.additionalFolders.includes(folder),
+                ),
+                repositories: current.repositories.filter((repository) =>
+                  left.repositoryIds.includes(repository.id),
+                ),
+              };
         const emptyEnvironment =
           environment.additionalFolders.length === 0 && environment.repositories.length === 0;
         // A thread in a folder of its own (worktreeSet.ts) reads the project folder: its

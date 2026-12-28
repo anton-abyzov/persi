@@ -79,10 +79,22 @@ export function HandoffDestinationSelect(props: {
   );
 }
 
+/** Why a destination could not be checked. */
+export interface HandoffCheckError {
+  readonly message: string;
+  /** It did not answer. Otherwise the check failed for another reason, often on this machine. */
+  readonly unreachable: boolean;
+}
+
+export const handoffCheckErrorText = (machine: string, error: HandoffCheckError) =>
+  error.unreachable
+    ? `Couldn't reach ${machine}: ${error.message}`
+    : `Couldn't check ${machine}: ${error.message}`;
+
 export type PreflightView =
   | { readonly state: "idle" }
   | { readonly state: "checking" }
-  | { readonly state: "error"; readonly message: string }
+  | ({ readonly state: "error" } & HandoffCheckError)
   | { readonly state: "done"; readonly results: readonly HandoffPreflightResult[] };
 
 /** Every failed check, worded by the destination exactly as it sent it: "Minis: no .env.local". */
@@ -283,7 +295,7 @@ export function HandoffPreflightPanel({
     case "error":
       return (
         <p role="alert" className="text-xs text-destructive-foreground">
-          {`Couldn't reach ${machine}: ${preflight.message}`}
+          {handoffCheckErrorText(machine, preflight)}
         </p>
       );
     case "done":

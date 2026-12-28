@@ -30,6 +30,7 @@ import {
   type RuntimeMode,
   type RuntimeRequestId,
   type ThreadId,
+  type ThreadListing,
   type ThreadAdvisorMode,
   type ThreadEnvMode,
   type ThreadReviewMode,
@@ -176,6 +177,8 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
   /** Close the decision the thread's last Blockers report asked the person for. */
   readonly dismissReportBlocker?: true;
+  /** Where to list the thread; null returns it to the default. */
+  readonly listing?: ThreadListing | null;
 }
 
 export interface SetThreadRuntimeModeInput extends ThreadCommandInput {
@@ -283,6 +286,8 @@ export interface MoveThreadToProjectInput extends CommandMetadata {
   readonly targetThreadId: ThreadId;
   /** The new thread's opening request; omitted leaves it waiting for the user. */
   readonly start?: { readonly messageId: MessageId; readonly text: string };
+  /** Where the moved thread is listed; omitted lists it only with its new project. */
+  readonly listing?: ThreadListing;
 }
 
 export interface MergeThreadBackInput extends CommandMetadata {
@@ -936,7 +941,8 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.regenerateTitle !== undefined ||
       input.linkedPullRequest !== undefined ||
       input.limitRecovery !== undefined ||
-      input.dismissReportBlocker === true
+      input.dismissReportBlocker === true ||
+      input.listing !== undefined
     ) {
       result = yield* dispatch({
         type: "thread.metadata.update",
@@ -952,6 +958,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
         ...(input.expectedEmpty === undefined ? {} : { expectedEmpty: input.expectedEmpty }),
         ...(input.dismissReportBlocker === true ? { dismissReportBlocker: true as const } : {}),
         ...(input.regenerateTitle === undefined ? {} : { regenerateTitle: input.regenerateTitle }),
+        ...(input.listing === undefined ? {} : { listing: input.listing }),
         ...(input.linkedPullRequest === undefined
           ? {}
           : { linkedPullRequest: input.linkedPullRequest }),
@@ -1383,9 +1390,21 @@ export const moveThreadToProject = Effect.fn("EnvironmentCommands.moveThreadToPr
     threadId: input.threadId,
     targetProjectId: input.targetProjectId,
     targetThreadId: input.targetThreadId,
+    ...(input.listing === undefined ? {} : { listing: input.listing }),
     ...(input.start === undefined || text.length === 0
       ? {}
       : { start: { messageId: input.start.messageId, text } }),
+  });
+});
+
+/** Takes a thread out of its project as it is, into its machine's chats. */
+export const moveThreadToChats = Effect.fn("EnvironmentCommands.moveThreadToChats")(function* (
+  input: ThreadCommandInput,
+) {
+  return yield* dispatch({
+    type: "thread.move-to-chats",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
   });
 });
 

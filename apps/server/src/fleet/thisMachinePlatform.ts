@@ -87,12 +87,19 @@ export const platformForNeeds = (needs: MachineNeeds | undefined) =>
 
 export const requiredNeeds = (declared?: MachineNeeds, title?: string, message?: string) =>
   Effect.gen(function* () {
-    const { needs, unknown } = resolveNeeds(declared, title, message);
+    const { needs, unknown, uncertain } = resolveNeeds(declared, title, message);
+    if (uncertain)
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: uncertain + " Nothing was started.",
+      });
     if (unknown)
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
         message:
-          "Cannot verify required program " + unknown + " on any machine. Nothing was started.",
+          "Cannot verify required program " +
+          unknown +
+          " on any machine. This program has no supported check. Nothing was started.",
       });
     return needs.length ? needs : undefined;
   });

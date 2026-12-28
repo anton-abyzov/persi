@@ -803,6 +803,10 @@ export const ru: PhraseCatalog = {
   "Its machine": "Его машина",
   Machine: "Машина",
   "Move to project…": "Переместить в проект…",
+  "Move to Chats…": "Переместить в чаты…",
+  "Show only in the project": "Показывать только в проекте",
+  "Show in Chats": "Показывать в чатах",
+  "Could not change where this thread is listed": "Не удалось изменить, где показывается этот тред",
   "Chat settings": "Настройки чата",
   "New chat": "Новый чат",
   "New project": "Новый проект",
@@ -3601,8 +3605,10 @@ export const ru: PhraseCatalog = {
   "Fast mode on": "Быстрый режим включён",
   "Fast Mode": "Быстрый режим",
   "Not available on this model": "Недоступно для этой модели",
-  "Anthropic does not offer Fast mode for {model}.": "Anthropic не предлагает быстрый режим для {model}.",
-  "To use it, switch to one of: {models}.": "Чтобы включить его, выберите одну из моделей: {models}.",
+  "Anthropic does not offer Fast mode for {model}.":
+    "Anthropic не предлагает быстрый режим для {model}.",
+  "To use it, switch to one of: {models}.":
+    "Чтобы включить его, выберите одну из моделей: {models}.",
   "Turning into project...": "Превращение в проект...",
   "Now a project": "Теперь это проект",
   "Turn into project": "Превратить в проект",

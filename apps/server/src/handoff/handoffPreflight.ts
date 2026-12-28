@@ -165,10 +165,26 @@ const REASON_TEXT: Readonly<Record<string, string>> = {
   "auto-takeover": "taken over after that machine stopped answering",
 };
 
+/** Where the thread came from and what its working tree is at. */
+export const handoffOrigin = (
+  sourceLabel: string,
+  reason: string,
+  checkpoint: Pick<HandoffCheckpoint, "branch" | "commit" | "runEnding">,
+) =>
+  `This thread was ${REASON_TEXT[reason] ?? "handed off"} from ${sourceLabel}${
+    checkpoint.runEnding === "usage-limit" ? " after its usage limit was reached" : ""
+  }. Its working tree is checked out here at ${checkpoint.commit.slice(0, 12)}${
+    checkpoint.branch === null ? "" : ` (branch ${checkpoint.branch})`
+  }.`;
+
 /**
  * The opening message of a resumed turn: a fresh provider session seeded
  * from the portable checkpoint, not a migrated process. Lists the side
  * effects already done so the new session reuses them.
+ *
+ * Its words and its limit are what machines from before `handoff.context-fit`
+ * run, and this machine measures a thread for them with it: change neither.
+ * What it cannot hold is planned in handoffSeedPlan.ts.
  */
 export function handoffSeed(input: {
   readonly sourceLabel: string;
@@ -183,11 +199,7 @@ export function handoffSeed(input: {
   const lines: Array<string> = [
     HANDOFF_CONTINUE_TEXT,
     "",
-    `This thread was ${REASON_TEXT[input.reason] ?? "handed off"} from ${input.sourceLabel}${
-      checkpoint.runEnding === "usage-limit" ? " after its usage limit was reached" : ""
-    }. Its working tree is checked out here at ${checkpoint.commit.slice(0, 12)}${
-      checkpoint.branch === null ? "" : ` (branch ${checkpoint.branch})`
-    }.`,
+    handoffOrigin(input.sourceLabel, input.reason, checkpoint),
   ];
   if (checkpoint.note !== null) {
     if (checkpoint.note.done.length > 0) lines.push("", `Done: ${checkpoint.note.done}`);

@@ -36,8 +36,8 @@ export const RUNNER_CAPABILITIES = [
 ];
 
 export function requiresRunnerCheck(task: Pick<ScheduledTask, "title" | "prompt" | "brief">) {
-  const { needs, unknown } = resolveNeeds(task.brief?.needs, task.title, task.prompt);
-  return needs.length > 0 || unknown !== undefined;
+  const { needs, unknown, uncertain } = resolveNeeds(task.brief?.needs, task.title, task.prompt);
+  return needs.length > 0 || unknown !== undefined || uncertain !== undefined;
 }
 export const checksRunnerNeeds = (answer: Pick<RoutineRunnerResponse, "capabilities">) =>
   answer.capabilities.includes(RUNNER_NEEDS);

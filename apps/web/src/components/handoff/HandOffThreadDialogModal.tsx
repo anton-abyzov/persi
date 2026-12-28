@@ -68,7 +68,8 @@ export function HandOffThreadDialog({
   const [moreOptionsOpen, setMoreOptionsOpen] = useState(
     () => !(initialModel ?? thread?.modelSelection),
   );
-  const [preflight, setPreflight] = useState<PreflightView>({ state: "idle" });
+  // A verdict is for the machine, model and run it was asked about, never for the ones picked since.
+  const [checked, setChecked] = useState<{ key: string; view: PreflightView } | null>(null);
   const [check, setCheck] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -102,10 +103,19 @@ export function HandOffThreadDialog({
     (destination ? name(destination) : "");
   const modelSummary = useHandoffModelSummary(threadRef.environmentId, destination, model);
 
+  const running = useThreadShell(threadRef);
+  const moving = submitting || result !== null;
+  const checkKey = JSON.stringify([
+    destination,
+    model,
+    check,
+    running?.latestRun?.runId ?? null,
+    running?.latestRun?.status ?? null,
+  ]);
   useEffect(() => {
-    if (destination === null || model === null) return;
+    // The move itself stops the turn: it is not asked about again until the move has answered.
+    if (destination === null || model === null || moving) return;
     let live = true;
-    setPreflight({ state: "checking" });
     void runHandoffMode(handoffMode.preflight, {
       environmentId: threadRef.environmentId,
       input: {
@@ -120,18 +130,26 @@ export function HandOffThreadDialog({
         setNeedsUpdate((current) => new Map(current).set(destination, next.value));
         return;
       }
-      setPreflight(
-        next.ok ? { state: "done", results: next.value } : { state: "error", message: next.error },
-      );
+      setChecked({
+        key: checkKey,
+        view: next.ok
+          ? { state: "done", results: next.value }
+          : { state: "error", message: next.error, unreachable: next.unreachable === true },
+      });
     });
     return () => {
       live = false;
     };
-  }, [check, destination, model, threadRef.environmentId, threadRef.threadId]);
+    // `checkKey` holds the machine, the model, the run and the asked-again count.
+  }, [checkKey, moving, threadRef.environmentId, threadRef.threadId]);
 
   // Nothing to check without a machine and a model; an earlier verdict no longer applies.
   const shownPreflight: PreflightView =
-    destination === null || model === null ? { state: "idle" } : preflight;
+    destination === null || model === null
+      ? { state: "idle" }
+      : checked?.key === checkKey
+        ? checked.view
+        : { state: "checking" };
 
   if (thread === null) return null;
 
@@ -165,7 +183,11 @@ export function HandOffThreadDialog({
     });
     if (mounted.current) setSubmitting(false);
     if (!next.ok) {
-      if (mounted.current) setError(next.error);
+      if (mounted.current) {
+        setError(next.error);
+        // What was ready was refused: it is asked again, not shown as ready still.
+        setChecked(null);
+      }
       return;
     }
     const machine = name(next.value.environmentId, next.value.machineLabel);

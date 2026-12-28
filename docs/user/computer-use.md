@@ -146,6 +146,8 @@ On your Mac, click the Persi Jarvis speech bubble to the right of your account a
 bottom of the sidebar or choose **File → Persi Jarvis…**. When setup is incomplete,
 a welcome window opens. After setup the same button opens your session.
 
+![The welcome window: Try the mic at the top, Turn on Persi Jarvis at the bottom](../images/jarvis/welcome.webp)
+
 Click **Try the mic** on the welcome page before turning Persi Jarvis on and
 say **“Can you hear me?”** or anything else. Allow Microphone and Speech
 Recognition if asked. The meter follows your voice and the recognized words
@@ -214,6 +216,8 @@ Everything you need is set up in this one window. It shows only the steps that
 still need you. On a Mac where Codex is signed in with ChatGPT and access is
 allowed, that is one click on **Turn on Persi Jarvis** and one on **Agree**.
 Otherwise it asks for a model or for access first. Nothing opens Settings.
+
+![Choose a model: your ChatGPT plan, an OpenAI model, Claude, OpenRouter, Ollama or your own server](../images/jarvis/model.webp)
 
 1. Select **Turn on Persi Jarvis** or **Continue**. A setup that already has a
    model goes straight to the summary, or to access when macOS took some away.

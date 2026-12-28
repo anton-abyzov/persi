@@ -11022,7 +11022,9 @@ export default function ChatView(props: ChatViewProps) {
     failureCode: failureRecovery?.failureCode ?? null,
     worktreePath: activeThread?.worktreePath ?? null,
     branch: activeThread?.branch ?? null,
-    projectFolder: activeProject?.workspaceRoot ?? null,
+    // The chats' folder is not a place a chat that left a project may run in.
+    projectFolder:
+      activeThread?.leftProject != null ? null : (activeProject?.workspaceRoot ?? null),
     enabled: failureRecovery !== undefined,
     canWriteSourceControl,
     resolveThread: resolveActiveThread,

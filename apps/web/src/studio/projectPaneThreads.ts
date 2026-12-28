@@ -145,7 +145,7 @@ export function projectPaneThread<T extends PaneShell>(
   // A previous coordinator is not the conversation on screen: its own page shows its history.
   if (role === "previous") return { kind: "elsewhere", environmentId: thread.environmentId };
   return threadBelongsToProject(thread, scope, (id) => byId.get(id)) &&
-    isAgentOwnedProjectThread(thread, scope.coordinatorThreadId ?? null, (id) => byId.get(id))
+    isProjectListedThread(thread, scope.coordinatorThreadId ?? null, (id) => byId.get(id))
     ? { kind: "pane", thread }
     : { kind: "elsewhere", environmentId: thread.environmentId };
 }
@@ -301,7 +301,7 @@ export function projectKeyMoveSearch(search: {
 }
 
 type ChatShell = Pick<EnvironmentThreadShell, "id"> &
-  Partial<Pick<EnvironmentThreadShell, "createdBy" | "lineage" | "forkedFrom">>;
+  Partial<Pick<EnvironmentThreadShell, "createdBy" | "lineage" | "forkedFrom" | "listing">>;
 
 /** A coordinator or agent-created root owns its descendants; a human chat keeps its own agents. */
 export function isAgentOwnedProjectThread(
@@ -331,6 +331,51 @@ export function isAgentOwnedProjectThread(
   return false;
 }
 
+/** Where the person listed a thread, or the thread it is a subagent of; null when they never chose. */
+function chosenListing(
+  thread: ChatShell,
+  lookup: (id: string) => ChatShell | undefined,
+): "project" | "chats" | null {
+  let current: ChatShell | undefined = thread;
+  for (let step = 0; current && step < MAX_LINEAGE_STEPS; step += 1) {
+    if (current.listing != null) return current.listing;
+    if (current.lineage?.relationshipToParent !== "subagent") return null;
+    const parent: string | null = current.lineage.parentThreadId;
+    current = parent === null ? undefined : lookup(parent);
+  }
+  return null;
+}
+
+/**
+ * A thread its project's page lists: one an agent started there, or one the person placed.
+ * Either choice counts: "chats" keeps it in Chats as well as on the page.
+ */
+export function isProjectListedThread(
+  thread: ChatShell,
+  coordinator: string | null,
+  lookup: (id: string) => ChatShell | undefined,
+): boolean {
+  return (
+    chosenListing(thread, lookup) !== null || isAgentOwnedProjectThread(thread, coordinator, lookup)
+  );
+}
+
+/**
+ * Whether Chats lists a project's thread, so its menu offers the other place. The person's choice
+ * decides; without one, only an agent's thread is left out, where the project has a coordinator.
+ */
+export function projectThreadShownInChats(
+  thread: ChatShell,
+  project: Pick<ChatProjectMember, "workspaceSettings">,
+  lookup: (id: string) => ChatShell | undefined,
+): boolean {
+  const chosen = chosenListing(thread, lookup);
+  if (chosen !== null) return chosen === "chats";
+  const coordinator = project.workspaceSettings?.coordinatorThreadId ?? null;
+  if (coordinator === null && !project.workspaceSettings?.logicalProject) return true;
+  return !isAgentOwnedProjectThread(thread, coordinator, lookup);
+}
+
 /** A chat's place on a project page: the thread open in its right panel. */
 export interface ProjectChatTarget {
   readonly projectKey: string;
@@ -349,9 +394,16 @@ export function projectPaneTargetForChat(
   lookup: (threadId: string) => ChatShell | undefined = () => undefined,
 ): ProjectChatTarget | null {
   const coordinator = project?.coordinatorThreadId ?? null;
-  if (!project || (coordinator === null && project.coordinatedElsewhere !== true)) return null;
+  if (!project) return null;
   if (thread.id === coordinator || isOrchestratorThreadId(thread.id)) return null;
-  if (!isAgentOwnedProjectThread(thread, coordinator, lookup)) return null;
+  const chosen = chosenListing(thread, lookup);
+  // Kept in Chats, it opens from there on its own page.
+  if (chosen === "chats") return null;
+  // One the person gave to the project opens there, with or without a coordinator.
+  if (chosen === null) {
+    if (coordinator === null && project.coordinatedElsewhere !== true) return null;
+    if (!isAgentOwnedProjectThread(thread, coordinator, lookup)) return null;
+  }
   return { projectKey: project.projectKey, threadId: thread.id };
 }
 
@@ -434,8 +486,8 @@ type OwnedShell = ChatShell &
  * agent started in the project (a coordinator's worker), or a fork or subagent of
  * one, in the checkout whose page the project row opens, so that page lists it.
  * A chat the person started stays a chat, even in a project with a coordinator,
- * and opens on its own page. Threads from servers that do not say
- * who started them count as the person's.
+ * and opens on its own page, until they move it into the project or list it only there.
+ * Threads from servers that do not say who started them count as the person's.
  */
 export function isProjectOwnedChat<T extends OwnedShell>(
   thread: T,

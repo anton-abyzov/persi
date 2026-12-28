@@ -67,7 +67,12 @@ export const HANDOFF_MODE_REFRESH_MS = 15_000;
 
 export type HandoffModeOutcome<A> =
   | { readonly ok: true; readonly value: A }
-  | { readonly ok: false; readonly error: string };
+  | {
+      readonly ok: false;
+      readonly error: string;
+      /** The machine named in the request did not answer; any other failure is about something else. */
+      readonly unreachable?: boolean;
+    };
 
 /** The server's message for a failed handoff RPC, worded for the user. */
 export function handoffModeFailureText(result: { readonly cause: unknown }): string {
@@ -82,7 +87,18 @@ export function handoffModeFailureText(result: { readonly cause: unknown }): str
 function outcome<A, E>(result: AtomCommandResult<A, E>): HandoffModeOutcome<A> {
   return result._tag === "Success"
     ? { ok: true, value: result.value }
-    : { ok: false, error: handoffModeFailureText(result) };
+    : {
+        ok: false,
+        error: handoffModeFailureText(result),
+        unreachable: isUnreachable(result),
+      };
+}
+
+function isUnreachable(result: { readonly cause: unknown }): boolean {
+  const cause = squashAtomCommandFailure(result as Parameters<typeof squashAtomCommandFailure>[0]);
+  return (
+    typeof cause === "object" && cause !== null && "code" in cause && cause.code === "unreachable"
+  );
 }
 
 /** Runs one handoff RPC outside React, then refreshes that machine's snapshot. */

@@ -6,6 +6,7 @@
 import * as Schema from "effect/Schema";
 
 import { EnvironmentId, ProjectId } from "./baseSchemas.ts";
+import { HANDOFF_ROW_ID_MAX } from "./handoffTransfer.ts";
 
 const text = (max: number) => Schema.String.check(Schema.isMaxLength(max));
 const percent = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
@@ -48,7 +49,7 @@ export type HandoffPlanGroupName = typeof HandoffPlanGroupName.Type;
 export const HandoffPlanRow = Schema.Struct({
   kind: Schema.Literals(["thread", "folder-work"]),
   /** The thread, or the project whose folder work this is. */
-  id: text(256),
+  id: text(HANDOFF_ROW_ID_MAX),
   title: text(500),
   projectId: ProjectId,
   group: HandoffPlanGroupName,

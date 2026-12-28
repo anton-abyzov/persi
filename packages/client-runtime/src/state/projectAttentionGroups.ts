@@ -118,6 +118,7 @@ function samePlace(before: Shell, after: Shell): boolean {
     before.lineage?.parentThreadId === after.lineage?.parentThreadId &&
     before.lineage?.rootThreadId === after.lineage?.rootThreadId &&
     before.createdBy === after.createdBy &&
+    before.listing === after.listing &&
     before.source?.purpose === after.source?.purpose &&
     (before.archivedAt == null) === (after.archivedAt == null) &&
     (before.deletedAt == null) === (after.deletedAt == null)

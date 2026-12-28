@@ -35,6 +35,7 @@ import { ConversationFindBar } from "../components/find/ConversationFindBar";
 import { installConversationSelection } from "../lib/conversationSelection";
 import { ModsHost } from "../mods/ModsHost";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
+import { MoveToChatsDialogHost } from "../components/MoveToChatsDialog";
 import { ThreadMoveDialogHost } from "../components/ThreadMoveDialog";
 import { ChatSettingsDialogHost } from "../components/chat/ChatSettingsDialog";
 import { UsageSheetHost } from "../components/usage/UsageSheet";
@@ -315,6 +316,7 @@ function RootRouteView() {
           {isElectron && primaryEnvironmentAuthenticated ? <HandoffDesktopBridge /> : null}
           <CustomSnoozeDialogHost />
           <ThreadMoveDialogHost />
+          <MoveToChatsDialogHost />
           <ChatSettingsDialogHost />
           <HandOffThreadDialogHost />
           <PersonalContinuationDialogHost />
@@ -408,6 +410,7 @@ function RootRouteView() {
           <DeviceApprovalNoticesHost />
           <CustomSnoozeDialogHost />
           <ThreadMoveDialogHost />
+          <MoveToChatsDialogHost />
           <ChatSettingsDialogHost />
           <HandOffThreadDialogHost />
           <PersonalContinuationDialogHost />

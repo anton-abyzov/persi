@@ -387,7 +387,7 @@ const ThreadLaunchTool = Tool.make("studio_thread_launch", {
     }),
     needs: Schema.optional(MachineNeeds).annotate({
       description:
-        'Required OS and every installed program, e.g. ["macos","skydive"] or ["linux","ffmpeg","blender"]. Use "xcode" for a build, "ios_simulator" for simulator tests. Only verified machines qualify, even when named. Declare requirements explicitly. Persi also recognizes direct program use in the title and message. Omit for unconstrained work.',
+        'Required OS and every installed program, e.g. ["macos","skydive"] or ["linux","ffmpeg","blender"]. Use "xcode" for a build, "ios_simulator" for simulator tests. Only verified machines qualify, even when named. Declare every requirement. Unknown apps and unverifiable versions block launch. Direct use in the title or message can add needs. Omit for unconstrained work.',
     }),
     reportBack: Schema.optional(
       Schema.Boolean.annotate({

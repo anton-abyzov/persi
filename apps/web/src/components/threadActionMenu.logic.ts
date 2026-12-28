@@ -2,6 +2,7 @@ import { THREAD_LIFECYCLE_LABELS } from "@specweave-studio/shared/threadLifecycl
 import type { ContextMenuItem, HandoffModeSnapshot, ProjectId } from "@specweave-studio/contracts";
 import type { SnoozePreset } from "@specweave-studio/client-runtime/state/thread-settled";
 import { paneWords } from "../studio/assistantTerms";
+import { listingActionLabel, type ThreadPlacement } from "./threadPlacement.logic";
 
 /**
  * Ids for the per-thread action menu. Snooze presets are dispatched as
@@ -32,6 +33,9 @@ export type ThreadActionMenuId =
   | "copy-branch"
   | "copy-thread-id"
   | "move-to-project"
+  | "move-to-chats"
+  | "show-in-chats"
+  | "show-only-in-project"
   | "handoff-mode:inherit"
   | "handoff-mode:on"
   | "handoff-mode:off"
@@ -196,6 +200,11 @@ export interface ThreadActionMenuState {
    * Undefined on surfaces that do not offer the move.
    */
   readonly moveToProjectBlockedReason?: string | null | undefined;
+  /**
+   * Whether Chats lists this project thread now. Null or absent where it has no other place
+   * (a chat, a coordinator, a helper) or its server cannot move it to Chats.
+   */
+  readonly placement?: ThreadPlacement | null | undefined;
   /**
    * The thread's "Keep ready to move" setting and what it resolves to;
    * undefined where the server has no handoff mode. `continued` disables
@@ -417,6 +426,23 @@ export function buildThreadActionMenuItems(
             icon: "folder-input",
             separatorBefore: true,
             disabled: state.moveToProjectBlockedReason !== null,
+          },
+        ]
+      : []),
+    ...(state.placement
+      ? [
+          {
+            id: "move-to-chats" as const,
+            label: "Move to Chats…",
+            icon: "message-square",
+            separatorBefore: !offersProjectMove,
+          },
+          {
+            id: state.placement.shownInChats
+              ? ("show-only-in-project" as const)
+              : ("show-in-chats" as const),
+            label: listingActionLabel(state.placement),
+            icon: "square-menu",
           },
         ]
       : []),

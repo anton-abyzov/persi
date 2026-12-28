@@ -806,6 +806,10 @@ export const ja: PhraseCatalog = {
   "Its machine": "そのマシン",
   Machine: "マシン",
   "Move to project…": "プロジェクトに移動…",
+  "Move to Chats…": "チャットに移動…",
+  "Show only in the project": "プロジェクトにのみ表示",
+  "Show in Chats": "チャットに表示",
+  "Could not change where this thread is listed": "このスレッドの表示場所を変更できませんでした",
   "Chat settings": "チャットの設定",
   "New chat": "新しいチャット",
   "New project": "新しいプロジェクト",
@@ -3607,8 +3611,10 @@ export const ja: PhraseCatalog = {
   "Fast mode on": "高速モードがオン",
   "Fast Mode": "高速モード",
   "Not available on this model": "このモデルでは利用できません",
-  "Anthropic does not offer Fast mode for {model}.": "Anthropic は {model} の高速モードを提供していません。",
-  "To use it, switch to one of: {models}.": "使うには、次のいずれかのモデルに切り替えてください: {models}。",
+  "Anthropic does not offer Fast mode for {model}.":
+    "Anthropic は {model} の高速モードを提供していません。",
+  "To use it, switch to one of: {models}.":
+    "使うには、次のいずれかのモデルに切り替えてください: {models}。",
   "Turning into project...": "プロジェクトに変換中...",
   "Now a project": "プロジェクトになりました",
   "Turn into project": "プロジェクトに変換",

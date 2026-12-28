@@ -38,67 +38,7 @@ const supported: Record<MachineProgram, readonly string[]> = {
 export const programsFor = (needs: readonly OrchestratorMcpLaunchNeed[], os: string) =>
   needs.filter(Schema.is(MachineProgram)).filter((name) => supported[name].includes(os));
 
-/** Recognize direct use, not every mention of a product in a brief or prior thread. */
-export function resolveNeeds(
-  declared: readonly OrchestratorMcpLaunchNeed[] | undefined,
-  title: string | undefined,
-  message: string | undefined,
-) {
-  const needs = new Set(declared);
-  let unknown: string | undefined;
-  // Keep a negative or a reference in one clause from affecting the next action.
-  const clauses = [title, message].join("\n").split(/[\n;!?]|[.,](?=\s)|\b(?:but|instead)\b/iu);
-  for (const clause of clauses) {
-    const text = clause.replace(/[‘’]/gu, "'").replace(/[\x60*]/gu, "");
-    const reference =
-      /\b(?:compare|comparison|alternatives?|document(?:ation)?|docs?|write about|describe how to|explain how to)\b/iu;
-    const negative = /\b(?:not|no|never|avoid|without|don't|doesn't|isn't|cannot|can't|skip)\b/iu;
-    // Do not interpret generic nouns in "use the installed dependencies/CLI" as program IDs.
-    const requirement =
-      /\b(?:required (?:program|app|executable|tool)\s*:\s*|(?:use|using|inspect|open|run|requires?|needs?) (?:the )?installed copy of )([a-z0-9_.+-]+)\b|\b(?:open|launch|run|inspect|use) (?:the )?([a-z0-9_+-]+)\.app\b/giu;
-    for (const match of text.matchAll(requirement)) {
-      if (negative.test(text.slice(0, match.index))) continue;
-      const program = (match[1] ?? match[2])!.toLowerCase().replace(/\.app$/u, "");
-      if (Schema.is(MachineProgram)(program) || program === "xcode") needs.add(program);
-      else unknown ??= program;
-    }
-    if (negative.test(text) || reference.test(text)) continue;
-    // A named installed app outside the catalog cannot safely be assigned by load.
-    // Require a proper name here, not nouns such as "dependencies" or "CLI".
-    const named =
-      /\b(?:(?:[Uu]se|[Uu]sing|[Rr]un|[Oo]pen|[Ii]nspect|[Rr]equires?|[Nn]eeds?) (?:the )?installed |(?:[Rr]equires?|[Nn]eeds?) (?:the )?(?:program|app|executable) )([A-Z][a-z][a-zA-Z0-9_-]*)\b/gu;
-    for (const match of text.matchAll(named)) {
-      const name = match[1]!.toLowerCase();
-      if (!Schema.is(MachineProgram)(name) && name !== "xcode") unknown ??= name;
-    }
-    for (const match of text.matchAll(/\b(skydive|ffmpeg|blender|xcode)\b/giu)) {
-      const before = text.slice(Math.max(0, match.index - 96), match.index);
-      const after = text.slice(match.index + match[0].length, match.index + match[0].length + 64);
-      const action =
-        /\b(?:use|using|run|launch|open|inspect|execute|requires?|needs?|with|via|installed|inside|in)\s+(?:the\s+)?(?:(?:installed|local)\s+)?(?:copy of\s+)?$/iu;
-      const artifact =
-        /^(?:\.app\b|(?:'s)?\s+(?:internals|binary|executable|debugger)\b|\s+(?:is )?(?:required|needed|installed)\b)/iu;
-      if (action.test(before) || artifact.test(after)) {
-        const name = match[0].toLowerCase();
-        if (Schema.is(MachineProgram)(name) || name === "xcode") needs.add(name);
-      }
-    }
-    if (/\b(?:run|build with|use)\s+xcodebuild\b|\bxcode build\b/iu.test(text)) needs.add("xcode");
-    if (/\b(?:run|test|launch|boot)\b.{0,60}\bios simulator\b/iu.test(text))
-      needs.add("ios_simulator");
-    for (const os of ["macos", "linux", "windows"] as const)
-      if (
-        new RegExp(
-          "\\b(?:requires? |must run on |OS: )" + os + "\\b|\\b" + os + "-only\\b",
-          "iu",
-        ).test(text)
-      )
-        needs.add(os);
-    if (/\b(?:mac-only|requires? (?:a )?mac|must run on (?:a )?mac)\b/iu.test(text))
-      needs.add("macos");
-  }
-  return { needs: [...needs], unknown };
-}
+export { resolveNeeds } from "./requirementInference.ts";
 
 /** This machine's own report, from its descriptor and the simulator and Xcode checks. */
 export const localMachinePlatform = (

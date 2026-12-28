@@ -1584,3 +1584,25 @@ it.effect("checks named and received work locally and never relays a refused lau
     expect(target.remoteLaunches).toEqual([]);
   }),
 );
+
+it.effect("refuses unknown, ambiguous and versioned dependencies before a load-only launch", () =>
+  Effect.gen(function* () {
+    const fleet = setup({ workerMachines: ["m1"], platforms: { local: linux, m1: linux } });
+    for (const [message, reason] of [
+      ["Use WidgetMaker", "widgetmaker"],
+      ["Use the required application", "program"],
+      ["Run FFmpeg 7.1", "version"],
+      ["Use Blender and WidgetMaker", "widgetmaker"],
+      ["Must run on Windows 11", "version"],
+    ] as const) {
+      const result = yield* fleet.launch({ title: "Check", message });
+      expect(result.code).toBe("invalid_request");
+      expect(String(result.message).toLowerCase()).toContain(reason);
+    }
+    expect(fleet.localLaunches).toEqual([]);
+    expect(fleet.remoteLaunches).toEqual([]);
+    const ok = yield* fleet.launch({ title: "Check", message: "Use Markdown for the report" });
+    expect(ok.placement).toMatchObject({ machine: "M1" });
+    expect(fleet.remoteLaunches).toHaveLength(1);
+  }),
+);

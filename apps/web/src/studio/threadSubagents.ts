@@ -46,7 +46,8 @@ const MAX_SUBAGENT_DEPTH = 16;
  * the ones whose id says so.
  */
 export function isNestedSubagentThread(
-  thread: Pick<EnvironmentThreadShell, "lineage"> & Partial<Pick<EnvironmentThreadShell, "source">>,
+  thread: Pick<EnvironmentThreadShell, "lineage"> &
+    Partial<Pick<EnvironmentThreadShell, "source" | "listing">>,
   coordinatorIds: ReadonlySet<string> = EMPTY_IDS,
 ): boolean {
   // Shells from servers that predate lineage carry none: those are never subagents.
@@ -55,6 +56,8 @@ export function isNestedSubagentThread(
   // An advisor child stays inside its caller, even a coordinator's.
   if (thread.source?.purpose === "advisor" && parent !== null) return true;
   if (lineage?.relationshipToParent !== "subagent" || parent === null) return false;
+  // The person gave it a place of its own, which outlasts a replaced coordinator.
+  if (thread.listing != null) return false;
   return !isOrchestratorThreadId(parent) && !coordinatorIds.has(parent);
 }
 

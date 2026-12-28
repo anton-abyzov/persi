@@ -116,9 +116,17 @@ it("shows the destination's failures verbatim and offers to try again", async ()
 });
 
 it("offers to try again when the check could not reach the machine", async () => {
-  await render(props({ preflight: { state: "error", message: "Minis is not connected." } }));
+  const error = { state: "error" as const, message: "Minis is not connected." };
+  await render(props({ preflight: { ...error, unreachable: true } }));
   expect(document.querySelector('[role="alert"]')?.textContent).toBe(
     "Couldn't reach Minis: Minis is not connected.",
+  );
+  // A failure on this machine never reads as the other one being away.
+  await render(
+    props({ preflight: { state: "error", message: "No such project.", unreachable: false } }),
+  );
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    "Couldn't check Minis: No such project.",
   );
   expect(button("Try again")).toBeDefined();
 });

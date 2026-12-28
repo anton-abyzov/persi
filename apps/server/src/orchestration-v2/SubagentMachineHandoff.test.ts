@@ -144,3 +144,36 @@ it("fences a late source and repeated takeover at the existing accepted epoch", 
     "refuse",
   );
 });
+
+it("names the parent's instruction once per handoff and carries a child's receipts as data", () => {
+  const child = { ...native("native", "first", childId).row, status: "completed" } as Parameters<
+    typeof childHandoffDisposition
+  >[0]["child"];
+  const receipt = {
+    turnKey: `${childId}/run`,
+    kind: "git-push" as const,
+    target: "branch:feat/report",
+    epoch: 3,
+    environmentId: source,
+    at: "2026-10-24T12:00:00.000Z",
+    result: "abc123",
+  };
+  const of = (parentInstructions: string | null) =>
+    childHandoffDisposition({
+      child,
+      sourceEnvironmentId: source,
+      ownerEpoch: 3,
+      parentInstructions,
+      effects: [receipt],
+      parentHasReceipts: true,
+    });
+  const first = of("Ship the report");
+  const later = of(null);
+  assert.include(first.context, "Ship the report");
+  assert.notInclude(later.context, "Ship the report");
+  assert.include(later.context, "The same as in the first child of this handoff.");
+  // An older machine reads the receipt in the brief; this build also gets it whole.
+  assert.include(later.context, "branch:feat/report");
+  assert.include(later.context, "The parent's own receipts are listed once");
+  assert.deepEqual(later.effects, [receipt]);
+});

@@ -16,7 +16,7 @@ export const SHARED_WORKSPACE_RESTORE_MESSAGE =
 // again before provider rollback so a newly shared worktree is rejected too.
 export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpointRestoreIsolated")(
   function* (
-    thread: Pick<OrchestrationV2AppThread, "id" | "worktreePath">,
+    thread: Pick<OrchestrationV2AppThread, "id" | "worktreePath" | "leftProject">,
     scope: Pick<OrchestrationV2CheckpointScope, "cwd">,
     dependencies: {
       readonly fileSystem: FileSystem.FileSystem;
@@ -34,7 +34,8 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
       );
     };
     const worktreePath = thread.worktreePath;
-    let shared = worktreePath == null;
+    // A chat that left its project may still work in the project's own checkout.
+    let shared = worktreePath == null || thread.leftProject?.pinnedFolder === worktreePath;
     if (!shared && worktreePath !== null) {
       const cwd = yield* fileSystem.realPath(scope.cwd);
       const worktreeCwd = yield* fileSystem.realPath(worktreePath);

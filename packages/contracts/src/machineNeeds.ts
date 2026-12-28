@@ -19,7 +19,6 @@ export type OrchestratorMcpLaunchNeed = typeof OrchestratorMcpLaunchNeed.Type;
 export const MachineNeeds = Schema.Array(OrchestratorMcpLaunchNeed)
   .check(Schema.isMinLength(1), Schema.isMaxLength(8))
   .annotate({
-    description:
-      "All required operating system and program IDs. Use xcode for builds, macos for any Mac, ios_simulator for simulator work. Include every required program, even on a named machine. An unverified requirement prevents launch.",
+    description: "Require all listed OS and program IDs, even on a named machine.",
   });
 export type MachineNeeds = typeof MachineNeeds.Type;

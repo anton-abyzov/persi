@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Move a thread between Chats and a project, both ways.** **Move to project…** on a chat now takes it out of Chats and lists it with the project's threads. Before, a chat you had started stayed in Chats for good, even after it joined a project. Tick **Also keep it in Chats** to see it in both places. A project thread's menu has the way back: **Move to Chats…** makes it a chat without a project, with its conversation, folder and subagents. From then on it no longer gets the project's goal, instructions or memory, and it can return to that project as the same thread. A thread that is still working, or that an active routine posts to, stays where it is and Persi says why. For threads you moved earlier, **Show only in the project** takes them out of Chats. [Move between Chats and a project](docs/user/thread-sidebar.md#move-between-chats-and-a-project).
+
 - **Fixed: a second copy of Persi no longer stops another copy's programs.** Persi stops programs that a finished thread left running. A second copy with its own data folder took threads it did not know for deleted ones, and could stop a live preview server that belonged to your main Persi. Each copy now marks what its agents start and stops only its own, and only when it knows the thread is finished or deleted. Programs that agents started before this update carry no mark and are left running.
 
 - **Switch desktops on a remote Mac.** Swipe sideways with two fingers over the viewer’s shortcut buttons, click an arrow beside **Spaces** or pick a direction in **Keys**. The four-finger swipe stays local. [Switch Spaces on a remote Mac](docs/studio/screen-sharing.md#switch-spaces-on-a-remote-mac).

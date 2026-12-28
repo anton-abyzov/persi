@@ -153,6 +153,8 @@ import {
   chatRequester,
   standaloneChatKeys,
 } from "../../../studio/standaloneChats";
+import { requestMoveToChats } from "../../MoveToChatsDialog";
+import { listingActionLabel, otherListing, threadPlacement } from "../../threadPlacement.logic";
 import { requestThreadMove } from "../../ThreadMoveDialog";
 import { threadMoveBlockedReason } from "../../threadMove.logic";
 import { useProjectPaneThreadParam } from "../../../studio/useProjectPaneThreadParam";
@@ -504,14 +506,18 @@ export default function StudioSidebar() {
   const isProjectThread = useMemo(
     () =>
       askedOncePerThread((thread) => {
+        // One the person put in Chats stays there, also when a project's thread asked for it.
+        if (thread.listing === "chats") return false;
         if (requestedBy(thread)?.group !== undefined) return true;
+        // A chat without a project has no other page to be listed on.
+        if (thread.listing === "project" && isStandaloneChat(thread)) return false;
         const group = projectByMember.get(`${thread.environmentId}:${thread.projectId}`);
         return isProjectOwnedChat(thread, group, {
           displayedCheckout: group ? displayedCheckouts.get(group.projectKey) : undefined,
           lookup: (threadId) => threadByKey.get(`${thread.environmentId}:${threadId}`),
         });
       }),
-    [displayedCheckouts, projectByMember, requestedBy, threadByKey],
+    [displayedCheckouts, isStandaloneChat, projectByMember, requestedBy, threadByKey],
   );
   const chatGroupInput = useMemo(
     () => ({
@@ -1373,6 +1379,19 @@ export default function StudioSidebar() {
                         const failure =
                           tone === "failed" ? runFailureReason(thread.runtime?.lastError) : null;
                         const ref = scopeThreadRef(thread.environmentId, thread.id);
+                        const placement =
+                          serverConfigs.get(thread.environmentId)?.environment?.capabilities
+                            .threadMoveToChats === true && !isStandaloneChat(thread)
+                            ? threadPlacement(
+                                thread,
+                                project?.memberProjects.find(
+                                  (member) =>
+                                    member.environmentId === thread.environmentId &&
+                                    member.id === thread.projectId,
+                                ),
+                                (id) => threadByKey.get(`${thread.environmentId}:${id}`),
+                              )
+                            : null;
                         return (
                           <SidebarChatRow
                             key={key}
@@ -1441,6 +1460,32 @@ export default function StudioSidebar() {
                                   >
                                     {tx("Chat settings")}
                                   </MenuItem>
+                                ) : null}
+                                {placement ? (
+                                  <>
+                                    <MenuItem onClick={() => void requestMoveToChats(ref)}>
+                                      {tx("Move to Chats…")}
+                                    </MenuItem>
+                                    {/* One its project cannot show stays here, whatever was chosen. */}
+                                    {placement.shownInChats ? (
+                                      <MenuItem
+                                        onClick={() =>
+                                          void reportFailure(
+                                            tx("Could not change where this thread is listed"),
+                                            updateThreadMetadata({
+                                              environmentId: thread.environmentId,
+                                              input: {
+                                                threadId: thread.id,
+                                                listing: otherListing(placement),
+                                              },
+                                            }),
+                                          )
+                                        }
+                                      >
+                                        {tx(listingActionLabel(placement))}
+                                      </MenuItem>
+                                    ) : null}
+                                  </>
                                 ) : null}
                                 <MenuSeparator />
                                 <MenuItem

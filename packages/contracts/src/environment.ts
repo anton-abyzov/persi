@@ -208,6 +208,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   machineResources: Schema.optionalKey(Schema.Boolean),
   /** Accepts `thread.move-to-project`; older servers omit it. */
   threadProjectMove: Schema.optionalKey(Schema.Boolean),
+  /** Accepts `thread.move-to-chats` and a thread's `listing`; older servers omit it. */
+  threadMoveToChats: Schema.optionalKey(Schema.Boolean),
   /** Accepts `design.move` and answers moved designs with `movedTo`; older servers omit it. */
   designMove: Schema.optionalKey(Schema.Boolean),
   /** Accepts `design.importDeck` (PowerPoint import into slides); older servers omit it. */

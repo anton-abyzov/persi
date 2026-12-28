@@ -51,6 +51,7 @@ type Row = {
   pending_json: string | null;
   pending_epoch: string | null;
   pending_text: string | null;
+  updated_at: string;
 };
 export class ProjectContextDelivery extends Context.Service<
   ProjectContextDelivery,
@@ -195,6 +196,13 @@ const make = Effect.gen(function* () {
             const rows =
               yield* sql<Row>`SELECT * FROM project_context_deliveries WHERE scope_key=${key}`;
             const previous = rows[0];
+            // The thread was in another project since: that context, or a chat's, is what the
+            // model read last, so an old receipt for this project says nothing about it.
+            const wasElsewhere =
+              previous !== undefined &&
+              (yield* sql`SELECT 1 FROM project_context_deliveries
+      WHERE thread_id = ${threadId} AND project_id <> ${projectId} AND updated_at >= ${previous.updated_at}
+      LIMIT 1`).length > 0;
             // A retry of the same run reuses its immutable snapshot even if memory was edited meanwhile.
             // A different real prompt after ambiguous acceptance restores the current full snapshot.
             const pendingSameRun =
@@ -206,6 +214,7 @@ const make = Effect.gen(function* () {
               ? previous.pending_json!
               : stringifyJson(receiptOf(next));
             const baseline =
+              !wasElsewhere &&
               previous?.accepted_json &&
               previous.accepted_epoch === epoch &&
               previous.pending_run_id === null

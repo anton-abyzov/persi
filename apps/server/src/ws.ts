@@ -2536,25 +2536,45 @@ const layerWsRpc = (
                               }),
                           ),
                         )
-                      : // The user's answer to a project approval card: the server applies
-                        // the change outside the project's admission lock, then resolves it.
-                        command.type === "runtime-request.respond" &&
-                          ProjectActionRequests.isProjectActionRequestId(command.requestId)
-                        ? answeredBy.pipe(
-                            Effect.flatMap((provenance) =>
-                              projectActions.answer(
-                                CardAnswerIntake.withAnswerProvenance(command, provenance),
-                              ),
+                      : command.type === "thread.move-to-chats"
+                        ? threadMove.moveToChats(command, answeredBy).pipe(
+                            Effect.map(
+                              ({ sequence }): Orchestrator.OrchestratorV2DispatchResult => ({
+                                sequence,
+                                storedEvents: [],
+                              }),
+                            ),
+                            Effect.tapError((error) =>
+                              Effect.logWarning("Thread move to Chats failed", { error }),
+                            ),
+                            Effect.mapError(
+                              (error) =>
+                                new Orchestrator.OrchestratorDispatchError({
+                                  commandId: command.commandId,
+                                  commandType: command.type,
+                                  cause: error.message,
+                                }),
                             ),
                           )
-                        : ThreadMessageIntake.dispatchCommand(
-                            ThreadManagementService.withCreationProvenance(command, {
-                              createdBy: "user",
-                              creationSource:
-                                "creationSource" in command ? command.creationSource : "web",
-                            }),
-                            answeredBy,
-                          )
+                        : // The user's answer to a project approval card: the server applies
+                          // the change outside the project's admission lock, then resolves it.
+                          command.type === "runtime-request.respond" &&
+                            ProjectActionRequests.isProjectActionRequestId(command.requestId)
+                          ? answeredBy.pipe(
+                              Effect.flatMap((provenance) =>
+                                projectActions.answer(
+                                  CardAnswerIntake.withAnswerProvenance(command, provenance),
+                                ),
+                              ),
+                            )
+                          : ThreadMessageIntake.dispatchCommand(
+                              ThreadManagementService.withCreationProvenance(command, {
+                                createdBy: "user",
+                                creationSource:
+                                  "creationSource" in command ? command.creationSource : "web",
+                              }),
+                              answeredBy,
+                            )
                   ).pipe(Effect.provide(intakeContext)),
                 )
                 .pipe(

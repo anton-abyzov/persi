@@ -206,7 +206,11 @@ it("offers to try again while a selected thread fails a check", async () => {
 });
 
 it("names the destination when it can't be reached, and offers to try again", async () => {
-  const view = props({ onRecheck: vi.fn(), preflight: new Map(), preflightError: "timed out" });
+  const view = props({
+    onRecheck: vi.fn(),
+    preflight: new Map(),
+    preflightError: { message: "timed out", unreachable: true },
+  });
   await act(async () => root.render(<HandOffMachineDialogView {...view} />));
   expect(document.querySelector('[role="alert"]')?.textContent).toBe(
     "Couldn't reach Minis: timed out",

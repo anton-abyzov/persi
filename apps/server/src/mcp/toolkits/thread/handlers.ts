@@ -21,6 +21,13 @@ import * as Option from "effect/Option";
 import { modelSelectionCommandType } from "@specweave-studio/shared/model";
 import { findSquashedText, squashedTextMessage } from "@specweave-studio/shared/threadReport";
 
+import * as ServerConfig from "../../../config.ts";
+import {
+  HANDOFF_CONTEXT_PAGE_CHARS,
+  handoffContextPage,
+  loadHandoffContext,
+} from "../../../handoff/HandoffContextStore.ts";
+import * as HandoffMode from "../../../handoff/HandoffMode.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as Threads from "../../../orchestration-v2/ThreadManagementService.ts";
 import type { ProjectionRecordField } from "../../../orchestration-v2/ProjectionStore.ts";
@@ -378,6 +385,51 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             targetThreadId,
             status,
           }),
+        ),
+      };
+    }),
+  ),
+  studio_handoff_context: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const own = scope.thread?.threadId;
+      if (own !== undefined && input.threadId !== undefined && input.threadId !== own) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "A thread reads only its own handoff record.",
+        });
+      }
+      const { projection } = yield* readReadableThread(input.threadId);
+      const threadId = projection.thread.id;
+      const handoff = yield* Effect.serviceOption(HandoffMode.HandoffMode);
+      const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+      if (Option.isNone(handoff) || Option.isNone(config)) return yield* unavailable();
+      const document = yield* handoff.value.document.pipe(Effect.mapError(unavailable));
+      const record = yield* Effect.promise(() =>
+        loadHandoffContext(config.value.stateDir, document, threadId),
+      );
+      const named = document.threads[threadId]?.contextRecord;
+      if (record.kind !== "read" || named == null) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            record.kind === "lost" && named != null
+              ? `This thread's handoff record is missing or was changed on this machine. Its original thread on ${named.sourceLabel} still has it. Do not guess what it said.`
+              : "This thread has no handoff record here: its opening message held everything, or it never arrived by a handoff. A record stays on the machine the thread arrived on and does not move on with it.",
+        });
+      }
+      return {
+        threadId,
+        source: {
+          machineLabel: named.sourceLabel,
+          threadId: named.sourceThreadId,
+          checkpoint: named.sequence,
+          epoch: named.epoch,
+        },
+        ...handoffContextPage(
+          record.text,
+          input.offset ?? 0,
+          input.maxChars ?? HANDOFF_CONTEXT_PAGE_CHARS,
         ),
       };
     }),
