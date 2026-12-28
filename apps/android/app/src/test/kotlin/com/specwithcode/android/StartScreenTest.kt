@@ -2,6 +2,7 @@ package com.specwithcode.android
 
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.specwithcode.android.app.AppSessionHolder
@@ -28,6 +29,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -46,6 +49,7 @@ class StartScreenTest {
     private val main = Executors.newSingleThreadExecutor()
     private val lane = Executors.newSingleThreadExecutor()
     private val store = ViewModelStore()
+    private val apps = mutableListOf<AppViewModel>()
     private val engines = mutableListOf<LiveEngine>()
     /** Holds the engine's lane until a test opens it. */
     private val gate = CountDownLatch(1)
@@ -56,9 +60,13 @@ class StartScreenTest {
         // A test that failed early may have left the lane waiting.
         gate.countDown()
         try {
+            // A view model's background reads come back to Main even when cancelled, so Main stays
+            // until they have ended. A late one would fail whichever test runs next.
+            val work = apps.map { it.viewModelScope.coroutineContext.job }
             store.clear()
+            runBlocking { withTimeout(10_000) { work.joinAll() } }
             // On the engine's own lane: from here it could clear the machines while a publish reads
-            // them, and that exception would fail whichever test runs next.
+            // them, which fails the next test the same way.
             lane.submit { engines.forEach { it.shutdown() } }.get(10, TimeUnit.SECONDS)
         } finally {
             lane.shutdownNow()
@@ -66,6 +74,9 @@ class StartScreenTest {
             main.shutdownNow()
         }
     }
+
+    private fun openApp(holder: AppSessionHolder, settings: InMemorySettingsStore): AppViewModel =
+        ViewModelProvider.create(store, viewModelFactory { initializer { AppViewModel(holder, settings, ConnectSignInUnavailable(), io = Dispatchers.IO) } })[AppViewModel::class].also { apps += it }
 
     /** The saved pairings file after [pairings] pairings by link, read again as a restart does. */
     private fun restartedRegistry(pairings: Int): MachineRegistry {
@@ -96,7 +107,7 @@ class StartScreenTest {
             initialMode = EngineMode.Live,
         )
         if (engineFirst) runBlocking { withTimeout(10_000) { holder.current.model.state.first { !it.isLoading || it.machines.isNotEmpty() } } }
-        val app = ViewModelProvider.create(store, viewModelFactory { initializer { AppViewModel(holder, settings, ConnectSignInUnavailable(), io = Dispatchers.IO) } })[AppViewModel::class]
+        val app = openApp(holder, settings)
         val screens = app.startScreens(holder.current)
         return runBlocking {
             withTimeout(10_000) {
@@ -129,7 +140,7 @@ class StartScreenTest {
     @Test fun sampleDataStartsOnHomeAtOnceAndAChosenStartIsFinal() {
         val settings = InMemorySettingsStore()
         val holder = AppSessionHolder(settings, scopeFactory = { CoroutineScope(SupervisorJob() + Dispatchers.Default) }, fixtureDelays = false, initialMode = EngineMode.Sample(FixtureScenario.Default))
-        val app = ViewModelProvider.create(store, viewModelFactory { initializer { AppViewModel(holder, settings, ConnectSignInUnavailable(), io = Dispatchers.IO) } })[AppViewModel::class]
+        val app = openApp(holder, settings)
         val screens = app.startScreens(holder.current)
         assertEquals(StartScreen.Home, screens.first)
         // Nothing after the first frame can send the session back to Welcome.
