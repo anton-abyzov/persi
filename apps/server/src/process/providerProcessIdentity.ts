@@ -1419,3 +1419,39 @@ export const makeDefaultHostWithOptions = (options?: DefaultHostOptions) =>
   });
 
 export const makeDefaultHost = makeDefaultHostWithOptions();
+
+export const emptyRecoveryResult: ReapRecoveryResult = {
+  inspectedEntries: 0,
+  clearedEntries: 0,
+  skippedLiveOwnerEntries: 0,
+  stoppedPids: [],
+  stoppedThreadIds: [],
+  blocked: [],
+  isBlocked: () => false,
+  blockedReasonFor: () => undefined,
+};
+
+export function makeSharedBlockedRecord(entryId: string, reason: string): BlockedProviderProcess {
+  return { entryId, rootPid: 0, survivingPids: [], shared: true, reason };
+}
+
+export interface ProviderProcessLedgerOptions {
+  readonly graceMs?: number;
+  readonly confirmMs?: number;
+  readonly pollIntervalMs?: number;
+}
+
+export interface TrackedProviderProcessInput {
+  readonly pid: number;
+  readonly threadId?: string;
+  readonly shared?: boolean;
+  readonly providerInstanceId?: string;
+}
+
+export type ThreadClearanceResult =
+  | { readonly cleared: true }
+  | {
+      readonly cleared: false;
+      readonly reason: string;
+      readonly survivingPids: ReadonlyArray<number>;
+    };

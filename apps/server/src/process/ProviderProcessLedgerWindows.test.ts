@@ -5,7 +5,6 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { NodeServices } from "@effect/platform-node";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -833,24 +832,26 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
                 command: '"C:\\Program Files\\nodejs\\node.exe" claude.js',
               },
             ];
-            const bEnteredRead = yield* Deferred.make<void>();
-            const releaseB = yield* Deferred.make<void>();
-            let gateNextOpenRead = false;
+            let inFlightReads = 0;
+            let maxInFlightReads = 0;
+            let readCall = 0;
             const parallelHost: ProviderProcessLedgerHost = {
               platform: "win32",
               serverPid: 5004,
               uid: null,
               ownerId: "owner-win",
-              readProcesses: Effect.gen(function* () {
-                if (gateNextOpenRead) {
-                  gateNextOpenRead = false;
-                  // Open B enters readProcesses while only unreadable-file is in blockedByEntryId,
-                  // then waits until Open A has replaced that key with the confirmed entry block.
-                  yield* Deferred.succeed(bEnteredRead, undefined);
-                  yield* Deferred.await(releaseB);
+              readProcesses: Effect.sync(() => {
+                inFlightReads += 1;
+                maxInFlightReads = Math.max(maxInFlightReads, inFlightReads);
+                try {
+                  readCall += 1;
+                  // First open sees live 4300 through stop/confirm (confirmed block);
+                  // second concurrent open runs after serialization and gets an unreadable table.
+                  if (readCall <= 3) return [...tableRows];
                   return undefined;
+                } finally {
+                  inFlightReads -= 1;
                 }
-                return [...tableRows];
               }),
               observePid: (pid) => Effect.succeed(tableRows.find((row) => row.pid === pid)),
               signalPosix: () => {},
@@ -870,32 +871,26 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
 
             // File becomes valid JSON pointing to still-alive 4300 (which does NOT exit on kill).
             NodeFS.writeFileSync(corruptPath, `${JSON.stringify(parallelEntry)}\n`, "utf8");
-            gateNextOpenRead = true;
-            const [resB, resA] = yield* Effect.all(
+            const [resA, resB] = yield* Effect.all(
               [
                 ledgerParallel.ensureClearedForThread({ threadId: "t-win-repeat-stop" }),
-                Effect.gen(function* () {
-                  yield* Deferred.await(bEnteredRead);
-                  const a = yield* ledgerParallel.ensureClearedForThread({
-                    threadId: "t-win-repeat-stop",
-                  });
-                  yield* Deferred.succeed(releaseB, undefined);
-                  return a;
-                }),
+                ledgerParallel.ensureClearedForThread({ threadId: "t-win-repeat-stop" }),
               ],
               { concurrency: 2 },
             );
+            expect(maxInFlightReads).toBe(1);
             expect(resA.cleared).toBe(false);
             expect(resB.cleared).toBe(false);
           } finally {
             NodeFS.rmSync(parallelDir, { recursive: true, force: true });
           }
 
-          // 3. Same parallel-open key swap when Open B gets a READABLE table: exercises the final
-          //    liveMatching() re-check after initialMatching's unreadable-file key was replaced.
-          const parallelReadableDir = makeTempDir();
+          // 3. Corrupt file -> valid entry + concurrent opens where Open A's post-stop poll fails
+          //    (leaving a deferral with stopAttempted=true) and Open B gets a readable table with 4300:
+          //    serialization ensures Open B checks the decoded entry and blocks instead of clearing.
+          const parallelDeferralDir = makeTempDir();
           try {
-            const realParallelDir = NodeFS.realpathSync(parallelReadableDir);
+            const realParallelDir = NodeFS.realpathSync(parallelDeferralDir);
             const corruptDir = NodePath.join(realParallelDir, "provider-processes");
             NodeFS.mkdirSync(corruptDir, { recursive: true });
             const corruptPath = NodePath.join(corruptDir, "recovering-entry.json");
@@ -917,22 +912,19 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
                 command: '"C:\\Program Files\\nodejs\\node.exe" claude.js',
               },
             ];
-            const bEnteredRead = yield* Deferred.make<void>();
-            const releaseB = yield* Deferred.make<void>();
-            let gateNextOpenRead = false;
-            const parallelHost: ProviderProcessLedgerHost = {
+            let call = 0;
+            const deferralHost: ProviderProcessLedgerHost = {
               platform: "win32",
               serverPid: 5004,
               uid: null,
               ownerId: "owner-win",
-              readProcesses: Effect.gen(function* () {
-                if (gateNextOpenRead) {
-                  gateNextOpenRead = false;
-                  yield* Deferred.succeed(bEnteredRead, undefined);
-                  yield* Deferred.await(releaseB);
-                  return [...tableRows];
-                }
-                return [...tableRows];
+              readProcesses: Effect.sync(() => {
+                call += 1;
+                // Call 1: startup read (corrupt file blocks regardless).
+                // Call 2: Open A initial read sees 4300 alive; Call 3: Open A post-stop poll returns undefined (defers with stopAttempted).
+                // Call 4: Open B initial read sees 4300 alive; Call 5: Open B post-stop poll returns undefined (repeat stop -> MUST block).
+                if (call === 2 || call === 4) return [...tableRows];
+                return undefined;
               }),
               observePid: (pid) => Effect.succeed(tableRows.find((row) => row.pid === pid)),
               signalPosix: () => {},
@@ -940,32 +932,220 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
               sleep: () => Effect.void,
             };
 
-            const ledgerParallel = yield* ProviderProcessLedger.make({
+            const ledgerDeferral = yield* ProviderProcessLedger.make({
               stateDir: realParallelDir,
-              host: parallelHost,
+              host: deferralHost,
               options: { graceMs: 25, confirmMs: 25, pollIntervalMs: 25 },
             });
-            yield* ledgerParallel.reapBeforeRecovery({ recoveringThreadIds: ["t-other"] });
+            yield* ledgerDeferral.reapBeforeRecovery({ recoveringThreadIds: ["t-other"] });
             NodeFS.writeFileSync(corruptPath, `${JSON.stringify(parallelEntry)}\n`, "utf8");
-            gateNextOpenRead = true;
-            const [resB, resA] = yield* Effect.all(
+            const [resA, resB] = yield* Effect.all(
               [
-                ledgerParallel.ensureClearedForThread({ threadId: "t-win-repeat-stop" }),
-                Effect.gen(function* () {
-                  yield* Deferred.await(bEnteredRead);
-                  const a = yield* ledgerParallel.ensureClearedForThread({
-                    threadId: "t-win-repeat-stop",
-                  });
-                  yield* Deferred.succeed(releaseB, undefined);
-                  return a;
+                ledgerDeferral.ensureClearedForThread({ threadId: "t-win-repeat-stop" }),
+                ledgerDeferral.ensureClearedForThread({ threadId: "t-win-repeat-stop" }),
+              ],
+              { concurrency: 2 },
+            );
+            expect(resA.cleared).toBe(true);
+            expect(resB.cleared).toBe(false);
+            expect(ledgerDeferral.isThreadBlocked("t-win-repeat-stop")).toBe(true);
+          } finally {
+            NodeFS.rmSync(parallelDeferralDir, { recursive: true, force: true });
+          }
+
+          // 4. Shared providerInstanceId after unreadable Windows startup: two concurrent opens
+          //    cannot both treat their stop as the first attempt; the second must block even when
+          //    its post-stop reads fail.
+          const sharedDir = makeTempDir();
+          try {
+            const realSharedDir = NodeFS.realpathSync(sharedDir);
+            const sharedEntryDir = NodePath.join(realSharedDir, "provider-processes");
+            NodeFS.mkdirSync(sharedEntryDir, { recursive: true });
+            const sharedEntry: ProviderProcessEntry = {
+              ...entry,
+              id: "win-shared-concurrent-stop",
+              stateDir: realSharedDir,
+              threadId: undefined,
+              shared: true,
+              providerInstanceId: "pi-shared-win",
+            };
+            NodeFS.writeFileSync(
+              NodePath.join(sharedEntryDir, `${sharedEntry.id}.json`),
+              `${JSON.stringify(sharedEntry)}\n`,
+              "utf8",
+            );
+            const tableRows: ReadonlyArray<ObservedProcess> = [
+              WIN_SERVER_ROW,
+              {
+                pid: 4300,
+                ppid: 1000,
+                pgid: null,
+                uid: null,
+                zombie: false,
+                startTime: ROOT_START,
+                command: '"C:\\Program Files\\nodejs\\node.exe" claude.js',
+              },
+            ];
+            let call = 0;
+            let killCalls = 0;
+            const sharedHost: ProviderProcessLedgerHost = {
+              platform: "win32",
+              serverPid: 5004,
+              uid: null,
+              ownerId: "owner-win",
+              readProcesses: Effect.sync(() => {
+                call += 1;
+                // Call 1: startup unreadable -> deferred entry
+                // Call 2: Open A initial read -> 4300 alive; Call 3: Open A post-stop -> undefined
+                // Call 4: Open B initial read -> 4300 alive; Call 5: Open B post-stop -> undefined
+                if (call === 2 || call === 4) return [...tableRows];
+                return undefined;
+              }),
+              observePid: (pid) => Effect.succeed(tableRows.find((row) => row.pid === pid)),
+              signalPosix: () => {},
+              killWindowsVerified: () =>
+                Effect.sync(() => {
+                  killCalls += 1;
+                }),
+              sleep: () => Effect.void,
+            };
+            const ledgerShared = yield* ProviderProcessLedger.make({
+              stateDir: realSharedDir,
+              host: sharedHost,
+              options: { graceMs: 25, confirmMs: 25, pollIntervalMs: 25 },
+            });
+            const startup = yield* ledgerShared.reapBeforeRecovery({
+              recoveringThreadIds: ["t-shared-1", "t-shared-2"],
+            });
+            expect(startup.blocked).toHaveLength(0);
+
+            const [resA, resB] = yield* Effect.all(
+              [
+                ledgerShared.ensureClearedForThread({
+                  threadId: "t-shared-1",
+                  providerInstanceId: "pi-shared-win",
+                }),
+                ledgerShared.ensureClearedForThread({
+                  threadId: "t-shared-2",
+                  providerInstanceId: "pi-shared-win",
                 }),
               ],
               { concurrency: 2 },
             );
-            expect(resA.cleared).toBe(false);
+            expect(killCalls).toBe(2);
+            expect(resA.cleared).toBe(true);
             expect(resB.cleared).toBe(false);
+            expect(ledgerShared.isThreadBlocked("t-shared-1", "pi-shared-win")).toBe(true);
+            expect(ledgerShared.isThreadBlocked("t-shared-2", "pi-shared-win")).toBe(true);
           } finally {
-            NodeFS.rmSync(parallelReadableDir, { recursive: true, force: true });
+            NodeFS.rmSync(sharedDir, { recursive: true, force: true });
+          }
+
+          // 5. Cleanup of confirmed-blocked thread entry X alongside ownerless entry Y: when a
+          //    grace poll observes X gone while Y stays alive and the final kill poll fails to read
+          //    the table, X downgrades to a deferral instead of keeping its own outdated block.
+          const downgradeDir = makeTempDir();
+          try {
+            const realDowngradeDir = NodeFS.realpathSync(downgradeDir);
+            const downgradeEntryDir = NodePath.join(realDowngradeDir, "provider-processes");
+            NodeFS.mkdirSync(downgradeEntryDir, { recursive: true });
+            const entryX: ProviderProcessEntry = {
+              ...entry,
+              id: "win-downgrade-x",
+              stateDir: realDowngradeDir,
+              threadId: "t-downgrade-x",
+              root: {
+                ...entry.root,
+                pid: 4301,
+              },
+            };
+            const entryY: ProviderProcessEntry = {
+              ...entry,
+              id: "win-downgrade-y",
+              stateDir: realDowngradeDir,
+              threadId: undefined,
+              providerInstanceId: undefined,
+              shared: false,
+              root: {
+                ...entry.root,
+                pid: 4302,
+              },
+            };
+            NodeFS.writeFileSync(
+              NodePath.join(downgradeEntryDir, `${entryX.id}.json`),
+              `${JSON.stringify(entryX)}\n`,
+              "utf8",
+            );
+            NodeFS.writeFileSync(
+              NodePath.join(downgradeEntryDir, `${entryY.id}.json`),
+              `${JSON.stringify(entryY)}\n`,
+              "utf8",
+            );
+            const rowX: ObservedProcess = {
+              pid: 4301,
+              ppid: 1000,
+              pgid: null,
+              uid: null,
+              zombie: false,
+              startTime: ROOT_START,
+              command: '"C:\\Program Files\\nodejs\\node.exe" claude.js',
+            };
+            const rowY: ObservedProcess = {
+              pid: 4302,
+              ppid: 1000,
+              pgid: null,
+              uid: null,
+              zombie: false,
+              startTime: ROOT_START,
+              command: '"C:\\Program Files\\nodejs\\node.exe" claude.js',
+            };
+            let call = 0;
+            const downgradeHost: ProviderProcessLedgerHost = {
+              platform: "win32",
+              serverPid: 5004,
+              uid: null,
+              ownerId: "owner-win",
+              readProcesses: Effect.sync(() => {
+                call += 1;
+                // Startup (calls 1-3): both X and Y survive -> both confirmed blocked.
+                if (call <= 3) return [WIN_SERVER_ROW, rowX, rowY];
+                // ensureClearedForThread initial read (call 4): both X and Y alive.
+                if (call === 4) return [WIN_SERVER_ROW, rowX, rowY];
+                // Grace poll (call 5): X is gone, Y is still alive -> triggers SIGKILL on Y.
+                if (call === 5) return [WIN_SERVER_ROW, rowY];
+                // Confirm poll (call 6) and follow-up read (call 7): process table unreadable.
+                return undefined;
+              }),
+              observePid: (pid) =>
+                Effect.succeed([WIN_SERVER_ROW, rowX, rowY].find((row) => row.pid === pid)),
+              signalPosix: () => {},
+              killWindowsVerified: () => Effect.void,
+              sleep: () => Effect.void,
+            };
+            const ledgerDowngrade = yield* ProviderProcessLedger.make({
+              stateDir: realDowngradeDir,
+              host: downgradeHost,
+              options: { graceMs: 25, confirmMs: 25, pollIntervalMs: 25 },
+            });
+            const startup = yield* ledgerDowngrade.reapBeforeRecovery({
+              recoveringThreadIds: ["t-downgrade-x"],
+            });
+            expect(startup.isBlocked("t-downgrade-x")).toBe(true);
+
+            const retry1 = yield* ledgerDowngrade.ensureClearedForThread({
+              threadId: "t-downgrade-x",
+            });
+            // X was seen gone before the final read failed -> downgraded to a Windows deferral.
+            expect(retry1.cleared).toBe(true);
+            expect(ledgerDowngrade.isThreadBlocked("t-downgrade-x")).toBe(false);
+
+            // Subsequent open while table remains unreadable is allowed (not stuck on X's old block).
+            const retry2 = yield* ledgerDowngrade.ensureClearedForThread({
+              threadId: "t-downgrade-x",
+            });
+            expect(retry2.cleared).toBe(true);
+          } finally {
+            NodeFS.rmSync(downgradeDir, { recursive: true, force: true });
           }
         } finally {
           NodeFS.rmSync(stateDir, { recursive: true, force: true });
