@@ -43,6 +43,8 @@ it("formats package runner commands from their cache entry paths", () => {
       "/home/dev/.bun/install/cache/specweave-studio@0.0.31/dist/bin.mjs",
       "bunx specweave-studio serve",
     ],
+    ["/home/dev/.bun/install/cache/persi@1.3.45/bin.mjs", "bunx persi serve"],
+    ["/home/dev/.npm/_npx/abc123/node_modules/persi/bin.mjs", "npx persi serve"],
     [
       "/tmp/bunx-1000-specweave-studio@latest/node_modules/specweave-studio/dist/bin.mjs",
       "bunx specweave-studio serve",

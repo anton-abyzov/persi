@@ -187,7 +187,11 @@ export function formatCliCommand(input: {
     return `${cli} ${input.subcommand}`;
   }
   // The package that is running, which need not carry the command's name.
-  const packaged = /[\\/]node_modules[\\/]([^\\/]+)[\\/]/.exec(input.entryPath)?.[1];
+  // Bun's cache has no node_modules: `.bun/install/cache/<package>@<version>/`.
+  const packaged =
+    /[\\/](?:node_modules|\.bun[\\/]install[\\/]cache)[\\/]([^\\/@]+)(?:@[^\\/]*)?[\\/]/.exec(
+      input.entryPath,
+    )?.[1];
   const spec = isStudioCliName(packaged) ? packaged : cli;
   return `${runner} ${suggestedPackageSpec(spec, input.version)} ${input.subcommand}`;
 }
