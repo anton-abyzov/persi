@@ -12,6 +12,12 @@ export function isAppSheetOpen(doc: Document = document): boolean {
   return doc.querySelector(APP_SHEET_SELECTOR) !== null;
 }
 
+/**
+ * Set on the root element while toasts sit over a sheet's nav: how far they reach up from the
+ * window's bottom edge. AppSheet reads it by this name in a class.
+ */
+export const TOAST_ROOM_PROPERTY = "--sheet-toast-room";
+
 let openSheets = 0;
 const listeners = new Set<() => void>();
 const changeOpenSheets = (by: 1 | -1) => {

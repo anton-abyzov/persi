@@ -10,14 +10,33 @@ export type ToastPosition =
 
 /**
  * Where the toasts sit. An open sheet has its close button at the top, and its cards have
- * buttons at both ends of their headers, at any height once the page scrolls. So toasts move to
- * the corner that has neither: over the end of the sheet's nav.
+ * buttons at both ends of their headers, at any height once the page scrolls. So toasts move
+ * over the end of the sheet's nav, which makes room for them (toastRoomOverNav). A narrow
+ * window has no such column, the nav is on top of the page, so there they stay where they were.
  */
 export function toastPositionBesideSheet(
   position: ToastPosition,
-  sheetOpen: boolean,
+  sheetHasNavColumn: boolean,
 ): ToastPosition {
-  return sheetOpen ? "bottom-left" : position;
+  return sheetHasNavColumn ? "bottom-left" : position;
+}
+
+/** How many toasts a pile shows: Base UI's default limit. */
+const PILED_TOASTS = 3;
+
+/**
+ * How far piled toasts reach up from the window's bottom edge, as a CSS length, or null without
+ * toasts. Pointing at the pile spreads it further; the nav does not follow, so it never moves
+ * under the pointer.
+ */
+export function toastRoomOverNav(visibleToasts: readonly ToastWithLayoutProps[]): string | null {
+  const live = visibleToasts.filter((toast) => toast.transitionStatus !== "ending");
+  if (live.length === 0) return null;
+  const behind = Math.min(live.length, PILED_TOASTS) - 1;
+  // In spacing steps: `--toast-inset` below, `--toast-peek` for each one behind, and a gap above
+  // for the dismiss button and the strip that holds the hover between toasts (`--toast-gap`).
+  const steps = 4 + behind * 3 + 4;
+  return `calc(${normalizeToastHeight(live[0]?.height)}px + var(--spacing) * ${steps})`;
 }
 
 /**
