@@ -8,10 +8,13 @@ import { it as effectIt } from "@effect/vitest";
 import {
   JARVIS2_DEFAULT_CONFIG,
   JARVIS2_SECRET_SLOTS,
+  applyJarvis2ConfigPatch,
+  jarvis2RecipientsOf,
   type Jarvis2SecretSlot,
 } from "@specweave-studio/shared/jarvis2/protocol";
 import { settingsMenuOutline } from "@specweave-studio/shared/settingsMenu";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
@@ -19,7 +22,12 @@ import { describe, expect, it } from "vite-plus/test";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as Jarvis2ConfigStoreLayer from "./Jarvis2ConfigStore.ts";
-import { checkJarvis2HttpGate, runJarvis2PlannerEffect } from "./Jarvis2Http.ts";
+import {
+  checkJarvis2HttpGate,
+  checkJarvis2SpeakConsent,
+  jarvis2PlannerRefusalOf,
+  runJarvis2PlannerEffect,
+} from "./Jarvis2Http.ts";
 import {
   buildMacSystemPrompt,
   evaluateJarvis2Capabilities,
@@ -604,6 +612,143 @@ rl.on("line", (line) => {
       fetchImpl: mockFetch,
     });
     expect(voiceMissing).toEqual({ ok: false, error: "missing_secret:jarvis2-elevenlabs-tts" });
+  });
+
+  it("requires cloud voice consent for /speak even when spoken replies are off", () => {
+    const base = {
+      ...JARVIS2_DEFAULT_CONFIG,
+      voiceOutput: "elevenlabs-tts" as const,
+      speakReplies: false,
+    };
+    // Consent recorded while replies were silent never named the voice provider.
+    const agreeTo = (config: typeof JARVIS2_DEFAULT_CONFIG) => {
+      const applied = applyJarvis2ConfigPatch(config, { agreeRecipients: true }, 1);
+      if (!applied.ok) throw new Error(applied.message);
+      return applied.config;
+    };
+    const consented = agreeTo(base);
+    expect(jarvis2RecipientsOf(base)).not.toContain("ElevenLabs API");
+    const refused = checkJarvis2SpeakConsent(consented);
+    expect(refused.ok).toBe(false);
+    expect(!refused.ok && refused.recipients).toContain("ElevenLabs API");
+
+    const agreed = agreeTo({ ...base, speakReplies: true });
+    expect(checkJarvis2SpeakConsent(agreed)).toEqual({ ok: true });
+    expect(checkJarvis2SpeakConsent({ ...agreed, speakReplies: false })).toEqual({ ok: true });
+  });
+
+  it("reports an unpriced model as its own refusal, never as a reached spend cap", () => {
+    expect(
+      jarvis2PlannerRefusalOf("unpriced_model:Persi Jarvis did not call OpenAI API: it has no reviewed price"),
+    ).toEqual({
+      error: "unpriced_model",
+      refusedReason: "Persi Jarvis did not call OpenAI API: it has no reviewed price",
+    });
+    expect(jarvis2PlannerRefusalOf("spend_cap_reached:over the cap").error).toBe("spend_cap_reached");
+    expect(jarvis2PlannerRefusalOf("spend_unreadable:cannot read").error).toBe("spend_unreadable");
+    expect(jarvis2PlannerRefusalOf("codex_plan_timeout")).toEqual({
+      error: "codex_plan_timeout",
+      refusedReason: "codex_plan_timeout",
+    });
+  });
+
+  it("bounds cloud voice: deadline, caller abort, text and audio size, and no thrown errors", async () => {
+    // Like fetch: rejects at once on an aborted signal, else when it aborts.
+    const never: typeof fetch = (_input, init) =>
+      new Promise((_resolve, reject) => {
+        if (init?.signal?.aborted) return reject(new Error("aborted"));
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      });
+    const base = {
+      provider: "openai-tts" as const,
+      text: "Hello",
+      voiceName: null,
+      readSecret: async () => "sk-tts",
+    };
+    expect(await synthesizeJarvis2CloudVoice({ ...base, fetchImpl: never, timeoutMs: 20 })).toEqual({
+      ok: false,
+      error: "openai_tts_timeout",
+    });
+    const caller = new AbortController();
+    const pending = synthesizeJarvis2CloudVoice({ ...base, fetchImpl: never, signal: caller.signal });
+    caller.abort();
+    expect(await pending).toEqual({ ok: false, error: "aborted" });
+
+    const throwing: typeof fetch = async () => {
+      throw new TypeError("fetch failed");
+    };
+    expect(await synthesizeJarvis2CloudVoice({ ...base, fetchImpl: throwing })).toEqual({
+      ok: false,
+      error: "openai_tts_unreachable",
+    });
+
+    const huge: typeof fetch = async () => new Response(new Uint8Array(2048), { status: 200 });
+    expect(
+      await synthesizeJarvis2CloudVoice({ ...base, provider: "elevenlabs-tts", fetchImpl: huge, maxAudioBytes: 1024 }),
+    ).toEqual({ ok: false, error: "elevenlabs_audio_too_large" });
+    const fits = await synthesizeJarvis2CloudVoice({ ...base, fetchImpl: huge, maxAudioBytes: 4096 });
+    expect(fits.ok).toBe(true);
+
+    let sent = 0;
+    const counting: typeof fetch = async () => {
+      sent += 1;
+      return new Response("x");
+    };
+    expect(
+      await synthesizeJarvis2CloudVoice({ ...base, text: "a".repeat(5_000), fetchImpl: counting }),
+    ).toEqual({ ok: false, error: "speak_text_too_long" });
+    expect(sent).toBe(0);
+  });
+
+  it("stops a planner call when the HTTP request goes away, and refuses a non-local model address", async () => {
+    const prompt = buildMacSystemPrompt({
+      transcript: "Click Add",
+      activeApp: "Notes",
+      windowTitle: "Draft",
+      axSummary: "",
+      layoutOrientation: null,
+      hasScreenshot: false,
+    });
+    const request = {
+      provider: "local-openai-compatible" as const,
+      model: "qwen2.5vl:7b",
+      speedMode: "balanced" as const,
+      baseUrl: "http://127.0.0.1:11434/v1",
+      hasScreenshot: false,
+      prompt,
+      transcript: "Click Add",
+    };
+    let aborted = false;
+    const hanging: typeof fetch = (_input, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => {
+            aborted = true;
+            reject(new Error("aborted"));
+          },
+          { once: true },
+        );
+      });
+    const fiber = Effect.runFork(
+      runJarvis2PlannerEffect((signal) =>
+        createLiveJarvis2Transport({ readSecret: async () => null, fetchImpl: hanging, signal })(request),
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    expect(aborted).toBe(true);
+
+    const calls: string[] = [];
+    const recording: typeof fetch = async (input) => {
+      calls.push(String(input));
+      return new Response("{}");
+    };
+    const transport = createLiveJarvis2Transport({ readSecret: async () => null, fetchImpl: recording });
+    await expect(
+      transport({ ...request, baseUrl: "https://remote.example.com/v1" }),
+    ).rejects.toThrow(/^local_base_url_not_local:/);
+    expect(calls).toEqual([]);
   });
 
   effectIt.effect("preserves original planner error message through runJarvis2PlannerEffect", () =>

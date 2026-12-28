@@ -16,6 +16,7 @@ import * as NodeReadline from "node:readline";
 
 import {
   JARVIS2_MODEL_CATALOG,
+  jarvis2LocalBaseUrlKind,
   type Jarvis2Config,
   type Jarvis2SecretSlot,
 } from "@specweave-studio/shared/jarvis2/protocol";
@@ -24,6 +25,7 @@ import type { Jarvis2PlannerTransport } from "./Jarvis2Router.ts";
 import {
   JARVIS2_SPEND_REFUSAL_PREFIX,
   isJarvis2MeteredProvider,
+  jarvis2ImageTokenCeilingOfBase64,
   JARVIS2_PLANNER_PRICES,
   jarvis2PlannerPricesFor,
   jarvis2WorstCallUsd,
@@ -32,6 +34,16 @@ import {
 } from "./Jarvis2Spend.ts";
 
 const PLANNER_TIMEOUT_MS = 20_000;
+/** Cloud voice deadline, longest text it speaks and largest audio it accepts back. */
+export const JARVIS2_TTS_TIMEOUT_MS = 20_000;
+export const JARVIS2_TTS_MAX_TEXT_CHARS = 4_000;
+export const JARVIS2_TTS_MAX_AUDIO_BYTES = 8 * 1024 * 1024;
+
+/** One signal for the deadline and the caller's abort (the HTTP client went away). */
+function deadlineSignal(timeoutMs: number, caller?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return caller === undefined ? timeout : AbortSignal.any([timeout, caller]);
+}
 const DEFAULT_LOCAL_BASE_URL = "http://127.0.0.1:11434/v1";
 
 const JSON_RESPONSE_FORMAT_INSTRUCTIONS = [
@@ -65,6 +77,8 @@ export interface Jarvis2TransportDeps {
    * Without it those providers refuse before any network call.
    */
   readonly spend?: { readonly meter: Jarvis2SpendMeter; readonly capUsd: number };
+  /** Aborted when the HTTP request that asked for this turn goes away: every call stops. */
+  readonly signal?: AbortSignal;
 }
 
 interface Jarvis2ChatReply {
@@ -145,53 +159,49 @@ async function runOpenAiStyleChat(input: {
   readonly screenshotBase64?: string | undefined;
   readonly extraHeaders?: Readonly<Record<string, string>>;
   readonly fetchImpl: typeof fetch;
+  readonly signal?: AbortSignal | undefined;
 }): Promise<Jarvis2ChatReply> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), PLANNER_TIMEOUT_MS);
-  try {
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      ...input.extraHeaders,
-    };
-    if (input.apiKey !== null) {
-      headers.Authorization = `Bearer ${input.apiKey}`;
-    }
-    const content: unknown[] = [{ type: "text", text: input.userText }];
-    if (input.screenshotBase64 !== undefined && input.screenshotBase64.length > 0) {
-      content.push({
-        type: "image_url",
-        image_url: { url: `data:image/jpeg;base64,${input.screenshotBase64}` },
-      });
-    }
-    const res = await input.fetchImpl(input.url, {
-      method: "POST",
-      headers,
-      redirect: "error",
-      credentials: "omit",
-      signal: controller.signal,
-      body: JSON.stringify({
-        model: input.model,
-        max_tokens: 512,
-        messages: [
-          { role: "system", content: input.system },
-          { role: "user", content },
-        ],
-      }),
-    });
-    if (!res.ok) {
-      throw new Error(`provider_http_${res.status}`);
-    }
-    const data = (await res.json()) as {
-      readonly choices?: ReadonlyArray<{ readonly message?: { readonly content?: unknown } }>;
-    };
-    const rawContent = data.choices?.[0]?.message?.content;
-    return {
-      text: typeof rawContent === "string" ? rawContent : "",
-      usage: openAiUsageOf(data),
-    };
-  } finally {
-    clearTimeout(timer);
+  const signal = deadlineSignal(PLANNER_TIMEOUT_MS, input.signal);
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...input.extraHeaders,
+  };
+  if (input.apiKey !== null) {
+    headers.Authorization = `Bearer ${input.apiKey}`;
   }
+  const content: unknown[] = [{ type: "text", text: input.userText }];
+  if (input.screenshotBase64 !== undefined && input.screenshotBase64.length > 0) {
+    content.push({
+      type: "image_url",
+      image_url: { url: `data:image/jpeg;base64,${input.screenshotBase64}` },
+    });
+  }
+  const res = await input.fetchImpl(input.url, {
+    method: "POST",
+    headers,
+    redirect: "error",
+    credentials: "omit",
+    signal,
+    body: JSON.stringify({
+      model: input.model,
+      max_tokens: 512,
+      messages: [
+        { role: "system", content: input.system },
+        { role: "user", content },
+      ],
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`provider_http_${res.status}`);
+  }
+  const data = (await res.json()) as {
+    readonly choices?: ReadonlyArray<{ readonly message?: { readonly content?: unknown } }>;
+  };
+  const rawContent = data.choices?.[0]?.message?.content;
+  return {
+    text: typeof rawContent === "string" ? rawContent : "",
+    usage: openAiUsageOf(data),
+  };
 }
 
 async function runAnthropicMessages(input: {
@@ -201,56 +211,52 @@ async function runAnthropicMessages(input: {
   readonly userText: string;
   readonly screenshotBase64?: string | undefined;
   readonly fetchImpl: typeof fetch;
+  readonly signal?: AbortSignal | undefined;
 }): Promise<Jarvis2ChatReply> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), PLANNER_TIMEOUT_MS);
-  try {
-    const content: unknown[] = [];
-    if (input.screenshotBase64 !== undefined && input.screenshotBase64.length > 0) {
-      content.push({
-        type: "image",
-        source: {
-          type: "base64",
-          media_type: "image/jpeg",
-          data: input.screenshotBase64,
-        },
-      });
-    }
-    content.push({ type: "text", text: input.userText });
-    const res = await input.fetchImpl("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": input.apiKey,
-        "anthropic-version": "2023-06-01",
+  const signal = deadlineSignal(PLANNER_TIMEOUT_MS, input.signal);
+  const content: unknown[] = [];
+  if (input.screenshotBase64 !== undefined && input.screenshotBase64.length > 0) {
+    content.push({
+      type: "image",
+      source: {
+        type: "base64",
+        media_type: "image/jpeg",
+        data: input.screenshotBase64,
       },
-      redirect: "error",
-      credentials: "omit",
-      signal: controller.signal,
-      body: JSON.stringify({
-        model: input.model,
-        max_tokens: 512,
-        system: input.system,
-        messages: [{ role: "user", content }],
-      }),
     });
-    if (!res.ok) {
-      throw new Error(`anthropic_http_${res.status}`);
-    }
-    const data = (await res.json()) as {
-      readonly content?: ReadonlyArray<{ readonly type?: string; readonly text?: string }>;
-    };
-    return {
-      text:
-      data.content
-        ?.filter((block) => block.type === "text" && typeof block.text === "string")
-        .map((block) => block.text ?? "")
-          .join("\n") ?? "",
-      usage: anthropicUsageOf(data),
-    };
-  } finally {
-    clearTimeout(timer);
   }
+  content.push({ type: "text", text: input.userText });
+  const res = await input.fetchImpl("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-api-key": input.apiKey,
+      "anthropic-version": "2023-06-01",
+    },
+    redirect: "error",
+    credentials: "omit",
+    signal,
+    body: JSON.stringify({
+      model: input.model,
+      max_tokens: 512,
+      system: input.system,
+      messages: [{ role: "user", content }],
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`anthropic_http_${res.status}`);
+  }
+  const data = (await res.json()) as {
+    readonly content?: ReadonlyArray<{ readonly type?: string; readonly text?: string }>;
+  };
+  return {
+    text:
+    data.content
+      ?.filter((block) => block.type === "text" && typeof block.text === "string")
+      .map((block) => block.text ?? "")
+        .join("\n") ?? "",
+    usage: anthropicUsageOf(data),
+  };
 }
 
 const CODEX_READ_ONLY_ARGS = [
@@ -309,7 +315,9 @@ async function runCodexSubscriptionTurn(input: {
   readonly system: string;
   readonly userText: string;
   readonly screenshotBase64?: string | undefined;
+  readonly signal?: AbortSignal | undefined;
 }): Promise<string> {
+  if (input.signal?.aborted) throw new Error("aborted");
   return await new Promise<string>((resolve, reject) => {
     // Never leak OPENAI_API_KEY into the subscription planner process.
     const env = buildMinimalSubprocessEnv(input.hostEnv);
@@ -338,10 +346,12 @@ async function runCodexSubscriptionTurn(input: {
       }
     };
 
+    const onAbort = () => fail(new Error("aborted"));
     const fail = (err: Error) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      input.signal?.removeEventListener("abort", onAbort);
       for (const [id, entry] of pending.entries()) {
         pending.delete(id);
         entry.reject(err);
@@ -354,6 +364,7 @@ async function runCodexSubscriptionTurn(input: {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      input.signal?.removeEventListener("abort", onAbort);
       cleanup();
       resolve(text);
     };
@@ -369,6 +380,8 @@ async function runCodexSubscriptionTurn(input: {
     const timer = setTimeout(() => {
       fail(new Error("codex_plan_timeout"));
     }, PLANNER_TIMEOUT_MS);
+    // The HTTP client went away: stop Codex instead of finishing a turn nobody reads.
+    input.signal?.addEventListener("abort", onAbort, { once: true });
 
     const sendRpc = (method: string, params: Record<string, unknown>) =>
       new Promise<unknown>((res, rej) => {
@@ -598,11 +611,19 @@ export function createLiveJarvis2Transport(deps: Jarvis2TransportDeps): Jarvis2P
           system,
           userText,
           screenshotBase64: request.screenshotBase64,
+          signal: deps.signal,
         });
         break;
       }
       case "local-openai-compatible": {
         const base = (request.baseUrl ?? DEFAULT_LOCAL_BASE_URL).replace(/\/+$/, "");
+        // A saved address that is not on this Mac or the local network is a cloud recipient
+        // with no consent or meter here: refuse it before anything is sent.
+        if (jarvis2LocalBaseUrlKind(base) === "other") {
+          throw new Error(
+            "local_base_url_not_local:Persi Jarvis did not call the local model: its address is not on this Mac or your local network. Fix it in Settings > Persi Jarvis.",
+          );
+        }
         rawText = (
           await runOpenAiStyleChat({
           url: `${base}/chat/completions`,
@@ -612,6 +633,7 @@ export function createLiveJarvis2Transport(deps: Jarvis2TransportDeps): Jarvis2P
           userText,
           screenshotBase64: request.screenshotBase64,
           fetchImpl,
+          signal: deps.signal,
           })
         ).text;
         break;
@@ -641,20 +663,22 @@ async function runMeteredPlannerCall(input: {
   const { provider, deps } = input;
   if (deps.spend === undefined) {
     throw new Error(
-      `${JARVIS2_SPEND_REFUSAL_PREFIX}Persi Jarvis did not call this per-token provider because its spend meter is unavailable.`,
+      "spend_meter_unavailable:Persi Jarvis did not call this per-token provider because its spend meter is unavailable.",
     );
   }
   const prices = jarvis2PlannerPricesFor(provider, input.model);
   if (prices === null) {
     throw new Error(
-      `${JARVIS2_SPEND_REFUSAL_PREFIX}Persi Jarvis did not call ${JARVIS2_MODEL_CATALOG[provider].label}: it has no reviewed price for the model "${input.model}", so it cannot keep your spend cap. Pick a listed model in Settings > Persi Jarvis: ${Object.keys(JARVIS2_PLANNER_PRICES[provider]).join(", ")}.`,
+      `unpriced_model:Persi Jarvis did not call ${JARVIS2_MODEL_CATALOG[provider].label}: it has no reviewed price for the model "${input.model}", so it cannot keep your spend cap. Pick a listed model in Settings > Persi Jarvis: ${Object.keys(JARVIS2_PLANNER_PRICES[provider]).join(", ")}.`,
     );
   }
+  const hasImage = input.screenshotBase64 !== undefined && input.screenshotBase64.length > 0;
   const worstUsd = jarvis2WorstCallUsd({
     prices,
     system: input.system,
     userText: input.userText,
-    hasImage: input.screenshotBase64 !== undefined && input.screenshotBase64.length > 0,
+    hasImage,
+    ...(hasImage ? { imageTokens: jarvis2ImageTokenCeilingOfBase64(input.screenshotBase64 ?? "") } : {}),
   });
   const reserved = await deps.spend.meter.reserve({
     provider,
@@ -663,7 +687,11 @@ async function runMeteredPlannerCall(input: {
     worstUsd,
   });
   if (!reserved.ok) {
-    throw new Error(`${JARVIS2_SPEND_REFUSAL_PREFIX}${reserved.message}`);
+    throw new Error(
+      reserved.code === "spend_unreadable"
+        ? `spend_unreadable:${reserved.message}`
+        : `${JARVIS2_SPEND_REFUSAL_PREFIX}${reserved.message}`,
+    );
   }
   let reply: Jarvis2ChatReply | null = null;
   let sent = false;
@@ -686,6 +714,7 @@ async function runMeteredPlannerCall(input: {
             userText: input.userText,
             screenshotBase64: input.screenshotBase64,
             fetchImpl: input.fetchImpl,
+            signal: deps.signal,
           })
         : await runOpenAiStyleChat({
             url:
@@ -699,6 +728,7 @@ async function runMeteredPlannerCall(input: {
             screenshotBase64: input.screenshotBase64,
             ...(provider === "openrouter" ? { extraHeaders: { "X-Title": "Persi Jarvis" } } : {}),
             fetchImpl: input.fetchImpl,
+            signal: deps.signal,
           });
   } finally {
     // Settling the meter never replaces the planner's reply or its original error.
@@ -717,50 +747,102 @@ async function runMeteredPlannerCall(input: {
   return parseJarvis2PlannerJson(reply?.text ?? "");
 }
 
+export type Jarvis2CloudVoiceResult =
+  | { readonly ok: true; readonly mimeType: string; readonly audioBase64: string }
+  | { readonly ok: false; readonly error: string };
+
+/** Reads at most `maxBytes` of a response body, or null when it is larger. */
+async function readCappedBody(res: Response, maxBytes: number): Promise<Uint8Array | null> {
+  const declared = Number(res.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await res.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (res.body === null) return new Uint8Array(0);
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Speaks text through the chosen cloud voice. Bounded: a deadline, the caller's abort, a text
+ * limit and an audio size cap. Never throws: every failure is a plain `{ ok: false, error }`.
+ */
 export async function synthesizeJarvis2CloudVoice(input: {
   readonly provider: "elevenlabs-tts" | "openai-tts";
   readonly text: string;
   readonly voiceName: string | null;
   readonly readSecret: (slot: Jarvis2SecretSlot) => Promise<string | null>;
   readonly fetchImpl?: typeof fetch;
-}): Promise<
-  | { readonly ok: true; readonly mimeType: string; readonly audioBase64: string }
-  | { readonly ok: false; readonly error: string }
-> {
+  readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
+  readonly maxAudioBytes?: number;
+}): Promise<Jarvis2CloudVoiceResult> {
   const fetchImpl = input.fetchImpl ?? fetch;
-  if (input.provider === "openai-tts") {
-    const key = await input.readSecret("jarvis2-openai-tts");
-    if (!key) return { ok: false, error: "missing_secret:jarvis2-openai-tts" };
-    const res = await fetchImpl("https://api.openai.com/v1/audio/speech", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-      redirect: "error",
-      credentials: "omit",
-      body: JSON.stringify({
-        model: "gpt-4o-mini-tts",
-        voice: input.voiceName || "alloy",
-        input: input.text,
-      }),
-    });
-    if (!res.ok) return { ok: false, error: `openai_tts_http_${res.status}` };
-    const buf = Buffer.from(await res.arrayBuffer());
-    return { ok: true, mimeType: "audio/mpeg", audioBase64: buf.toString("base64") };
+  if (input.text.length > JARVIS2_TTS_MAX_TEXT_CHARS) return { ok: false, error: "speak_text_too_long" };
+  const signal = deadlineSignal(input.timeoutMs ?? JARVIS2_TTS_TIMEOUT_MS, input.signal);
+  const maxAudioBytes = input.maxAudioBytes ?? JARVIS2_TTS_MAX_AUDIO_BYTES;
+  const prefix = input.provider === "openai-tts" ? "openai_tts" : "elevenlabs";
+  try {
+    let res: Response;
+    if (input.provider === "openai-tts") {
+      const key = await input.readSecret("jarvis2-openai-tts");
+      if (!key) return { ok: false, error: "missing_secret:jarvis2-openai-tts" };
+      res = await fetchImpl("https://api.openai.com/v1/audio/speech", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+        redirect: "error",
+        credentials: "omit",
+        signal,
+        body: JSON.stringify({
+          model: "gpt-4o-mini-tts",
+          voice: input.voiceName || "alloy",
+          input: input.text,
+        }),
+      });
+    } else {
+      const key = await input.readSecret("jarvis2-elevenlabs-tts");
+      if (!key) return { ok: false, error: "missing_secret:jarvis2-elevenlabs-tts" };
+      const voiceId = input.voiceName || "21m00Tcm4TlvDq8ikWAM";
+      res = await fetchImpl(
+        `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "xi-api-key": key },
+          redirect: "error",
+          credentials: "omit",
+          signal,
+          body: JSON.stringify({ text: input.text, model_id: "eleven_flash_v2_5" }),
+        },
+      );
+    }
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      return { ok: false, error: `${prefix}_http_${res.status}` };
+    }
+    const audio = await readCappedBody(res, maxAudioBytes);
+    if (audio === null) return { ok: false, error: `${prefix}_audio_too_large` };
+    return { ok: true, mimeType: "audio/mpeg", audioBase64: Buffer.from(audio).toString("base64") };
+  } catch {
+    if (input.signal?.aborted) return { ok: false, error: "aborted" };
+    if (signal.aborted) return { ok: false, error: `${prefix}_timeout` };
+    return { ok: false, error: `${prefix}_unreachable` };
   }
-
-  const key = await input.readSecret("jarvis2-elevenlabs-tts");
-  if (!key) return { ok: false, error: "missing_secret:jarvis2-elevenlabs-tts" };
-  const voiceId = input.voiceName || "21m00Tcm4TlvDq8ikWAM";
-  const res = await fetchImpl(
-    `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "xi-api-key": key },
-      redirect: "error",
-      credentials: "omit",
-      body: JSON.stringify({ text: input.text, model_id: "eleven_flash_v2_5" }),
-    },
-  );
-  if (!res.ok) return { ok: false, error: `elevenlabs_http_${res.status}` };
-  const buf = Buffer.from(await res.arrayBuffer());
-  return { ok: true, mimeType: "audio/mpeg", audioBase64: buf.toString("base64") };
 }

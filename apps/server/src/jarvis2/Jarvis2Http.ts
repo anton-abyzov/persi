@@ -11,7 +11,8 @@
  *   - Execution routes (`/instant`, `/turn`, `/speak`) refuse with 409 `jarvis2_preview_disabled`
  *     while the effective `previewEnabled` is off (unless `JARVIS_2_ENABLED=1`), and `/turn` and
  *     `/speak` enforce explicit recipient consent (`409 consent_required`) before sending screen
- *     or audio data to any cloud provider.
+ *     or audio data to any cloud provider. `/speak` always needs consent for the cloud voice,
+ *     also while spoken replies are off. Both stop their provider call when the request goes away.
  */
 import { AuthOrchestrationOperateScope } from "@specweave-studio/contracts";
 import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
@@ -21,7 +22,10 @@ import {
   Jarvis2ConfigPatchSchema,
   isJarvis2Enabled,
   isJarvis2HardDisabled,
+  jarvis2ConsentValid,
+  jarvis2RecipientsOf,
   platformRolloutFor,
+  type Jarvis2Config,
   type Jarvis2SecretSlot,
 } from "@specweave-studio/shared/jarvis2/protocol";
 import {
@@ -49,7 +53,11 @@ import {
   probeLocalCodexBinary,
   synthesizeJarvis2CloudVoice,
 } from "./Jarvis2Transports.ts";
-import { JARVIS2_SPEND_REFUSAL_PREFIX, createJarvis2SpendMeter } from "./Jarvis2Spend.ts";
+import {
+  JARVIS2_PLANNER_REFUSAL_CODES,
+  JARVIS2_SPEND_REFUSAL_PREFIX,
+  createJarvis2SpendMeter,
+} from "./Jarvis2Spend.ts";
 import { createJarvis2TimingsLog } from "./Jarvis2Timings.ts";
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -106,13 +114,32 @@ export interface Jarvis2HttpDecisionInput {
   readonly hasCookieOrOrigin?: boolean;
 }
 
+/** Runs a planner promise; `signal` aborts when the HTTP request goes away (fiber interrupted). */
 export function runJarvis2PlannerEffect<A>(
-  run: () => Promise<A>,
+  run: (signal: AbortSignal) => Promise<A>,
 ): Effect.Effect<A, string> {
   return Effect.tryPromise({
-    try: run,
+    try: (signal) => run(signal),
     catch: (err) => (err instanceof Error ? err.message : String(err)),
   });
+}
+
+/** Planner refusals that carry a Persi message after `<code>:`; other errors pass through. */
+const PLANNER_REFUSAL_CODES = [
+  JARVIS2_SPEND_REFUSAL_PREFIX.slice(0, -1),
+  ...JARVIS2_PLANNER_REFUSAL_CODES,
+] as const;
+
+export function jarvis2PlannerRefusalOf(message: string): {
+  readonly error: string;
+  readonly refusedReason: string;
+} {
+  for (const code of PLANNER_REFUSAL_CODES) {
+    if (message.startsWith(`${code}:`)) {
+      return { error: code, refusedReason: message.slice(code.length + 1) };
+    }
+  }
+  return { error: message, refusedReason: message };
 }
 
 export function checkJarvis2HttpGate(
@@ -128,6 +155,19 @@ export function checkJarvis2HttpGate(
     return { ok: false, status: 403, error: "forbidden" };
   }
   return { ok: true };
+}
+
+/**
+ * Consent for `/speak`: the spoken text goes to the configured voice provider even when
+ * `speakReplies` is off, so that provider always needs the same consent as every other recipient.
+ */
+export function checkJarvis2SpeakConsent(
+  config: Jarvis2Config,
+): { readonly ok: true } | { readonly ok: false; readonly recipients: readonly string[] } {
+  const speaking = { ...config, speakReplies: true };
+  return jarvis2ConsentValid(speaking)
+    ? { ok: true }
+    : { ok: false, recipients: jarvis2RecipientsOf(speaking) };
 }
 
 const routeLayer = HttpRouter.use(
@@ -385,12 +425,7 @@ const routeLayer = HttpRouter.use(
         if (Option.isNone(decoded)) {
           return jsonResponse({ error: "bad_request" }, 400);
         }
-        const liveTransport = createLiveJarvis2Transport({
-          readSecret: readSecretAsync,
-          hostEnv,
-          spend: { meter: spendMeter, capUsd: snapshot.config.monthlySpendCapUsd },
-        });
-        const result = yield* runJarvis2PlannerEffect(() =>
+        const result = yield* runJarvis2PlannerEffect((signal) =>
           executeJarvis2PlanTurn({
             config: snapshot.config,
             keys: snapshot.keys,
@@ -427,19 +462,21 @@ const routeLayer = HttpRouter.use(
                 ? { stepHistory: decoded.value.stepHistory }
                 : {}),
             },
-            transport: liveTransport,
+            transport: createLiveJarvis2Transport({
+              readSecret: readSecretAsync,
+              hostEnv,
+              spend: { meter: spendMeter, capUsd: snapshot.config.monthlySpendCapUsd },
+              signal,
+            }),
           }),
         ).pipe(
           Effect.catch((msg) =>
             Effect.succeed({
               ok: false,
-              error: msg.startsWith(JARVIS2_SPEND_REFUSAL_PREFIX) ? "spend_cap_reached" : msg,
+              ...jarvis2PlannerRefusalOf(msg),
               provider: snapshot.config.modelProvider,
               model: snapshot.config.modelName,
               fallbackAttempted: false as const,
-              refusedReason: msg.startsWith(JARVIS2_SPEND_REFUSAL_PREFIX)
-                ? msg.slice(JARVIS2_SPEND_REFUSAL_PREFIX.length)
-                : msg,
               replyText: "",
               actions: [],
               prompt: { stablePrefix: "", dynamicContext: "", promptHypothesisNote: "" },
@@ -470,12 +507,14 @@ const routeLayer = HttpRouter.use(
         if (!snapshot.config.previewEnabled && !isJarvis2Enabled(hostEnv)) {
           return jsonResponse({ error: "jarvis2_preview_disabled" }, 409);
         }
-        if (!snapshot.consentValid) {
+        const speakConsent = checkJarvis2SpeakConsent(snapshot.config);
+        if (!speakConsent.ok) {
           return jsonResponse(
             {
               ok: false,
               error: "consent_required",
-              recipients: snapshot.recipients,
+              refusedReason: `Explicit recipient consent is required before sending text to be spoken to: ${speakConsent.recipients.join(", ")}.`,
+              recipients: speakConsent.recipients,
             },
             409,
           );
@@ -489,14 +528,18 @@ const routeLayer = HttpRouter.use(
         if (provider !== "elevenlabs-tts" && provider !== "openai-tts") {
           return jsonResponse({ ok: false, error: "local_voice_handled_on_desktop" }, 422);
         }
-        const synth = yield* Effect.promise(() =>
-          synthesizeJarvis2CloudVoice({
-            provider,
-            text: decoded.value.text,
-            voiceName: decoded.value.voiceName ?? snapshot.config.voiceName,
-            readSecret: readSecretAsync,
-          }),
-        );
+        // Never a 500: the synthesizer reports every failure, and anything else is caught here.
+        const synth = yield* Effect.tryPromise({
+          try: (signal) =>
+            synthesizeJarvis2CloudVoice({
+              provider,
+              text: decoded.value.text,
+              voiceName: decoded.value.voiceName ?? snapshot.config.voiceName,
+              readSecret: readSecretAsync,
+              signal,
+            }),
+          catch: () => "speak_failed",
+        }).pipe(Effect.catch((error) => Effect.succeed({ ok: false as const, error })));
         return jsonResponse(synth, synth.ok ? 200 : 422);
       }),
     );
