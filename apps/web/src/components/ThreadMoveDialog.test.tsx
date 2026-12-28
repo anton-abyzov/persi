@@ -627,4 +627,139 @@ describe("ThreadMoveDialog", () => {
     expect(state.toasts).toHaveLength(1);
     expect(state.toasts[0]?.description).toContain("once the host finishes syncing");
   });
+
+  it("ignores resting pointer events after keyboard navigation until the pointer actually moves", async () => {
+    await act(async () => {
+      root.render(<ThreadMoveDialogHost />);
+    });
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+
+    const input = getSearchInput()!;
+    const options = getOptions();
+    expect(options).toHaveLength(3);
+
+    // Move keyboard highlight to last row (End)
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    });
+    expect(input.getAttribute("aria-activedescendant")).toContain(northstarId);
+
+    // First synthetic pointermove at resting coordinates over row 0 must not steal highlight
+    await act(async () => {
+      options[0]?.dispatchEvent(
+        new MouseEvent("pointermove", { clientX: 200, clientY: 120, bubbles: true }),
+      );
+    });
+    expect(input.getAttribute("aria-activedescendant")).toContain(northstarId);
+
+    // Repeated pointermove at the exact same coordinates must also be ignored
+    await act(async () => {
+      options[1]?.dispatchEvent(
+        new MouseEvent("pointermove", { clientX: 200, clientY: 120, bubbles: true }),
+      );
+    });
+    expect(input.getAttribute("aria-activedescendant")).toContain(northstarId);
+
+    // Real pointer movement to new coordinates updates highlight to that row
+    await act(async () => {
+      options[1]?.dispatchEvent(
+        new MouseEvent("pointermove", { clientX: 212, clientY: 148, bubbles: true }),
+      );
+    });
+    expect(input.getAttribute("aria-activedescendant")).toContain(easychampId);
+  });
+
+  it("keeps search input focused after a failed keyboard Enter so a second Enter retries with the same commandId", async () => {
+    let attempts = 0;
+    state.moveImpl = async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return {
+          _tag: "Failure",
+          cause: { _tag: "Fail", error: new Error("Temporary network hiccup") },
+        };
+      }
+      return { _tag: "Success", value: { sequence: 61 } };
+    };
+
+    await act(async () => {
+      root.render(<ThreadMoveDialogHost />);
+    });
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+
+    const input = getSearchInput()!;
+    input.focus();
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(state.moveCalls).toHaveLength(1);
+    expect(document.activeElement).toBe(input);
+    expect(input.disabled).toBe(false);
+
+    // Pressing Enter again retries immediately with the exact same commandId
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(state.moveCalls).toHaveLength(2);
+    expect(state.moveCalls[1]?.input.commandId).toBe(state.moveCalls[0]?.input.commandId);
+    expect(getSearchInput()).toBeNull();
+  });
+
+  it("rechecks live thread shell at submit time when another client already moved the chat", async () => {
+    state.waitOutcome = "restarted";
+    await act(async () => {
+      root.render(<ThreadMoveDialogHost />);
+    });
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+
+    // Another client moves the chat into EasyChamp while our dialog stays open
+    state.thread = {
+      ...state.thread!,
+      projectId: easychampId,
+    };
+
+    await act(async () => {
+      getOptions()[0]?.click();
+    });
+    await act(async () => {
+      getButton(/^Move to SpecWeave$/)?.click();
+    });
+
+    expect(state.moveCalls).toHaveLength(1);
+    expect(state.moveCalls[0]?.input.keepsThread).toBe(false);
+    expect(state.navigations).toHaveLength(1);
+  });
+
+  it("ignores Escape and navigation keys while IME composition is active", async () => {
+    await act(async () => {
+      root.render(<ThreadMoveDialogHost />);
+    });
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+
+    const input = getSearchInput()!;
+    const initialActive = input.getAttribute("aria-activedescendant");
+    await act(async () => {
+      const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true });
+      Object.defineProperty(esc, "isComposing", { value: true });
+      input.dispatchEvent(esc);
+      const down = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true });
+      Object.defineProperty(down, "isComposing", { value: true });
+      input.dispatchEvent(down);
+    });
+
+    expect(getSearchInput()).not.toBeNull();
+    expect(input.getAttribute("aria-activedescendant")).toBe(initialActive);
+  });
 });

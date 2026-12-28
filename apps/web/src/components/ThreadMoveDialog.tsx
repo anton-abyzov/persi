@@ -123,6 +123,7 @@ function ThreadMoveDialog({
   const id = useId();
   const listboxId = `${id}-project-listbox`;
   const searchInputId = `${id}-project-search`;
+  const projectLabelId = `${id}-project-label`;
   const router = useRouter();
   const projects = useProjects();
   const configs = useServerConfigs();
@@ -189,6 +190,8 @@ function ThreadMoveDialog({
   const mountedRef = useRef(true);
   const slowTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
   const restoringFocusRef = useRef(true);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const keyboardNavRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -249,6 +252,7 @@ function ThreadMoveDialog({
   };
 
   const moveHighlight = (nextId: ProjectId) => {
+    keyboardNavRef.current = true;
     setHighlightedId(nextId);
     optionRefs.current.get(nextId)?.scrollIntoView?.({ block: "nearest" });
   };
@@ -274,7 +278,18 @@ function ThreadMoveDialog({
       setTargetProjectId(overrideTarget.id);
       setHighlightedId(overrideTarget.id);
     }
-    const moveKeepsThread = threadMoveKeepsThread(thread, fromChats, chosenTarget.id);
+    const liveThread = readThreadShell(threadRef) ?? thread;
+    const liveSourceProject = projects.find(
+      (project) =>
+        project.environmentId === threadRef.environmentId && project.id === liveThread.projectId,
+    );
+    const liveFromChats =
+      liveSourceProject !== undefined &&
+      isScratchMember(
+        liveSourceProject,
+        (environmentId) => configs.get(environmentId)?.scratchWorkspaceRoot ?? null,
+      );
+    const moveKeepsThread = threadMoveKeepsThread(liveThread, liveFromChats, chosenTarget.id);
     if (!moveKeepsThread && startNow && request.length === 0) {
       setError("Write the request the new thread should start with, or leave it unstarted.");
       return;
@@ -322,6 +337,9 @@ function ThreadMoveDialog({
         setSubmitting(false);
         setSlowMove(false);
         setError(message);
+        queueMicrotask(() => {
+          if (mountedRef.current) searchInputRef.current?.focus();
+        });
       } else {
         toastManager.add(
           stackedThreadToast({
@@ -341,6 +359,7 @@ function ThreadMoveDialog({
       moved: movedRef,
       projectId: chosenTarget.id,
       minSequence: result.value.sequence,
+      timeoutMs: moveKeepsThread ? 1_500 : 5_000,
     });
     const stillOpen = mountedRef.current;
     if (stillOpen) {
@@ -400,11 +419,19 @@ function ThreadMoveDialog({
   };
 
   const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      if (event.key === "Escape") event.stopPropagation();
+      return;
+    }
     if (event.key === "Escape") {
       if (canDismiss) {
         event.preventDefault();
         finish({ restoreFocus: true });
       }
+      return;
+    }
+    if (submitting) {
+      if (event.key === "Enter") event.preventDefault();
       return;
     }
     if (filteredTargets.length === 0) {
@@ -442,7 +469,6 @@ function ThreadMoveDialog({
       return;
     }
     if (event.key === "Enter") {
-      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
       event.preventDefault();
       const highlighted =
         filteredTargets.find((project) => project.id === effectiveHighlightedId) ?? null;
@@ -457,6 +483,10 @@ function ThreadMoveDialog({
   };
 
   const targetDisplayTitle = target ? (labels.get(target.id)?.title ?? target.title) : null;
+  const highlightedKeepsThread =
+    effectiveHighlightedId !== null
+      ? threadMoveKeepsThread(thread, fromChats, effectiveHighlightedId)
+      : keepsThread;
 
   return (
     <Dialog
@@ -493,7 +523,9 @@ function ThreadMoveDialog({
             <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <Label htmlFor={searchInputId}>Project</Label>
+                  <Label id={projectLabelId} htmlFor={searchInputId}>
+                    Project
+                  </Label>
                   {targets.length > 0 ? (
                     <span className="text-2xs tabular-nums text-muted-foreground">
                       {query.trim().length > 0
@@ -515,12 +547,13 @@ function ThreadMoveDialog({
                         id={searchInputId}
                         type="text"
                         value={query}
-                        disabled={submitting}
+                        readOnly={submitting}
+                        aria-disabled={submitting || undefined}
                         placeholder="Search projects…"
-                        aria-label="Search projects"
+                        aria-labelledby={projectLabelId}
                         role="combobox"
-                        aria-expanded="true"
-                        aria-controls={listboxId}
+                        aria-expanded={filteredTargets.length > 0}
+                        aria-controls={filteredTargets.length > 0 ? listboxId : undefined}
                         aria-autocomplete="list"
                         aria-activedescendant={
                           effectiveHighlightedId !== null
@@ -530,11 +563,16 @@ function ThreadMoveDialog({
                         autoComplete="off"
                         spellCheck={false}
                         onChange={(event) => {
+                          if (submitting) return;
+                          keyboardNavRef.current = true;
                           setQuery(event.target.value);
                           setError(null);
                         }}
                         onKeyDown={handleSearchKeyDown}
-                        className="min-w-0 flex-1 bg-transparent text-compact text-foreground outline-none placeholder:text-placeholder disabled:opacity-60"
+                        className={cn(
+                          "min-w-0 flex-1 bg-transparent text-compact text-foreground outline-none placeholder:text-placeholder",
+                          submitting && "opacity-60",
+                        )}
                       />
                       {query.length > 0 ? (
                         <button
@@ -552,31 +590,35 @@ function ThreadMoveDialog({
                       ) : null}
                     </div>
                     <ScrollArea className="max-h-60" viewportTabIndex={-1}>
-                      <div
-                        id={listboxId}
-                        role="listbox"
-                        aria-label="Projects"
-                        className="flex flex-col gap-0.5 p-1.5"
-                      >
-                        {filteredTargets.length === 0 ? (
-                          <div className="flex flex-col items-center gap-1.5 px-3 py-6 text-center">
-                            <p className="text-compact text-muted-foreground">
-                              No projects match &ldquo;{query.trim()}&rdquo;
-                            </p>
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="ghost"
-                              onClick={() => {
-                                setQuery("");
-                                searchInputRef.current?.focus();
-                              }}
-                            >
-                              Clear search
-                            </Button>
-                          </div>
-                        ) : (
-                          filteredTargets.map((project) => {
+                      {filteredTargets.length === 0 ? (
+                        <div
+                          role="status"
+                          aria-live="polite"
+                          className="flex flex-col items-center gap-1.5 px-3 py-6 text-center"
+                        >
+                          <p className="text-compact text-muted-foreground">
+                            No projects match &ldquo;{query.trim()}&rdquo;
+                          </p>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => {
+                              setQuery("");
+                              searchInputRef.current?.focus();
+                            }}
+                          >
+                            Clear search
+                          </Button>
+                        </div>
+                      ) : (
+                        <div
+                          id={listboxId}
+                          role="listbox"
+                          aria-label="Projects"
+                          className="flex flex-col gap-0.5 p-1.5"
+                        >
+                          {filteredTargets.map((project) => {
                             const label = labels.get(project.id);
                             const displayTitle = label?.title ?? project.title;
                             const secondary = moveTargetSecondaryLabel(project, label);
@@ -595,8 +637,26 @@ function ThreadMoveDialog({
                                 aria-selected={isSelected}
                                 data-highlighted={isHighlighted ? "" : undefined}
                                 data-selected={isSelected ? "" : undefined}
-                                onMouseEnter={() => {
-                                  if (!submitting) setHighlightedId(project.id);
+                                onPointerMove={(event) => {
+                                  if (submitting) return;
+                                  const prev = lastPointerRef.current;
+                                  const moved =
+                                    prev !== null &&
+                                    (prev.x !== event.clientX || prev.y !== event.clientY);
+                                  lastPointerRef.current = {
+                                    x: event.clientX,
+                                    y: event.clientY,
+                                  };
+                                  if (moved) {
+                                    keyboardNavRef.current = false;
+                                  }
+                                  if (
+                                    !keyboardNavRef.current &&
+                                    moved &&
+                                    highlightedId !== project.id
+                                  ) {
+                                    setHighlightedId(project.id);
+                                  }
                                 }}
                                 onMouseDown={(event) => {
                                   // Keep keyboard focus in the search combobox while selecting.
@@ -643,12 +703,14 @@ function ThreadMoveDialog({
                                 />
                               </div>
                             );
-                          })
-                        )}
-                      </div>
+                          })}
+                        </div>
+                      )}
                     </ScrollArea>
                     <div className="flex items-center justify-between gap-2 border-t border-border/60 bg-muted/20 px-3 py-1.5 text-2xs text-muted-foreground">
-                      <span>↑↓ Navigate · ↵ {keepsThread ? "Move" : "Select"} · Esc Close</span>
+                      <span>
+                        ↑↓ Navigate · ↵ {highlightedKeepsThread ? "Move" : "Select"} · Esc Close
+                      </span>
                       {targetDisplayTitle ? (
                         <span className="truncate font-medium text-foreground">
                           {targetDisplayTitle}

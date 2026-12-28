@@ -81,11 +81,24 @@ export function createOptimisticThreadLifecycle(
             update.sequence = result.value.sequence;
             registry.update(pending, (current) => [...current]);
             // Keep confirmed updates across transient null reconnect snapshots so an older
-            // snapshot restored right after reconnect does not flash stale state back.
+            // snapshot restored right after reconnect does not flash stale state back,
+            // while still clearing if the host sequence resets (e.g. restored database).
+            let highestObservedSequence = registry.get(source)?.snapshotSequence ?? null;
             const reconcile = (snapshot: OrchestrationV2ShellSnapshot | null) => {
-              if (snapshot !== null && snapshot.snapshotSequence >= result.value.sequence) {
+              if (snapshot === null) return;
+              const sequenceReset =
+                highestObservedSequence !== null &&
+                snapshot.snapshotSequence < highestObservedSequence;
+              if (snapshot.snapshotSequence >= result.value.sequence || sequenceReset) {
                 remove();
                 unsubscribe();
+                return;
+              }
+              if (
+                highestObservedSequence === null ||
+                snapshot.snapshotSequence > highestObservedSequence
+              ) {
+                highestObservedSequence = snapshot.snapshotSequence;
               }
             };
             const unsubscribe = registry.subscribe(source, reconcile);

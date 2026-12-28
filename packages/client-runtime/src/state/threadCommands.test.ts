@@ -621,4 +621,38 @@ describe("thread move commands", () => {
       );
     }),
   );
+
+  it.effect("drops a confirmed overlay when the host snapshot sequence resets", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const base: OrchestrationV2ShellSnapshot = {
+        ...SNAPSHOT,
+        snapshotSequence: 10,
+      };
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), base);
+
+      const move = h.commands.moveToProject.run(h.registry, {
+        environmentId: ENVIRONMENT_ID,
+        input: {
+          commandId: CommandId.make("move:reset"),
+          threadId: THREAD_ID,
+          targetProjectId: TARGET_PROJECT_ID,
+          targetThreadId: TARGET_THREAD_ID,
+          keepsThread: true,
+        },
+      });
+      const request = yield* Queue.take(h.requests);
+      yield* Deferred.succeed(request.reply, { sequence: 12 });
+      expect((yield* Effect.promise(() => move))._tag).toBe("Success");
+      expect(h.registry.get(h.visibleAtom)?.threads[0]?.projectId).toBe(TARGET_PROJECT_ID);
+
+      // Host database reset drops snapshotSequence below previous observed sequence (10)
+      const resetSnapshot: OrchestrationV2ShellSnapshot = {
+        ...SNAPSHOT,
+        snapshotSequence: 1,
+      };
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), resetSnapshot);
+      expect(h.registry.get(h.visibleAtom)).toBe(resetSnapshot);
+    }),
+  );
 });

@@ -343,10 +343,10 @@ export function waitForThreadShell(
 }
 
 /**
- * What a project move did, read from what landed: the source thread now in the target
- * project (kept in place) or the new thread (restarted). When `minSequence` is provided,
- * also settles as soon as the host snapshot reaches that sequence. Null when neither
- * shows in time or the wait is aborted.
+ * What a project move did, read from the unpatched host snapshot so optimistic overlays
+ * are never mistaken for server confirmation: the new thread ("restarted"), the source
+ * thread now in the target project ("kept"), or null once the host snapshot reaches
+ * `minSequence` without either outcome, times out, or is aborted.
  */
 export function waitForThreadMoveOutcome(input: {
   readonly source: ScopedThreadRef;
@@ -356,66 +356,38 @@ export function waitForThreadMoveOutcome(input: {
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
 }): Promise<"kept" | "restarted" | null> {
-  const readCurrent = (): "kept" | "restarted" | null => {
-    if (readThreadShell(input.moved) !== null) return "restarted";
-    const source = readThreadShell(input.source);
-    if (source !== null && source.projectId === input.projectId) return "kept";
-    return null;
+  const snapshotAtom = environmentSnapshotAtom(input.source.environmentId);
+  const evaluate = (): {
+    readonly done: boolean;
+    readonly outcome: "kept" | "restarted" | null;
+  } => {
+    const snapshot = appAtomRegistry.get(snapshotAtom);
+    if (snapshot === null) return { done: false, outcome: null };
+    if (snapshot.threads.some((thread) => thread.id === input.moved.threadId)) {
+      return { done: true, outcome: "restarted" };
+    }
+    const source = snapshot.threads.find((thread) => thread.id === input.source.threadId);
+    if (source !== undefined && source.projectId === input.projectId) {
+      return { done: true, outcome: "kept" };
+    }
+    if (input.minSequence !== undefined && snapshot.snapshotSequence >= input.minSequence) {
+      return { done: true, outcome: null };
+    }
+    return { done: false, outcome: null };
   };
-  const immediate = readCurrent();
-  if (immediate !== null) return Promise.resolve(immediate);
+
+  const immediate = evaluate();
+  if (immediate.done) return Promise.resolve(immediate.outcome);
   if (input.signal?.aborted) return Promise.resolve(null);
 
   const timeoutMs = input.timeoutMs ?? 5_000;
-  const controller = new AbortController();
-  const forwardAbort = () => controller.abort();
-  input.signal?.addEventListener("abort", forwardAbort, { once: true });
-
-  const waits: Array<Promise<"kept" | "restarted" | null>> = [
-    waitForAtomValue({
-      registry: appAtomRegistry,
-      atom: environmentThreadShells.threadShellAtom(input.source),
-      predicate: (thread) => thread !== null && thread.projectId === input.projectId,
-      timeoutMs,
-      signal: controller.signal,
-    }).then((ok) => (ok ? ("kept" as const) : null)),
-    waitForThreadShell(input.moved, timeoutMs, controller.signal).then((ok) =>
-      ok ? ("restarted" as const) : null,
-    ),
-  ];
-
-  if (input.minSequence !== undefined) {
-    const minSequence = input.minSequence;
-    waits.push(
-      waitForAtomValue({
-        registry: appAtomRegistry,
-        atom: environmentSnapshotAtom(input.source.environmentId),
-        predicate: (snapshot) => snapshot !== null && snapshot.snapshotSequence >= minSequence,
-        timeoutMs,
-        signal: controller.signal,
-      }).then((ok) => (ok ? readCurrent() : null)),
-    );
-  }
-
-  return new Promise((resolve) => {
-    let settled = false;
-    let pending = waits.length;
-    const finish = (value: "kept" | "restarted" | null) => {
-      if (settled) return;
-      settled = true;
-      input.signal?.removeEventListener("abort", forwardAbort);
-      controller.abort();
-      resolve(value);
-    };
-    for (const wait of waits) {
-      void wait.then((value) => {
-        pending -= 1;
-        if (value !== null || pending === 0) {
-          finish(value ?? readCurrent());
-        }
-      });
-    }
-  });
+  return waitForAtomValue({
+    registry: appAtomRegistry,
+    atom: snapshotAtom,
+    predicate: () => evaluate().done,
+    timeoutMs,
+    signal: input.signal,
+  }).then(() => evaluate().outcome);
 }
 
 /** Whether the environment hosts preview tabs in its own browser (`runtime: "server"`),
