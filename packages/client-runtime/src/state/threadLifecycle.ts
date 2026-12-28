@@ -15,17 +15,36 @@ interface PendingThreadUpdate {
   sequence?: number;
 }
 
+export interface OptimisticThreadShellState {
+  readonly snapshot: OrchestrationV2ShellSnapshot | null;
+  readonly live: boolean;
+}
+
+export interface OptimisticThreadLifecycleOptions {
+  /**
+   * Combined snapshot and authoritative-live status from one shell state atom so
+   * visible snapshots and overlay reconciliation observe single-write transitions
+   * atomically from the same source.
+   * When omitted, every non-null snapshot from `sourceSnapshotAtom` is treated as live.
+   */
+  readonly shellStateAtom?: (environmentId: EnvironmentId) => Atom.Atom<OptimisticThreadShellState>;
+}
+
 export function createOptimisticThreadLifecycle(
   sourceSnapshotAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
+  options?: OptimisticThreadLifecycleOptions,
 ) {
   const pendingAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<ReadonlyArray<PendingThreadUpdate>>([]).pipe(Atom.keepAlive),
   );
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
-      const snapshot = get(sourceSnapshotAtom(environmentId));
+      const snapshot =
+        options?.shellStateAtom !== undefined
+          ? get(options.shellStateAtom(environmentId)).snapshot
+          : get(sourceSnapshotAtom(environmentId));
       const pending = get(pendingAtom(environmentId));
       if (snapshot === null || pending.length === 0) return snapshot;
       const byThread = new Map<ThreadId, PendingThreadUpdate[]>();
@@ -67,6 +86,11 @@ export function createOptimisticThreadLifecycle(
         const now = DateTime.nowUnsafe();
         const pending = pendingAtom(target.environmentId);
         const source = sourceSnapshotAtom(target.environmentId);
+        const stateAtom = options?.shellStateAtom?.(target.environmentId) ?? null;
+        const readState = (): OptimisticThreadShellState =>
+          stateAtom === null
+            ? { snapshot: registry.get(source), live: true }
+            : registry.get(stateAtom);
         const update: PendingThreadUpdate = {
           threadId: target.input.threadId,
           apply: (thread) => apply(thread, target.input, now, update.sequence !== undefined),
@@ -80,14 +104,50 @@ export function createOptimisticThreadLifecycle(
           if (result._tag === "Success") {
             update.sequence = result.value.sequence;
             registry.update(pending, (current) => [...current]);
-            const reconcile = (snapshot: OrchestrationV2ShellSnapshot | null) => {
-              if (snapshot === null || snapshot.snapshotSequence >= result.value.sequence) {
-                remove();
-                unsubscribe();
+            // Keep confirmed updates across transient null reconnect snapshots and older
+            // restored cache snapshots (live === false) so stale state does not flash
+            // back, while clearing once a snapshot reaches result.value.sequence or an
+            // authoritative live snapshot resets below the highest observed live sequence.
+            const initial = readState();
+            let highestObservedLiveSequence: number | null = initial.live
+              ? (initial.snapshot?.snapshotSequence ?? null)
+              : null;
+            let settled = false;
+            let unsubscribe: (() => void) | null = null;
+            const cleanup = () => {
+              if (settled) return;
+              settled = true;
+              remove();
+              unsubscribe?.();
+            };
+            const reconcile = () => {
+              if (settled) return;
+              const { snapshot, live } = readState();
+              if (snapshot === null) return;
+              if (snapshot.snapshotSequence >= result.value.sequence) {
+                cleanup();
+                return;
+              }
+              if (!live) return;
+              const sequenceReset =
+                highestObservedLiveSequence !== null &&
+                snapshot.snapshotSequence < highestObservedLiveSequence;
+              if (sequenceReset) {
+                cleanup();
+                return;
+              }
+              if (
+                highestObservedLiveSequence === null ||
+                snapshot.snapshotSequence > highestObservedLiveSequence
+              ) {
+                highestObservedLiveSequence = snapshot.snapshotSequence;
               }
             };
-            const unsubscribe = registry.subscribe(source, reconcile);
-            reconcile(registry.get(source));
+            unsubscribe =
+              stateAtom === null
+                ? registry.subscribe(source, reconcile)
+                : registry.subscribe(stateAtom, reconcile);
+            reconcile();
             confirmed = true;
           }
           return result;
