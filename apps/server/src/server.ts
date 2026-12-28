@@ -43,7 +43,11 @@ import * as NodeHttp from "node:http";
 
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentHttpApi, type RepositoryIdentity } from "@specweave-studio/contracts";
+import {
+  ATTACHMENT_UPLOAD_URL_TTL_MS,
+  EnvironmentHttpApi,
+  type RepositoryIdentity,
+} from "@specweave-studio/contracts";
 import * as Cause from "effect/Cause";
 import * as Ref from "effect/Ref";
 import * as Duration from "effect/Duration";
@@ -485,8 +489,18 @@ const layerHttpServer = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     // Requests that arrive before the routes are attached are answered then, not dropped.
+    // Node allows a whole request 5 minutes by default, which cuts off a large
+    // attachment on a slow phone link. A signed upload URL lasts this long, so a
+    // body may take as long. Headers keep their own, shorter limit.
     const createServer = () =>
-      holdEarlyHttpRequests(guardHttpResponseWriteErrors(NodeHttp.createServer()));
+      holdEarlyHttpRequests(
+        guardHttpResponseWriteErrors(
+          NodeHttp.createServer({
+            requestTimeout: ATTACHMENT_UPLOAD_URL_TTL_MS,
+            headersTimeout: 60_000,
+          }),
+        ),
+      );
     return NodeHttpServer.layer(createServer, {
       host: config.host ?? "127.0.0.1",
       port: config.port,

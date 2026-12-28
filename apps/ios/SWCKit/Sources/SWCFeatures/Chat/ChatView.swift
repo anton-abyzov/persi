@@ -1187,7 +1187,7 @@ private struct ChatScreen: View {
         selection: $composerSelection,
         isRunning: session.showsRunning,
         placeholder: session.showsRunning ? nil : placeholder,
-        blockedReason: savingModel ? "Saving model…" : session.machineOnline ? (session.sendBlockedReason ?? (photosPending ? "Preparing photos…" : nil)) : session.machineSettling ? "Connecting…" : approvalMachine?.approvalComposerLine ?? "Machine unavailable. Your draft is kept.",
+        blockedReason: savingModel ? "Saving model…" : session.machineOnline ? (session.sendBlockedReason ?? (photosPending ? "Preparing attachments…" : nil)) : session.machineSettling ? "Connecting…" : approvalMachine?.approvalComposerLine ?? "Machine unavailable. Your draft is kept.",
         hasAttachments: !pendingImages.isEmpty,
         // Set only from a thread's runs, so chats without runs offer none.
         suggestion: session.isStale ? nil : session.promptSuggestion,
@@ -1203,10 +1203,10 @@ private struct ChatScreen: View {
         WeaveIconButton("plus", label: "Attach", style: .sunken, size: WeaveSize.innerControl) {
           choosingAttachment = true
         }
-        .attachmentPickers(isChoosing: $choosingAttachment, memo: memoAction, onLoading: { loading in
+        .attachmentPickers(isChoosing: $choosingAttachment, remaining: MediaLimits.remaining(after: pendingImages.count), memo: memoAction, onFull: { session.lastError = MediaLimits.tooMany }, onLoading: { loading in
           if loading { router.beginPhotoBatch(for: target) }
           else { router.finishPhotoBatch(for: target) }
-        }) { addPhotos($0, failed: $1) }
+        }) { addMedia($0, failed: $1, leftOut: $2) }
         #if os(iOS)
         .sheet(isPresented: $showingMemo) {
           if let engine = model.engine as? LiveEngine {
@@ -1324,7 +1324,7 @@ private struct ChatScreen: View {
 
   private var photosPending: Bool { router.pendingPhotoBatches[target, default: 0] > 0 }
 
-  private var pendingImages: [OutgoingImage] { router.attachmentDrafts[target] ?? [] }
+  private var pendingImages: [OutgoingMedia] { router.attachmentDrafts[target] ?? [] }
 
   /// Pictures in replies load from this conversation's machine and open in the file viewer.
   private var imageLoader: MarkdownImageLoader {
@@ -1369,20 +1369,42 @@ private struct ChatScreen: View {
     }
   }
 
-  private func addPhotos(_ photos: [Data], failed: Int) {
-    if failed > 0 { session.lastError = failed == 1 ? "A photo could not be loaded. Try again." : "\(failed) photos could not be loaded. Try again." }
-    guard !photos.isEmpty else { return }
+  /// Prepares what a picker handed over, one at a time, so each lands in the strip as it is ready.
+  private func addMedia(_ picked: [PickedMedia], failed: Int, leftOut: Int) {
+    var notes: [String] = []
+    if failed > 0 { notes.append(failed == 1 ? "A photo or video could not be loaded. Try again." : "\(failed) photos or videos could not be loaded. Try again.") }
+    if leftOut > 0 { notes.append(MediaLimits.tooMany) }
+    if !notes.isEmpty { session.lastError = notes.joined(separator: " ") }
+    guard !picked.isEmpty else { return }
     let target = target
     router.beginPhotoBatch(for: target)
     Task {
       defer { router.finishPhotoBatch(for: target) }
       let first = pendingImages.count
-      let encoded = await Task.detached(priority: .userInitiated) {
-        photos.enumerated().map { index, data in Result { try PhotoAttachmentEncoder.encode(data, index: first + index + 1) } }
-      }.value
-      for result in encoded {
-        switch result {
-        case let .success(image): router.attachmentDrafts[target, default: []].append(image)
+      for (offset, item) in picked.enumerated() {
+        // Another pick may have filled the message meanwhile: what is left is not prepared, and its staged copy goes.
+        guard MediaLimits.remaining(after: router.attachmentDrafts[target]?.count ?? 0) > 0 else {
+          if case let .video(staged) = item { OutgoingMediaStore.discard(staged) }
+          session.lastError = MediaLimits.tooMany
+          continue
+        }
+        let index = first + offset + 1
+        let prepared: Result<OutgoingMedia, Error>
+        switch item {
+        case let .photo(data):
+          prepared = await Task.detached(priority: .userInitiated) { Result { try PhotoAttachmentEncoder.encode(data, index: index) } }.value
+        case let .video(staged):
+          do { prepared = .success(try await VideoAttachmentEncoder.prepare(staged, index: index)) } catch { prepared = .failure(error) }
+        }
+        switch prepared {
+        case let .success(media):
+          // Another pick may have filled the message while this one was being prepared.
+          if MediaLimits.remaining(after: router.attachmentDrafts[target]?.count ?? 0) > 0 {
+            router.attachmentDrafts[target, default: []].append(media)
+          } else {
+            OutgoingMediaStore.discard(media.file)
+            session.lastError = MediaLimits.tooMany
+          }
         case let .failure(error): session.lastError = error.localizedDescription
         }
       }

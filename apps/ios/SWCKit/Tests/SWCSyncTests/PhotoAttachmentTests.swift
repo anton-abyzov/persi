@@ -55,7 +55,7 @@ import UniformTypeIdentifiers
     if case let .array(items)? = value { items.first } else { nil }
   }
 
-  func image() throws -> OutgoingImage { try PhotoAttachmentEncoder.encode(try picture(.png, width: 64, height: 48)) }
+  func image() throws -> OutgoingMedia { try PhotoAttachmentEncoder.encode(try picture(.png, width: 64, height: 48)) }
 
   func answerUploads(_ h: LiveEngineTests.Harness) {
     h.machine.answer("attachments.createUploadUrl", with: #"{"attachmentId":"pending-abc","relativeUrl":"/api/attachments/upload/tok.sig","expiresAt":1}"#)
