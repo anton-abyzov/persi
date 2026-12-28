@@ -115,4 +115,6 @@ export const machineAccessRu: PhraseCatalog = {
     "{machine} отвечает по новому адресу. Доступ агентов не изменился.",
   "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.":
     "{from} больше не отправляет задания. От {to} нет ответа. Доступ останется в списке до истечения срока. Отзовите его на {to} в разделе «Настройки > Машины > Кто может запускать здесь работу».",
+  "Persi will treat {from} as your own machine. It can forward work from another machine to {to} and may gain permission to manage schedules there.":
+    "Persi будет считать {from} вашей машиной. Она сможет передавать работу с другой машины на {to} и может получить право управлять там расписанием.",
 };

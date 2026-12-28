@@ -102,6 +102,7 @@ import {
   appKey,
   beginMachineAction,
   requestAccountConnection,
+  useMachineActions,
   workKey,
 } from "./machineAction";
 
@@ -427,7 +428,6 @@ export function StudioFleetConnections({
     if (!operation) return;
     setPending(`remove:${machine.id}`);
     setError(null);
-    operation.watch(setError);
     try {
       // Secret files a folder copy sent there; an older server without the ledger lists none.
       const sent = await sentSecrets({
@@ -771,6 +771,7 @@ export function StudioFleetRoster({
 }) {
   const tx = useTx();
   const identities = useMachineIdentities();
+  const actions = useMachineActions();
   const [readinessFor, setReadinessFor] = useState<string | null>(null);
   const [terminalFor, setTerminalFor] = useState<string | null>(null);
   const closeMachineTerminal = useCloseMachineTerminal();
@@ -832,6 +833,10 @@ export function StudioFleetRoster({
               ? fleetWorkersView(machine.workers, machine.pairingConfigured)
               : null;
             const busy = pending !== null || failed;
+            const opening = actions.has(appKey(machine.environmentId));
+            const working = actions.get(workKey(environmentId, machine.environmentId));
+            const changingWork = busy || !!working;
+            const connecting = pending === machine.id || opening;
             const canStop = !current && onWorkers !== undefined && workersView?.action === "stop";
             const canRemove = !current && onRemove !== undefined && canManageWorkers;
             const readinessOpen = readinessFor === machine.id;
@@ -862,7 +867,7 @@ export function StudioFleetRoster({
                     machine,
                     lock: machineLock,
                     lockMessage,
-                    busy,
+                    busy: changingWork,
                     canManage: canManageWorkers,
                     drafts: workerDrafts,
                     error: lineError?.id === machine.id ? lineError.text : null,
@@ -877,8 +882,8 @@ export function StudioFleetRoster({
                     machine,
                     lock: machineLock,
                     bare: renderMachine !== undefined,
-                    disabled: busy,
-                    saving: pending === `workers:${machine.id}`,
+                    disabled: changingWork,
+                    saving: pending === `workers:${machine.id}` || working?.action === "allow",
                     canManage: canManageWorkers,
                     draft: fleetWorkerDraft(machine, workerDrafts, defaultWorkerDraft),
                     onDraftChange: onWorkerDraftChange,
@@ -888,7 +893,7 @@ export function StudioFleetRoster({
             const actionOptions = {
               tx,
               machine,
-              busy,
+              busy: changingWork || opening,
               removing,
               canStop,
               canRemove,
@@ -918,15 +923,15 @@ export function StudioFleetRoster({
                       }
                     : {
                         action: rejected ? "approve-again" : "connect",
-                        enabled: !busy && reachable && pairNote === null,
+                        enabled: !busy && !opening && reachable && pairNote === null,
                         node: (
                           <Button
                             size="xs"
                             variant="default"
-                            disabled={busy || !reachable || pairNote !== null}
+                            disabled={busy || opening || !reachable || pairNote !== null}
                             onClick={() => onPair(machine)}
                           >
-                            {pending === machine.id
+                            {connecting
                               ? tx("Connecting…")
                               : rejected
                                 ? tx("Approve again")

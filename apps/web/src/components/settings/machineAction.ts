@@ -11,10 +11,19 @@ import { txNow } from "../../i18n";
 export const workKey = (from: string, to: string) => JSON.stringify(["work", from, to]);
 export const appKey = (to: string) => JSON.stringify(["app", to]);
 type State = { readonly action: string; readonly slow: boolean };
-const active = new Map<string, State>();
+let active = new Map<string, State>();
 const listeners = new Set<() => void>();
-function notify() {
+// Rosters render a variable number of machines. Publish one immutable snapshot
+// so their controls can observe the same operations as individual cards.
+function publish(key: string, state?: State) {
+  active = new Map(active);
+  if (state) active.set(key, state);
+  else active.delete(key);
   for (const listener of listeners) listener();
+}
+const readActions = (): ReadonlyMap<string, State> => active;
+export function useMachineActions() {
+  return useSyncExternalStore(subscribe, readActions, readActions);
 }
 function subscribe(listener: () => void) {
   listeners.add(listener);
@@ -38,9 +47,7 @@ export function actionError(error: unknown) {
 
 export function beginMachineAction(key: string, action: string) {
   if (active.has(key)) return null;
-  const state = { action, slow: false };
-  active.set(key, state);
-  notify();
+  publish(key, { action, slow: false });
   let timer: ReturnType<typeof setTimeout> | undefined;
   let done = false;
   return {
@@ -49,21 +56,19 @@ export function beginMachineAction(key: string, action: string) {
     },
     // Start only once the person has confirmed. A deadline is not a cancellation:
     // keep the lock until the original request settles, including across a remount.
-    watch(onSlow: (message: string) => void) {
+    watch(onSlow?: (message: string) => void) {
       if (done) return;
       clearTimeout(timer);
       timer = setTimeout(() => {
-        active.set(key, { action, slow: true });
-        notify();
-        onSlow(unconfirmed());
+        publish(key, { action, slow: true });
+        onSlow?.(unconfirmed());
       }, 20_000);
     },
     finish() {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      active.delete(key);
-      notify();
+      publish(key);
     },
   };
 }

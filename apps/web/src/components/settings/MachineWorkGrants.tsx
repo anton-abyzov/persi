@@ -1,3 +1,4 @@
+import { useMachineAction, workKey, unconfirmed } from "./machineAction";
 import { useTx } from "../../i18n";
 import { useState, type ReactNode } from "react";
 import { ArrowRightIcon, ChevronRightIcon, InfoIcon, RefreshCwIcon, RouteIcon } from "lucide-react";
@@ -315,10 +316,12 @@ export function MachineWorkGrantRow({
   grant,
   snapshot,
   canManage,
-  pending,
-  saving = false,
+  here,
+  pending: listPending,
+  saving: listSaving = false,
   onChange,
 }: {
+  here?: EnvironmentId;
   saving?: boolean;
   grant: StudioWorkGrant;
   snapshot: StudioWorkGrantsSnapshot;
@@ -328,6 +331,9 @@ export function MachineWorkGrantRow({
 }) {
   const tx = useTx();
   const coordinatorEnvironmentId = grant.coordinatorEnvironmentId;
+  const current = useMachineAction(workKey(coordinatorEnvironmentId, here ?? ""));
+  const pending = listPending || !!current;
+  const saving = listSaving || !!current;
   const machine = grant.machineLabel;
   const revoked = grant.status === "revoked";
   const needsRejoin = workGrantNeedsRejoin(grant);
@@ -368,7 +374,9 @@ export function MachineWorkGrantRow({
             data-slot="grant-summary"
           >
             {workGrantSummary(grant, snapshot, tx)}
-            {saving ? <span role="status"> · {tx("Saving…")}</span> : null}
+            {saving ? (
+              <span role="status"> · {current?.slow ? unconfirmed() : tx("Saving…")}</span>
+            ) : null}
           </p>
         </div>
         {!needsRejoin && snapshot.durations === true && canManage ? (
@@ -591,6 +599,7 @@ export function MachineWorkGrantRow({
 }
 
 export function MachineWorkGrantsList({
+  here,
   snapshot,
   loading,
   failed,
@@ -600,6 +609,7 @@ export function MachineWorkGrantsList({
   onRefresh,
   onChange,
 }: {
+  here: EnvironmentId;
   snapshot: StudioWorkGrantsSnapshot | null;
   loading: boolean;
   failed: boolean;
@@ -635,6 +645,7 @@ export function MachineWorkGrantsList({
           {snapshot.grants.map((grant) => (
             <MachineWorkGrantRow
               key={grant.coordinatorEnvironmentId}
+              here={here}
               grant={grant}
               snapshot={snapshot}
               canManage={canManage}
@@ -678,9 +689,11 @@ export function MachineWorkGrantsList({
  * once for this section and its machine cards, which share `changes`.
  */
 export function MachineWorkGrants({
+  here,
   grants,
   changes,
 }: {
+  here: EnvironmentId;
   grants: ReturnType<typeof useMachineWorkGrants>;
   changes: WorkGrantChanges;
 }) {
@@ -689,6 +702,7 @@ export function MachineWorkGrants({
   if (!snapshot && !loading) return null;
   return (
     <MachineWorkGrantsList
+      here={here}
       snapshot={snapshot}
       loading={loading}
       failed={failed}

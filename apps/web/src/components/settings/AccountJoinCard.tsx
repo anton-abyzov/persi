@@ -1,4 +1,4 @@
-import { actionError, appKey, beginMachineAction } from "./machineAction";
+import { actionError, appKey, beginMachineAction, useMachineActions } from "./machineAction";
 import { useAuth, useUser } from "@clerk/react";
 import {
   RelayConnectionRegistration,
@@ -153,7 +153,7 @@ export function AccountJoinCardBody({
 }) {
   const tx = useTx();
   const firstRun = variant === "first-run";
-  const { refresh: refreshGrants } = useMachineWorkGrants(environmentId);
+  const { refresh: refreshGrants, loading, failed } = useMachineWorkGrants(environmentId);
   // 1724: cloud environments and SSH hosts this machine set up have their own
   // fleet row with Allow workers, so the card does not offer them.
   const managed = useManagedMachineIds(environmentId);
@@ -260,10 +260,7 @@ export function AccountJoinCardBody({
     if (opening || allowing || !canChooseJoinCardMachine(machine)) return;
     const record = accountOnly.find((item) => item.environmentId === machine.environmentId);
     const operation = record ? beginMachineAction(appKey(record.environmentId), "open") : null;
-    if (record && !operation) {
-      setOpenError(tx("Opening {label} through Persi…", { label: record.label }));
-      return;
-    }
+    if (record && !operation) return;
     setOpenError(null);
     setSelected(machine.environmentId);
     // A join the owner starts: a code card closed earlier for this machine shows again.
@@ -425,7 +422,23 @@ export function AccountJoinCardBody({
           {openError}
         </p>
       ) : null}
-      {chosen ? (
+      {chosen && (loading || failed) ? (
+        <div className="mt-3 space-y-2">
+          <p role="status" className="text-xs text-muted-foreground">
+            {failed
+              ? tx("Could not read who can run work here. Refresh to retry.")
+              : tx("Checking who can run work here…")}
+          </p>
+          {failed ? (
+            <Button size="xs" onClick={refreshGrants}>
+              {tx("Refresh")}
+            </Button>
+          ) : null}
+          <Button size="sm" variant="outline" onClick={leave}>
+            {firstRun ? tx("Skip") : tx("Not now")}
+          </Button>
+        </div>
+      ) : chosen ? (
         <JoinCardChosenAction
           key={chosen.environmentId}
           here={environmentId}
@@ -517,6 +530,7 @@ function JoinCardMachineList({
 }) {
   const tx = useTx();
   const group = useId();
+  const actions = useMachineActions();
   const stateText: Record<JoinCardMachine["state"], string> = {
     online: tx("online"),
     checking: tx("checking…"),
@@ -527,6 +541,7 @@ function JoinCardMachineList({
     <fieldset className="mt-3 space-y-2">
       <legend className="sr-only">{tx("Machine sending work")}</legend>
       {machines.map((machine) => {
+        const opening = actions.has(appKey(machine.environmentId));
         const choosable = canChooseJoinCardMachine(machine);
         const checked = machine.environmentId === selected;
         const facts = [machine.os, machine.version].filter(Boolean).join(" · ");
@@ -546,9 +561,9 @@ function JoinCardMachineList({
               value={machine.environmentId}
               checked={checked}
               disabled={!choosable}
-              aria-disabled={locked || !choosable}
+              aria-disabled={locked || opening || !choosable}
               onChange={() => {
-                if (!locked) onChoose(machine);
+                if (!locked && !opening) onChoose(machine);
               }}
             />
             <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
@@ -561,7 +576,7 @@ function JoinCardMachineList({
                 <span
                   className={machine.state === "online" ? "text-success-foreground" : undefined}
                 >
-                  {stateText[machine.state]}
+                  {opening ? tx("Connecting…") : stateText[machine.state]}
                 </span>
               </span>
             </span>

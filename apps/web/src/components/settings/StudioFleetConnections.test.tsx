@@ -148,6 +148,7 @@ import {
   StudioFleetConnections,
   StudioFleetRoster,
 } from "./StudioFleetConnections";
+import { appKey, beginMachineAction, workKey } from "./machineAction";
 const m4 = EnvironmentId.make("env-m4"),
   m1 = EnvironmentId.make("env-m1");
 const snapshot: StudioFleetSnapshot = {
@@ -386,6 +387,29 @@ describe("private machine roster", () => {
     // A machine that answers is never called gone.
     expect(line(render({ onRemove, canManageWorkers: true }))).toBeNull();
   });
+  it("does not report an unconfirmed removal while someone reads the dialog and cancels", async () => {
+    vi.useFakeTimers();
+    try {
+      runtime.connect.mockResolvedValue({ _tag: "Success", value: { entries: [] } });
+      let cancel!: (value: boolean) => void;
+      runtime.confirm.mockImplementation(() => new Promise((resolve) => (cancel = resolve)));
+      const panel = () => {
+        hooks.beginRender();
+        return StudioFleetConnections({ environmentId: m4, savedEnvironmentIds: [] }).props;
+      };
+      panel().onRemove(snapshot.machines[1]!);
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(runtime.confirm).toHaveBeenCalledOnce();
+      cancel(false);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(panel().pending).toBeNull();
+      expect(panel().error).toBeNull();
+      expect(runtime.removeMachine).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("says before and after a removal that the machine stays on the Connect account", async () => {
     runtime.connect.mockResolvedValue({ _tag: "Success", value: { entries: [] } });
     runtime.confirm.mockResolvedValue(true);
@@ -735,6 +759,28 @@ describe("workers on private machines", () => {
     runtime.snapshot = withWorkers;
     runtime.allowWorkers.mockReset();
     runtime.stopWorkers.mockReset();
+  });
+
+  it("shows work and app actions already pending on other controls for the same machine", () => {
+    const roster = () =>
+      render({
+        snapshot: withWorkers,
+        onWorkers: vi.fn(),
+        onWorkerDraftChange: vi.fn(),
+        canManageWorkers: true,
+      });
+    const opening = beginMachineAction(appKey(m1), "open")!;
+    const work = beginMachineAction(workKey(m4, m1), "allow")!;
+    try {
+      expect(button(roster(), "Connecting…")?.props.disabled).toBe(true);
+      expect(workersRows(roster())[0]).toMatchObject({ disabled: true, saving: true });
+      work.finish();
+      expect(workersRows(roster())[0]?.disabled).toBe(false);
+      expect(button(roster(), "Connecting…")?.props.disabled).toBe(true);
+    } finally {
+      opening.finish();
+      work.finish();
+    }
   });
 
   it("offers workers only for other machines, through this server", () => {

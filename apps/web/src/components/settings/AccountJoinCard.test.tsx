@@ -358,6 +358,53 @@ describe("allowing the chosen machine", () => {
     await view.unmount();
   });
 
+  it("does not allow with a stale grant list after a failed refresh", async () => {
+    world({ saved: [savedMachine(m1, "M1")] });
+    const refresh = vi.fn();
+    vi.mocked(useMachineWorkGrants).mockReturnValue({
+      snapshot,
+      loading: false,
+      failed: true,
+      refresh,
+    });
+    const view = await mount(body());
+    await act(async () => view.radio("m1").props.onChange());
+    expect(view.button("Allow M1")).toBeUndefined();
+    await act(async () => view.button("Refresh")?.props.onClick());
+    expect(refresh).toHaveBeenCalledOnce();
+    await view.unmount();
+  });
+
+  it("requires consent before replacing someone else's direct-only grant even on first run", async () => {
+    world({ saved: [savedMachine(m1, "M1")] });
+    vi.mocked(requestConfirmDialog).mockResolvedValue(false);
+    const snapshot = {
+      grants: [
+        {
+          coordinatorEnvironmentId: m1,
+          status: "expired",
+          owner: "other",
+          hopLimit: 1,
+          runtimeCap: "auto",
+          accounts: { kind: "all" },
+          projects: { kind: "all" },
+          endsAt: null,
+        },
+      ],
+      projects: [],
+      accounts: [],
+    } as never;
+    const view = await mount(body(signedIn, { variant: "first-run", snapshot }));
+    await act(async () => view.radio("m1").props.onChange());
+    await act(async () => view.button("Allow M1")?.props.onClick());
+    expect(requestConfirmDialog).toHaveBeenCalledWith(
+      expect.stringContaining("work from another machine"),
+      expect.objectContaining({ variant: "destructive", confirmLabel: "Remove limits and allow" }),
+    );
+    expect(joinAccountMachineForWorkers).not.toHaveBeenCalled();
+    await view.unmount();
+  });
+
   it("keeps the old work level and requires explicit approval to remove previous limits", async () => {
     world({ saved: [savedMachine(m1, "M1")] });
     vi.mocked(requestConfirmDialog).mockResolvedValue(false);

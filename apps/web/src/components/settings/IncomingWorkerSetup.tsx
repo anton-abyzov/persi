@@ -330,6 +330,8 @@ export function useIncomingWorkerAllow({
       // A management pairing normalizes the destination policy to every project
       // and sign-in with no end date. Even first run needs an explicit choice here.
       const limits = [
+        previous?.owner === "other" ? tx("Someone else's machine") : null,
+        previous?.status === "revoked" ? tx("Stopped. New work is refused") : null,
         previous?.projects?.kind === "linked"
           ? tx("Linked projects")
           : previous?.projects?.kind === "listed"
@@ -364,6 +366,14 @@ export function useIncomingWorkerAllow({
                     to: hereLabel,
                     limits: limits.join(" · "),
                   }),
+                ]
+              : []),
+            ...(previous?.owner === "other"
+              ? [
+                  tx(
+                    "Persi will treat {from} as your own machine. It can forward work from another machine to {to} and may gain permission to manage schedules there.",
+                    { from: coordinatorLabel, to: hereLabel },
+                  ),
                 ]
               : []),
             tx("This allows every project and sign-in on {to} and clears previous limits.", {

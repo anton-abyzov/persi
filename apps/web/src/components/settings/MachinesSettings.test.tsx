@@ -406,6 +406,28 @@ describe("Settings > Machines", () => {
     expect(toastManager.add).not.toHaveBeenCalled();
   });
 
+  it("keeps a failed renewal with its direction when the machine card is folded", () => {
+    setUp();
+    runtime.fleet = {
+      ...(runtime.fleet as object),
+      snapshot: {
+        ...snapshot,
+        machines: [
+          machine(m3, "MacBook Pro", {
+            workers: { ...snapshot.machines[0]!.workers!, status: "expiring" },
+          }),
+        ],
+      },
+    };
+    const folded = renderToStaticMarkup(<MachinesSettingsPanel />);
+    expect(folded).toMatch(
+      /data-machine-summary="">[^<]*M4MAX can start work on MacBook Pro · Automatic renewal failed\. Persi will retry\./,
+    );
+    expect(
+      renderToStaticMarkup(<OpenCardsPanel />).match(/Automatic renewal failed/g),
+    ).toHaveLength(1);
+  });
+
   it("counts one project in the singular on a folded card", () => {
     setUp();
     const summary = () => {

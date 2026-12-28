@@ -103,4 +103,6 @@ export const machineAccessZh: PhraseCatalog = {
     "{machine} 已在新地址响应。智能体的访问权限不变。",
   "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.":
     "{from} 已停止发送任务。{to} 没有响应。访问权限到期前仍会显示在列表中。请在 {to} 的“设置 > 机器 > 谁可以在这里运行任务”中撤销权限。",
+  "Persi will treat {from} as your own machine. It can forward work from another machine to {to} and may gain permission to manage schedules there.":
+    "Persi 会将 {from} 视为你自己的机器。它可以将其他机器的工作转发到 {to}，也可能获得在该机器上管理计划任务的权限。",
 };

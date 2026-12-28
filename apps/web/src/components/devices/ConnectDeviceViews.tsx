@@ -38,7 +38,12 @@ import {
   shortDate,
   sortAllowedDevices,
 } from "../../studio/connectDevices.logic";
-import { actionError, beginMachineAction, useMachineAction } from "../settings/machineAction";
+import {
+  actionError,
+  beginMachineAction,
+  unconfirmed,
+  useMachineAction,
+} from "../settings/machineAction";
 import { useLocale, useTx } from "../../i18n";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -65,12 +70,14 @@ function CodeForm({
   label,
   onApprove,
   approvalKey,
+  requests,
   disabled = false,
   autoFocus = false,
   compact = false,
 }: {
   id: string;
   approvalKey: string;
+  requests: ReadonlyArray<ConnectDeviceRequest>;
   label: string;
   onApprove: ApproveWithCode;
   /** True while a Deny beside it runs, so Allow and Deny never overlap. */
@@ -80,8 +87,14 @@ function CodeForm({
 }) {
   const tx = useTx();
   const [code, setCode] = useState("");
-  const busy = !!useMachineAction(approvalKey);
+  const current = useMachineAction(approvalKey);
   const [error, setError] = useState<string | null>(null);
+  // Discard a code when the waiting list changes, but keep the submission and
+  // its reply mounted. Settings and the prompt may see different requests.
+  const requestIds = JSON.stringify(requests.map((item) => item.id).sort());
+  useEffect(() => {
+    setCode("");
+  }, [requestIds]);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (autoFocus) input.current?.focus();
@@ -89,10 +102,10 @@ function CodeForm({
 
   const allow = async (event: FormEvent) => {
     event.preventDefault();
-    if (!isCompleteApprovalCode(code) || busy || disabled) return;
+    if (!isCompleteApprovalCode(code) || current || disabled) return;
     const operation = beginMachineAction(approvalKey, "approve");
     if (!operation) return;
-    operation.watch(setError);
+    operation.watch();
     setError(null);
     try {
       const problem = await onApprove(code);
@@ -113,6 +126,7 @@ function CodeForm({
       <div className={compact ? "flex flex-wrap gap-2" : "space-y-3"}>
         <Input
           ref={input}
+          disabled={!!current || disabled}
           id={`device-code-${id}`}
           aria-invalid={error ? true : undefined}
           autoCapitalize="characters"
@@ -134,15 +148,15 @@ function CodeForm({
           <Button
             type="submit"
             size={compact ? "xs" : "default"}
-            disabled={!isCompleteApprovalCode(code) || busy || disabled}
+            disabled={!isCompleteApprovalCode(code) || !!current || disabled}
           >
-            {busy ? tx("Allowing…") : tx("Allow")}
+            {current?.action === "approve" ? tx("Allowing…") : tx("Allow")}
           </Button>
         </div>
       </div>
-      {error ? (
+      {current?.slow || error ? (
         <p role="alert" className="text-sm text-destructive-foreground">
-          {error}
+          {current?.slow ? unconfirmed() : error}
         </p>
       ) : null}
     </form>
@@ -164,42 +178,32 @@ function ShortId({ device }: { device: { readonly shortId?: string | undefined }
   );
 }
 
-/**
- * One Allow or Deny at a time for a list of waiting devices: while one runs,
- * the code box and every Deny wait, so two answers never cross.
- */
-function useOneAtATime() {
-  const [running, setRunning] = useState(false);
-  const run = async <A,>(action: () => Promise<A>): Promise<A> => {
-    setRunning(true);
-    try {
-      return await action();
-    } finally {
-      setRunning(false);
-    }
-  };
-  return { running, run };
-}
+// The code can select any waiting device on the host, including a request
+// hidden by Later. One host has one in-flight answer across both views.
+const deviceApprovalKey = (target: string) => JSON.stringify(["approval", target]);
 
 /** One waiting device's own Deny: it acts on the row it sits in and says which. */
 function DenyButton({
+  approvalKey,
   request,
   disabled,
   onDeny,
 }: {
+  approvalKey: string;
   request: ConnectDeviceRequest;
   disabled: boolean;
   onDeny: (requestId: string) => Promise<void>;
 }) {
   const tx = useTx();
   const [error, setError] = useState<string | null>(null);
-  const key = JSON.stringify(["deny", request.id]);
-  const busy = !!useMachineAction(key);
+  const action = JSON.stringify(["deny", request.id]);
+  const current = useMachineAction(approvalKey);
   const deny = async () => {
-    const operation = beginMachineAction(key, "deny");
+    if (disabled) return;
+    const operation = beginMachineAction(approvalKey, action);
     if (!operation) return;
     setError(null);
-    operation.watch(setError);
+    operation.watch();
     try {
       await onDeny(request.id);
       setError(null);
@@ -215,12 +219,12 @@ function DenyButton({
         type="button"
         size="xs"
         variant="outline"
-        disabled={disabled || busy}
+        disabled={disabled || !!current}
         aria-label={tx("Deny {device}", { device: connectDeviceTitle(request, tx) })}
         data-device-deny={request.id}
         onClick={() => void deny()}
       >
-        {busy ? tx("Turning away…") : tx("Deny")}
+        {current?.action === action ? tx("Turning away…") : tx("Deny")}
       </Button>
       {error ? (
         <span role="alert" className="text-xs text-destructive-foreground">
@@ -240,6 +244,7 @@ const NONE_ALLOWED: ReadonlyArray<ConnectDevice> = [];
  * their IDs, and the device just allowed is named while others still wait.
  */
 export function DeviceApprovalPrompt({
+  environmentId,
   machine,
   account = null,
   hubName,
@@ -250,6 +255,7 @@ export function DeviceApprovalPrompt({
   onDeny,
   onLater,
 }: {
+  environmentId?: string;
   machine: string;
   /** The Persi account the devices signed in with, when known here. */
   account?: string | null;
@@ -265,7 +271,7 @@ export function DeviceApprovalPrompt({
   onLater: () => void;
 }) {
   const tx = useTx();
-  const answer = useOneAtATime();
+  const approvalKey = deviceApprovalKey(environmentId ?? machine);
   const only = requests.length === 1 ? requests[0]! : null;
   if (requests.length === 0) return null;
   const hubOf = (request: ConnectDeviceRequest) =>
@@ -363,8 +369,9 @@ export function DeviceApprovalPrompt({
                   </div>
                   <DenyButton
                     request={request}
-                    disabled={answer.running}
-                    onDeny={(id) => answer.run(() => onDeny(id))}
+                    approvalKey={approvalKey}
+                    disabled={false}
+                    onDeny={onDeny}
                   />
                 </li>
               );
@@ -407,9 +414,10 @@ export function DeviceApprovalPrompt({
             )}
           </p>
           <CodeForm
-            key={JSON.stringify(requests.map((request) => request.id).sort())}
+            key={approvalKey}
             id="prompt"
-            approvalKey={JSON.stringify(["approval", ...requests.map((item) => item.id).sort()])}
+            approvalKey={approvalKey}
+            requests={requests}
             label={
               only
                 ? tx("On {device}, find the code for {machine}", {
@@ -418,8 +426,7 @@ export function DeviceApprovalPrompt({
                   })
                 : tx("Use the code for {machine} on the device you want to allow", { machine })
             }
-            onApprove={(code) => answer.run(() => onApprove(code))}
-            disabled={answer.running}
+            onApprove={onApprove}
             autoFocus
           />
         </DialogPanel>
@@ -681,6 +688,7 @@ function AllowedDeviceRow({
 }
 
 export interface ConnectDevicesListActions {
+  readonly environmentId?: string;
   readonly onApprove: ApproveWithCode;
   readonly onDeny: (requestId: string) => Promise<void>;
   readonly onRemove: (device: ConnectDevice) => Promise<void>;
@@ -712,6 +720,7 @@ export function ConnectDevicesList({
     }
   };
   const machine = snapshot.machine;
+  const approvalKey = deviceApprovalKey(actions.environmentId ?? machine);
   // Null until the owner clicks: then their choice holds for this window.
   const [open, setOpen] = useState<boolean | null>(allowedOpenAtStart ?? null);
   const allowedOpen = open ?? allowedStartsOpen(snapshot);
@@ -744,6 +753,7 @@ export function ConnectDevicesList({
             </div>
             {snapshot.canApprove ? (
               <DenyButton
+                approvalKey={approvalKey}
                 request={request}
                 disabled={busy !== null}
                 onDeny={(id) => act("deny", () => actions.onDeny(id))}
@@ -762,11 +772,9 @@ export function ConnectDevicesList({
         {snapshot.canApprove ? (
           <CodeForm
             compact
-            key={JSON.stringify(snapshot.pending.map((request) => request.id).sort())}
-            approvalKey={JSON.stringify([
-              "approval",
-              ...snapshot.pending.map((item) => item.id).sort(),
-            ])}
+            key={approvalKey}
+            approvalKey={approvalKey}
+            requests={snapshot.pending}
             id={pendingOnlyFor ? "list-" + pendingOnlyFor : "list"}
             label={
               pendingOnlyFor

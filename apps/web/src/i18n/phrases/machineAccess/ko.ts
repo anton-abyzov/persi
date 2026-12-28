@@ -112,4 +112,6 @@ export const machineAccessKo: PhraseCatalog = {
     "{machine}이 새 주소에서 응답합니다. 에이전트 접근 권한은 그대로입니다.",
   "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.":
     "{from}에서 작업 전송을 중지했습니다. {to}에서 응답이 없습니다. 만료될 때까지 권한이 표시됩니다. {to}의 설정 > 머신 > 여기서 작업을 실행할 수 있는 머신에서 권한을 취소하세요.",
+  "Persi will treat {from} as your own machine. It can forward work from another machine to {to} and may gain permission to manage schedules there.":
+    "Persi는 {from}을 내 컴퓨터로 취급합니다. 다른 컴퓨터의 작업을 {to}(으)로 전달할 수 있으며 그곳에서 일정을 관리할 권한을 얻을 수도 있습니다.",
 };

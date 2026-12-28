@@ -200,6 +200,7 @@ export function useConnectDevicesActions(
 ): ConnectDevicesListActions {
   const tx = useTx();
   return {
+    environmentId,
     onApprove: async (code) => {
       try {
         const result = await connectDevices.approve(environmentId, code);
@@ -402,6 +403,7 @@ function DeviceApprovalPromptForMachine({
   const Prompt = hasCloudPublicConfig() ? DeviceApprovalPromptWithAccount : DeviceApprovalPrompt;
   return (
     <Prompt
+      environmentId={environmentId}
       machine={snapshot.machine}
       hubName={hubName}
       requests={requests}

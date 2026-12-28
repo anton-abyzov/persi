@@ -114,4 +114,6 @@ export const machineAccessFr: PhraseCatalog = {
     "{machine} répond à sa nouvelle adresse. Les droits des agents restent les mêmes.",
   "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.":
     "{from} a cessé d’envoyer du travail. {to} n’a pas répondu. L’accès y reste affiché jusqu’à son expiration. Révoquez-le sur {to} dans Réglages > Machines > Qui peut travailler ici.",
+  "Persi will treat {from} as your own machine. It can forward work from another machine to {to} and may gain permission to manage schedules there.":
+    "Persi considérera {from} comme votre propre machine. Elle pourra transmettre à {to} du travail venant d’une autre machine et pourra obtenir le droit d’y gérer les tâches planifiées.",
 };

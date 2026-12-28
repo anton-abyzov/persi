@@ -112,4 +112,6 @@ export const machineAccessJa: PhraseCatalog = {
     "{machine} が新しいアドレスで応答しています。エージェントのアクセス権に変更はありません。",
   "{from} stopped sending work. {to} did not reply. Access stays listed there until it expires. Revoke it on {to} under Settings > Machines > Who can run work here.":
     "{from} は作業の送信を停止しました。{to} から応答がありません。有効期限までアクセス権が表示されます。{to} の「設定 > マシン > ここで作業を実行できるマシン」で取り消してください。",
+  "Persi will treat {from} as your own machine. It can forward work from another machine to {to} and may gain permission to manage schedules there.":
+    "Persi は {from} をあなたのマシンとして扱います。別のマシンからの作業を {to} に転送でき、そこでスケジュールの管理権限を得る場合があります。",
 };

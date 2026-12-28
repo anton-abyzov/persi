@@ -4,6 +4,7 @@ import type {
   StudioWorkGrant,
   StudioWorkGrantsSnapshot,
 } from "@specweave-studio/contracts/studioFleet";
+import { beginMachineAction, workKey } from "./machineAction";
 import { visitElements } from "../../test/reactElementTree";
 
 vi.mock("react", async (importOriginal) => ({
@@ -68,6 +69,28 @@ const snapshot: StudioWorkGrantsSnapshot = {
 const children = (element: { props: { children?: unknown } }) => element.props.children;
 
 describe("who can run work on this Mac", () => {
+  it("disables the policy controls during a change from the machine card", () => {
+    const here = EnvironmentId.make("env-here");
+    const held = beginMachineAction(workKey(m4, here), "allow")!;
+    try {
+      const row = MachineWorkGrantRow({
+        here,
+        grant,
+        snapshot: { ...snapshot, durations: true },
+        canManage: true,
+        pending: false,
+        onChange: vi.fn(),
+      });
+      expect(
+        visitElements(row, (node) => node.props.label === "How long M4MAX may start work here")
+          ?.props.disabled,
+      ).toBe(true);
+      expect(visitElements(row, (node) => node.props.role === "status")).not.toBeNull();
+    } finally {
+      held.finish();
+    }
+  });
+
   it("never prints a coordinator's raw environment id as its name", () => {
     const uuid = EnvironmentId.make("4d73e481-1b03-4ee8-b4c1-87a448431538");
     const unnamed = { ...grant, coordinatorEnvironmentId: uuid, machineLabel: uuid as string };

@@ -258,7 +258,7 @@ export function MachinesSettingsPanel() {
         ) : null
       }
       allowBack={
-        row.canAllowBack && fleet.primaryEnvironmentId ? (
+        row.canAllowBack && !grants.failed && !grants.loading && fleet.primaryEnvironmentId ? (
           <AllowBack
             row={row}
             primaryEnvironmentId={fleet.primaryEnvironmentId}
@@ -278,7 +278,7 @@ export function MachinesSettingsPanel() {
     />
   );
   const workGrants = fleet.primaryEnvironmentId ? (
-    <MachineWorkGrants grants={grants} changes={grantChanges} />
+    <MachineWorkGrants here={fleet.primaryEnvironmentId} grants={grants} changes={grantChanges} />
   ) : null;
   // One card allows a machine of this Persi Connect account. It reads the grants itself.
   const joinCard = fleet.primaryEnvironmentId ? (

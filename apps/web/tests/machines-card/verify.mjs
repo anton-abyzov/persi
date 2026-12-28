@@ -123,6 +123,7 @@ const SCENES = {
   ...(stage === "before"
     ? {}
     : {
+        "x-renewal-failed": { query: "renewal-failed", readiness: null },
         "i-refusing": { query: "refusing", open: "card", readiness: "missing" },
         "j-code": { query: "code", open: "card", readiness: "missing" },
         "k-not-allowed": {
@@ -426,6 +427,16 @@ const asked =
 
 /** Facts of the card at rest, by scene, each with the same argument as in BEFORE. */
 const AFTER = {
+  "x-renewal-failed": async ({ card, name }) => {
+    const summary = await card.locator("[data-machine-summary]").innerText();
+    check(
+      name,
+      summary.includes(
+        "Studio Mac can start work on Garden Mac · Automatic renewal failed. Persi will retry.",
+      ),
+      summary,
+    );
+  },
   "a-folded": async (given) => {
     await quietButton(given, "Screen is off", SHARING_OFF);
     await wholeSummary(given);

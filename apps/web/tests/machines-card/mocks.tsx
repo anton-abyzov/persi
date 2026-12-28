@@ -40,6 +40,7 @@ const SCENES = {
   /** Connected, both directions allowed, the outgoing grant ends on a date. */
   dated: {},
   renewable: { renewable: true },
+  "renewal-failed": { ending: true, renewable: true },
   offline: { offline: true },
   /** Attic Linux is connected but not on this machine's own list, so its card has no controls. */
   additional: { additional: true },

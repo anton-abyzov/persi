@@ -297,11 +297,7 @@ export function outgoingLine(
       : grant.access === null
         ? tx("Allowed")
         : tx(accessLabel(grant.access)),
-    grant.renewable
-      ? grant.status === "expiring"
-        ? tx("Automatic renewal failed. Persi will retry.")
-        : tx("renews by itself")
-      : null,
+    grant.renewable && grant.status !== "expiring" ? tx("renews by itself") : null,
   ].filter((fact): fact is string => fact !== null);
   const ends =
     !grant.renewable && grant.expiresAt
@@ -314,7 +310,12 @@ export function outgoingLine(
     allowed: true,
     sentence: tx("{from} can start work on {to}", { from: here, to: there }),
     facts,
-    note: ends && asked ? `${ends} ${asked}` : ends,
+    note:
+      grant.renewable && grant.status === "expiring"
+        ? tx("Automatic renewal failed. Persi will retry.")
+        : ends && asked
+          ? `${ends} ${asked}`
+          : ends,
     action: offersAsk(grant, ask, input.onlyThere === true) && !asked ? "ask" : null,
     ...(grant.status === "expiring" ? { warn: true as const } : {}),
   };
