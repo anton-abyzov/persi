@@ -16,14 +16,21 @@ const PENDING: ThreadRouteLookupState = { kind: "pending" };
 /**
  * Asks the route's machine, then the other connected ones, for a thread this
  * window's list has no entry for. `ref` is null while no lookup is wanted. It
- * asks again when a machine connects, and on `retry`.
+ * asks again when a machine connects, and on `retry`. A thread it found stays
+ * found through a reconnect, and a route machine that is still connecting is
+ * waited for, never reported as silent.
  */
 export function useThreadRouteLookup(
   ref: ScopedThreadRef | null,
   /** The route's machine is connected and its list is current; otherwise it is not asked. */
   routeMachineLive: boolean,
-): { readonly lookup: ThreadRouteLookupState; readonly retry: () => void } {
-  const { environments } = useEnvironments();
+): {
+  readonly lookup: ThreadRouteLookupState;
+  readonly retry: () => void;
+  /** Counts `retry` presses, so a page can start its wait over. */
+  readonly attempt: number;
+} {
+  const { environments } = useEnvironments({ providers: false });
   const unreachableHosts = useUnreachableHosts();
   const routeEnvironmentId = ref?.environmentId ?? null;
   const others = useMemo(() => {
@@ -49,8 +56,9 @@ export function useThreadRouteLookup(
     readonly lookup: ThreadRouteLookup;
   } | null>(null);
 
+  const found = result !== null && result.threadKey === threadKey && result.lookup.kind === "here";
   useEffect(() => {
-    if (ref === null || threadKey === null) return;
+    if (ref === null || threadKey === null || found) return;
     let cancelled = false;
     void lookUpThreadRoute({
       environmentId: ref.environmentId,
@@ -62,14 +70,17 @@ export function useThreadRouteLookup(
           ? Promise.resolve({ kind: "unavailable" as const })
           : askMachineForThread(environmentId, threadId),
     }).then((lookup) => {
-      if (!cancelled) setResult({ threadKey, lookup });
+      if (cancelled) return;
+      // Its machine was not asked yet: only another machine having it is an answer.
+      if (!routeMachineLive && lookup.kind !== "elsewhere") setResult(null);
+      else setResult({ threadKey, lookup });
     });
     return () => {
       cancelled = true;
     };
     // `ref` is rebuilt each render; its key carries its identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [threadKey, reachableKey, unreachableKey, routeMachineLive, attempt]);
+  }, [threadKey, reachableKey, unreachableKey, routeMachineLive, attempt, found]);
 
   const retry = useCallback(() => {
     setResult(null);
@@ -77,5 +88,5 @@ export function useThreadRouteLookup(
   }, []);
   // An answer for another thread is not this thread's; one for this thread stays while it is asked again.
   const lookup = threadKey !== null && result?.threadKey === threadKey ? result.lookup : PENDING;
-  return { lookup, retry };
+  return { lookup, retry, attempt };
 }

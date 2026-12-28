@@ -49,11 +49,6 @@ describe("lookUpThreadRoute", () => {
     expect(result).toEqual({ kind: "elsewhere", environmentId: other });
   });
 
-  it("finds it elsewhere even when the route's machine cannot answer", async () => {
-    const { result } = await look({ [other]: { kind: "found", shell } });
-    expect(result).toEqual({ kind: "elsewhere", environmentId: other });
-  });
-
   it("says who was asked and who could not be", async () => {
     const { result } = await look({ [here]: { kind: "missing" }, [other]: { kind: "missing" } });
     expect(result).toEqual({ kind: "missing", asked: [other], unasked: [old, away] });

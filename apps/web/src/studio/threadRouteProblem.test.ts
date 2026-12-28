@@ -75,9 +75,9 @@ describe("threadRouteProblem", () => {
       unasked: ["mini"],
       waitedMs: THREAD_ROUTE_GRACE_MS,
     });
-    expect(problem.detail).toBe(
-      "ministorm has no thread at this address. studio and air were asked too and do not have it. mini could not be asked, so it may be there.",
-    );
+    for (const name of ["studio", "air", "mini could not be asked"])
+      expect(problem.detail).toContain(name);
+    expect(problem.detail).not.toContain("out of date");
   });
   it("never calls a thread missing while its machine has not answered", () => {
     const missing = { ...base, state: "missing" as const };

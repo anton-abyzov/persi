@@ -204,7 +204,11 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
       ? routeThreadRef
       : null;
   const routeMachineLive = useEnvironmentShellLive(lookupRef?.environmentId ?? null);
-  const { lookup, retry: retryLookup } = useThreadRouteLookup(lookupRef, routeMachineLive);
+  const {
+    lookup,
+    retry: retryLookup,
+    attempt: lookupAttempt,
+  } = useThreadRouteLookup(lookupRef, routeMachineLive);
   const foundShell = lookupRef !== null && lookup.kind === "here" ? lookup.shell : null;
   // A thread opened this way has no live list entry to carry its deletion.
   const foundThreadStatus = useThreadStatus(foundShell === null ? null : lookupRef);
@@ -222,8 +226,11 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
     draftThreadExists: draftThread !== null,
   });
   const serverThreadStarted = threadHasStarted(serverThreadShell);
-  if (renderState === "ready" && serverThread !== null && shownThreadKey !== serverThreadKey) {
-    setShownThreadKey(serverThreadKey);
+  // It names only the thread on screen: one opened by asking its machine clears it.
+  const nextShownThreadKey =
+    renderState !== "ready" ? shownThreadKey : serverThread !== null ? serverThreadKey : null;
+  if (nextShownThreadKey !== shownThreadKey) {
+    setShownThreadKey(nextShownThreadKey);
   }
   // Another machine has it: its page opens instead, and Back does not return here.
   const holderEnvironmentId =
@@ -322,14 +329,12 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
     (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null))
   ) {
     view = (
-      <SelectedThreadShell value={serverThread === null ? serverThreadShell : null}>
-        <ChatView
-          key={nextChatViewKey?.key}
-          environmentId={target.threadRef.environmentId}
-          threadId={target.threadRef.threadId}
-          routeKind="server"
-        />
-      </SelectedThreadShell>
+      <ChatView
+        key={nextChatViewKey?.key}
+        environmentId={target.threadRef.environmentId}
+        threadId={target.threadRef.threadId}
+        routeKind="server"
+      />
     );
   } else if (
     !projectNavigation &&
@@ -337,7 +342,7 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
   ) {
     view = (
       <ThreadRouteProblem
-        key={serverThreadKey}
+        key={`${serverThreadKey}:${lookupAttempt}`}
         environmentId={target.threadRef.environmentId}
         state={renderState === "missing" ? "missing" : "loading"}
         deleted={
@@ -353,7 +358,10 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
 
   return (
     <SidebarInset className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh">
-      {view}
+      {/* One provider for the draft and the server route: the conversation keeps its place across the swap. */}
+      <SelectedThreadShell value={serverThread === null ? serverThreadShell : null}>
+        {view}
+      </SelectedThreadShell>
     </SidebarInset>
   );
 }
