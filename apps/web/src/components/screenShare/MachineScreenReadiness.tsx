@@ -60,7 +60,8 @@ export function MachineScreenReadinessView({
     <div className="flex min-w-0 flex-col gap-1 text-xs" data-screen-share-readiness={model.tone}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${DOT[model.tone]}`} />
-        <span className="min-w-0 text-foreground/80">
+        {/* Takes the free width, so the button ends where Stop and Extend do above it. */}
+        <span className="min-w-40 flex-1 text-foreground/80">
           {model.summary.text === CANNOT_VIEW ? null : `${tx("Screen sharing:")} `}
           {tx(model.summary.text, model.summary.params)}
         </span>
@@ -126,7 +127,7 @@ export function MachineScreenReadiness({
   const [asking, setAsking] = useState(false);
 
   if (!shares) {
-    if (capability === undefined) return null;
+    if (capability === undefined || !connected) return null;
     const known = environment === undefined ? "old" : readinessWithoutAsking(environment);
     return (
       <MachineScreenReadinessView
@@ -158,15 +159,17 @@ export function MachineScreenReadiness({
   };
   return (
     <>
-      <MachineScreenReadinessView
-        // A machine this window is not connected to is not asked.
-        answer={connected ? answer : "unreachable"}
-        machine={name}
-        os={environment?.platform.os}
-        readAt={readAt}
-        asking={asking}
-        onAsk={ask}
-      />
+      {/* The card already says it when this window is not connected to the machine. */}
+      {connected ? (
+        <MachineScreenReadinessView
+          answer={answer}
+          machine={name}
+          os={environment?.platform.os}
+          readAt={readAt}
+          asking={asking}
+          onAsk={ask}
+        />
+      ) : null}
       {answer !== "refused" && (
         <LastExpiry key={environmentId} environmentId={environmentId} machine={name} />
       )}

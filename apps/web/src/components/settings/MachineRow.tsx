@@ -223,7 +223,7 @@ function ProjectWhere({ project, here }: { project: MachineProject; here: Machin
         ) : null}
       </PopoverTrigger>
       <PopoverPopup side="top" align="start" width="md" padding="compact">
-        <PopoverTitle className="text-xs font-medium">
+        <PopoverTitle>
           {copies.length === 1
             ? `${project.title} is only on ${here.name}`
             : `${project.title} is on ${copies.length} machines`}
@@ -552,10 +552,7 @@ export function MachineRow({
             load={row.fleetMachine?.load}
           />
           {!expanded && summary.length > 0 ? (
-            <p
-              className="break-words text-xs text-muted-foreground sm:truncate"
-              data-machine-summary=""
-            >
+            <p className="break-words text-xs text-muted-foreground" data-machine-summary="">
               {summary.join(" · ")}
             </p>
           ) : null}
@@ -664,17 +661,6 @@ export function MachineRow({
               {lockMessage ? <p className="text-xs text-muted-foreground">{lockMessage}</p> : null}
             </div>
           ) : null}
-          {screenReadiness ? (
-            <div
-              ref={screenLineRef}
-              tabIndex={-1}
-              className="ml-7 min-w-0 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
-              data-machine-screen-line=""
-            >
-              {screenReadiness}
-            </div>
-          ) : null}
-
           {thisMachine ? null : (
             <div className="flex min-w-0 flex-col gap-1.5 pl-7" data-slot="machine-directions">
               <DirectionRow
@@ -713,6 +699,17 @@ export function MachineRow({
               >
                 {access ? <OutgoingAccessNotes access={access} /> : null}
               </DirectionRow>
+              {screenReadiness ? (
+                // Empty, and so hidden, for a machine that has nothing to say about its screen.
+                <div
+                  ref={screenLineRef}
+                  tabIndex={-1}
+                  className="min-w-0 rounded-sm empty:hidden focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+                  data-machine-screen-line=""
+                >
+                  {screenReadiness}
+                </div>
+              ) : null}
             </div>
           )}
 
