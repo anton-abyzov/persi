@@ -137,9 +137,7 @@ const withMachine = <A, E>(
     readonly machine?: Seeds;
     readonly projects?: Readonly<Record<string, Seeds>>;
     /** Runs inside a save, as its files are staged: after the folder was looked at the first time. */
-    readonly whileStaging?: (
-      modsDir: string,
-    ) => Effect.Effect<void, unknown, FileSystem.FileSystem>;
+    readonly whileStaging?: (modsDir: string) => Effect.Effect<void>;
   },
   body: (machine: Machine) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
 ) =>
@@ -211,9 +209,7 @@ const withMachine = <A, E>(
               ...fs,
               makeDirectory: (target, options) =>
                 (input.whileStaging !== undefined && path.basename(target).startsWith(".proposal-")
-                  ? input
-                      .whileStaging(modsDir)
-                      .pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.orDie)
+                  ? input.whileStaging(modsDir)
                   : Effect.void
                 ).pipe(Effect.andThen(fs.makeDirectory(target, options))),
             }),
@@ -1038,35 +1034,35 @@ it.layer(NodeServices.layer)("ModInstallLink", (it) => {
       { name: SLUG, version: "0.9.0", main: "register.js" },
       `${MODULE}// my own edits\n`,
     );
-    const folderOf = (modsDir: string, files: CatalogFiles) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        yield* fs.makeDirectory(path.join(modsDir, SLUG), { recursive: true });
-        yield* fs.writeFileString(path.join(modsDir, SLUG, "mod.json"), files.manifest);
-        yield* fs.writeFileString(path.join(modsDir, SLUG, "register.js"), files.source);
-      });
     let appear = false;
-    return withMachine(
-      { whileStaging: (modsDir) => (appear ? folderOf(modsDir, mine) : Effect.void) },
-      (machine) =>
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const folderOf = (modsDir: string, files: CatalogFiles) =>
         Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          // Approved once, then the folder was removed by hand: the record is still there.
-          yield* machine.install(LINK, serving(MOD).fetcher);
-          yield* machine.mods.approve({ name: SLUG, sha256: MOD.sha256 });
-          yield* fs.remove(path.join(machine.modsDir, SLUG), { recursive: true });
-          // The link again, and a folder appears while its files are staged: nothing is written.
-          appear = true;
-          const result = yield* machine.install(LINK, serving(MOD).fetcher);
-          appear = false;
-          assert.deepInclude(result, { status: "replace", existingSha256: mine.sha256 });
-          // The person's own copy of the approved files is still approved.
-          yield* folderOf(machine.modsDir, MOD);
-          assert.strictEqual((yield* machineMod(machine))?.status, "approved");
-        }),
-    );
+          yield* fs.makeDirectory(path.join(modsDir, SLUG), { recursive: true });
+          yield* fs.writeFileString(path.join(modsDir, SLUG, "mod.json"), files.manifest);
+          yield* fs.writeFileString(path.join(modsDir, SLUG, "register.js"), files.source);
+        }).pipe(Effect.orDie);
+      return yield* withMachine(
+        { whileStaging: (modsDir) => (appear ? folderOf(modsDir, mine) : Effect.void) },
+        (machine) =>
+          Effect.gen(function* () {
+            // Approved once, then the folder was removed by hand: the record is still there.
+            yield* machine.install(LINK, serving(MOD).fetcher);
+            yield* machine.mods.approve({ name: SLUG, sha256: MOD.sha256 });
+            yield* fs.remove(path.join(machine.modsDir, SLUG), { recursive: true });
+            // The link again, and a folder appears while its files are staged: nothing is written.
+            appear = true;
+            const result = yield* machine.install(LINK, serving(MOD).fetcher);
+            appear = false;
+            assert.deepInclude(result, { status: "replace", existingSha256: mine.sha256 });
+            // The person's own copy of the approved files is still approved.
+            yield* folderOf(machine.modsDir, MOD);
+            assert.strictEqual((yield* machineMod(machine))?.status, "approved");
+          }),
+      );
+    });
   });
 
   it.effect("gives its place back when a link's call is interrupted", () =>
