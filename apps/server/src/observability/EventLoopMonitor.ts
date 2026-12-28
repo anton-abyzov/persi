@@ -1,7 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off - only node:perf_hooks exposes the event loop delay histogram.
+// @effect-diagnostics nodeBuiltinImport:off - Node exposes the event loop histogram and isolate heap counters.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePerfHooks from "node:perf_hooks";
+import * as NodeV8 from "node:v8";
 
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -31,6 +32,9 @@ export interface EventLoopReadings {
     | "involuntaryContextSwitches"
   >;
   readonly rssBytes: number;
+  readonly heapUsedBytes: number;
+  readonly heapLimitBytes: number;
+  readonly externalBytes: number;
   /** Free space on the home volume from the latest finished async statfs, if any. */
   readonly freeDiskBytes?: number | undefined;
 }
@@ -78,6 +82,7 @@ const makeNodeSampler = Effect.gen(function* () {
     const nextElu = NodePerfHooks.performance.eventLoopUtilization();
     const nextUsage = process.resourceUsage();
     const loop = NodePerfHooks.performance.eventLoopUtilization(nextElu, elu);
+    const heap = NodeV8.getHeapStatistics();
     const readings: EventLoopReadings = {
       delayMaxNs: histogram.max,
       activeMs: loop.active,
@@ -91,6 +96,9 @@ const makeNodeSampler = Effect.gen(function* () {
           nextUsage.involuntaryContextSwitches - usage.involuntaryContextSwitches,
       },
       rssBytes: process.memoryUsage.rss(),
+      heapUsedBytes: heap.used_heap_size,
+      heapLimitBytes: heap.heap_size_limit,
+      externalBytes: heap.external_memory,
       freeDiskBytes,
     };
     refreshFreeDisk();
@@ -127,6 +135,21 @@ export const layerWith = (
       const sample = yield* makeSampler;
       const tick = Effect.gen(function* () {
         const readings = yield* sample;
+        // Include quiet intervals so successive samples show the baseline before a stall.
+        // The counters describe this isolate. RSS includes the entire server process.
+        yield* Effect.void.pipe(
+          Effect.withSpan("server.heap.sample", {
+            root: true,
+            level: "Info",
+            attributes: {
+              pid: process.pid,
+              heapUsedBytes: readings.heapUsedBytes,
+              heapLimitBytes: readings.heapLimitBytes,
+              externalBytes: readings.externalBytes,
+              rssBytes: readings.rssBytes,
+            },
+          }),
+        );
         const delayMaxMs = stallMs(readings);
         if (delayMaxMs === undefined) return;
         const { utilization, usage, rssBytes, freeDiskBytes } = readings;

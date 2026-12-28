@@ -321,7 +321,9 @@ export const makeSweep = Effect.gen(function* () {
     Effect.gen(function* () {
       const shell = yield* projections.getThreadShell(threadId);
       if (!shell || shell.pendingRuntimeRequest === null) return shell;
-      const records = yield* Effect.option(projections.getThreadProjection(threadId));
+      const records = yield* Effect.option(
+        projections.getThreadRecords(threadId, ["runtimeRequests", "nodes", "runs"]),
+      );
       if (Option.isNone(records) || isBlockingRuntimeRequest(records.value, shell.latestRunId))
         return shell;
       return withPendingRequestDetail(shell, records.value);
@@ -342,7 +344,9 @@ export const makeSweep = Effect.gen(function* () {
       const known = (yield* Ref.get(runInstances)).get(runId);
       if (known !== undefined) return known;
       const read = yield* Effect.exit(
-        Effect.suspend(() => projections.getThreadProjection(thread.id)),
+        Effect.suspend(() =>
+          projections.getThreadRecords(thread.id, ["runs"], { runIds: [runId] }),
+        ),
       );
       const instance = Exit.isSuccess(read)
         ? read.value.runs?.find((run) => run.id === runId)?.providerInstanceId
@@ -374,7 +378,7 @@ export const makeSweep = Effect.gen(function* () {
       const known = (yield* Ref.get(detourRuns)).get(runId);
       if (known !== undefined) return known;
       const read = yield* Effect.exit(
-        Effect.suspend(() => projections.getThreadProjection(thread.id)),
+        Effect.suspend(() => projections.getThreadRecords(thread.id, ["runs"])),
       );
       if (Exit.isFailure(read)) return false;
       const onDetour = apiCreditDetourResumeRefused(thread, read.value.runs ?? [], rule);
@@ -1234,7 +1238,7 @@ export const makeSweep = Effect.gen(function* () {
             // spacing.
             if (forAccountChange && sent && command.type === "message.dispatch") {
               const records = yield* Effect.exit(
-                Effect.suspend(() => projections.getThreadProjection(thread.id)),
+                Effect.suspend(() => projections.getThreadRecords(thread.id, ["runs"])),
               );
               const started =
                 Exit.isFailure(records) ||
