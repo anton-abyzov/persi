@@ -38,6 +38,7 @@ import {
   type Jarvis2LayoutOrientation,
   type Jarvis2NativeElementInfo,
   type Jarvis2ProposedAction,
+  type Jarvis2SafetyVerdict,
   type Jarvis2StepHistoryEntry,
   type Jarvis2TakeoverReason,
 } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
@@ -686,7 +687,7 @@ export class Jarvis2TurnEngine {
         status: "busy",
         executedActionIds: [],
         usedLayoutCache: false,
-        replyText: "Another Jarvis 2 turn is already running.",
+        replyText: "Another Persi Jarvis turn is already running.",
         timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
       };
     }
@@ -1027,9 +1028,9 @@ export class Jarvis2TurnEngine {
           baseHash: baseScreenHashOf(look.screenHash),
         };
         let expectedSwitchedApp: string | null = null;
-        // open_url and open_path bring the target's default app forward: whichever app is in
-        // front next becomes the baseline, and every later action is classified against it.
-        let acceptFrontmostChange = false;
+        // open_url and open_path bring an unseen app or page forward, so they end the step: the
+        // rest of it was planned against the old screenshot and never runs on the new screen.
+        let endedStepAfterOpen = false;
         const stepRecord: Jarvis2StepHistoryEntry["actions"][number][] = [];
 
         const cancelForScreenChange = async (msg: string): Promise<Jarvis2TurnOutcome> => {
@@ -1048,7 +1049,7 @@ export class Jarvis2TurnEngine {
           };
         };
 
-        for (const rawAction of plan.actions) {
+        for (const [actionIndex, rawAction] of plan.actions.entries()) {
           const beforeAction = await stopIfNeeded();
           if (beforeAction !== null) return beforeAction;
 
@@ -1083,15 +1084,6 @@ export class Jarvis2TurnEngine {
                 baseHash: baseScreenHashOf(current.screenHash),
               };
               expectedSwitchedApp = null;
-            } else if (acceptFrontmostChange) {
-              baseline = {
-                bundleId: current.bundleId,
-                appName: current.appName,
-                windowTitle: current.windowTitle,
-                fullHash: current.screenHash,
-                baseHash: baseScreenHashOf(current.screenHash),
-              };
-              acceptFrontmostChange = false;
             } else if (hasUnexpectedScreenChange(baseline, current)) {
               return await cancelForScreenChange(
                 "Cancelled remaining actions because the screen changed.",
@@ -1115,9 +1107,10 @@ export class Jarvis2TurnEngine {
 
           // A scroll lands on whatever window is under the pointer, which need not be the
           // frontmost app: classify it with the app that owns the element under the pointer.
+          // A helper error leaves only the frontmost app, as in the instant path.
           if (action.kind === "scroll" && this.adapter.elementUnderPointer !== undefined) {
             elementUnderPointerChecked = true;
-            elementInfo = await this.adapter.elementUnderPointer();
+            elementInfo = await this.adapter.elementUnderPointer().catch(() => null);
             const afterPointer = await stopIfNeeded();
             if (afterPointer !== null) return afterPointer;
           }
@@ -1260,6 +1253,15 @@ export class Jarvis2TurnEngine {
                 }
               }
             }
+            // The user may have moved the pointer to the approval panel: the scroll lands under
+            // it, so it must still be over the app it was classified with.
+            if (action.kind === "scroll") {
+              const moved = await this.pointerMovedSinceClassified(elementInfo, baseline);
+              if (isAborted()) {
+                return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+              }
+              if (moved !== null) return await cancelForScreenChange(moved);
+            }
           }
 
           const beforeDispatch = await stopIfNeeded();
@@ -1301,7 +1303,7 @@ export class Jarvis2TurnEngine {
           }
 
           const executeStart = this.stamp();
-          const receipt = await this.adapter.executeAction(action);
+          const receipt = await this.dispatchApprovedAware(action, verdict.decision);
           stepTiming.executeMs = this.stamp() - executeStart;
           stepTiming.ok = receipt.ok;
           if (isAborted()) {
@@ -1330,7 +1332,26 @@ export class Jarvis2TurnEngine {
           if ((action.kind === "open_app" || action.kind === "focus_app") && action.targetApp) {
             expectedSwitchedApp = action.targetApp;
           } else if (action.kind === "open_url" || action.kind === "open_path") {
-            acceptFrontmostChange = true;
+            const notRun = plan.actions.slice(actionIndex + 1);
+            if (notRun.length > 0) {
+              const opened = action.kind === "open_url" ? "the link" : "the file";
+              if (plan.done === undefined) {
+                // A single-step plan has no next look: report the rest as not run.
+                return await cancelForScreenChange(
+                  `Opened ${opened}. ${notRun.length === 1 ? "The next step did" : `The next ${notRun.length} steps did`} not run because the screen changed; ask again to continue.`,
+                );
+              }
+              for (const skipped of notRun) {
+                stepRecord.push({
+                  kind: skipped.kind,
+                  ...(skipped.label !== undefined ? { label: skipped.label } : {}),
+                  ...(skipped.targetApp !== undefined ? { targetApp: skipped.targetApp } : {}),
+                  outcome: `not run: the screen changed after ${action.kind}`,
+                });
+              }
+              endedStepAfterOpen = true;
+              break;
+            }
           } else if (this.adapter.screenFingerprint !== undefined) {
             // Refresh baseline after our own step when still in the same app so an intentional
             // window-title change caused by this step does not cancel the remaining plan steps.
@@ -1359,7 +1380,7 @@ export class Jarvis2TurnEngine {
           return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
         }
 
-        if (isFinalStep) {
+        if (isFinalStep && !endedStepAfterOpen) {
           await this.maybeSpeak(plan.replyText, turnController.signal);
           return {
             status: "completed_planned",
@@ -1372,7 +1393,13 @@ export class Jarvis2TurnEngine {
         }
         stepHistory.push({
           step,
-          ...(plan.progressNote ? { progressNote: plan.progressNote } : {}),
+          ...(endedStepAfterOpen
+            ? {
+                progressNote: `Step ended after opening; later actions did not run. Plan again from the new look.${plan.progressNote ? ` ${plan.progressNote}` : ""}`,
+              }
+            : plan.progressNote
+              ? { progressNote: plan.progressNote }
+              : {}),
           actions: stepRecord,
         });
       }
@@ -1389,6 +1416,45 @@ export class Jarvis2TurnEngine {
       }
       markTurnSettled();
     }
+  }
+
+  /**
+   * Runs one action. Only an open_url the user approved with a physical click tells the helper
+   * so (`approvedLocal`); a harmless_immediate open_url never does.
+   */
+  private dispatchApprovedAware(
+    action: Jarvis2ProposedAction,
+    decision: Jarvis2SafetyVerdict["decision"],
+  ): Promise<Jarvis2ExecutionReceipt> {
+    if (action.kind === "open_url" && decision === "confirm_physical_click") {
+      return this.adapter.executeAction(action, { approvedLocal: true });
+    }
+    return this.adapter.executeAction(action);
+  }
+
+  /**
+   * After a physical-click approval of a scroll: re-reads the element under the pointer and
+   * returns why to cancel when its owner is no longer the app the scroll was classified with
+   * (the element's owner, or the frontmost app when none was read). Never moves the pointer.
+   */
+  private async pointerMovedSinceClassified(
+    classified: Jarvis2NativeElementInfo | null,
+    frontmost: { readonly bundleId: string; readonly appName: string },
+  ): Promise<string | null> {
+    if (this.adapter.elementUnderPointer === undefined) return null;
+    const ownerKey = (info: Jarvis2NativeElementInfo | null) =>
+      ((info?.ownerBundleId ?? "").trim() || (info?.ownerAppName ?? "").trim()).toLowerCase();
+    const classifiedKey = ownerKey(classified) || frontmost.bundleId.trim().toLowerCase();
+    const appName = (classified?.ownerAppName ?? "").trim() || frontmost.appName || "the app";
+    const now = await this.adapter.elementUnderPointer().catch(() => null);
+    const nowKey = ownerKey(now);
+    if (nowKey.length === 0) {
+      return "Cancelled approved scroll because the app under the pointer could not be read.";
+    }
+    if (nowKey !== classifiedKey) {
+      return `Move the pointer back over ${appName} and ask again.`;
+    }
+    return null;
   }
 
   /**
@@ -1576,13 +1642,22 @@ export class Jarvis2TurnEngine {
           );
         }
       }
+      if (action.kind === "scroll" && frontmost !== null) {
+        const moved = await this.pointerMovedSinceClassified(pointerElement, frontmost);
+        if (isAborted()) return halted();
+        if (moved !== null) {
+          if (this.adapter.cancelTurn !== undefined) await this.adapter.cancelTurn();
+          await this.maybeSpeak(moved, signal);
+          return isAborted() ? halted() : outcome("cancelled_screen_changed", moved);
+        }
+      }
     }
 
     if (isAborted()) return halted();
     const receipt: Jarvis2ExecutionReceipt = await (
       action.kind === "open_app"
         ? this.adapter.openApp(action.targetApp ?? "")
-        : this.adapter.executeAction(action)
+        : this.dispatchApprovedAware(action, verdict.decision)
     ).catch((error: unknown) => ({
       ok: false,
       detail: error instanceof Error ? error.message : String(error),

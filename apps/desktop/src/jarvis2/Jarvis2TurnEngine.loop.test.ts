@@ -208,6 +208,43 @@ describe("Jarvis 2 multi-step look-act-look loop", () => {
     ]);
   });
 
+  it("ends the step after open_url so the rest is planned again from a fresh look", async () => {
+    // Before the fix the click ran on whatever page or app open_url brought forward.
+    for (const done of [false, true]) {
+      const h = makeLoopHarness({
+        plans: [
+          {
+            replyText: "",
+            actions: [
+              { id: "u", kind: "open_url", url: "https://example.com/" },
+              { id: "c", kind: "click", x: 10, y: 10, label: "Search" },
+            ],
+            done,
+          },
+          { replyText: "Searched.", actions: [scroll("s2", -100)], done: true },
+        ],
+      });
+
+      const outcome = await h.engine.handleUtterance("open example dot com and click search");
+
+      expect(outcome.status, String(done)).toBe("completed_planned");
+      expect(outcome.replyText).toBe("Searched.");
+      expect(h.dispatched).toEqual(["u", "s2"]);
+      expect(h.captures).toBe(2);
+      expect(h.planInputs[1]!.stepHistory).toEqual([
+        {
+          step: 1,
+          progressNote:
+            "Step ended after opening; later actions did not run. Plan again from the new look.",
+          actions: [
+            { kind: "open_url", outcome: "ok" },
+            { kind: "click", label: "Search", outcome: "not run: the screen changed after open_url" },
+          ],
+        },
+      ]);
+    }
+  });
+
   it("keeps a legacy plan without a done flag as one step", async () => {
     const h = makeLoopHarness({
       plans: [{ replyText: "Done.", actions: [scroll("only", 100)] }],
