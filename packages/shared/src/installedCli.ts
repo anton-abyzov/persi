@@ -63,7 +63,10 @@ export const installedCliName = (input: InstalledCliInput = {}): StudioCliName |
   const platform = input.platform ?? process.platform;
   const windows = platform === "win32";
   const pathValue = env["PATH"] ?? env["Path"] ?? "";
-  const extensions = windows ? [".cmd", ".exe"] : [""];
+  // Windows runs the first match in PATHEXT order, so persi.exe hides a persi.cmd beside it.
+  const extensions = windows
+    ? (env["PATHEXT"] || ".COM;.EXE;.BAT;.CMD").toLowerCase().split(";").filter(Boolean)
+    : [""];
   const onPath = pathValue
     .split(windows ? ";" : ":")
     .filter((directory) => directory.trim() !== "" && NodePath.isAbsolute(directory));
@@ -71,8 +74,11 @@ export const installedCliName = (input: InstalledCliInput = {}): StudioCliName |
     NodePath.dirname(input.execPath ?? process.execPath),
     NodePath.join(input.homeDir ?? NodeOS.homedir(), ".local", "bin"),
   ];
+  // Names that run another program here. Our copy in a later folder would not be the one that runs.
+  const taken = new Set<StudioCliName>();
   for (const directories of [onPath, beside]) {
     for (const name of PREFERRED_NAMES) {
+      if (taken.has(name)) continue;
       for (const directory of directories) {
         // The first entry is the one a shell runs; another program there hides ours.
         const found = extensions
@@ -80,6 +86,7 @@ export const installedCliName = (input: InstalledCliInput = {}): StudioCliName |
           .find((file) => NodeFS.existsSync(file));
         if (found === undefined) continue;
         if (runsOurCli(found)) return name;
+        taken.add(name);
         break;
       }
     }
