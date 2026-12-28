@@ -28,7 +28,13 @@ const changeOpenSheets = (by: 1 | -1) => {
 /** Counts one sheet as open until the returned function runs. AppSheet calls it as an effect. */
 export function trackOpenAppSheet(): () => void {
   changeOpenSheets(1);
-  return () => changeOpenSheets(-1);
+  let closed = false;
+  return () => {
+    // A second call must not take another sheet's count away.
+    if (closed) return;
+    closed = true;
+    changeOpenSheets(-1);
+  };
 }
 
 function subscribe(listener: () => void): () => void {
