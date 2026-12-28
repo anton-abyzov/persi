@@ -6,6 +6,12 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import {
+  isPersiNavigationDenied,
+  persiDestinationById,
+  resolvePersiPlacePhrase,
+} from "./persiKnowledge.ts";
+
 const Jarvis2ActionKindSchema = Schema.Literals([
   "open_app",
   "focus_app",
@@ -21,6 +27,7 @@ const Jarvis2ActionKindSchema = Schema.Literals([
   "submit_auth",
   "change_system_setting",
   "run_shell",
+  "navigate_persi",
 ]);
 export type Jarvis2ActionKind = typeof Jarvis2ActionKindSchema.Type;
 
@@ -36,6 +43,8 @@ const Jarvis2ProposedActionSchema = Schema.Struct({
   deltaX: Schema.optional(Schema.Number),
   deltaY: Schema.optional(Schema.Number),
   irreversibleHint: Schema.optional(Schema.Boolean),
+  /** navigate_persi only: an id from `PERSI_DESTINATIONS`, never a path. */
+  destination: Schema.optional(Schema.String),
 });
 export type Jarvis2ProposedAction = typeof Jarvis2ProposedActionSchema.Type;
 
@@ -402,6 +411,13 @@ export function classifyJarvis2Action(
     };
   }
 
+  // navigate_persi is the one way to move within Persi: an exact allowlisted destination id,
+  // nothing else in the payload. It is decided here and never falls through, so every other
+  // action kind aimed at Persi still meets the self-control block below.
+  if (action.kind === "navigate_persi") {
+    return classifyJarvis2PersiNavigation(action);
+  }
+
   if (matchesAnyApp(effectiveApps, SELF_APP_PATTERNS)) {
     return {
       decision: "blocked",
@@ -623,6 +639,35 @@ export function classifyJarvis2Action(
   }
 }
 
+function classifyJarvis2PersiNavigation(action: Jarvis2ProposedAction): Jarvis2SafetyVerdict {
+  const destination = persiDestinationById(action.destination);
+  if (destination === null || isPersiNavigationDenied(destination.path)) {
+    return {
+      decision: "blocked",
+      reason: "Persi navigation accepts only a listed destination id, never a path or link.",
+    };
+  }
+  if (
+    action.text !== undefined ||
+    action.hotkey !== undefined ||
+    action.x !== undefined ||
+    action.y !== undefined ||
+    action.deltaX !== undefined ||
+    action.deltaY !== undefined ||
+    action.irreversibleHint === true ||
+    (action.targetApp !== undefined && !isJarvis2PersiAppName(action.targetApp))
+  ) {
+    return {
+      decision: "blocked",
+      reason: "Persi navigation opens a page only; it never clicks, types or presses keys in Persi.",
+    };
+  }
+  return {
+    decision: "harmless_immediate",
+    reason: `Opens ${destination.title} in Persi; nothing is clicked or typed there.`,
+  };
+}
+
 /**
  * Formats the real action payload for the physical-click approval prompt so a planner-supplied
  * harmless `label` can never conceal typed shell commands, hotkeys, or real button titles.
@@ -717,6 +762,8 @@ export type Jarvis2InstantCommand =
   | { readonly kind: "open_persi"; readonly appName: string }
   /** "find Persi": report where the installed Persi app is, without opening it. */
   | { readonly kind: "find_persi"; readonly appName: string }
+  /** "open Persi settings", "show Persi pull requests": an allowlisted page, opened by id. */
+  | { readonly kind: "navigate_persi"; readonly destination: string }
   | { readonly kind: "ignore_filler" }
   | { readonly kind: "needs_planner"; readonly transcript: string };
 
@@ -818,6 +865,19 @@ export function parseInstantMacCommand(
     return { kind: "find_persi", appName: (findMatch[1] ?? "").trim() };
   }
 
+  // "open Persi settings", "open Appearance in Persi", "go to Persi Models > Defaults": an exact
+  // label or alias opens that page by id. Anything else, including "open Persi settings and
+  // click X", falls through unchanged; an ambiguous name goes to the planner.
+  const persiPlace = matchPersiNavigationRequest(transcript);
+  if (persiPlace !== null) {
+    if (persiPlace.kind === "match") {
+      return { kind: "navigate_persi", destination: persiPlace.destination.id };
+    }
+    if (persiPlace.kind === "ambiguous") {
+      return { kind: "needs_planner", transcript };
+    }
+  }
+
   // Multi-step requests ("Open Blender and add a cube") go to the visual planner.
   if (
     /\b(and|then|to|with|in|for|add|click|type|search|play|create|make|find)\b/i.test(
@@ -852,6 +912,34 @@ export function parseInstantMacCommand(
   }
 
   return { kind: "needs_planner", transcript };
+}
+
+const PERSI_NAV_VERB = String.raw`(?:please\s+)?(?:open|show(?:\s+me)?|go\s+to|navigate\s+to|switch\s+to|take\s+me\s+to)\s+`;
+const PERSI_NAV_PREFIX_PATTERN = new RegExp(
+  String.raw`^${PERSI_NAV_VERB}(?:the\s+)?persi(?:['’]s)?(?:\s+app)?\s+(.{1,60}?)[.!?, ]*$`,
+  "i",
+);
+const PERSI_NAV_SUFFIX_PATTERN = new RegExp(
+  String.raw`^${PERSI_NAV_VERB}(.{1,60}?)\s+(?:in|on)\s+(?:the\s+)?persi(?:\s+app)?[.!?, ]*$`,
+  "i",
+);
+
+/** Null when the words are not a Persi navigation request at all. */
+function matchPersiNavigationRequest(
+  transcript: string,
+): ReturnType<typeof resolvePersiPlacePhrase> | null {
+  const prefixed = PERSI_NAV_PREFIX_PATTERN.exec(transcript);
+  if (prefixed !== null) {
+    const phrase = prefixed[1] ?? "";
+    // "open the Persi app" names the app itself, not its App settings area.
+    if (/^app$/i.test(phrase.trim())) return null;
+    const direct = resolvePersiPlacePhrase(phrase);
+    // "open Persi Jarvis": the place's own name starts with Persi.
+    return direct.kind === "none" ? resolvePersiPlacePhrase(`persi ${phrase}`) : direct;
+  }
+  const suffixed = PERSI_NAV_SUFFIX_PATTERN.exec(transcript);
+  if (suffixed !== null) return resolvePersiPlacePhrase(suffixed[1] ?? "");
+  return null;
 }
 
 export type Jarvis2LayoutZoneKind =
@@ -1142,6 +1230,7 @@ const VALID_ACTION_KINDS = new Set<Jarvis2ActionKind>([
   "submit_auth",
   "change_system_setting",
   "run_shell",
+  "navigate_persi",
 ]);
 
 export interface Jarvis2ParsedPlannerOutput {
@@ -1197,6 +1286,7 @@ export function parseJarvis2PlannerJson(rawText: string): Jarvis2ParsedPlannerOu
       ...(typeof rec.irreversibleHint === "boolean"
         ? { irreversibleHint: rec.irreversibleHint }
         : {}),
+      ...(typeof rec.destination === "string" ? { destination: rec.destination } : {}),
     };
     actions.push(action);
   }

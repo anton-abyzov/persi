@@ -309,7 +309,13 @@ describe("guided tour host (1486)", () => {
     onDesktopMenuAction({ onMenuAction }, listener);
     await act(async () => startGuidedTour());
     await settle();
-    for (const action of ["open-settings", "view.reopenClosed", "paste-as-text"])
+    // Persi Jarvis 2 page moves are not "from outside": a tour in progress keeps its page.
+    for (const action of [
+      "open-settings",
+      "view.reopenClosed",
+      "paste-as-text",
+      "jarvis2-navigate:settings",
+    ])
       await act(async () => send(action));
     expect(listener).not.toHaveBeenCalled();
     expect(getGuidedTourState().open).toBe(true);

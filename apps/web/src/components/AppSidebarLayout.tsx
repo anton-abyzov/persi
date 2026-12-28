@@ -33,6 +33,7 @@ import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../termina
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { cn, isMacPlatform } from "../lib/utils";
 import { LIVE_AGENT_NAME } from "@specweave-studio/shared/liveAgent/names";
+import { parseJarvis2NavigateMenuAction } from "@specweave-studio/shared/jarvis2/persiKnowledge";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { HANDS_WELCOME, liveAgentErrorText, showHandsWelcome } from "./settings/liveAgentBridge";
 
@@ -414,6 +415,11 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
       // A setup notice from screen sharing (1519): its section, on this machine's page.
       if (action === "open-screen-share-settings") {
         void navigate({ to: "/settings/machines", hash: "screen-sharing" });
+      }
+      // Persi Jarvis 2 opens a page by allowlisted id only; any other id is ignored.
+      const jarvis2Destination = parseJarvis2NavigateMenuAction(action);
+      if (jarvis2Destination) {
+        void navigate({ to: jarvis2Destination.path as never });
       }
       // "Open in Persi" from the quick pop-up (1678): its conversation, here.
       const quickAsk = parseQuickAskOpenAction(action);

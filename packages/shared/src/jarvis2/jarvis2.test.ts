@@ -738,13 +738,10 @@ describe("Jarvis 2 safety gate, 0 ms instant Mac commands, and layout cache", ()
       const parsed = parseInstantMacCommand(said, final);
       expect(parsed.kind, said).toBe("needs_planner");
     }
-    // "open Persi settings" names another target, so it is an ordinary open that the self block refuses.
+    // "open Persi settings" opens the Settings page by allowlisted id; an open_app of that name
+    // still meets the self block.
     const settings = parseInstantMacCommand("open Persi settings", final);
-    expect(settings).toEqual({
-      kind: "open_app",
-      appName: "Persi settings",
-      canonicalApp: "Persi Settings",
-    });
+    expect(settings).toEqual({ kind: "navigate_persi", destination: "settings" });
     expect(
       classifyJarvis2Action({ id: "s1", kind: "open_app", targetApp: "Persi Settings" }).decision,
     ).toBe("blocked");

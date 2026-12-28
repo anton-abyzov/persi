@@ -10,6 +10,7 @@ import {
   JARVIS2_SECRET_SLOTS,
   type Jarvis2SecretSlot,
 } from "@specweave-studio/shared/jarvis2/protocol";
+import { settingsMenuOutline } from "@specweave-studio/shared/settingsMenu";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -606,4 +607,88 @@ rl.on("line", (line) => {
       expect(msg).toBe("codex_requires_chatgpt_plan_signin");
     }),
   );
+
+  it("gives the planner Persi knowledge and navigate_persi, and still gates every planned Persi step", async () => {
+    const prompt = buildMacSystemPrompt({
+      transcript: "How do I set up routines in Persi?",
+      activeApp: "Safari",
+      windowTitle: "Docs",
+      axSummary: "",
+      layoutOrientation: null,
+      hasScreenshot: false,
+    });
+    expect(prompt.stablePrefix).toContain(settingsMenuOutline());
+    expect(prompt.stablePrefix).toContain("to move within Persi use navigate_persi only");
+    expect(prompt.stablePrefix).toContain("- settings.appearance: Settings > App > Appearance");
+    expect(prompt.stablePrefix).not.toContain("Never target Persi's own windows");
+    // Turn-time library lookup, bundled from docs/library.json, only for requests about Persi.
+    expect(prompt.dynamicContext).toContain("Persi features that may help:");
+    expect(
+      buildMacSystemPrompt({
+        transcript: "Add a cube in Blender",
+        activeApp: "Blender",
+        windowTitle: "",
+        axSummary: "",
+        layoutOrientation: null,
+        hasScreenshot: false,
+      }).dynamicContext,
+    ).not.toContain("Persi features");
+
+    let system = "";
+    const mockFetch: typeof fetch = async (_input, init) => {
+      system = String(
+        (JSON.parse(String(init?.body)) as { messages: { role: string; content: unknown }[] })
+          .messages[0]?.content,
+      );
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  replyText: "Opening.",
+                  actions: [
+                    { id: "n1", kind: "navigate_persi", destination: "settings.scheduled-tasks" },
+                    { id: "n2", kind: "navigate_persi", destination: "/connect" },
+                    {
+                      id: "c1",
+                      kind: "click",
+                      targetApp: "Persi",
+                      label: "New routine",
+                      x: 1,
+                      y: 1,
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+    const plan = await executeJarvis2PlanTurn({
+      config: { ...JARVIS2_DEFAULT_CONFIG, modelProvider: "openai-api" },
+      keys: { ...emptyKeys(), "jarvis2-openai-api": true },
+      turn: {
+        transcript: "open Persi routines and add one",
+        activeApp: "Safari",
+        windowTitle: "Docs",
+        axSummary: "",
+        layoutOrientation: null,
+        hasScreenshot: false,
+      },
+      transport: createLiveJarvis2Transport({
+        readSecret: async (slot) => (slot === "jarvis2-openai-api" ? "sk-isolated" : null),
+        fetchImpl: mockFetch,
+      }),
+    });
+    expect(system).toContain("navigate_persi");
+    expect(system).toContain("settings.scheduled-tasks");
+    expect(plan.actions.map((item) => [item.action.id, item.safety.decision])).toEqual([
+      ["n1", "harmless_immediate"],
+      ["n2", "blocked"],
+      ["c1", "blocked"],
+    ]);
+  });
 });

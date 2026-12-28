@@ -14,6 +14,7 @@
  * - Deterministic safety gate using the REAL OS foreground app + AX element under pointer +
  *   screenshot-to-display coordinate conversion; stops batch on the first failed step.
  */
+import { persiDestinationById } from "@specweave-studio/shared/jarvis2/persiKnowledge";
 import type { Jarvis2TextParserId } from "@specweave-studio/shared/jarvis2/protocol";
 import {
   Jarvis2LayoutCache,
@@ -244,6 +245,9 @@ export class Jarvis2TurnEngine {
     signal: AbortSignal,
     summary?: string,
   ) => Promise<Jarvis2PhysicalApprovalResult>;
+  private readonly navigatePersi:
+    | ((destinationId: string, signal: AbortSignal) => Promise<Jarvis2ExecutionReceipt>)
+    | undefined;
 
   private activeTurnController: AbortController | null = null;
   private sessionHalted = false;
@@ -272,6 +276,15 @@ export class Jarvis2TurnEngine {
       signal: AbortSignal,
       summary?: string,
     ) => Promise<Jarvis2PhysicalApprovalResult>;
+    /**
+     * Opens an allowlisted Persi page by destination id (never a path) and reveals the main
+     * window. Nothing is clicked or typed inside Persi. Called only after the action passed
+     * `classifyJarvis2Action` and the turn was re-checked for stop, takeover and cancellation.
+     */
+    readonly navigatePersi?: (
+      destinationId: string,
+      signal: AbortSignal,
+    ) => Promise<Jarvis2ExecutionReceipt>;
   }) {
     this.adapter = options.adapter;
     this.voice = options.voice;
@@ -284,6 +297,7 @@ export class Jarvis2TurnEngine {
     this.onSessionStop = options.onSessionStop;
     this.requestPlan = options.requestPlan;
     this.awaitPhysicalApproval = options.awaitPhysicalApproval;
+    this.navigatePersi = options.navigatePersi;
   }
 
   get isStopped(): boolean {
@@ -358,6 +372,30 @@ export class Jarvis2TurnEngine {
       replyText: reply,
       timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
     };
+  }
+
+  /**
+   * Runs one navigate_persi step that already passed the safety gate. Re-checks stop, takeover
+   * and cancellation right before the dispatch and again after it returns.
+   */
+  private async dispatchPersiNavigation(
+    action: Jarvis2ProposedAction,
+    signal: AbortSignal,
+  ): Promise<Jarvis2ExecutionReceipt | "halted"> {
+    const destination = persiDestinationById(action.destination);
+    if (destination === null) return { ok: false, detail: "persi_destination_not_allowed" };
+    if (this.navigatePersi === undefined) {
+      return { ok: false, detail: "persi_navigation_unavailable" };
+    }
+    if (signal.aborted || this.sessionHalted) return "halted";
+    const receipt = await this.navigatePersi(destination.id, signal).catch(
+      (error: unknown): Jarvis2ExecutionReceipt => ({
+        ok: false,
+        detail: error instanceof Error ? error.message : String(error),
+      }),
+    );
+    if (signal.aborted || this.sessionHalted) return "halted";
+    return receipt;
   }
 
   async handleUtterance(
@@ -474,6 +512,37 @@ export class Jarvis2TurnEngine {
         this.textParser !== "planner-direct"
       ) {
         return await this.handleInstalledPersi(instant.kind, turnController.signal, startMs);
+      }
+      if (instant.kind === "navigate_persi" && this.textParser !== "planner-direct") {
+        const navAction: Jarvis2ProposedAction = {
+          id: `instant-navigate-${instant.destination}`,
+          kind: "navigate_persi",
+          destination: instant.destination,
+        };
+        const navVerdict = classifyJarvis2Action(navAction);
+        if (navVerdict.decision !== "harmless_immediate") {
+          return {
+            status: "denied_approval",
+            executedActionIds: [],
+            usedLayoutCache: false,
+            replyText: navVerdict.reason,
+            timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
+          };
+        }
+        const navigated = await this.dispatchPersiNavigation(navAction, turnController.signal);
+        if (navigated === "halted") return haltedOutcome([], false, 0, 0);
+        const title = persiDestinationById(instant.destination)?.title ?? "Persi";
+        const reply = navigated.ok
+          ? `Opened ${title} in Persi.`
+          : `Could not open ${title} in Persi: ${navigated.detail}`;
+        await this.maybeSpeak(reply, turnController.signal);
+        return {
+          status: navigated.ok ? "completed_instant" : "action_failed",
+          executedActionIds: navigated.ok ? [navAction.id] : [],
+          usedLayoutCache: false,
+          replyText: reply,
+          timingMs: { captureMs: 0, plannerMs: 0, totalMs: this.nowMs() - startMs },
+        };
       }
       if (instant.kind === "open_app" && this.textParser !== "planner-direct") {
         const instantVerdict = classifyJarvis2Action({
@@ -734,6 +803,38 @@ export class Jarvis2TurnEngine {
 
         if (isAborted()) {
           return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+        }
+
+        // Moving within Persi ends the turn: once Persi is in front nothing else runs, so no
+        // later step can click, type or scroll in Persi's windows.
+        if (action.kind === "navigate_persi") {
+          const navigated = await this.dispatchPersiNavigation(action, turnController.signal);
+          if (navigated === "halted") {
+            return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+          }
+          if (!navigated.ok) {
+            const failMsg = `Stopped because navigate_persi failed: ${navigated.detail}`;
+            await this.maybeSpeak(failMsg, turnController.signal);
+            return {
+              status: "action_failed",
+              executedActionIds,
+              usedLayoutCache,
+              replyText: failMsg,
+              timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+            };
+          }
+          executedActionIds.push(action.id);
+          await this.maybeSpeak(plan.replyText, turnController.signal);
+          if (isAborted()) {
+            return haltedOutcome(executedActionIds, usedLayoutCache, captureMs, plannerMs);
+          }
+          return {
+            status: "completed_planned",
+            executedActionIds,
+            usedLayoutCache,
+            replyText: plan.replyText,
+            timingMs: { captureMs, plannerMs, totalMs: this.nowMs() - startMs },
+          };
         }
 
         const receipt = await this.adapter.executeAction(action);
