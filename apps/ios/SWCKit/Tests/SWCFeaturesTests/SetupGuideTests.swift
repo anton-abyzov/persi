@@ -47,6 +47,8 @@ struct SetupGuideTests {
     let thread = try #require(model.threads(in: project.ref).first)
     router.handle(.thread(thread.ref))
     #expect(!router.setupShowsCodes(in: model))
+    router.open(.thread(thread.ref))
+    #expect(!router.showsSetup(in: model))
   }
 
   @Test func backGoesToTheStepThePersonCameFrom() {

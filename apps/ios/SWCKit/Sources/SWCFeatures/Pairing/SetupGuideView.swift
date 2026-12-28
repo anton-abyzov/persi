@@ -250,12 +250,13 @@ struct LooksForComputers: ViewModifier {
   @Environment(\.scenePhase) private var scenePhase
 
   func body(content: Content) -> some View {
-    content.task(id: scenePhase == .active) {
-      guard scenePhase == .active else { return }
+    // Signing in on this screen starts the checks, as coming back to the app does.
+    let account = scenePhase == .active ? model.connect?.user : nil
+    content.task(id: account) {
+      guard account != nil else { return }
       var failures = 0
       while !Task.isCancelled {
         do { try await Task.sleep(for: .seconds(ComputerWatch.pause(afterFailures: failures))) } catch { return }
-        guard model.connect?.user != nil else { return }
         await model.engine.connectRefresh()
         failures = model.connect?.lastError == nil ? 0 : failures + 1
       }

@@ -329,6 +329,8 @@ final class AppRouter {
 
   /// Shows a chat at the root of the main stack and closes the drawer.
   func open(_ target: ChatTarget) {
+    // On a wide screen the sidebar stays in reach beside the guide.
+    setup.finish()
     openExact(remembered(target))
   }
 
