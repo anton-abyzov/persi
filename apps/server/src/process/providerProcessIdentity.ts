@@ -20,7 +20,6 @@ import {
   POSIX_PROCESS_LIST_ENV,
   parseWindowsProcessList,
   posixStartedEpochMs,
-  windowsKillScript,
   type ProcessEntry,
 } from "./ownedProcessTree.ts";
 import { signalProcessGroup } from "./processGroup.ts";
@@ -1063,36 +1062,73 @@ export function buildRecoveryResult(result: {
 // ---------------------------------------------------------------------------
 
 /**
- * Disable PowerShell 5.1 module auto-loading and restrict `$env:PSModulePath` to built-in
- * modules before importing only the modules we need. Without this, environments that omit
- * `PSModuleAnalysisCachePath` or use a fresh `LOCALAPPDATA` (including Windows services and
- * isolated E2E runs on `windows-latest`) scan every installed SDK module on disk (~18-33s)
- * and time out on every query.
+ * Pure-.NET Windows PowerShell 5.1 process query and kill scripts with module auto-loading
+ * disabled (`$PSModuleAutoLoadingPreference='None'`) and zero `Import-Module` calls.
+ * Avoiding cmdlets from `CimCmdlets`, `Microsoft.PowerShell.Utility`, and
+ * `Microsoft.PowerShell.Management` eliminates both the 18-33s module-analysis cache scan
+ * when `PSModuleAnalysisCachePath` is absent / `LOCALAPPDATA` is fresh and execution-policy
+ * failures when importing system module manifests.
  */
-const WINDOWS_PS_QUERY_PREAMBLE =
-  "$ErrorActionPreference='Stop';" +
-  "$PSModuleAutoLoadingPreference='None';" +
-  '$env:PSModulePath="$PSHOME\\Modules";' +
-  "Import-Module CimCmdlets,Microsoft.PowerShell.Utility;";
+const windowsWmiProcessJsonScript = (wql: string): string =>
+  [
+    "$ErrorActionPreference='Stop'",
+    "$PSModuleAutoLoadingPreference='None'",
+    "try{[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)}catch{}",
+    `$s=[System.Management.ManagementObjectSearcher]::new('${wql}')`,
+    "$sb=[System.Text.StringBuilder]::new('[')",
+    "$first=$true",
+    "$inv=[System.Globalization.CultureInfo]::InvariantCulture",
+    "try{",
+    "foreach($p in $s.Get()){",
+    "$pidVal=$p['ProcessId'];$ppidVal=$p['ParentProcessId']",
+    "if($null -eq $pidVal -or $null -eq $ppidVal){continue}",
+    "if(-not $first){[void]$sb.Append(',')}",
+    "$first=$false",
+    "$st='null'",
+    "$cd=$p['CreationDate']",
+    `if($null -ne $cd -and [string]$cd -ne ''){try{$st='"'+[System.Management.ManagementDateTimeConverter]::ToDateTime([string]$cd).ToFileTimeUtc().ToString($inv)+'"'}catch{}}`,
+    "$c=$p['CommandLine'];$cmd='\"\"'",
+    "if($null -ne $c){",
+    String.raw`$esc=([string]$c).Replace('\','\\').Replace('"','\"').Replace([string][char]8,'\b').Replace([string][char]12,'\f').Replace([string][char]10,'\n').Replace([string][char]13,'\r').Replace([string][char]9,'\t')`,
+    String.raw`if($esc -match '[\x00-\x1f]'){$esc=[System.Text.RegularExpressions.Regex]::Replace($esc,'[\x00-\x1f]',{param($m);'\u'+([int][char]$m.Value[0]).ToString('x4')})}`,
+    `$cmd='"'+$esc+'"'`,
+    "}",
+    `[void]$sb.Append('{"ProcessId":').Append(([uint32]$pidVal).ToString($inv)).Append(',"ParentProcessId":').Append(([uint32]$ppidVal).ToString($inv)).Append(',"Start":').Append($st).Append(',"CommandLine":').Append($cmd).Append('}')`,
+    "}",
+    "}finally{$s.Dispose()}",
+    "[void]$sb.Append(']')",
+    "[Console]::Out.WriteLine($sb.ToString())",
+  ].join("\n");
 
-const WINDOWS_PS_KILL_PREAMBLE =
-  "$PSModuleAutoLoadingPreference='None';" +
-  '$env:PSModulePath="$PSHOME\\Modules";' +
-  "Import-Module Microsoft.PowerShell.Management;";
-
-const WINDOWS_PROCESS_LIST_SCRIPT =
-  WINDOWS_PS_QUERY_PREAMBLE +
-  "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,CommandLine | " +
-  "Select-Object ProcessId,ParentProcessId," +
-  "@{n='Start';e={if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc().ToString() } else { $null }}}," +
-  "CommandLine | ConvertTo-Json -Compress";
+const WINDOWS_PROCESS_LIST_SCRIPT = windowsWmiProcessJsonScript(
+  "SELECT ProcessId,ParentProcessId,CreationDate,CommandLine FROM Win32_Process",
+);
 
 const windowsSingleProcessScript = (pid: number): string =>
-  WINDOWS_PS_QUERY_PREAMBLE +
-  `Get-CimInstance Win32_Process -Filter "ProcessId=${Math.trunc(pid)}" -Property ProcessId,ParentProcessId,CreationDate,CommandLine | ` +
-  "Select-Object ProcessId,ParentProcessId," +
-  "@{n='Start';e={if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc().ToString() } else { $null }}}," +
-  "CommandLine | ConvertTo-Json -Compress";
+  windowsWmiProcessJsonScript(
+    `SELECT ProcessId,ParentProcessId,CreationDate,CommandLine FROM Win32_Process WHERE ProcessId=${Math.trunc(pid)}`,
+  );
+
+function windowsDirectKillScript(
+  targets: ReadonlyArray<{ readonly pid: number; readonly startTime: string }>,
+): string {
+  const items = targets
+    .filter((target) => /^\d+$/u.test(target.startTime))
+    .map((target) => `'${Math.trunc(target.pid)}:${target.startTime}'`)
+    .join(",");
+  return [
+    "$ErrorActionPreference='SilentlyContinue'",
+    "$PSModuleAutoLoadingPreference='None'",
+    `foreach($i in @(${items})){`,
+    "$f=$i.Split(':');$p=$null",
+    "try{",
+    "$p=[System.Diagnostics.Process]::GetProcessById([int]$f[0])",
+    "$t=$p.StartTime.ToFileTimeUtc()",
+    "if(($t - ($t % 10)) -eq [long]$f[1]){$p.Kill()}",
+    "}catch{}finally{if($null -ne $p){$p.Dispose()}}",
+    "}",
+  ].join("\n");
+}
 
 /** UTF-16LE base64 for PowerShell `-EncodedCommand`, avoiding Windows command-line quoting quirks. */
 function encodePowerShellScript(script: string): string {
@@ -1114,6 +1150,8 @@ export function windowsPowerShellArgs(script: string): ReadonlyArray<string> {
     "-NoLogo",
     "-NoProfile",
     "-NonInteractive",
+    "-ExecutionPolicy",
+    "Bypass",
     "-InputFormat",
     "None",
     "-OutputFormat",
@@ -1336,26 +1374,19 @@ export const makeDefaultHostWithOptions = (options?: DefaultHostOptions) =>
     const killWindowsVerified = (
       targets: ReadonlyArray<{ readonly pid: number; readonly startTime: string }>,
     ): Effect.Effect<void> => {
-      const entries: Array<ProcessEntry> = targets
-        .filter((target) => /^\d+$/u.test(target.startTime))
-        .map((target) => ({
-          pid: target.pid,
-          ppid: 0,
-          pgid: null,
-          started: target.startTime,
-          command: "",
-        }));
-      if (entries.length === 0) return Effect.void;
-      const batches: Array<Array<ProcessEntry>> = [];
-      for (let i = 0; i < entries.length; i += WINDOWS_KILL_BATCH_SIZE) {
-        batches.push(entries.slice(i, i + WINDOWS_KILL_BATCH_SIZE));
+      const validTargets = targets.filter((target) => /^\d+$/u.test(target.startTime));
+      if (validTargets.length === 0) return Effect.void;
+      const batches: Array<ReadonlyArray<{ readonly pid: number; readonly startTime: string }>> =
+        [];
+      for (let i = 0; i < validTargets.length; i += WINDOWS_KILL_BATCH_SIZE) {
+        batches.push(validTargets.slice(i, i + WINDOWS_KILL_BATCH_SIZE));
       }
       return Effect.forEach(batches, (batch) =>
         spawner
           .string(
             ChildProcess.make(
               windowsPowerShellPath(),
-              windowsPowerShellArgs(`${WINDOWS_PS_KILL_PREAMBLE}${windowsKillScript(batch)}`),
+              windowsPowerShellArgs(windowsDirectKillScript(batch)),
               {
                 stdin: "ignore",
                 stderr: "ignore",

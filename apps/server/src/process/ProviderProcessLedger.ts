@@ -383,9 +383,11 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
       const rememberedByEntryId = new Map<string, Map<number, RecordedProcess>>();
       const confirmedAliveIds = new Set<string>();
       const priorStopAttemptedIds = new Set<string>();
+      const initialBlockedById = new Map<string, BlockedLedgerRecord | undefined>();
       for (const candidate of candidates) {
         rememberedByEntryId.set(candidate.entry.id, new Map());
         const existing = blockedByEntryId.get(candidate.entry.id);
+        initialBlockedById.set(candidate.entry.id, existing);
         if (existing?.kind === "entry") {
           if (!existing.unverifiedUnreadableTable) confirmedAliveIds.add(candidate.entry.id);
           if (existing.stopAttempted === true) priorStopAttemptedIds.add(candidate.entry.id);
@@ -534,7 +536,9 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
           );
           const latestBlocked = blockedByEntryId.get(candidate.entry.id);
           const confirmedConcurrent =
-            latestBlocked?.kind === "entry" && !latestBlocked.unverifiedUnreadableTable;
+            latestBlocked !== initialBlockedById.get(candidate.entry.id) &&
+            latestBlocked?.kind === "entry" &&
+            !latestBlocked.unverifiedUnreadableTable;
           const deferOnWindows =
             host.platform === "win32" &&
             !confirmedAliveIds.has(candidate.entry.id) &&
@@ -1209,22 +1213,21 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
   }): Effect.Effect<ThreadClearanceResult> =>
     Effect.gen(function* () {
       if (blockedByEntryId.size === 0) return { cleared: true } as const;
-      const matching = [...blockedByEntryId.entries()].filter(([, item]) =>
-        blockedMatchesThread(item.blocked, check.threadId, check.providerInstanceId),
-      );
-      const ownerless = [...blockedByEntryId.entries()].filter(([, item]) =>
-        isOwnerlessNonShared(item.blocked),
-      );
-      if (matching.length === 0 && ownerless.length === 0) return { cleared: true } as const;
+      const liveMatching = () =>
+        [...blockedByEntryId.entries()].filter(([, item]) =>
+          blockedMatchesThread(item.blocked, check.threadId, check.providerInstanceId),
+        );
+      const liveOwnerless = () =>
+        [...blockedByEntryId.entries()].filter(([, item]) => isOwnerlessNonShared(item.blocked));
+      if (liveMatching().length === 0 && liveOwnerless().length === 0) {
+        return { cleared: true } as const;
+      }
 
       const table = yield* host.readProcesses;
+      const matching = liveMatching();
+      const ownerless = liveOwnerless();
       if (table === undefined) {
-        const blocking = matching.flatMap(([entryId]) => {
-          const current = blockedByEntryId.get(entryId);
-          return current !== undefined && !isWindowsUnreadableDeferral(current)
-            ? [[entryId, current] as const]
-            : [];
-        });
+        const blocking = matching.filter(([, item]) => !isWindowsUnreadableDeferral(item));
         if (blocking.length === 0) {
           if (matching.length > 0 && host.platform === "win32") {
             yield* Effect.logWarning(
@@ -1448,6 +1451,11 @@ export const make = Effect.fn("ProviderProcessLedger.make")(function* (input: {
         if (blockedByEntryId.get(key)?.kind !== "entry") blockedByEntryId.delete(key);
       }
 
+      if (stillBlocked.length === 0) {
+        for (const [, item] of liveMatching()) {
+          if (!isWindowsUnreadableDeferral(item)) stillBlocked.push(item.blocked);
+        }
+      }
       if (stillBlocked.length === 0) return { cleared: true } as const;
 
       const survivingPids = [...new Set(stillBlocked.flatMap((item) => item.survivingPids))];

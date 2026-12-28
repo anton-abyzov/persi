@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { NodeServices } from "@effect/platform-node";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -131,20 +132,22 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
     ).toBe(true);
   });
 
-  it("encodes Windows PowerShell scripts with -NoLogo, -InputFormat None, and UTF-16LE -EncodedCommand", () => {
-    const script = 'Get-CimInstance Win32_Process -Filter "ProcessId=5004"';
+  it("encodes Windows PowerShell scripts with -NoLogo, -ExecutionPolicy Bypass, -InputFormat None, and UTF-16LE -EncodedCommand", () => {
+    const script = "SELECT ProcessId FROM Win32_Process WHERE ProcessId=5004";
     const args = windowsPowerShellArgs(script);
-    expect(args.slice(0, 8)).toEqual([
+    expect(args.slice(0, 10)).toEqual([
       "-NoLogo",
       "-NoProfile",
       "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
       "-InputFormat",
       "None",
       "-OutputFormat",
       "Text",
       "-EncodedCommand",
     ]);
-    const decoded = Buffer.from(args[8]!, "base64").toString("utf16le");
+    const decoded = Buffer.from(args[10]!, "base64").toString("utf16le");
     expect(decoded).toBe(script);
   });
 
@@ -665,8 +668,11 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
           yield* host.killWindowsVerified(largeBatch);
           const killCalls = observedArgs.slice(argsBeforeKill);
           expect(killCalls).toHaveLength(2);
+          const seenKillPairs: Array<string> = [];
           for (const args of killCalls) {
             expect(args).toContain("-NoLogo");
+            expect(args).toContain("-ExecutionPolicy");
+            expect(args).toContain("Bypass");
             expect(args).toContain("-InputFormat");
             expect(args).toContain("None");
             expect(args).toContain("-EncodedCommand");
@@ -674,17 +680,24 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
               args[args.indexOf("-EncodedCommand") + 1]!,
               "base64",
             ).toString("utf16le");
-            expect(decoded).toContain("$PSModuleAutoLoadingPreference='None';");
-            expect(decoded).toContain("Import-Module Microsoft.PowerShell.Management;");
+            expect(decoded).toContain("$PSModuleAutoLoadingPreference='None'");
+            expect(decoded).toContain("[System.Diagnostics.Process]::GetProcessById");
+            expect(decoded).toContain("$p.Kill()");
+            expect(decoded).not.toContain("Import-Module");
+            const pairs = [...decoded.matchAll(/'(\d+:\d+)'/g)].map((m) => m[1]!);
+            seenKillPairs.push(...pairs);
             // Well under Windows's 32,767-char CreateProcess command-line limit.
             expect(args.join(" ").length).toBeLessThan(20_000);
           }
+          expect(seenKillPairs).toEqual(largeBatch.map((t) => `${t.pid}:${t.startTime}`));
 
-          // Every Windows PowerShell query disables module auto-loading, imports CimCmdlets/Utility, and narrows properties.
+          // Every Windows PowerShell query uses pure .NET WMI + StringBuilder with zero Import-Module calls.
           const queryCalls = observedArgs.slice(0, argsBeforeKill);
           expect(queryCalls.length).toBeGreaterThanOrEqual(3);
           for (const args of queryCalls) {
             expect(args).toContain("-NoLogo");
+            expect(args).toContain("-ExecutionPolicy");
+            expect(args).toContain("Bypass");
             expect(args).toContain("-InputFormat");
             expect(args).toContain("None");
             expect(args).toContain("-EncodedCommand");
@@ -692,12 +705,16 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
               args[args.indexOf("-EncodedCommand") + 1]!,
               "base64",
             ).toString("utf16le");
-            expect(decoded).toContain("$PSModuleAutoLoadingPreference='None';");
-            expect(decoded).toContain('$env:PSModulePath="$PSHOME\\Modules";');
-            expect(decoded).toContain("Import-Module CimCmdlets,Microsoft.PowerShell.Utility;");
+            expect(decoded).toContain("$PSModuleAutoLoadingPreference='None'");
+            expect(decoded).toContain("[System.Management.ManagementObjectSearcher]::new(");
             expect(decoded).toContain(
-              "-Property ProcessId,ParentProcessId,CreationDate,CommandLine",
+              "SELECT ProcessId,ParentProcessId,CreationDate,CommandLine FROM Win32_Process",
             );
+            expect(decoded).toContain(
+              "[System.Management.ManagementDateTimeConverter]::ToDateTime",
+            );
+            expect(decoded).toContain("[Console]::Out.WriteLine($sb.ToString())");
+            expect(decoded).not.toContain("Import-Module");
           }
 
           // observePid works end-to-end when readable.
@@ -782,12 +799,22 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
           expect(second.cleared).toBe(false);
           expect(ledgerRepeat.isThreadBlocked("t-win-repeat-stop")).toBe(true);
 
-          // 2. Parallel open while unreadable-file decodes & reaps must stay blocked until exit is confirmed.
-          const dir = NodePath.join(realStateDir, "provider-processes");
-          const corruptPath = NodePath.join(dir, "recovering-entry.json");
-          NodeFS.writeFileSync(corruptPath, "{not valid json", "utf8");
-          const simParallel = makeWinSim({
-            initialTable: [
+          // 2. Parallel open while unreadable-file decodes & reaps must stay blocked even if
+          //    Open B suspends inside readProcesses while Open A replaces the unreadable-file key
+          //    with the confirmed entry block and Open B's read returns undefined.
+          const parallelDir = makeTempDir();
+          try {
+            const realParallelDir = NodeFS.realpathSync(parallelDir);
+            const corruptDir = NodePath.join(realParallelDir, "provider-processes");
+            NodeFS.mkdirSync(corruptDir, { recursive: true });
+            const corruptPath = NodePath.join(corruptDir, "recovering-entry.json");
+            NodeFS.writeFileSync(corruptPath, "{not valid json", "utf8");
+
+            const parallelEntry: ProviderProcessEntry = {
+              ...entry,
+              stateDir: realParallelDir,
+            };
+            const tableRows: ReadonlyArray<ObservedProcess> = [
               WIN_SERVER_ROW,
               {
                 pid: 4300,
@@ -798,29 +825,64 @@ describe("ProviderProcessLedger Windows unreadable & timed-out regressions", () 
                 startTime: ROOT_START,
                 command: '"C:\\Program Files\\nodejs\\node.exe" claude.js',
               },
-            ],
-          });
-          const ledgerParallel = yield* ProviderProcessLedger.make({
-            stateDir: realStateDir,
-            host: simParallel.host,
-            options: { graceMs: 25, confirmMs: 25, pollIntervalMs: 25 },
-          });
-          const startupUnreadable = yield* ledgerParallel.reapBeforeRecovery({
-            recoveringThreadIds: ["t-other"],
-          });
-          expect(startupUnreadable.isBlocked("t-other")).toBe(true);
+            ];
+            const bEnteredRead = yield* Deferred.make<void>();
+            const releaseB = yield* Deferred.make<void>();
+            let gateNextOpenRead = false;
+            const parallelHost: ProviderProcessLedgerHost = {
+              platform: "win32",
+              serverPid: 5004,
+              uid: null,
+              ownerId: "owner-win",
+              readProcesses: Effect.gen(function* () {
+                if (gateNextOpenRead) {
+                  gateNextOpenRead = false;
+                  // Open B enters readProcesses while only unreadable-file is in blockedByEntryId,
+                  // then waits until Open A has replaced that key with the confirmed entry block.
+                  yield* Deferred.succeed(bEnteredRead, undefined);
+                  yield* Deferred.await(releaseB);
+                  return undefined;
+                }
+                return [...tableRows];
+              }),
+              observePid: (pid) => Effect.succeed(tableRows.find((row) => row.pid === pid)),
+              signalPosix: () => {},
+              killWindowsVerified: () => Effect.void,
+              sleep: () => Effect.void,
+            };
 
-          // File becomes valid JSON pointing to still-alive 4300 (which does NOT exit on kill).
-          NodeFS.writeFileSync(corruptPath, `${JSON.stringify(entry)}\n`, "utf8");
-          const [resA, resB] = yield* Effect.all(
-            [
-              ledgerParallel.ensureClearedForThread({ threadId: "t-win-repeat-stop" }),
-              ledgerParallel.ensureClearedForThread({ threadId: "t-win-repeat-stop" }),
-            ],
-            { concurrency: 2 },
-          );
-          expect(resA.cleared).toBe(false);
-          expect(resB.cleared).toBe(false);
+            const ledgerParallel = yield* ProviderProcessLedger.make({
+              stateDir: realParallelDir,
+              host: parallelHost,
+              options: { graceMs: 25, confirmMs: 25, pollIntervalMs: 25 },
+            });
+            const startupUnreadable = yield* ledgerParallel.reapBeforeRecovery({
+              recoveringThreadIds: ["t-other"],
+            });
+            expect(startupUnreadable.isBlocked("t-other")).toBe(true);
+
+            // File becomes valid JSON pointing to still-alive 4300 (which does NOT exit on kill).
+            NodeFS.writeFileSync(corruptPath, `${JSON.stringify(parallelEntry)}\n`, "utf8");
+            gateNextOpenRead = true;
+            const [resB, resA] = yield* Effect.all(
+              [
+                ledgerParallel.ensureClearedForThread({ threadId: "t-win-repeat-stop" }),
+                Effect.gen(function* () {
+                  yield* Deferred.await(bEnteredRead);
+                  const a = yield* ledgerParallel.ensureClearedForThread({
+                    threadId: "t-win-repeat-stop",
+                  });
+                  yield* Deferred.succeed(releaseB, undefined);
+                  return a;
+                }),
+              ],
+              { concurrency: 2 },
+            );
+            expect(resA.cleared).toBe(false);
+            expect(resB.cleared).toBe(false);
+          } finally {
+            NodeFS.rmSync(parallelDir, { recursive: true, force: true });
+          }
         } finally {
           NodeFS.rmSync(stateDir, { recursive: true, force: true });
         }
