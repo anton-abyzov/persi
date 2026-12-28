@@ -1,7 +1,10 @@
 package com.specwithcode.android
 
+import android.app.Activity
+import android.app.Application
 import android.graphics.Rect
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import android.view.Choreographer
@@ -70,6 +73,7 @@ class SheetClosingTest {
     /** The frames this phone takes to close the sheet, measured before each test. */
     private var closingFrames = 0
     private lateinit var memo: RecordedMemoFlow
+    private lateinit var scenario: ActivityScenario<ComponentActivity>
 
     // Closing
 
@@ -145,6 +149,12 @@ class SheetClosingTest {
         assertEquals("$name closings", emptyList<String>(), wrong)
     }
 
+    /** The test's own screen outlives Android building the activity again. */
+    @Test fun aRebuiltActivityShowsTheSheet() = inActivity(Kind.Picker) {
+        scenario.recreate()
+        closesOnce("tap in a rebuilt activity") { onMain { tapAbove(it) } }
+    }
+
     // Staying open
 
     /** The keyboard may come or go on any frame of the opening animation, the last one included. */
@@ -195,22 +205,30 @@ class SheetClosingTest {
         leave()
     }
 
-    /** A finger that catches the sheet as it closes and pulls it up keeps it, however long it rests first. */
+    /**
+     * A finger that catches the sheet as it closes and pulls it all the way up keeps it, however
+     * long it rests first. The memo and the reply voice scroll under a finger on their content, so
+     * Material mostly goes on closing them; the screen must be told right either way.
+     */
     @Test fun aClosingSheetCaughtByAFingerStays() = everySheet {
-        for (place in listOf("handle", "content")) {
+        // Pulled part of the way, Material chooses; all the way up, nothing is left to animate as the finger lifts.
+        for (place in listOf("handle", "content")) for (pull in listOf(-300, -1_500)) {
+            var kept = 0
             // The sheet moves away under the finger, so a try can miss it.
-            val caught = (1..6).any {
+            repeat(CATCHES) {
                 val window = openSheet()
                 val from = if (place == "handle") handle() else content()
                 onMain { tapAbove(window) }
-                drag(window, from, by = -300, steps = 6, holdMillis = 600)
+                drag(window, from, by = pull, steps = 6, holdMillis = 600)
                 SystemClock.sleep(CLOSING_MILLIS)
-                val stayed = open && closings == 0 && onScreen(title) != null
-                if (!stayed) assertEquals("$name closings, $place", 1, closings)
+                val there = onScreen(title) != null
+                Log.i("SheetClosingTest", "caught: $name $place $pull there $there open $open told $closings")
+                assertEquals("$name held open, $place by $pull", there, open)
+                assertEquals("$name closings, $place by $pull", if (there) 0 else 1, closings)
+                if (there) kept++
                 leave()
-                stayed
             }
-            check(caught) { "$name was never caught by the $place" }
+            if (pull < -1_000 && (place == "handle" || this == Kind.Picker)) check(kept > 0) { "$name was never kept by the $place" }
         }
     }
 
@@ -301,13 +319,25 @@ class SheetClosingTest {
         }
         val recomposer = Recomposer(AndroidUiDispatcher.Main + speed)
         GlobalScope.launch(AndroidUiDispatcher.Main) { recomposer.runRecomposeAndApplyChanges() }
-        try {
-            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
-                scenario.onActivity { activity ->
-                    activity.setContent(recomposer) {
-                        WeaveTheme(appearance = AppearancePreference.Light) { if (open) key(round) { Sheet(kind) } }
-                    }
+        // Android may build the activity again, as it does soon after a phone starts, so each one gets the screen.
+        val screen = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+            override fun onActivityCreated(activity: Activity, state: Bundle?) {
+                (activity as? ComponentActivity)?.setContent(recomposer) {
+                    WeaveTheme(appearance = AppearancePreference.Light) { if (open) key(round) { Sheet(kind) } }
                 }
+            }
+        }
+        val app = instrumentation.targetContext.applicationContext as Application
+        app.registerActivityLifecycleCallbacks(screen)
+        try {
+            ActivityScenario.launch(ComponentActivity::class.java).use { launched ->
+                scenario = launched
                 try {
                     closingFrames = measureClosing()
                     Log.i("SheetClosingTest", "animated $animated, the sheet closes in $closingFrames frames")
@@ -317,6 +347,7 @@ class SheetClosingTest {
                 }
             }
         } finally {
+            app.unregisterActivityLifecycleCallbacks(screen)
             onMain { recomposer.cancel() }
         }
     }
@@ -499,6 +530,8 @@ class SheetClosingTest {
 
     private companion object {
         const val KEYBOARD = 600
+
+        const val CATCHES = 6
 
         /** Past the end of the opening animation. */
         const val OPENING_FRAMES = 34
