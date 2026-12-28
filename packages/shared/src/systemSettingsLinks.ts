@@ -9,6 +9,9 @@ export const SYSTEM_SETTINGS_PANE_URLS: Readonly<Record<SystemSettingsPane, stri
   "screen-recording":
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
   accessibility: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+  microphone: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+  "speech-recognition":
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition",
   "full-disk-access":
     "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles",
   "app-data":
@@ -39,6 +42,18 @@ export const SYSTEM_SETTINGS_PANE_DESCRIPTORS: Readonly<
     url: SYSTEM_SETTINGS_PANE_URLS.accessibility,
     title: "Accessibility",
     macPath: "System Settings > Privacy & Security > Accessibility",
+  },
+  microphone: {
+    pane: "microphone",
+    url: SYSTEM_SETTINGS_PANE_URLS.microphone,
+    title: "Microphone",
+    macPath: "System Settings > Privacy & Security > Microphone",
+  },
+  "speech-recognition": {
+    pane: "speech-recognition",
+    url: SYSTEM_SETTINGS_PANE_URLS["speech-recognition"],
+    title: "Speech Recognition",
+    macPath: "System Settings > Privacy & Security > Speech Recognition",
   },
   "full-disk-access": {
     pane: "full-disk-access",

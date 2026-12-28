@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
+import { JarvisSettingsSections } from "../components/settings/JarvisSettingsSections";
 import { LiveAgentSettings } from "../components/settings/LiveAgentSettings";
 import { liveAgentSettingsOpenHere } from "../components/settings/liveAgentBridge";
 import { useSettingsScope } from "../components/settings/SettingsScopeContext";
@@ -18,7 +19,10 @@ function SettingsJarvisRoute() {
     isThisMachineTarget(environment.entry);
   return (
     <SettingsPageContainer>
-      <LiveAgentSettings onThisMac={onThisMac} />
+      <JarvisSettingsSections
+        onThisMac={onThisMac}
+        classic={<LiveAgentSettings onThisMac={onThisMac} />}
+      />
     </SettingsPageContainer>
   );
 }

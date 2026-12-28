@@ -8580,10 +8580,11 @@ describe("a session on this Mac", () => {
       expect(spawn).not.toHaveBeenCalled();
       expect(notify).not.toHaveBeenCalled();
     };
-    for (const kind of ["controls", "display"] as const) {
+    const named = { controls: "live_control_on", display: "project_call_on", jarvis2: "jarvis2_on" };
+    for (const kind of ["controls", "display", "jarvis2"] as const) {
       expect(liveControlGate.begin(kind)).toBe(true);
       try {
-        await blocked(kind === "controls" ? "live_control_on" : "project_call_on");
+        await blocked(named[kind]);
         expect(liveControlGate.active).toBe(true);
       } finally {
         liveControlGate.end();
