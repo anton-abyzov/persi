@@ -23,7 +23,24 @@ const localPlaceOverride = vi.hoisted(() => ({
   value: null as { readonly httpBaseUrl: URL; readonly proof: string } | null,
 }));
 
+const powerState = vi.hoisted(() => ({
+  idle: "active" as string,
+  listeners: new Map<string, Array<() => void>>(),
+}));
+
 vi.mock("electron", () => ({
+  powerMonitor: {
+    getSystemIdleState: () => powerState.idle,
+    on: (name: string, listener: () => void) => {
+      powerState.listeners.set(name, [...(powerState.listeners.get(name) ?? []), listener]);
+    },
+    removeListener: (name: string, listener: () => void) => {
+      powerState.listeners.set(
+        name,
+        (powerState.listeners.get(name) ?? []).filter((l) => l !== listener),
+      );
+    },
+  },
   BrowserWindow: {
     getAllWindows: () => [
       {
@@ -51,6 +68,7 @@ vi.mock("../app/DesktopLooseFileGrant.ts", async () => {
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopJarvis2 from "./Jarvis2DesktopService.ts";
@@ -58,8 +76,27 @@ import { Jarvis2NativeProcess } from "./Jarvis2NativeProcess.ts";
 
 type FakeHelperMode = "grant" | "hang_auth" | "timeout_auth" | "crash_auth" | "crash_listen" | "takeover_listen";
 
+const appMainFrame = { frame: "app-main" };
+/** The main frame of Persi's own app window, the only sender Jarvis 2 channels answer. */
+const appWindowEvent = { sender: { id: 1 }, senderFrame: appMainFrame };
+const fakeAppWindow = {
+  isDestroyed: () => false,
+  webContents: {
+    id: 1,
+    mainFrame: appMainFrame,
+    isDestroyed: () => false,
+    send: (_channel: string, payload: DesktopJarvis2Event) => {
+      emittedEvents.push(payload);
+    },
+  },
+};
+
 interface Harness {
-  readonly call: (channel: string, raw?: unknown) => Effect.Effect<DesktopJarvis2Result>;
+  readonly call: (
+    channel: string,
+    raw?: unknown,
+    event?: unknown,
+  ) => Effect.Effect<DesktopJarvis2Result>;
   readonly sentOps: Array<string>;
   readonly openedPanes: Array<SystemSettingsPane>;
   readonly onVoicePromptSent: Deferred.Deferred<void>;
@@ -67,6 +104,8 @@ interface Harness {
 
 afterEach(() => {
   localPlaceOverride.value = null;
+  powerState.idle = "active";
+  powerState.listeners.clear();
   vi.restoreAllMocks();
 });
 
@@ -132,9 +171,25 @@ rl.on("line", (line) => {
   return binPath;
 }
 
-const bootService = (mode: FakeHelperMode) =>
+/** This Mac's server, answering every Jarvis 2 route with an enabled, consented config. */
+function serveConfig(extra: Record<string, unknown> = {}): void {
+  localPlaceOverride.value = { httpBaseUrl: new URL("http://127.0.0.1:1"), proof: "test-proof" };
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    new Response(
+      JSON.stringify({
+        config: { ...JARVIS2_DEFAULT_CONFIG, previewEnabled: true },
+        consentValid: true,
+        ...extra,
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+  );
+}
+
+const bootService = (mode: FakeHelperMode, options: { readonly packaged?: boolean } = {}) =>
   Effect.gen(function* () {
     emittedEvents.length = 0;
+    if (localPlaceOverride.value === null) serveConfig();
     const tempDir = yield* Effect.acquireRelease(
       Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "jarvis2-start-test-"))),
       (dir) =>
@@ -163,13 +218,16 @@ const bootService = (mode: FakeHelperMode) =>
       return result;
     });
 
-    const handlers = new Map<string, (raw?: unknown) => Effect.Effect<DesktopJarvis2Result>>();
+    const handlers = new Map<
+      string,
+      (raw?: unknown, event?: unknown) => Effect.Effect<DesktopJarvis2Result>
+    >();
     const openedPanes: Array<SystemSettingsPane> = [];
 
     const deps = Layer.mergeAll(
       Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
         platform: "darwin",
-        isPackaged: true,
+        isPackaged: options.packaged ?? false,
         resourcesPath: "/nonexistent",
         rootDir: "/nonexistent",
         stateDir: tempDir,
@@ -178,12 +236,15 @@ const bootService = (mode: FakeHelperMode) =>
       Layer.succeed(DesktopIpc.DesktopIpc, {
         handle: (spec: {
           readonly channel: string;
-          readonly handler: (raw?: unknown) => Effect.Effect<DesktopJarvis2Result>;
+          readonly handler: (raw?: unknown, event?: unknown) => Effect.Effect<DesktopJarvis2Result>;
         }) =>
           Effect.sync(() => {
             handlers.set(spec.channel, spec.handler);
           }),
       } as unknown as DesktopIpc.DesktopIpc["Service"]),
+      Layer.succeed(ElectronWindow.ElectronWindow, {
+        appWindows: Effect.succeed([fakeAppWindow]),
+      } as unknown as ElectronWindow.ElectronWindow["Service"]),
       Layer.succeed(ElectronShell.ElectronShell, {
         openExternal: () => Effect.succeed(true),
         openSystemSettings: (pane: SystemSettingsPane) =>
@@ -210,12 +271,16 @@ const bootService = (mode: FakeHelperMode) =>
       DesktopJarvis2.layer.pipe(Layer.provide(deps)) as Layer.Layer<unknown, never, never>,
     );
 
-    const call = (channel: string, raw?: unknown): Effect.Effect<DesktopJarvis2Result> => {
+    const call = (
+      channel: string,
+      raw?: unknown,
+      event: unknown = appWindowEvent,
+    ): Effect.Effect<DesktopJarvis2Result> => {
       const handler = handlers.get(channel);
       if (!handler) {
         return Effect.die(new Error(`Missing IPC handler for ${channel}`));
       }
-      return handler(raw);
+      return handler(raw, event);
     };
 
     yield* Effect.addFinalizer(() =>
@@ -445,5 +510,143 @@ describe("Jarvis2DesktopService start-handler voice authorization lifecycle", ()
         expect(retryRes.ok).toBe(true);
       }),
     ),
+  );
+});
+
+describe("Jarvis2DesktopService IPC trust, helper path and start gates", () => {
+  it.effect("refuses every Jarvis 2 channel from a sender that is not an app window's main frame", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* bootService("grant");
+        const pageWindow = { sender: { id: 7 }, senderFrame: { frame: "page" } };
+        const subFrame = { sender: { id: 1 }, senderFrame: { frame: "iframe" } };
+        for (const event of [pageWindow, subFrame]) {
+          expect(
+            yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: false }, event),
+          ).toEqual({ ok: false, error: "forbidden" });
+          expect(
+            yield* harness.call(IpcChannels.JARVIS2_RUN_TURN_CHANNEL, { transcript: "Open Notes" }, event),
+          ).toEqual({ ok: false, error: "forbidden" });
+          expect(
+            yield* harness.call(
+              IpcChannels.JARVIS2_APPROVE_ACTION_CHANNEL,
+              { approvalId: "j2-approve-1", approved: true },
+              event,
+            ),
+          ).toEqual({ ok: false, error: "forbidden" });
+          expect(yield* harness.call(IpcChannels.JARVIS2_STATUS_CHANNEL, undefined, event)).toEqual({
+            ok: false,
+            error: "forbidden",
+          });
+        }
+        expect(harness.sentOps).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("a renderer can cancel an approval but never approve it as a physical click", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* bootService("grant");
+        const turnFiber = yield* Effect.forkChild(
+          harness.call(IpcChannels.JARVIS2_RUN_TURN_CHANNEL, { transcript: "Open Terminal" }),
+        );
+        let approvalId: string | undefined;
+        for (let i = 0; i < 200 && approvalId === undefined; i++) {
+          approvalId = emittedEvents.find((e) => e.kind === "approval_needed")?.approval?.id;
+          if (approvalId === undefined) yield* Effect.promise(() => new Promise((r) => setTimeout(r, 10)));
+        }
+        expect(approvalId).toBeDefined();
+        const approve = yield* harness.call(IpcChannels.JARVIS2_APPROVE_ACTION_CHANNEL, {
+          approvalId,
+          approved: true,
+        });
+        expect(approve).toEqual({ ok: false, error: "approve_on_native_panel" });
+        const cancel = yield* harness.call(IpcChannels.JARVIS2_APPROVE_ACTION_CHANNEL, {
+          approvalId,
+          approved: false,
+        });
+        expect(cancel).toEqual({ ok: true, value: { approvalId, approved: false } });
+        const turn = yield* Fiber.join(turnFiber);
+        expect(turn.ok).toBe(true);
+        if (turn.ok) expect((turn.value as { status: string }).status).toBe("denied_approval");
+        expect(harness.sentOps).not.toContain("open_app");
+      }),
+    ),
+  );
+
+  it.effect("a packaged app ignores JARVIS2_HELPER_PATH and runs only its bundled helper", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* bootService("grant", { packaged: true });
+        expect(yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: false })).toEqual({
+          ok: false,
+          error: "jarvis2_native_helper_missing",
+        });
+        expect(yield* harness.call(IpcChannels.JARVIS2_PERMISSIONS_CHANNEL)).toEqual({
+          ok: false,
+          error: "jarvis2_native_helper_missing",
+        });
+        expect(harness.sentOps).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("start and a typed turn refuse without consent", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        serveConfig({ consentValid: false });
+        const harness = yield* bootService("grant");
+        expect(yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: false })).toEqual({
+          ok: false,
+          error: "consent_required",
+        });
+        expect(
+          yield* harness.call(IpcChannels.JARVIS2_RUN_TURN_CHANNEL, { transcript: "Open Notes" }),
+        ).toEqual({ ok: false, error: "consent_required" });
+        expect(harness.sentOps).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("start and a typed turn refuse on a locked Mac", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* bootService("grant");
+        powerState.idle = "locked";
+        expect(yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: false })).toEqual({
+          ok: false,
+          error: "locked",
+        });
+        expect(
+          yield* harness.call(IpcChannels.JARVIS2_RUN_TURN_CHANNEL, { transcript: "Open Notes" }),
+        ).toEqual({ ok: false, error: "locked" });
+        expect(harness.sentOps).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect.each(["lock-screen", "suspend", "user-did-resign-active"])(
+    "%s ends a running session",
+    (name) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const harness = yield* bootService("grant");
+          const started = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: false });
+          expect(started).toMatchObject({ ok: true });
+          const listeners = powerState.listeners.get(name) ?? [];
+          expect(listeners.length).toBeGreaterThan(0);
+          for (const listener of listeners) listener();
+          const stoppedNotice = () =>
+            emittedEvents.some((e) => e.detail.includes("this Mac locked, slept or switched user"));
+          for (let i = 0; i < 200 && !stoppedNotice(); i++) {
+            yield* Effect.promise(() => new Promise((r) => setTimeout(r, 10)));
+          }
+          expect(stoppedNotice()).toBe(true);
+          const status = yield* harness.call(IpcChannels.JARVIS2_STATUS_CHANNEL);
+          expect(status).toMatchObject({ ok: true, value: { running: false } });
+          expect(harness.sentOps).toContain("stop_takeover_monitor");
+        }),
+      ),
   );
 });
