@@ -776,14 +776,177 @@ describe("screen share slot priority and takeover (2090)", () => {
       r.sessions.opened(sidC3, ENV, chal3.device);
       expect(r.closes).toContainEqual({ sid: sidC3, reason: "busy" });
 
-      // Close both queued challengers cleanly, then test incumbent ending mid-handshake -> idle promotion
-      r.sessions.closed(sidC1);
+      // Close sidC2, then let incumbent end while sidC1 is mid-handshake (before proof) -> real idle promotion.
       r.sessions.closed(sidC2);
+      const start = startScreenShareViewer({
+        mode: "view",
+        deviceJwk: chal1.jwk,
+        knowsMachine: true,
+      });
+      r.sessions.received(sidC1, encodeScreenShareWireJson(SCREEN_SHARE_WIRE.hello, start.hello));
+      await settle(r);
+      const challengeMsg = (r.sentBySid.get(sidC1) ?? []).find(
+        (m) => m[0] === SCREEN_SHARE_WIRE.challenge,
+      )!;
+      const answer = await answerScreenShareChallenge({
+        start,
+        challenge: decodeScreenShareJson(challengeMsg.subarray(1)),
+        environmentId: ENV,
+        sessionId: sidC1,
+        pinnedMachineKey: r.store.machineKey.publicKey,
+        nowEpochSeconds: Math.floor(r.now() / 1000),
+        sign: chal1.sign,
+      });
+
+      // Incumbent disconnects before chal1's proof arrives -> proofChallenger takes the `idle` branch.
       r.sessions.closed(s1.sid);
       await settle(r);
-      const promoted = (await connect(r, chal1, { sid: SID2 }))!;
-      expect(promoted.states.at(-1)?.phase).toBe("live");
+      r.sessions.received(sidC1, encodeScreenShareWireJson(SCREEN_SHARE_WIRE.proof, answer.proof));
+      await settle(r);
+
+      const opener = makeScreenShareOpener(answer.keys.toViewer, sidC1);
+      const sealed = (r.sentBySid.get(sidC1) ?? []).find((m) => m[0] === SCREEN_SHARE_WIRE.sealed)!;
+      const rec = await opener.open(sealed.subarray(1));
+      expect(decodeScreenShareJson(rec.data)).toMatchObject({ phase: "live" });
       expect(r.sessions.active()?.label).toBe("Chal 1");
     }
+  });
+
+  it("ranks an allowed_once incumbent with a stored control grant as tier 2 (review round 2 Medium)", async () => {
+    const r = rig({ control: true });
+    const onceCtrl = await makeDevice("Once Controller");
+    const viewOnly = await makeDevice("View iPad");
+    grantView(r, viewOnly);
+
+    const inc = await live(r, onceCtrl);
+    await inc.tell(SCREEN_SHARE_RECORD.controlRequest, {});
+    await r.sessions.answerPrompt(SID, "always");
+    await inc.drain();
+    expect(r.store.hasControlGrant(onceCtrl.device.thumbprint)).toBe(true);
+
+    // View-only challenger (tier 1) must NOT receive a takeOver token against a live controller.
+    const lower = (await connect(r, viewOnly, { sid: SID2 }))!;
+    expect(lower.states).toEqual([{ phase: "ended", reason: "busy", busy: "viewing" }]);
+    await inc.drain();
+    expect(inc.states.at(-1)?.phase).toBe("live");
+    expect(r.sessions.active()?.label).toBe("Once Controller");
+  });
+
+  it("ends handshaking challengers on banner Stop and on removeGrant for that device (review round 2 Lows)", async () => {
+    // 1. Banner Stop ends an approved challenger still in its handshake so it cannot go live after Stop.
+    {
+      const r = rig();
+      const inc = await makeDevice("Incumbent");
+      const chal = await makeDevice("M5");
+      grantControl(r, inc);
+      grantControl(r, chal);
+
+      await connect(r, inc, { sid: SID });
+      const start = startScreenShareViewer({
+        mode: "view",
+        deviceJwk: chal.jwk,
+        knowsMachine: true,
+      });
+      r.sessions.opened(SID2, ENV, chal.device);
+      r.sessions.received(SID2, encodeScreenShareWireJson(SCREEN_SHARE_WIRE.hello, start.hello));
+      await settle(r);
+      const challengeMsg = (r.sentBySid.get(SID2) ?? []).find(
+        (m) => m[0] === SCREEN_SHARE_WIRE.challenge,
+      )!;
+      const answer = await answerScreenShareChallenge({
+        start,
+        challenge: decodeScreenShareJson(challengeMsg.subarray(1)),
+        environmentId: ENV,
+        sessionId: SID2,
+        pinnedMachineKey: r.store.machineKey.publicKey,
+        nowEpochSeconds: Math.floor(r.now() / 1000),
+        sign: chal.sign,
+      });
+
+      r.sessions.stop();
+      await settle(r);
+      expect(r.closes).toContainEqual({ sid: SID2, reason: "stopped_at_machine" });
+
+      // Late proof after Stop is ignored and never brings the challenger live.
+      r.sessions.received(SID2, encodeScreenShareWireJson(SCREEN_SHARE_WIRE.proof, answer.proof));
+      await settle(r);
+      expect(r.sessions.active()).toBeNull();
+    }
+
+    // 2. removeGrant ends a handshaking challenger for the same device so it cannot keep firstUse=false.
+    {
+      const r = rig();
+      const dev = await makeDevice("M5");
+      grantControl(r, dev);
+
+      await connect(r, dev, { sid: SID });
+      const start = startScreenShareViewer({
+        mode: "view",
+        deviceJwk: dev.jwk,
+        knowsMachine: true,
+      });
+      r.sessions.opened(SID2, ENV, dev.device);
+      r.sessions.received(SID2, encodeScreenShareWireJson(SCREEN_SHARE_WIRE.hello, start.hello));
+      await settle(r);
+
+      r.sessions.removeGrant(dev.device.thumbprint);
+      await settle(r);
+      expect(r.closes).toContainEqual({ sid: SID, reason: "grant_removed" });
+      expect(r.closes).toContainEqual({ sid: SID2, reason: "grant_removed" });
+      expect(r.sessions.active()).toBeNull();
+      expect(r.state.promptVisible).toBe(false);
+    }
+  });
+
+  it("rechecks Linux front-screen admissibility after helper teardown during takeover promotion", async () => {
+    let front: "desktop" | "lock" | "login" | "other" | "none" = "desktop";
+    const r = rig({
+      control: true,
+      system: {
+        platform: "linux",
+        features: [],
+        front: () => front,
+        noDisplay: () => false,
+        openedRemotely: () => false,
+        bannerWaitMs: () => 2_000,
+      },
+    });
+    const makeLinuxDevice = async (label: string) => {
+      const d = await makeDevice(label);
+      return {
+        ...d,
+        device: {
+          ...d.device,
+          shortId: deviceShortIdOfThumbprint(d.device.thumbprint) ?? d.device.shortId,
+        },
+      };
+    };
+    const inc = await makeLinuxDevice("M4");
+    const chal = await makeLinuxDevice("M5");
+    grantControl(r, inc);
+    grantControl(r, chal);
+
+    const s1 = (await connect(r, inc, { sid: SID }))!;
+    await s1.tell(SCREEN_SHARE_RECORD.controlRequest, {});
+    const offer = (await connect(r, chal, { sid: SID2 }))!;
+    const token = requireTakeOver(offer.states[0]);
+
+    const exitGate = deferred();
+    r.control.heldExit = exitGate.promise;
+    const stopped = nextStop(r);
+    const takeoverPromise = connect(r, chal, { sid: SID3, takeOver: token });
+    await stopped;
+
+    // Front switches to another user's session while incumbent helper is still exiting.
+    front = "other";
+    exitGate.resolve();
+
+    const s2 = (await takeoverPromise)!;
+    expect(s2.states.at(-1)).toEqual({
+      phase: "ended",
+      reason: "busy",
+      block: "other_session",
+    });
+    expect(r.sessions.active()).toBeNull();
   });
 });

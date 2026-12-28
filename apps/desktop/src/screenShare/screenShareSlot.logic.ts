@@ -38,9 +38,10 @@ export function incumbentGrantTier(
   store: GrantReader,
   session: Pick<Session, "device" | "outcome" | "firstUse" | "phase">,
 ): ScreenShareGrantTier {
+  // A live incumbent holding a stored control grant ranks as tier 2 even if its view started as
+  // `allowed_once` or first-use (2090 AC-04).
+  if (session.phase === "live" && store.hasControlGrant(session.device.thumbprint)) return 2;
   if (session.outcome === "allowed_once") return 0;
-  // Once a first-use session has passed the 6-digit code and gone live, rank it by its current
-  // grants in the store rather than its initial `firstUse` flag (2090 AC-04).
   const firstUse = session.phase === "live" ? false : session.firstUse;
   return viewerGrantTier(store, session.device.thumbprint, firstUse);
 }

@@ -522,6 +522,11 @@ export class ScreenShareSessions {
 
   removeGrant(thumbprint: string): void {
     this.takeOvers.revokeDevice(thumbprint);
+    for (const challenger of this.challengers.values()) {
+      if (challenger.device.thumbprint === thumbprint) {
+        this.endChallenger(challenger, "grant_removed");
+      }
+    }
     if (this.promoting?.device.thumbprint === thumbprint)
       this.endChallenger(this.promoting, "grant_removed");
     this.consent.removeGrant(thumbprint);
@@ -531,7 +536,7 @@ export class ScreenShareSessions {
   /** Stop on the banner. */
   stop(): void {
     this.takeOvers.clearAll();
-    if (this.promoting !== null) this.endChallenger(this.promoting, "stopped_at_machine");
+    this.endChallengers("stopped_at_machine");
     if (this.session !== null) this.end(this.session, "stopped_at_machine");
   }
 
