@@ -162,6 +162,13 @@ const action = (card, name) => outgoing(card).locator(`[data-direction-action="$
 const panel = (card) => card.locator('[data-slot="connection-details"]');
 const fold = (card) => card.locator("[data-connection-details]");
 const viewScreen = (card) => card.locator("[data-view-screen]");
+const focused = (control) => control.evaluate((element) => element === document.activeElement);
+/** A change sent from the outgoing line was answered and drawn: its level can be picked again. */
+async function answeredLine(page, card) {
+  await drawn(page);
+  await level(card).and(page.locator(":enabled")).waitFor();
+  await drawn(page);
+}
 const NOTE = "[data-direction-note]";
 /** The calls that change something, in order. */
 const written = (page) =>
@@ -568,6 +575,17 @@ const PRESSES = {
       { call: "allowWorkers", input: { id: "garden-mac", access: "auto" } },
     ]);
     equal(`${name}: AC-07 level in force`, await level(card).innerText(), "Auto");
+    await action(card, "extend").press("Enter");
+    await answeredLine(page, card);
+    check(`${name}: Extend keeps the focus`, await focused(action(card, "extend")));
+  },
+  "d-renewable": async (given) => {
+    const { page, card, name } = given;
+    await pickAuto(given);
+    await action(card, "change-access").press("Enter");
+    await action(card, "change-access").waitFor({ state: "detached" });
+    await answeredLine(page, card);
+    check(`${name}: the level takes the focus of the gone button`, await focused(level(card)));
   },
   "c-details": async ({ page, card, name, file }) => {
     const terminal = card.locator("[data-thread-terminal-drawer]");
@@ -613,7 +631,6 @@ const PRESSES = {
       (await page.evaluate(() => window.fixture.address())).includes("machine=env-garden-mac"),
     );
   },
-  "d-renewable": pickAuto,
   "f-additional": async ({ page, card, name }) => {
     await action(card, "set-up").click();
     await panel(card).waitFor();

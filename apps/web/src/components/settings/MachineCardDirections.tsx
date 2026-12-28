@@ -10,7 +10,7 @@
  *
  * @module MachineCardDirections
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AuthAccessWriteScope, type EnvironmentId } from "@specweave-studio/contracts";
 import type {
   StudioFleetWorkerAccess,
@@ -455,6 +455,8 @@ export interface OutgoingAccessLine {
   readonly onConfirm: () => void;
 }
 
+const CONFIRM_ACTIONS = { change: "change-access", extend: "extend" } as const;
+
 /** The level on an allowed outgoing line, the code it may need, and Change access or Extend. */
 export function OutgoingAccessControls({
   access,
@@ -467,9 +469,24 @@ export function OutgoingAccessControls({
 }) {
   const tx = useTx();
   const { view, busy } = access;
+  const controls = useRef<HTMLDivElement>(null);
+  const pressed = useRef<OutgoingAccess["confirm"]>(null);
+  // The pressed button is disabled while the change is sent, and Change access then goes, so
+  // the focus is lost: back to the same button, else to the level. Never taken from elsewhere.
+  useEffect(() => {
+    const confirm = pressed.current;
+    if (busy || confirm === null) return;
+    pressed.current = null;
+    if (document.activeElement !== document.body) return;
+    const target =
+      controls.current?.querySelector<HTMLElement>(
+        `[data-direction-action="${CONFIRM_ACTIONS[confirm]}"]:not([disabled])`,
+      ) ?? controls.current?.querySelector<HTMLElement>('[role="combobox"]');
+    target?.focus({ preventScroll: true });
+  }, [busy]);
   return (
     <TeamRulesInert lock={access.lock}>
-      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+      <div ref={controls} className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
         <WorkerAccessSelect
           level={view.level}
           disabled={busy || !access.canManage || access.lock !== null}
@@ -502,8 +519,11 @@ export function OutgoingAccessControls({
                 ? tx("Extend {here}'s access to {there}", { here, there })
                 : undefined
             }
-            data-direction-action={view.confirm === "extend" ? "extend" : "change-access"}
-            onClick={access.onConfirm}
+            data-direction-action={CONFIRM_ACTIONS[view.confirm]}
+            onClick={() => {
+              pressed.current = view.confirm;
+              access.onConfirm();
+            }}
           >
             {view.confirm === "extend" ? tx("Extend") : tx("Change access")}
           </Button>
