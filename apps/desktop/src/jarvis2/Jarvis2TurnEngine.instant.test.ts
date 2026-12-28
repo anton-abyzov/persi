@@ -52,6 +52,7 @@ function harness(options: HarnessOptions = {}) {
   let clock = 10_000;
   const ops: string[] = [];
   const executed: Jarvis2ProposedAction[] = [];
+  const executeOptions: unknown[] = [];
   const approvals: Jarvis2ProposedAction[] = [];
   const planSignals: AbortSignal[] = [];
   const timings: Jarvis2TurnTimingDraft[] = [];
@@ -88,9 +89,10 @@ function harness(options: HarnessOptions = {}) {
       ...(options.elementUnderPointer !== undefined
         ? { elementUnderPointer: options.elementUnderPointer }
         : {}),
-      executeAction: async (action) => {
+      executeAction: async (action, opts) => {
         ops.push(`execute:${action.kind}`);
         executed.push(action);
+        executeOptions.push(opts);
         return options.executeAction ? options.executeAction(action) : { ok: true, detail: "ok" };
       },
     },
@@ -138,6 +140,7 @@ function harness(options: HarnessOptions = {}) {
     engine,
     ops,
     executed,
+    executeOptions,
     approvals,
     planSignals,
     timings,
@@ -507,7 +510,9 @@ describe("Jarvis 2 partial stop, corrections and post-approval checks", () => {
     expect(h.timings[0]?.status).toBe("completed_instant");
   });
 
-  it("after open_url the next app in front is the baseline, and later steps are classified with it", async () => {
+  it("a single-step plan stops after open_url and reports the rest as not run", async () => {
+    // Before the fix the type_text ran in Chrome (or asked approval in 1Password), planned
+    // against a screenshot that never showed either app.
     for (const opened of [CHROME, ONE_PASSWORD]) {
       const h = harness({
         plan: async () => ({
@@ -523,17 +528,83 @@ describe("Jarvis 2 partial stop, corrections and post-approval checks", () => {
         },
       });
       const outcome = await h.engine.handleUtterance("open example dot com and type hello");
-      if (opened === CHROME) {
-        expect(outcome.status).toBe("completed_planned");
-        expect(outcome.executedActionIds).toEqual(["u", "t"]);
-        expect(h.approvals).toEqual([]);
-      } else {
-        // A URL that brings a protected app forward still gates the next step.
-        expect(outcome.status).toBe("denied_approval");
-        expect(outcome.executedActionIds).toEqual(["u"]);
-        expect(h.approvals.map((a) => a.id)).toEqual(["t"]);
-      }
+      expect(outcome.status).toBe("cancelled_screen_changed");
+      expect(outcome.executedActionIds).toEqual(["u"]);
+      expect(outcome.replyText).toBe(
+        "Opened the link. The next step did not run because the screen changed; ask again to continue.",
+      );
+      expect(h.executed.map((a) => a.id)).toEqual(["u"]);
+      expect(h.approvals).toEqual([]);
     }
+  });
+
+  it("open_url as the last action of a single-step plan completes normally", async () => {
+    const h = harness({
+      plan: async () => ({
+        replyText: "Opened it.",
+        actions: [{ id: "u", kind: "open_url", url: "https://example.com/" }],
+      }),
+      executeAction: async () => {
+        h.setFront(CHROME);
+        return { ok: true, detail: "ok" };
+      },
+    });
+    const outcome = await h.engine.handleUtterance("open example dot com in the browser");
+    expect(outcome.status).toBe("completed_planned");
+    expect(outcome.executedActionIds).toEqual(["u"]);
+  });
+
+  it("helper sends approvedLocal only for an open_url approved by a physical click", async () => {
+    // mailto needs a physical click; a public https page is harmless_immediate.
+    const approved = harness({
+      plan: async () => ({
+        replyText: "",
+        actions: [{ id: "m", kind: "open_url", url: "mailto:team@example.com" }],
+      }),
+      approval: async () => ({ approved: true, method: "physical_click" }),
+    });
+    expect((await approved.engine.handleUtterance("write an email to the team")).status).toBe(
+      "completed_planned",
+    );
+    expect(approved.approvals.map((a) => a.id)).toEqual(["m"]);
+    expect(approved.executeOptions).toEqual([{ approvedLocal: true }]);
+
+    const harmless = harness({
+      plan: async () => ({
+        replyText: "",
+        actions: [{ id: "u", kind: "open_url", url: "https://example.com/" }],
+      }),
+    });
+    expect((await harmless.engine.handleUtterance("open example dot com in the browser")).status).toBe(
+      "completed_planned",
+    );
+    expect(harmless.approvals).toEqual([]);
+    expect(harmless.executeOptions).toEqual([undefined]);
+
+    // A voice "yes" is not a physical click: nothing runs, so nothing is marked approved.
+    const voice = harness({
+      plan: async () => ({
+        replyText: "",
+        actions: [{ id: "m", kind: "open_url", url: "mailto:team@example.com" }],
+      }),
+      approval: async () => ({ approved: true, method: "voice" }),
+    });
+    expect((await voice.engine.handleUtterance("write an email to the team")).status).toBe(
+      "denied_approval",
+    );
+    expect(voice.executeOptions).toEqual([]);
+
+    // Other approved actions never carry it either.
+    const typed = harness({
+      plan: async () => ({
+        replyText: "",
+        actions: [{ id: "k", kind: "hotkey", hotkey: "cmd+q" }],
+      }),
+      approval: async () => ({ approved: true, method: "physical_click" }),
+    });
+    await typed.engine.handleUtterance("quit this app for me now");
+    expect(typed.approvals.map((a) => a.id)).toEqual(["k"]);
+    expect(typed.executeOptions).toEqual([undefined]);
   });
 
   it("an approved click or drag is cancelled when the element under it changed", async () => {
@@ -599,5 +670,82 @@ describe("Jarvis 2 partial stop, corrections and post-approval checks", () => {
     });
     expect((await safariUnder.engine.handleUtterance("scroll down")).status).toBe("completed_instant");
     expect(safariUnder.ops).toContain("execute:scroll");
+  });
+
+  it("cancels an approved scroll when the pointer moved off the classified app", async () => {
+    // 1Password under the pointer asks for approval; the user's click moves the pointer onto
+    // the approval panel (Persi). Before the fix the scroll was dispatched there.
+    const vaultUnder = { role: "AXList", ownerAppName: "1Password", ownerBundleId: "com.1password.1password" };
+    const panelUnder = { role: "AXButton", ownerAppName: "Persi", ownerBundleId: "com.specweave.studio" };
+    for (const path of ["planned", "instant"] as const) {
+      for (const moved of [true, false]) {
+        let approvedYet = false;
+        const h = harness({
+          elementUnderPointer: async () => (approvedYet && moved ? panelUnder : vaultUnder),
+          approval: async () => {
+            approvedYet = true;
+            return { approved: true, method: "physical_click" };
+          },
+          ...(path === "planned"
+            ? {
+                plan: async () => ({
+                  replyText: "",
+                  actions: [{ id: "s", kind: "scroll" as const, deltaY: -120 }],
+                }),
+              }
+            : {}),
+        });
+        const outcome = await h.engine.handleUtterance(
+          path === "planned" ? "scroll down and read the next part" : "scroll down",
+        );
+        expect(h.approvals.map((a) => a.kind), path).toEqual(["scroll"]);
+        if (moved) {
+          expect(outcome.status, path).toBe("cancelled_screen_changed");
+          expect(outcome.replyText, path).toBe("Move the pointer back over 1Password and ask again.");
+          expect(h.executed, path).toEqual([]);
+          expect(h.ops, path).not.toContain("move_pointer");
+        } else {
+          expect(outcome.status, path).toBe(path === "planned" ? "completed_planned" : "completed_instant");
+          expect(h.executed.map((a) => a.kind), path).toEqual(["scroll"]);
+        }
+      }
+    }
+  });
+
+  it("a planned scroll falls back to the frontmost app when the pointer helper fails", async () => {
+    // Before the fix the helper error rejected the whole turn.
+    const failing = async (): Promise<Jarvis2NativeElementInfo | null> => {
+      throw new Error("helper_timeout");
+    };
+    const safari = harness({
+      elementUnderPointer: failing,
+      plan: async () => ({ replyText: "Scrolled.", actions: [{ id: "s", kind: "scroll", deltaY: -120 }] }),
+    });
+    const ok = await safari.engine.handleUtterance("scroll down and read the next part");
+    expect(ok.status).toBe("completed_planned");
+    expect(safari.executed.map((a) => a.id)).toEqual(["s"]);
+
+    // Frontmost-only still keeps the guards: Persi in front blocks the scroll.
+    const persi = harness({
+      elementUnderPointer: failing,
+      plan: async () => ({ replyText: "", actions: [{ id: "s", kind: "scroll", deltaY: -120 }] }),
+    });
+    persi.setFront(PERSI);
+    expect((await persi.engine.handleUtterance("scroll down and read the next part")).status).toBe(
+      "denied_approval",
+    );
+    expect(persi.executed).toEqual([]);
+  });
+
+  it("says Persi Jarvis when another turn is already running", async () => {
+    const parked = parkedPlanner();
+    const h = harness({ plan: parked.requestPlan });
+    const first = h.engine.handleUtterance("summarize this page for me");
+    await parked.planning.promise;
+    const busy = await h.engine.handleUtterance("summarize that other page");
+    expect(busy.status).toBe("busy");
+    expect(busy.replyText).toBe("Another Persi Jarvis turn is already running.");
+    parked.plan.resolve({ replyText: "", actions: [] });
+    await first;
   });
 });

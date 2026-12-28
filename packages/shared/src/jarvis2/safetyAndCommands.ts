@@ -2000,6 +2000,8 @@ export const Jarvis2NativeRequestSchema = Schema.Union([
     id: Schema.String,
     op: Schema.Literal("open_url"),
     url: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(JARVIS2_MAX_OPEN_URL_LENGTH)),
+    /** Set only when the user approved this open_url with a physical click. */
+    approvedLocal: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     id: Schema.String,

@@ -1520,6 +1520,34 @@ describe("Jarvis 2 gestures and open targets on the desktop", () => {
     screenHash: "preview-1",
   };
 
+  it("adds approvedLocal to open_url only when the engine says it was approved", async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const adapter = createMacHelperAdapter({
+      send: async (req) => {
+        sent.push({ ...req });
+        return { event: "response", id: req.id, ok: true, detail: `done:${req.op}` };
+      },
+    });
+    const url = { id: "u", kind: "open_url", url: "mailto:team@example.com" } as const;
+    expect((await adapter.executeAction(url, { approvedLocal: true })).ok).toBe(true);
+    expect((await adapter.executeAction(url)).ok).toBe(true);
+    expect((await adapter.executeAction(url, { approvedLocal: false })).ok).toBe(true);
+    expect(
+      (
+        await adapter.executeAction(
+          { id: "p", kind: "open_path", path: "/Users/tester/a.pdf" },
+          { approvedLocal: true },
+        )
+      ).ok,
+    ).toBe(true);
+    expect(sent.map(({ id: _id, ...rest }) => rest)).toEqual([
+      { op: "open_url", url: "mailto:team@example.com", approvedLocal: true },
+      { op: "open_url", url: "mailto:team@example.com" },
+      { op: "open_url", url: "mailto:team@example.com" },
+      { op: "open_path", path: "/Users/tester/a.pdf" },
+    ]);
+  });
+
   it("sends move_pointer, drag, draw, open_url and open_path ops and refuses out-of-bounds requests", async () => {
     const sent: Array<Record<string, unknown>> = [];
     const adapter = createMacHelperAdapter({

@@ -59,6 +59,11 @@ export interface Jarvis2VoicePermissionRequestResult {
 
 export const JARVIS2_VOICE_PERMISSION_PROMPT_TIMEOUT_MS = 120_000;
 
+export interface Jarvis2ExecuteOptions {
+  /** open_url only: the user approved this exact step with a physical click. */
+  readonly approvedLocal?: boolean;
+}
+
 export interface Jarvis2PlatformAdapter {
   readonly rollout: Jarvis2PlatformRollout;
   readonly openApp: (canonicalApp: string) => Promise<Jarvis2ExecutionReceipt>;
@@ -78,7 +83,10 @@ export interface Jarvis2PlatformAdapter {
   readonly requestVoicePermissions?: (options?: {
     readonly includeSpeech?: boolean;
   }) => Promise<Jarvis2VoicePermissionRequestResult>;
-  readonly executeAction: (action: Jarvis2ProposedAction) => Promise<Jarvis2ExecutionReceipt>;
+  readonly executeAction: (
+    action: Jarvis2ProposedAction,
+    options?: Jarvis2ExecuteOptions,
+  ) => Promise<Jarvis2ExecutionReceipt>;
   readonly cancelTurn?: () => Promise<void>;
   readonly haltExecution: () => Promise<void>;
   readonly showHud?: (statusText: string) => Promise<void>;
@@ -127,7 +135,10 @@ export function createMacHelperAdapter(
     readonly screenFingerprint?: () => Promise<Jarvis2ScreenFingerprint | null>;
     readonly elementAtPoint?: (x: number, y: number) => Promise<Jarvis2NativeElementInfo | null>;
     readonly elementUnderPointer?: () => Promise<Jarvis2NativeElementInfo | null>;
-    readonly executeAction?: (action: Jarvis2ProposedAction) => Promise<Jarvis2ExecutionReceipt>;
+    readonly executeAction?: (
+      action: Jarvis2ProposedAction,
+      options?: Jarvis2ExecuteOptions,
+    ) => Promise<Jarvis2ExecutionReceipt>;
     readonly nowMs?: () => number;
   },
 ): Jarvis2PlatformAdapter {
@@ -308,9 +319,11 @@ export function createMacHelperAdapter(
         permissions: null,
       };
     },
-    executeAction: async (action) => {
+    executeAction: async (action, executeOptions) => {
       if (options?.executeAction !== undefined) {
-        return options.executeAction(action);
+        return executeOptions === undefined
+          ? options.executeAction(action)
+          : options.executeAction(action, executeOptions);
       }
       switch (action.kind) {
         case "open_app":
@@ -385,7 +398,12 @@ export function createMacHelperAdapter(
           });
         case "open_url":
           if (!action.url) return { ok: false, detail: "missing_url" };
-          return sendChecked(transport, { id: nextId(), op: "open_url", url: action.url });
+          return sendChecked(transport, {
+            id: nextId(),
+            op: "open_url",
+            url: action.url,
+            ...(executeOptions?.approvedLocal === true ? { approvedLocal: true } : {}),
+          });
         case "open_path":
           if (!action.path) return { ok: false, detail: "missing_path" };
           return sendChecked(transport, { id: nextId(), op: "open_path", path: action.path });
