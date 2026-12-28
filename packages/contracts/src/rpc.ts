@@ -2073,6 +2073,12 @@ const WsOrchestrationV2GetThreadProjectionRpc = Rpc.make(
   },
 );
 
+const WsOrchestrationV2GetThreadShellRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.getThreadShell, {
+  payload: OrchestrationV2RpcSchemas.getThreadShell.input,
+  success: OrchestrationV2RpcSchemas.getThreadShell.output,
+  error: Schema.Union([OrchestrationV2GetThreadProjectionError, EnvironmentAuthorizationError]),
+});
+
 const WsOrchestrationV2GetWorkflowScriptRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.getWorkflowScript,
   {
@@ -2556,6 +2562,7 @@ export const WsCoreRpcGroup = RpcGroup.make(
   WsOrchestrationV2SearchThreadsRpc,
   WsOrchestrationV2GetArchivedShellSnapshotRpc,
   WsOrchestrationV2GetThreadProjectionRpc,
+  WsOrchestrationV2GetThreadShellRpc,
   WsOrchestrationV2LaunchThreadRpc,
   WsOrchestrationV2StartAdversarialReviewRpc,
   WsOrchestrationV2SubscribeArchivedShellRpc,

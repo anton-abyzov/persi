@@ -23,6 +23,7 @@ import { buildThreadRouteParams } from "../threadRoutes";
 import type { ProjectThreadOpenOptions } from "./projectMessageRouting";
 import { isNestedSubagentThread, subagentHostThread } from "./threadSubagents";
 import {
+  fullPageThreadEnvironment,
   paneSelectionCorrection,
   projectPaneThread,
   type ProjectPaneScope,
@@ -399,16 +400,20 @@ export function useProjectPaneSelection(input: {
   );
   const openThread = useCallback(
     (id: ThreadId, environmentId?: EnvironmentId) => {
-      if (!openThreadInPane(id, environmentId))
-        void navigate({
-          to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(
-            scopeThreadRef(
-              environmentId ?? (latest.current.scope.environmentId as EnvironmentId),
-              id,
-            ),
+      if (openThreadInPane(id, environmentId)) return;
+      // A caller that knows only the id (a pull request row, a "Sent by" link)
+      // still opens the thread on the machine it was found on.
+      const { scope, shells } = latest.current;
+      const found = projectPaneThread([...shells, ...readThreadShells()], scope, id, environmentId);
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(
+          scopeThreadRef(
+            fullPageThreadEnvironment(found, environmentId, scope.environmentId) as EnvironmentId,
+            id,
           ),
-        });
+        ),
+      });
     },
     [navigate, openThreadInPane],
   );
