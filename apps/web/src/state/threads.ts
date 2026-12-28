@@ -26,11 +26,16 @@ import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { listGate, stepGate } from "./listGate";
 import { hiddenPageCounts } from "./pageRetention";
-import { environmentSnapshotAtom } from "./shell";
+import { environmentShell, environmentSnapshotAtom } from "./shell";
+
+const environmentSnapshotLiveAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.map(environmentShell.stateValueAtom(environmentId), (shell) => shell.status === "live"),
+);
 
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   environmentSnapshotAtom,
+  { isSnapshotLiveAtom: environmentSnapshotLiveAtom },
 );
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,

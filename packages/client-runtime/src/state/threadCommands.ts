@@ -9,7 +9,10 @@ import {
   type OrchestrationV2ShellSnapshot,
 } from "@specweave-studio/contracts";
 
-import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
+import {
+  createOptimisticThreadLifecycle,
+  type OptimisticThreadLifecycleOptions,
+} from "./threadLifecycle.ts";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -153,6 +156,7 @@ export type {
 export function createThreadEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Crypto.Crypto | R, E>,
   snapshotAtom: (environmentId: EnvironmentId) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
+  options?: OptimisticThreadLifecycleOptions,
 ) {
   const scheduler = createAtomCommandScheduler();
   const concurrency = {
@@ -460,7 +464,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       concurrency,
     }),
   };
-  const optimistic = createOptimisticThreadLifecycle(snapshotAtom);
+  const optimistic = createOptimisticThreadLifecycle(snapshotAtom, options);
   return {
     ...commands,
     snapshotAtom: optimistic.snapshotAtom,

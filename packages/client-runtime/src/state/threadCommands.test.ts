@@ -147,12 +147,15 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<OrchestrationV2ShellSnapshot | null>(SNAPSHOT),
   );
-  const commands = createThreadEnvironmentAtoms(runtime, snapshotAtom);
+  const isLiveAtom = Atom.family((_environmentId: EnvironmentId) => Atom.make(true));
+  const commands = createThreadEnvironmentAtoms(runtime, snapshotAtom, {
+    isSnapshotLiveAtom: isLiveAtom,
+  });
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
   const visibleAtom = commands.snapshotAtom(ENVIRONMENT_ID);
   registry.mount(visibleAtom);
-  return { registry, commands, snapshotAtom, visibleAtom, requests };
+  return { registry, commands, snapshotAtom, isLiveAtom, visibleAtom, requests };
 });
 
 describe("history loading", () => {
@@ -622,37 +625,93 @@ describe("thread move commands", () => {
     }),
   );
 
-  it.effect("drops a confirmed overlay when the host snapshot sequence resets", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness();
-      const base: OrchestrationV2ShellSnapshot = {
-        ...SNAPSHOT,
-        snapshotSequence: 10,
-      };
-      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), base);
+  it.effect(
+    "keeps a confirmed overlay when reconnect restores a lower-sequence cached snapshot, then clears on live catch-up",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const base: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 10,
+        };
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), base);
 
-      const move = h.commands.moveToProject.run(h.registry, {
-        environmentId: ENVIRONMENT_ID,
-        input: {
-          commandId: CommandId.make("move:reset"),
-          threadId: THREAD_ID,
-          targetProjectId: TARGET_PROJECT_ID,
-          targetThreadId: TARGET_THREAD_ID,
-          keepsThread: true,
-        },
-      });
-      const request = yield* Queue.take(h.requests);
-      yield* Deferred.succeed(request.reply, { sequence: 12 });
-      expect((yield* Effect.promise(() => move))._tag).toBe("Success");
-      expect(h.registry.get(h.visibleAtom)?.threads[0]?.projectId).toBe(TARGET_PROJECT_ID);
+        const move = h.commands.moveToProject.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: {
+            commandId: CommandId.make("move:cached-reconnect"),
+            threadId: THREAD_ID,
+            targetProjectId: TARGET_PROJECT_ID,
+            targetThreadId: TARGET_THREAD_ID,
+            keepsThread: true,
+          },
+        });
+        const request = yield* Queue.take(h.requests);
+        yield* Deferred.succeed(request.reply, { sequence: 12 });
+        expect((yield* Effect.promise(() => move))._tag).toBe("Success");
+        expect(h.registry.get(h.visibleAtom)?.threads[0]?.projectId).toBe(TARGET_PROJECT_ID);
 
-      // Host database reset drops snapshotSequence below previous observed sequence (10)
-      const resetSnapshot: OrchestrationV2ShellSnapshot = {
-        ...SNAPSHOT,
-        snapshotSequence: 1,
-      };
-      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), resetSnapshot);
-      expect(h.registry.get(h.visibleAtom)).toBe(resetSnapshot);
-    }),
+        // Disconnect clears snapshot, then an older disk-cached snapshot (seq 9 < 10) loads
+        // while status is cached/synchronizing (not live). Overlay must survive.
+        h.registry.set(h.isLiveAtom(ENVIRONMENT_ID), false);
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), null);
+        const restoredCache: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 9,
+        };
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), restoredCache);
+        expect(h.registry.get(h.visibleAtom)?.threads[0]?.projectId).toBe(TARGET_PROJECT_ID);
+
+        // Once the live stream catches up to >= 12, the overlay clears cleanly.
+        const authoritative: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 12,
+          threads: [{ ...SNAPSHOT.threads[0]!, projectId: TARGET_PROJECT_ID }],
+        };
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), authoritative);
+        h.registry.set(h.isLiveAtom(ENVIRONMENT_ID), true);
+        expect(h.registry.get(h.visibleAtom)).toBe(authoritative);
+      }),
+  );
+
+  it.effect(
+    "drops a confirmed overlay once an authoritative live snapshot confirms a host sequence reset",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const base: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 10,
+        };
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), base);
+
+        const move = h.commands.moveToProject.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: {
+            commandId: CommandId.make("move:reset"),
+            threadId: THREAD_ID,
+            targetProjectId: TARGET_PROJECT_ID,
+            targetThreadId: TARGET_THREAD_ID,
+            keepsThread: true,
+          },
+        });
+        const request = yield* Queue.take(h.requests);
+        yield* Deferred.succeed(request.reply, { sequence: 12 });
+        expect((yield* Effect.promise(() => move))._tag).toBe("Success");
+        expect(h.registry.get(h.visibleAtom)?.threads[0]?.projectId).toBe(TARGET_PROJECT_ID);
+
+        // Synchronizing reset snapshot (not yet live) keeps the overlay until synchronized.
+        h.registry.set(h.isLiveAtom(ENVIRONMENT_ID), false);
+        const resetSnapshot: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 1,
+        };
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), resetSnapshot);
+        expect(h.registry.get(h.visibleAtom)?.threads[0]?.projectId).toBe(TARGET_PROJECT_ID);
+
+        // Marking the same reset snapshot live drops the stale overlay immediately.
+        h.registry.set(h.isLiveAtom(ENVIRONMENT_ID), true);
+        expect(h.registry.get(h.visibleAtom)).toBe(resetSnapshot);
+      }),
   );
 });

@@ -1,9 +1,19 @@
 import { scopeThreadRef } from "@specweave-studio/client-runtime/environment";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@specweave-studio/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@specweave-studio/client-runtime/state/runtime";
-import { CommandId, type ProjectId, type ScopedThreadRef } from "@specweave-studio/contracts";
+import {
+  CommandId,
+  type EnvironmentId,
+  type ProjectId,
+  type ScopedThreadRef,
+  type ServerConfig,
+} from "@specweave-studio/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { CheckIcon, LoaderCircleIcon, SearchIcon, XIcon } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -15,6 +25,7 @@ import {
   readThreadShell,
   useProjects,
   useServerConfigs,
+  useThreadShell,
   waitForThreadMoveOutcome,
 } from "../state/entities";
 import { useEnvironment } from "../state/environments";
@@ -59,6 +70,30 @@ type Request = {
   readonly resolve: () => void;
 };
 const useRequest = create<{ request: Request | null }>(() => ({ request: null }));
+
+function findThreadSourceProject(
+  thread: EnvironmentThreadShell | null,
+  environmentId: EnvironmentId,
+  projects: ReadonlyArray<EnvironmentProject>,
+): EnvironmentProject | undefined {
+  if (thread === null) return undefined;
+  return projects.find(
+    (project) => project.environmentId === environmentId && project.id === thread.projectId,
+  );
+}
+
+function isThreadInChats(
+  thread: EnvironmentThreadShell | null,
+  environmentId: EnvironmentId,
+  projects: ReadonlyArray<EnvironmentProject>,
+  configs: ReadonlyMap<EnvironmentId, ServerConfig>,
+): boolean {
+  const source = findThreadSourceProject(thread, environmentId, projects);
+  return (
+    source !== undefined &&
+    isScratchMember(source, (envId) => configs.get(envId)?.scratchWorkspaceRoot ?? null)
+  );
+}
 
 function findReturnFocusTarget(opener: HTMLElement | null): HTMLElement | null {
   if (opener !== null && opener.isConnected && !opener.hasAttribute("disabled")) {
@@ -138,7 +173,21 @@ function ThreadMoveDialog({
   });
   // A retry to the same project resumes the same move; another project is a new move.
   const [ids, setIds] = useState(newMoveIds);
-  const [thread] = useState(() => readThreadShell(threadRef));
+  const liveThreadShell = useThreadShell(threadRef);
+  const [initialThread] = useState(() => liveThreadShell ?? readThreadShell(threadRef));
+  const [submitting, setSubmitting] = useState(false);
+  // Freeze the displayed shell only while our own submission is in flight so the
+  // optimistic move does not briefly switch the dialog into restart mode before closing.
+  const [frozenThread, setFrozenThread] = useState<ReturnType<typeof readThreadShell>>(null);
+  const [staleRaceThread, setStaleRaceThread] = useState<{
+    readonly thread: NonNullable<ReturnType<typeof readThreadShell>>;
+    readonly seenLive: ReturnType<typeof readThreadShell>;
+  } | null>(null);
+  const resolvedLiveThread =
+    staleRaceThread !== null && liveThreadShell === staleRaceThread.seenLive
+      ? staleRaceThread.thread
+      : (liveThreadShell ?? initialThread);
+  const thread = submitting ? (frozenThread ?? resolvedLiveThread) : resolvedLiveThread;
   const targets = useMemo(
     () =>
       thread === null
@@ -160,30 +209,25 @@ function ThreadMoveDialog({
       ),
     [projects, targets],
   );
-  const sourceProject = projects.find(
-    (project) =>
-      project.environmentId === threadRef.environmentId && project.id === thread?.projectId,
-  );
-  const fromChats =
-    sourceProject !== undefined &&
-    isScratchMember(
-      sourceProject,
-      (environmentId) => configs.get(environmentId)?.scratchWorkspaceRoot ?? null,
-    );
+  const sourceProject = findThreadSourceProject(thread, threadRef.environmentId, projects);
+  const fromChats = isThreadInChats(thread, threadRef.environmentId, projects, configs);
   const [query, setQuery] = useState("");
   const [targetProjectId, setTargetProjectId] = useState<ProjectId | null>(null);
   const [highlightedId, setHighlightedId] = useState<ProjectId | null>(null);
+  const target = targets.find((project) => project.id === targetProjectId) ?? null;
+  const effectiveTargetProjectId = target?.id ?? null;
   // A chat outside every project has nothing to leave behind, so it moves as it is.
-  const keepsThread = thread !== null && threadMoveKeepsThread(thread, fromChats, targetProjectId);
+  const keepsThread =
+    thread !== null && threadMoveKeepsThread(thread, fromChats, effectiveTargetProjectId);
   const [alsoInChats, setAlsoInChats] = useState(false);
   const [text, setText] = useState("");
   const [attachmentCount, setAttachmentCount] = useState(0);
-  const [startNow, setStartNow] = useState(() =>
-    thread === null ? false : threadMoveStartsByDefault(thread),
-  );
-  const [submitting, setSubmitting] = useState(false);
+  const [startNowOverride, setStartNowOverride] = useState<boolean | null>(null);
+  const startNow =
+    startNowOverride ?? (thread === null ? false : threadMoveStartsByDefault(thread));
   const [slowMove, setSlowMove] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [failedSubmit, setFailedSubmit] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const optionRefs = useRef(new Map<string, HTMLDivElement>());
@@ -210,19 +254,15 @@ function ThreadMoveDialog({
   );
 
   // Keep highlighted option aligned with the visible filtered list.
-  const effectiveHighlightedId = useMemo<ProjectId | null>(() => {
-    if (filteredTargets.length === 0) return null;
-    if (highlightedId !== null && filteredTargets.some((project) => project.id === highlightedId)) {
-      return highlightedId;
-    }
-    if (
-      targetProjectId !== null &&
-      filteredTargets.some((project) => project.id === targetProjectId)
-    ) {
-      return targetProjectId;
-    }
-    return filteredTargets[0]?.id ?? null;
-  }, [filteredTargets, highlightedId, targetProjectId]);
+  const effectiveHighlightedId: ProjectId | null =
+    filteredTargets.length === 0
+      ? null
+      : highlightedId !== null && filteredTargets.some((project) => project.id === highlightedId)
+        ? highlightedId
+        : effectiveTargetProjectId !== null &&
+            filteredTargets.some((project) => project.id === effectiveTargetProjectId)
+          ? effectiveTargetProjectId
+          : (filteredTargets[0]?.id ?? null);
 
   // Only read the full thread projection when the restart composer needs an opening request.
   useEffect(() => {
@@ -243,12 +283,13 @@ function ThreadMoveDialog({
   }, [keepsThread, readOpeningRequest, threadRef.environmentId, threadRef.threadId]);
 
   const selectTarget = (projectId: ProjectId) => {
-    if (projectId !== targetProjectId) {
+    if (projectId !== effectiveTargetProjectId) {
       setIds(newMoveIds());
     }
     setTargetProjectId(projectId);
     setHighlightedId(projectId);
     setError(null);
+    setFailedSubmit(false);
   };
 
   const moveHighlight = (nextId: ProjectId) => {
@@ -258,7 +299,6 @@ function ThreadMoveDialog({
   };
 
   if (thread === null) return null;
-  const target = targets.find((project) => project.id === targetProjectId) ?? null;
   const request = text.trim();
   const canDismiss = !submitting || slowMove;
 
@@ -272,31 +312,58 @@ function ThreadMoveDialog({
       return;
     }
     const moveIds =
-      overrideTarget !== undefined && overrideTarget.id !== targetProjectId ? newMoveIds() : ids;
-    if (overrideTarget !== undefined && overrideTarget.id !== targetProjectId) {
+      overrideTarget !== undefined && overrideTarget.id !== effectiveTargetProjectId
+        ? newMoveIds()
+        : ids;
+    if (overrideTarget !== undefined && overrideTarget.id !== effectiveTargetProjectId) {
       setIds(moveIds);
       setTargetProjectId(overrideTarget.id);
       setHighlightedId(overrideTarget.id);
     }
     const liveThread = readThreadShell(threadRef) ?? thread;
-    const liveSourceProject = projects.find(
-      (project) =>
-        project.environmentId === threadRef.environmentId && project.id === liveThread.projectId,
+    const liveSourceProject = findThreadSourceProject(
+      liveThread,
+      threadRef.environmentId,
+      projects,
     );
-    const liveFromChats =
-      liveSourceProject !== undefined &&
-      isScratchMember(
-        liveSourceProject,
-        (environmentId) => configs.get(environmentId)?.scratchWorkspaceRoot ?? null,
-      );
+    const liveFromChats = isThreadInChats(liveThread, threadRef.environmentId, projects, configs);
     const moveKeepsThread = threadMoveKeepsThread(liveThread, liveFromChats, chosenTarget.id);
+    const chosenLabel = labels.get(chosenTarget.id)?.title ?? chosenTarget.title;
+    if (liveThread.movedTo != null) {
+      setStaleRaceThread({ thread: liveThread, seenLive: liveThreadShell });
+      setError(`Already moved to "${liveThread.movedTo.title}".`);
+      return;
+    }
+    if (liveThread.projectId === chosenTarget.id) {
+      setStaleRaceThread({ thread: liveThread, seenLive: liveThreadShell });
+      setTargetProjectId(null);
+      setHighlightedId(null);
+      setIds(newMoveIds());
+      setError(`This thread is already in ${chosenLabel}.`);
+      return;
+    }
+    if (keepsThread && !moveKeepsThread) {
+      // Another client moved this chat into a project before React synced the form:
+      // reveal the restart form and opening request instead of dead-ending or restarting blindly.
+      setStaleRaceThread({ thread: liveThread, seenLive: liveThreadShell });
+      setTargetProjectId(chosenTarget.id);
+      setHighlightedId(chosenTarget.id);
+      setIds(newMoveIds());
+      setError(
+        `This thread is now in ${liveSourceProject?.title ?? "another project"}. Moving it to ${chosenLabel} starts a new thread; review the opening request and confirm.`,
+      );
+      return;
+    }
     if (!moveKeepsThread && startNow && request.length === 0) {
       setError("Write the request the new thread should start with, or leave it unstarted.");
       return;
     }
+    setFrozenThread(liveThread);
+    setStaleRaceThread(null);
     setSubmitting(true);
     setSlowMove(false);
     setError(null);
+    setFailedSubmit(false);
     if (slowTimerRef.current !== null) {
       globalThis.clearTimeout(slowTimerRef.current);
     }
@@ -304,7 +371,6 @@ function ThreadMoveDialog({
       if (mountedRef.current) setSlowMove(true);
     }, SLOW_MOVE_NOTICE_MS);
 
-    const chosenLabel = labels.get(chosenTarget.id)?.title ?? chosenTarget.title;
     const result = await moveToProject({
       environmentId: threadRef.environmentId,
       input: {
@@ -327,6 +393,7 @@ function ThreadMoveDialog({
       if (isAtomCommandInterrupted(result)) {
         if (mountedRef.current) {
           setSubmitting(false);
+          setFrozenThread(null);
           setSlowMove(false);
         }
         return;
@@ -335,8 +402,10 @@ function ThreadMoveDialog({
       const message = failure instanceof Error ? failure.message : "The thread could not be moved.";
       if (mountedRef.current) {
         setSubmitting(false);
+        setFrozenThread(null);
         setSlowMove(false);
         setError(message);
+        setFailedSubmit(true);
         queueMicrotask(() => {
           if (mountedRef.current) searchInputRef.current?.focus();
         });
@@ -364,6 +433,7 @@ function ThreadMoveDialog({
     const stillOpen = mountedRef.current;
     if (stillOpen) {
       setSubmitting(false);
+      setFrozenThread(null);
       setSlowMove(false);
     }
 
@@ -623,7 +693,7 @@ function ThreadMoveDialog({
                             const displayTitle = label?.title ?? project.title;
                             const secondary = moveTargetSecondaryLabel(project, label);
                             const iconProject = iconProjects.get(project.id) ?? project;
-                            const isSelected = project.id === targetProjectId;
+                            const isSelected = project.id === effectiveTargetProjectId;
                             const isHighlighted = project.id === effectiveHighlightedId;
                             return (
                               <div
@@ -733,7 +803,10 @@ function ThreadMoveDialog({
                       id={`${id}-request`}
                       value={text}
                       rows={5}
-                      onChange={(event) => setText(event.target.value)}
+                      onChange={(event) => {
+                        setText(event.target.value);
+                        setError(null);
+                      }}
                       placeholder="What the new thread should do"
                     />
                     {attachmentCount > 0 ? (
@@ -747,7 +820,10 @@ function ThreadMoveDialog({
                   <label className="flex items-start gap-2 text-sm">
                     <Checkbox
                       checked={startNow}
-                      onCheckedChange={(checked) => setStartNow(checked === true)}
+                      onCheckedChange={(checked) => {
+                        setStartNowOverride(checked === true);
+                        setError(null);
+                      }}
                     />
                     <span className="flex flex-col gap-0.5">
                       <span>Start it there now</span>
@@ -828,7 +904,7 @@ function ThreadMoveDialog({
             <Button type="submit" disabled={submitting || offline || target === null}>
               {submitting
                 ? "Moving…"
-                : error && targetDisplayTitle
+                : failedSubmit && targetDisplayTitle
                   ? `Retry move to ${targetDisplayTitle}`
                   : targetDisplayTitle
                     ? `Move to ${targetDisplayTitle}`

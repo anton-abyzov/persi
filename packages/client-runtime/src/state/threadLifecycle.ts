@@ -15,10 +15,20 @@ interface PendingThreadUpdate {
   sequence?: number;
 }
 
+export interface OptimisticThreadLifecycleOptions {
+  /**
+   * Whether the environment's current snapshot is an authoritative live snapshot from the
+   * host (`status === "live"`), rather than a restored disk cache or synchronizing replay.
+   * When omitted, every non-null snapshot is treated as live.
+   */
+  readonly isSnapshotLiveAtom?: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
+}
+
 export function createOptimisticThreadLifecycle(
   sourceSnapshotAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
+  options?: OptimisticThreadLifecycleOptions,
 ) {
   const pendingAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<ReadonlyArray<PendingThreadUpdate>>([]).pipe(Atom.keepAlive),
@@ -67,6 +77,8 @@ export function createOptimisticThreadLifecycle(
         const now = DateTime.nowUnsafe();
         const pending = pendingAtom(target.environmentId);
         const source = sourceSnapshotAtom(target.environmentId);
+        const isLiveAtom = options?.isSnapshotLiveAtom?.(target.environmentId) ?? null;
+        const readIsLive = () => (isLiveAtom === null ? true : registry.get(isLiveAtom));
         const update: PendingThreadUpdate = {
           threadId: target.input.threadId,
           apply: (thread) => apply(thread, target.input, now, update.sequence !== undefined),
@@ -80,29 +92,50 @@ export function createOptimisticThreadLifecycle(
           if (result._tag === "Success") {
             update.sequence = result.value.sequence;
             registry.update(pending, (current) => [...current]);
-            // Keep confirmed updates across transient null reconnect snapshots so an older
-            // snapshot restored right after reconnect does not flash stale state back,
-            // while still clearing if the host sequence resets (e.g. restored database).
-            let highestObservedSequence = registry.get(source)?.snapshotSequence ?? null;
-            const reconcile = (snapshot: OrchestrationV2ShellSnapshot | null) => {
+            // Keep confirmed updates across transient null reconnect snapshots and older
+            // restored cache snapshots (status !== "live") so stale state does not flash
+            // back, while clearing once a snapshot reaches result.value.sequence or an
+            // authoritative live snapshot resets below the highest observed live sequence.
+            let highestObservedLiveSequence: number | null = readIsLive()
+              ? (registry.get(source)?.snapshotSequence ?? null)
+              : null;
+            let settled = false;
+            let unsubscribeSource: (() => void) | null = null;
+            let unsubscribeLive: (() => void) | null = null;
+            const cleanup = () => {
+              if (settled) return;
+              settled = true;
+              remove();
+              unsubscribeSource?.();
+              unsubscribeLive?.();
+            };
+            const reconcile = () => {
+              if (settled) return;
+              const snapshot = registry.get(source);
               if (snapshot === null) return;
+              if (snapshot.snapshotSequence >= result.value.sequence) {
+                cleanup();
+                return;
+              }
+              if (!readIsLive()) return;
               const sequenceReset =
-                highestObservedSequence !== null &&
-                snapshot.snapshotSequence < highestObservedSequence;
-              if (snapshot.snapshotSequence >= result.value.sequence || sequenceReset) {
-                remove();
-                unsubscribe();
+                highestObservedLiveSequence !== null &&
+                snapshot.snapshotSequence < highestObservedLiveSequence;
+              if (sequenceReset) {
+                cleanup();
                 return;
               }
               if (
-                highestObservedSequence === null ||
-                snapshot.snapshotSequence > highestObservedSequence
+                highestObservedLiveSequence === null ||
+                snapshot.snapshotSequence > highestObservedLiveSequence
               ) {
-                highestObservedSequence = snapshot.snapshotSequence;
+                highestObservedLiveSequence = snapshot.snapshotSequence;
               }
             };
-            const unsubscribe = registry.subscribe(source, reconcile);
-            reconcile(registry.get(source));
+            unsubscribeSource = registry.subscribe(source, reconcile);
+            unsubscribeLive =
+              isLiveAtom === null ? null : registry.subscribe(isLiveAtom, reconcile);
+            reconcile();
             confirmed = true;
           }
           return result;

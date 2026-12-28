@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { EnvironmentId, ProjectId, ThreadId } from "@specweave-studio/contracts";
 import type { ScopedThreadRef } from "@specweave-studio/contracts";
-import { act } from "react";
+import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -39,9 +39,9 @@ const state = vi.hoisted(() => ({
     id: ThreadId;
     projectId: ProjectId;
     title: string;
-    movedTo: null;
+    movedTo: null | { title: string };
     leftProject: null | { projectId: ProjectId; title: string };
-    runtime: null;
+    runtime: null | { status: "running" | "queued" | "idle" };
   },
   offline: false,
   supportsListing: true,
@@ -60,6 +60,7 @@ const state = vi.hoisted(() => ({
   toasts: [] as Array<Record<string, unknown>>,
   navigations: [] as Array<Record<string, unknown>>,
   promptDrafts: [] as Array<{ ref: unknown; text: string }>,
+  threadListeners: new Set<() => void>(),
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -82,6 +83,16 @@ vi.mock("../composerDraftStore", () => ({
 
 vi.mock("../state/entities", () => ({
   readThreadShell: () => state.thread,
+  useThreadShell: () =>
+    useSyncExternalStore(
+      (listener) => {
+        state.threadListeners.add(listener);
+        return () => {
+          state.threadListeners.delete(listener);
+        };
+      },
+      () => state.thread,
+    ),
   useProjects: () => state.projects,
   useServerConfigs: () =>
     new Map([
@@ -713,8 +724,12 @@ describe("ThreadMoveDialog", () => {
     expect(getSearchInput()).toBeNull();
   });
 
-  it("rechecks live thread shell at submit time when another client already moved the chat", async () => {
+  it("updates open dialog UI and reveals restart fields when another client moves a running chat", async () => {
     state.waitOutcome = "restarted";
+    state.thread = {
+      ...state.thread!,
+      runtime: { status: "running" },
+    };
     await act(async () => {
       root.render(<ThreadMoveDialogHost />);
     });
@@ -722,11 +737,30 @@ describe("ThreadMoveDialog", () => {
       void requestThreadMove(threadRef);
     });
 
-    // Another client moves the chat into EasyChamp while our dialog stays open
-    state.thread = {
-      ...state.thread!,
-      projectId: easychampId,
-    };
+    expect(document.body.textContent).toContain("keeps its conversation and folder");
+    expect(document.querySelector("textarea")).toBeNull();
+    expect(state.readOpeningCalls).toHaveLength(0);
+
+    // Another client moves the running chat into EasyChamp while our dialog stays open
+    await act(async () => {
+      state.thread = {
+        ...state.thread!,
+        projectId: easychampId,
+      };
+      for (const listener of state.threadListeners) listener();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(document.body.textContent).toContain("stops in EasyChamp and starts over");
+    expect(document.body.textContent).toContain("Start it there now");
+    const textarea = document.querySelector<HTMLTextAreaElement>("textarea");
+    expect(textarea).not.toBeNull();
+    expect(textarea?.value).toBe("Original opening request");
+    expect(state.readOpeningCalls).toHaveLength(1);
+    // EasyChamp is no longer a target once the thread lives there
+    expect(getOptions().some((el) => el.textContent?.includes("EasyChamp"))).toBe(false);
 
     await act(async () => {
       getOptions()[0]?.click();
@@ -737,6 +771,59 @@ describe("ThreadMoveDialog", () => {
 
     expect(state.moveCalls).toHaveLength(1);
     expect(state.moveCalls[0]?.input.keepsThread).toBe(false);
+    expect(state.moveCalls[0]?.input.start).toMatchObject({ text: "Original opening request" });
+    expect(state.navigations).toHaveLength(1);
+  });
+
+  it("switches to restart form instead of dead-ending when a running chat moves right before submit", async () => {
+    state.waitOutcome = "restarted";
+    state.thread = {
+      ...state.thread!,
+      runtime: { status: "running" },
+    };
+    await act(async () => {
+      root.render(<ThreadMoveDialogHost />);
+    });
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+
+    await act(async () => {
+      getOptions()[0]?.click();
+    });
+
+    // External move lands in shell store right before submit fires (prior to React re-render)
+    state.thread = {
+      ...state.thread!,
+      projectId: easychampId,
+    };
+
+    await act(async () => {
+      getButton(/^Move to SpecWeave$/)?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Must not dispatch blindly or dead-end with hidden fields; reveals restart UI + alert
+    expect(state.moveCalls).toHaveLength(0);
+    const alert = document.querySelector("[role='alert']");
+    expect(alert?.textContent).toContain("now in EasyChamp");
+    expect(alert?.textContent).toContain("review the opening request and confirm");
+    expect(document.body.textContent).toContain("stops in EasyChamp and starts over");
+    expect(document.body.textContent).toContain("Start it there now");
+    const textarea = document.querySelector<HTMLTextAreaElement>("textarea");
+    expect(textarea).not.toBeNull();
+    expect(textarea?.value).toBe("Original opening request");
+    expect(state.readOpeningCalls).toHaveLength(1);
+
+    // Confirming now dispatches the restart cleanly with the fetched opening request
+    await act(async () => {
+      getButton(/^Move to SpecWeave$/)?.click();
+    });
+    expect(state.moveCalls).toHaveLength(1);
+    expect(state.moveCalls[0]?.input.keepsThread).toBe(false);
+    expect(state.moveCalls[0]?.input.start).toMatchObject({ text: "Original opening request" });
     expect(state.navigations).toHaveLength(1);
   });
 
