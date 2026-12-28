@@ -80,8 +80,10 @@ export function createOptimisticThreadLifecycle(
           if (result._tag === "Success") {
             update.sequence = result.value.sequence;
             registry.update(pending, (current) => [...current]);
+            // Keep confirmed updates across transient null reconnect snapshots so an older
+            // snapshot restored right after reconnect does not flash stale state back.
             const reconcile = (snapshot: OrchestrationV2ShellSnapshot | null) => {
-              if (snapshot === null || snapshot.snapshotSequence >= result.value.sequence) {
+              if (snapshot !== null && snapshot.snapshotSequence >= result.value.sequence) {
                 remove();
                 unsubscribe();
               }

@@ -85,6 +85,13 @@ const SNAPSHOT: OrchestrationV2ShellSnapshot = {
 
 const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (options?: {
   readonly loadEarlier?: () => Effect.Effect<ThreadHistoryController.ThreadHistoryLoadEarlierResult>;
+  readonly getThreadProjection?: (input: { readonly threadId: ThreadId }) => Effect.Effect<{
+    readonly messages: ReadonlyArray<{
+      readonly role: "user" | "assistant" | "system";
+      readonly text: string;
+      readonly attachments: ReadonlyArray<unknown>;
+    }>;
+  }>;
 }) {
   const requests = yield* Queue.unbounded<{
     command: OrchestrationV2Command;
@@ -104,6 +111,9 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
               yield* Queue.offer(requests, { command, reply });
               return yield* Deferred.await(reply);
             }),
+          ...(options?.getThreadProjection
+            ? { [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: options.getThreadProjection }
+            : {}),
         },
       } as unknown as RpcSession),
     ),
@@ -134,7 +144,9 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
       ),
     ),
   );
-  const snapshotAtom = Atom.family((_environmentId: EnvironmentId) => Atom.make(SNAPSHOT));
+  const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make<OrchestrationV2ShellSnapshot | null>(SNAPSHOT),
+  );
   const commands = createThreadEnvironmentAtoms(runtime, snapshotAtom);
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
@@ -466,5 +478,147 @@ describe("remote thread lifecycle commands", () => {
         expect(h.registry.get(h.visibleAtom)?.threads[0]?.pendingRuntimeRequest).toBeNull();
         expect(h.registry.get(h.snapshotAtom(ENVIRONMENT_ID))).toBe(stale);
       }),
+  );
+});
+
+describe("thread move commands", () => {
+  const TARGET_PROJECT_ID = ProjectId.make("project-target");
+  const TARGET_THREAD_ID = ThreadId.make("thread-target");
+
+  it.effect(
+    "dispatches moveToProject while readOpeningRequest is still pending on the same thread",
+    () =>
+      Effect.gen(function* () {
+        const projectionStarted = yield* Deferred.make<void>();
+        const projectionReply = yield* Deferred.make<{
+          readonly messages: ReadonlyArray<{
+            readonly role: "user" | "assistant" | "system";
+            readonly text: string;
+            readonly attachments: ReadonlyArray<unknown>;
+          }>;
+        }>();
+        const h = yield* makeHarness({
+          getThreadProjection: () =>
+            Deferred.succeed(projectionStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(projectionReply)),
+            ),
+        });
+        yield* Effect.addFinalizer(() => Deferred.succeed(projectionReply, { messages: [] }));
+
+        const opening = h.commands.readOpeningRequest.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID },
+        });
+        yield* Deferred.await(projectionStarted);
+
+        const move = h.commands.moveToProject.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: {
+            commandId: CommandId.make("move:concurrent"),
+            threadId: THREAD_ID,
+            targetProjectId: TARGET_PROJECT_ID,
+            targetThreadId: TARGET_THREAD_ID,
+            keepsThread: true,
+          },
+        });
+
+        const dispatched = yield* Queue.take(h.requests);
+        expect(dispatched.command.type).toBe("thread.move-to-project");
+        // Client-only keepsThread hint must never leak onto the wire command.
+        expect("keepsThread" in dispatched.command).toBe(false);
+
+        yield* Deferred.succeed(dispatched.reply, { sequence: 2 });
+        expect((yield* Effect.promise(() => move))._tag).toBe("Success");
+        yield* Deferred.succeed(projectionReply, {
+          messages: [{ role: "user", text: "Hello", attachments: [] }],
+        });
+        expect((yield* Effect.promise(() => opening))._tag).toBe("Success");
+      }),
+  );
+
+  it.effect(
+    "updates projectId immediately after confirmed in-place move and survives null reconnect snapshots",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const move = h.commands.moveToProject.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: {
+            commandId: CommandId.make("move:adopt"),
+            threadId: THREAD_ID,
+            targetProjectId: TARGET_PROJECT_ID,
+            targetThreadId: TARGET_THREAD_ID,
+            keepsThread: true,
+          },
+        });
+        const request = yield* Queue.take(h.requests);
+        // Must not change projectId before the server confirms the move.
+        expect(h.registry.get(h.visibleAtom)?.threads[0]?.projectId).toBe(
+          SNAPSHOT.threads[0]!.projectId,
+        );
+
+        yield* Deferred.succeed(request.reply, { sequence: 4 });
+        expect((yield* Effect.promise(() => move))._tag).toBe("Success");
+        // Immediately reflects target projectId even while snapshotSequence is still 1.
+        expect(h.registry.get(h.visibleAtom)?.threads[0]?.projectId).toBe(TARGET_PROJECT_ID);
+
+        // Transient null snapshot during WS reconnect followed by an older snapshot must not revert it.
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), null);
+        expect(h.registry.get(h.visibleAtom)).toBeNull();
+        const staleReconnect: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 2,
+        };
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), staleReconnect);
+        expect(h.registry.get(h.visibleAtom)?.threads[0]?.projectId).toBe(TARGET_PROJECT_ID);
+
+        // Authoritative snapshot at >= sequence clears the overlay cleanly.
+        const authoritative: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 4,
+          threads: [{ ...SNAPSHOT.threads[0]!, projectId: TARGET_PROJECT_ID }],
+        };
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), authoritative);
+        expect(h.registry.get(h.visibleAtom)).toBe(authoritative);
+      }),
+  );
+
+  it.effect("leaves projectId unchanged on restart moves and failed in-place moves", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const restartMove = h.commands.moveToProject.run(h.registry, {
+        environmentId: ENVIRONMENT_ID,
+        input: {
+          commandId: CommandId.make("move:restart"),
+          threadId: THREAD_ID,
+          targetProjectId: TARGET_PROJECT_ID,
+          targetThreadId: TARGET_THREAD_ID,
+          keepsThread: false,
+        },
+      });
+      const first = yield* Queue.take(h.requests);
+      yield* Deferred.succeed(first.reply, { sequence: 2 });
+      expect((yield* Effect.promise(() => restartMove))._tag).toBe("Success");
+      expect(h.registry.get(h.visibleAtom)?.threads[0]?.projectId).toBe(
+        SNAPSHOT.threads[0]!.projectId,
+      );
+
+      const failedAdopt = h.commands.moveToProject.run(h.registry, {
+        environmentId: ENVIRONMENT_ID,
+        input: {
+          commandId: CommandId.make("move:fail"),
+          threadId: THREAD_ID,
+          targetProjectId: TARGET_PROJECT_ID,
+          targetThreadId: TARGET_THREAD_ID,
+          keepsThread: true,
+        },
+      });
+      const second = yield* Queue.take(h.requests);
+      yield* Deferred.fail(second.reply, new Error("Project archived"));
+      expect((yield* Effect.promise(() => failedAdopt))._tag).toBe("Failure");
+      expect(h.registry.get(h.visibleAtom)?.threads[0]?.projectId).toBe(
+        SNAPSHOT.threads[0]!.projectId,
+      );
+    }),
   );
 });

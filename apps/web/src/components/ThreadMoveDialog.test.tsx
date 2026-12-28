@@ -1,0 +1,630 @@
+// @vitest-environment jsdom
+import { EnvironmentId, ProjectId, ThreadId } from "@specweave-studio/contracts";
+import type { ScopedThreadRef } from "@specweave-studio/contracts";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { requestThreadMove, ThreadMoveDialogHost } from "./ThreadMoveDialog";
+
+type MockProject = {
+  environmentId: EnvironmentId;
+  id: ProjectId;
+  title: string;
+  workspaceRoot: string | null;
+  faviconPath: string | null;
+  projectIcon:
+    | { kind: "lucide"; name: string; color?: string }
+    | { kind: "emoji"; emoji: string }
+    | { kind: "monogram"; text: string; color?: string }
+    | null;
+  workspaceSettings?: {
+    logicalProject?: {
+      id?: string;
+      title?: string;
+      members: ReadonlyArray<{ environmentId: EnvironmentId; projectId: ProjectId }>;
+    };
+  } | null;
+};
+
+type CommandResult =
+  | { _tag: "Success"; value: unknown }
+  | { _tag: "Failure"; cause: { _tag: "Fail"; error: Error } };
+
+const state = vi.hoisted(() => ({
+  projects: [] as MockProject[],
+  scratchRoot: "/Users/me/.specwithcode/m4/scratch" as string | null,
+  thread: null as null | {
+    environmentId: EnvironmentId;
+    id: ThreadId;
+    projectId: ProjectId;
+    title: string;
+    movedTo: null;
+    leftProject: null | { projectId: ProjectId; title: string };
+    runtime: null;
+  },
+  offline: false,
+  supportsListing: true,
+  readOpeningCalls: [] as unknown[],
+  moveCalls: [] as Array<{ environmentId: string; input: Record<string, unknown> }>,
+  readOpeningImpl: async (): Promise<CommandResult> => ({
+    _tag: "Success",
+    value: { text: "Original opening request", attachmentCount: 0 },
+  }),
+  moveImpl: async (): Promise<CommandResult> => ({
+    _tag: "Success",
+    value: { sequence: 42 },
+  }),
+  waitOutcome: "kept" as "kept" | "restarted" | null,
+  waitCalls: [] as Array<Record<string, unknown>>,
+  toasts: [] as Array<Record<string, unknown>>,
+  navigations: [] as Array<Record<string, unknown>>,
+  promptDrafts: [] as Array<{ ref: unknown; text: string }>,
+}));
+
+vi.mock("@tanstack/react-router", () => ({
+  useRouter: () => ({
+    navigate: async (args: Record<string, unknown>) => {
+      state.navigations.push(args);
+    },
+  }),
+}));
+
+vi.mock("../composerDraftStore", () => ({
+  useComposerDraftStore: {
+    getState: () => ({
+      setPrompt: (ref: unknown, text: string) => {
+        state.promptDrafts.push({ ref, text });
+      },
+    }),
+  },
+}));
+
+vi.mock("../state/entities", () => ({
+  readThreadShell: () => state.thread,
+  useProjects: () => state.projects,
+  useServerConfigs: () =>
+    new Map([
+      [
+        envId,
+        {
+          scratchWorkspaceRoot: state.scratchRoot,
+          environment: { capabilities: { threadMoveToChats: state.supportsListing } },
+        },
+      ],
+    ]),
+  waitForThreadMoveOutcome: async (input: Record<string, unknown>) => {
+    state.waitCalls.push(input);
+    return state.waitOutcome;
+  },
+}));
+
+vi.mock("../state/environments", () => ({
+  useEnvironment: () => ({ label: "m4" }),
+}));
+
+vi.mock("../studio/machineNickname", () => ({
+  useMachineNicknames: () => (_id: string, label?: string | null) => label ?? "m4",
+}));
+
+vi.mock("../studio/unreachableHosts", () => ({
+  useHostOffline: () => state.offline,
+}));
+
+vi.mock("../state/threads", () => ({
+  threadEnvironment: {
+    readOpeningRequest: "readOpeningRequest",
+    moveToProject: "moveToProject",
+  },
+}));
+
+const stableReadOpening = async (args: unknown) => {
+  state.readOpeningCalls.push(args);
+  return await state.readOpeningImpl();
+};
+const stableMoveToProject = async (args: {
+  environmentId: string;
+  input: Record<string, unknown>;
+}) => {
+  state.moveCalls.push(args);
+  return await state.moveImpl();
+};
+
+vi.mock("../state/use-orchestration-command", () => ({
+  useOrchestrationCommand: (command: string) =>
+    command === "readOpeningRequest" ? stableReadOpening : stableMoveToProject,
+}));
+
+vi.mock("@specweave-studio/client-runtime/state/runtime", () => ({
+  isAtomCommandInterrupted: () => false,
+  squashAtomCommandFailure: (result: { cause?: { error?: unknown } }) =>
+    result.cause?.error ?? new Error("Move failed"),
+}));
+
+vi.mock("./ProjectFavicon", () => ({
+  ProjectFavicon: ({ project }: { project: MockProject }) => (
+    <span
+      data-testid={`project-icon-${project.id}`}
+      data-icon-kind={project.projectIcon?.kind ?? "derived"}
+      data-icon-title={project.title}
+    >
+      {project.projectIcon?.kind === "emoji"
+        ? project.projectIcon.emoji
+        : project.projectIcon?.kind === "monogram"
+          ? project.projectIcon.text
+          : project.projectIcon?.kind === "lucide"
+            ? project.projectIcon.name
+            : project.title.slice(0, 2).toUpperCase()}
+    </span>
+  ),
+}));
+
+vi.mock("./ui/toast", () => ({
+  stackedThreadToast: (toast: Record<string, unknown>) => toast,
+  toastManager: {
+    add: (toast: Record<string, unknown>) => {
+      state.toasts.push(toast);
+    },
+  },
+}));
+
+const envId = EnvironmentId.make("env-m4");
+const remoteEnvId = EnvironmentId.make("env-m3");
+const scratchId = ProjectId.make("project-scratch");
+const specweaveId = ProjectId.make("project-specweave");
+const specweaveRemoteId = ProjectId.make("project-specweave-m3");
+const easychampId = ProjectId.make("project-easychamp");
+const northstarId = ProjectId.make("project-northstar");
+const threadRef: ScopedThreadRef = {
+  environmentId: envId,
+  threadId: ThreadId.make("thread-rea"),
+};
+
+let container: HTMLDivElement;
+let root: Root;
+
+function buildDefaultProjects(): MockProject[] {
+  const sharedLogical = {
+    id: "logical-specweave",
+    title: "SpecWeave",
+    members: [
+      { environmentId: envId, projectId: specweaveId },
+      { environmentId: remoteEnvId, projectId: specweaveRemoteId },
+    ],
+  };
+  return [
+    {
+      environmentId: envId,
+      id: scratchId,
+      title: "Scratch",
+      workspaceRoot: "/Users/me/.specwithcode/m4/scratch",
+      faviconPath: null,
+      projectIcon: null,
+      workspaceSettings: null,
+    },
+    {
+      environmentId: envId,
+      id: specweaveId,
+      title: "specweave-umb",
+      workspaceRoot: "/Users/me/Projects/specweave-umb",
+      faviconPath: null,
+      // No local icon: should borrow shared Lucide icon from linked m3 sibling.
+      projectIcon: null,
+      workspaceSettings: { logicalProject: sharedLogical },
+    },
+    {
+      environmentId: remoteEnvId,
+      id: specweaveRemoteId,
+      title: "specweave-umb",
+      workspaceRoot: "/Users/m3/Projects/specweave-umb",
+      faviconPath: null,
+      projectIcon: { kind: "lucide", name: "layers", color: "amber" },
+      workspaceSettings: { logicalProject: sharedLogical },
+    },
+    {
+      environmentId: envId,
+      id: easychampId,
+      title: "EasyChamp",
+      workspaceRoot: "/Users/me/Projects/easychamp",
+      faviconPath: null,
+      projectIcon: { kind: "emoji", emoji: "⚽" },
+      workspaceSettings: null,
+    },
+    {
+      environmentId: envId,
+      id: northstarId,
+      title: "Northstar Docs",
+      workspaceRoot: "/Users/me/Projects/northstar-site",
+      faviconPath: null,
+      // No custom icon at all: should render automatic derived icon.
+      projectIcon: null,
+      workspaceSettings: null,
+    },
+  ];
+}
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+  descriptor?.set?.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function keyDown(target: HTMLElement, init: KeyboardEventInit & { isComposing?: boolean }) {
+  const event = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    ...init,
+  });
+  if (init.isComposing) {
+    Object.defineProperty(event, "isComposing", { value: true });
+  }
+  target.dispatchEvent(event);
+  return event;
+}
+
+const getSearchInput = () => document.querySelector<HTMLInputElement>("input[role='combobox']");
+const getOptions = () => [...document.querySelectorAll<HTMLElement>("[role='option']")];
+const getButton = (pattern: RegExp) =>
+  [...document.querySelectorAll<HTMLButtonElement>("button")].find((btn) =>
+    pattern.test(btn.textContent ?? ""),
+  );
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  state.projects = buildDefaultProjects();
+  state.scratchRoot = "/Users/me/.specwithcode/m4/scratch";
+  state.thread = {
+    environmentId: envId,
+    id: threadRef.threadId,
+    projectId: scratchId,
+    title: "REA reverse engineering research",
+    movedTo: null,
+    leftProject: null,
+    runtime: null,
+  };
+  state.offline = false;
+  state.supportsListing = true;
+  state.readOpeningCalls = [];
+  state.moveCalls = [];
+  state.readOpeningImpl = async () => ({
+    _tag: "Success",
+    value: { text: "Original opening request", attachmentCount: 0 },
+  });
+  state.moveImpl = async () => ({
+    _tag: "Success",
+    value: { sequence: 42 },
+  });
+  state.waitOutcome = "kept";
+  state.waitCalls = [];
+  state.toasts = [];
+  state.navigations = [];
+  state.promptDrafts = [];
+
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  vi.useRealTimers();
+  await act(async () => {
+    root.unmount();
+  });
+  container.remove();
+  document.body.innerHTML = "";
+});
+
+describe("ThreadMoveDialog", () => {
+  it("renders real project icons including shared sibling icons and automatic derived fallbacks", async () => {
+    await act(async () => {
+      root.render(<ThreadMoveDialogHost />);
+    });
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+
+    const specIcon = document.querySelector(`[data-testid="project-icon-${specweaveId}"]`);
+    expect(specIcon?.getAttribute("data-icon-kind")).toBe("lucide");
+    expect(specIcon?.textContent).toBe("layers");
+    expect(specIcon?.getAttribute("data-icon-title")).toBe("specweave-umb");
+
+    const ecIcon = document.querySelector(`[data-testid="project-icon-${easychampId}"]`);
+    expect(ecIcon?.getAttribute("data-icon-kind")).toBe("emoji");
+    expect(ecIcon?.textContent).toBe("⚽");
+
+    const nsIcon = document.querySelector(`[data-testid="project-icon-${northstarId}"]`);
+    expect(nsIcon?.getAttribute("data-icon-kind")).toBe("derived");
+    expect(nsIcon?.textContent).toBe("NO");
+  });
+
+  it("skips readOpeningRequest for Chats in-place moves and runs it for project restarts", async () => {
+    await act(async () => {
+      root.render(<ThreadMoveDialogHost />);
+    });
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+    expect(state.readOpeningCalls).toHaveLength(0);
+
+    // Close and reopen for a thread currently belonging to EasyChamp (restart move).
+    await act(async () => {
+      getButton(/^Cancel$/)?.click();
+    });
+    state.thread = {
+      ...state.thread!,
+      projectId: easychampId,
+    };
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+    expect(state.readOpeningCalls).toHaveLength(1);
+  });
+
+  it("supports keyboard-only filtering, arrow/home/end navigation, IME guard, zero-match guard, and Enter submit in Chats mode", async () => {
+    await act(async () => {
+      root.render(<ThreadMoveDialogHost />);
+    });
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+
+    const input = getSearchInput()!;
+    expect(input).not.toBeNull();
+    expect(getOptions()).toHaveLength(3);
+
+    // Navigate with ArrowDown, End, Home, ArrowUp
+    await act(async () => {
+      keyDown(input, { key: "ArrowDown" });
+    });
+    expect(input.getAttribute("aria-activedescendant")).toContain(easychampId);
+
+    await act(async () => {
+      keyDown(input, { key: "End" });
+    });
+    expect(input.getAttribute("aria-activedescendant")).toContain(northstarId);
+
+    await act(async () => {
+      keyDown(input, { key: "Home" });
+    });
+    expect(input.getAttribute("aria-activedescendant")).toContain(specweaveId);
+
+    // IME composition Enter must not submit
+    await act(async () => {
+      keyDown(input, { key: "Enter", isComposing: true });
+    });
+    expect(state.moveCalls).toHaveLength(0);
+
+    // Zero matches: Enter must not submit; Clear search restores options
+    await act(async () => {
+      setInputValue(input, "no-such-project");
+    });
+    expect(getOptions()).toHaveLength(0);
+    await act(async () => {
+      keyDown(input, { key: "Enter" });
+    });
+    expect(state.moveCalls).toHaveLength(0);
+
+    await act(async () => {
+      getButton(/Clear search/)?.click();
+    });
+    expect(getOptions()).toHaveLength(3);
+
+    // Filter to Northstar by folder basename and submit with Enter
+    await act(async () => {
+      setInputValue(input, "northstar-site");
+    });
+    expect(getOptions()).toHaveLength(1);
+    await act(async () => {
+      keyDown(input, { key: "Enter" });
+    });
+
+    expect(state.moveCalls).toHaveLength(1);
+    expect(state.moveCalls[0]?.input).toMatchObject({
+      threadId: threadRef.threadId,
+      targetProjectId: northstarId,
+      keepsThread: true,
+    });
+    expect(state.waitCalls[0]).toMatchObject({ minSequence: 42 });
+    expect(state.toasts).toHaveLength(1);
+    expect(state.toasts[0]?.title).toBe("Moved to Northstar Docs");
+  });
+
+  it("selects without auto-submitting on Enter in project-to-project restart mode", async () => {
+    state.thread = {
+      ...state.thread!,
+      projectId: easychampId,
+    };
+    await act(async () => {
+      root.render(<ThreadMoveDialogHost />);
+    });
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+
+    const input = getSearchInput()!;
+    await act(async () => {
+      keyDown(input, { key: "ArrowDown" });
+    });
+    await act(async () => {
+      keyDown(input, { key: "Enter" });
+    });
+
+    expect(state.moveCalls).toHaveLength(0);
+    const selected = getOptions().find((el) => el.getAttribute("aria-selected") === "true");
+    expect(selected?.textContent).toContain("Northstar Docs");
+  });
+
+  it("closes on Escape and restores focus to a connected opener or fallback when opener unmounts", async () => {
+    const opener = document.createElement("button");
+    opener.textContent = "Move trigger";
+    document.body.append(opener);
+    opener.focus();
+
+    await act(async () => {
+      root.render(<ThreadMoveDialogHost />);
+    });
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+
+    const input = getSearchInput()!;
+    await act(async () => {
+      keyDown(input, { key: "Escape" });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(getSearchInput()).toBeNull();
+    expect(document.activeElement).toBe(opener);
+
+    // Now simulate a transient menu item opener that unmounts before Escape.
+    const breadcrumb = document.createElement("nav");
+    breadcrumb.setAttribute("aria-label", "Thread breadcrumb");
+    const breadcrumbBtn = document.createElement("button");
+    breadcrumbBtn.textContent = "Breadcrumb";
+    breadcrumb.append(breadcrumbBtn);
+    document.body.append(breadcrumb);
+
+    const transientItem = document.createElement("button");
+    transientItem.textContent = "Transient Menu Item";
+    document.body.append(transientItem);
+    transientItem.focus();
+
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+    transientItem.remove();
+
+    const reopenedInput = getSearchInput()!;
+    await act(async () => {
+      keyDown(reopenedInput, { key: "Escape" });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(document.activeElement).toBe(breadcrumbBtn);
+  });
+
+  it("shows a slow-move status banner after 2.5s, allows closing while moving, and still toasts on completion", async () => {
+    vi.useFakeTimers();
+    let resolveMove!: (result: CommandResult) => void;
+    state.moveImpl = () =>
+      new Promise<CommandResult>((resolve) => {
+        resolveMove = resolve;
+      });
+
+    await act(async () => {
+      root.render(<ThreadMoveDialogHost />);
+    });
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+
+    await act(async () => {
+      getOptions()[0]?.click();
+    });
+    await act(async () => {
+      getButton(/^Move to SpecWeave$/)?.click();
+    });
+
+    expect(getButton(/^Moving…$/)?.disabled).toBe(true);
+    expect(getButton(/^Cancel$/)?.disabled).toBe(true);
+    expect(document.querySelector("[role='status']")).toBeNull();
+
+    // Advance past 2.5s slow notice threshold
+    await act(async () => {
+      vi.advanceTimersByTime(2_600);
+    });
+
+    const status = document.querySelector("[role='status']");
+    expect(status?.textContent).toContain("Still moving to SpecWeave");
+    const closeBtn = getButton(/^Close$/);
+    expect(closeBtn?.disabled).toBe(false);
+
+    // Close dialog while move is still running in the background
+    await act(async () => {
+      closeBtn?.click();
+    });
+    expect(getSearchInput()).toBeNull();
+
+    // Server confirms later; toast still fires
+    await act(async () => {
+      resolveMove({ _tag: "Success", value: { sequence: 99 } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(state.toasts).toHaveLength(1);
+    expect(state.toasts[0]?.title).toBe("Moved to SpecWeave");
+  });
+
+  it("keeps the dialog open on error and retries with the exact same commandId", async () => {
+    let attempts = 0;
+    state.moveImpl = async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return {
+          _tag: "Failure",
+          cause: { _tag: "Fail", error: new Error("Host temporarily busy") },
+        };
+      }
+      return { _tag: "Success", value: { sequence: 55 } };
+    };
+
+    await act(async () => {
+      root.render(<ThreadMoveDialogHost />);
+    });
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+
+    await act(async () => {
+      getOptions()[0]?.click();
+    });
+    await act(async () => {
+      getButton(/^Move to SpecWeave$/)?.click();
+    });
+
+    const alert = document.querySelector("[role='alert']");
+    expect(alert?.textContent).toContain("Host temporarily busy");
+    expect(state.moveCalls).toHaveLength(1);
+    const firstCommandId = state.moveCalls[0]?.input.commandId;
+    expect(typeof firstCommandId).toBe("string");
+
+    // Retry sends the identical commandId
+    await act(async () => {
+      getButton(/^Retry move to SpecWeave$/)?.click();
+    });
+
+    expect(state.moveCalls).toHaveLength(2);
+    expect(state.moveCalls[1]?.input.commandId).toBe(firstCommandId);
+    expect(getSearchInput()).toBeNull();
+    expect(state.toasts).toHaveLength(1);
+  });
+
+  it("does not navigate blindly to a missing thread when a restart move wait times out", async () => {
+    state.thread = {
+      ...state.thread!,
+      projectId: easychampId,
+    };
+    state.waitOutcome = null;
+
+    await act(async () => {
+      root.render(<ThreadMoveDialogHost />);
+    });
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+
+    await act(async () => {
+      getOptions()[0]?.click();
+    });
+    await act(async () => {
+      getButton(/^Move to SpecWeave$/)?.click();
+    });
+
+    expect(state.navigations).toHaveLength(0);
+    expect(state.toasts).toHaveLength(1);
+    expect(state.toasts[0]?.description).toContain("once the host finishes syncing");
+  });
+});

@@ -28,6 +28,7 @@ import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
   environmentShell,
+  environmentSnapshotAtom,
   environmentShellReportsAtom,
   type EnvironmentShellReport,
 } from "./shell";
@@ -327,41 +328,91 @@ export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | 
   return appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
 }
 
-export function waitForThreadShell(ref: ScopedThreadRef, timeoutMs = 5_000): Promise<boolean> {
+export function waitForThreadShell(
+  ref: ScopedThreadRef,
+  timeoutMs = 5_000,
+  signal?: AbortSignal,
+): Promise<boolean> {
   return waitForAtomValue({
     registry: appAtomRegistry,
     atom: environmentThreadShells.threadShellAtom(ref),
     predicate: (thread) => thread !== null,
     timeoutMs,
+    signal,
   });
 }
 
 /**
  * What a project move did, read from what landed: the source thread now in the target
- * project (kept in place) or the new thread (restarted). Null when neither shows in time.
+ * project (kept in place) or the new thread (restarted). When `minSequence` is provided,
+ * also settles as soon as the host snapshot reaches that sequence. Null when neither
+ * shows in time or the wait is aborted.
  */
 export function waitForThreadMoveOutcome(input: {
   readonly source: ScopedThreadRef;
   readonly moved: ScopedThreadRef;
   readonly projectId: string;
+  readonly minSequence?: number;
   readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
 }): Promise<"kept" | "restarted" | null> {
+  const readCurrent = (): "kept" | "restarted" | null => {
+    if (readThreadShell(input.moved) !== null) return "restarted";
+    const source = readThreadShell(input.source);
+    if (source !== null && source.projectId === input.projectId) return "kept";
+    return null;
+  };
+  const immediate = readCurrent();
+  if (immediate !== null) return Promise.resolve(immediate);
+  if (input.signal?.aborted) return Promise.resolve(null);
+
   const timeoutMs = input.timeoutMs ?? 5_000;
-  const kept = waitForAtomValue({
-    registry: appAtomRegistry,
-    atom: environmentThreadShells.threadShellAtom(input.source),
-    predicate: (thread) => thread !== null && thread.projectId === input.projectId,
-    timeoutMs,
-  }).then((ok) => (ok ? ("kept" as const) : null));
-  const restarted = waitForThreadShell(input.moved, timeoutMs).then((ok) =>
-    ok ? ("restarted" as const) : null,
-  );
+  const controller = new AbortController();
+  const forwardAbort = () => controller.abort();
+  input.signal?.addEventListener("abort", forwardAbort, { once: true });
+
+  const waits: Array<Promise<"kept" | "restarted" | null>> = [
+    waitForAtomValue({
+      registry: appAtomRegistry,
+      atom: environmentThreadShells.threadShellAtom(input.source),
+      predicate: (thread) => thread !== null && thread.projectId === input.projectId,
+      timeoutMs,
+      signal: controller.signal,
+    }).then((ok) => (ok ? ("kept" as const) : null)),
+    waitForThreadShell(input.moved, timeoutMs, controller.signal).then((ok) =>
+      ok ? ("restarted" as const) : null,
+    ),
+  ];
+
+  if (input.minSequence !== undefined) {
+    const minSequence = input.minSequence;
+    waits.push(
+      waitForAtomValue({
+        registry: appAtomRegistry,
+        atom: environmentSnapshotAtom(input.source.environmentId),
+        predicate: (snapshot) => snapshot !== null && snapshot.snapshotSequence >= minSequence,
+        timeoutMs,
+        signal: controller.signal,
+      }).then((ok) => (ok ? readCurrent() : null)),
+    );
+  }
+
   return new Promise((resolve) => {
-    let pending = 2;
-    for (const outcome of [kept, restarted]) {
-      void outcome.then((value) => {
+    let settled = false;
+    let pending = waits.length;
+    const finish = (value: "kept" | "restarted" | null) => {
+      if (settled) return;
+      settled = true;
+      input.signal?.removeEventListener("abort", forwardAbort);
+      controller.abort();
+      resolve(value);
+    };
+    for (const wait of waits) {
+      void wait.then((value) => {
         pending -= 1;
-        if (value !== null || pending === 0) resolve(value);
+        if (value !== null || pending === 0) {
+          finish(value ?? readCurrent());
+        }
       });
     }
   });
