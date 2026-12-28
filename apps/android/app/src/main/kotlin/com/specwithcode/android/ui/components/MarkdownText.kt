@@ -42,7 +42,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.layout
@@ -193,28 +192,27 @@ private val CollapseFadeHeight = 64.dp
 /** The bottom stretch that is fully clear, so a line cut by the clip edge never shows. */
 private val CollapseClearHeight = 14.dp
 
+/** Steps in the fade, each a few dp tall: too small to see over text. */
+private const val CollapseFadeBands = 16
+
 /**
  * Fades out the last [CollapseFadeHeight] of what was drawn into [surface], as the iPhone's
  * `CollapseFade` mask. It paints the surface colour over the text rather than masking it, so no
  * offscreen layer or blend mode is needed.
+ *
+ * The fade is solid bands, not a gradient brush: with the gradient the API 35 CI emulator went
+ * offline in 4 of 5 runs, with the bands in none of 5.
  */
 private fun DrawScope.drawCollapseFade(surface: Color) {
     val fade = CollapseFadeHeight.toPx().coerceAtMost(size.height)
     val clear = CollapseClearHeight.toPx().coerceAtMost(fade)
     val top = size.height - fade
     val bottom = size.height - clear
-    drawRect(
-        brush = Brush.verticalGradient(
-            0f to surface.copy(alpha = 0f),
-            0.45f to surface.copy(alpha = 0.45f),
-            0.8f to surface.copy(alpha = 0.8f),
-            1f to surface,
-            startY = top,
-            endY = bottom,
-        ),
-        topLeft = Offset(0f, top),
-        size = Size(size.width, bottom - top),
-    )
+    val step = (bottom - top) / CollapseFadeBands
+    repeat(CollapseFadeBands) { band ->
+        val alpha = (band + 0.5f) / CollapseFadeBands
+        drawRect(surface.copy(alpha = alpha), topLeft = Offset(0f, top + band * step), size = Size(size.width, step))
+    }
     drawRect(surface, topLeft = Offset(0f, bottom), size = Size(size.width, clear))
 }
 
