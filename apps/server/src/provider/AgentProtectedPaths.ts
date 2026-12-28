@@ -15,7 +15,7 @@ import type * as Path from "effect/Path";
 
 import { serviceAppRoot, serviceHomesIn } from "../accountHome.ts";
 import type * as ServerConfig from "../config.ts";
-import { FLEET_CONFIG_FILE } from "../studioFleet.ts";
+import { FLEET_CONFIG_FILE, FLEET_WORK_FALLBACK_FILE } from "../studioFleet.ts";
 
 /**
  * Server files the agents the app launches must never open through the paths
@@ -68,8 +68,12 @@ const homeCredentialStores = (
     // (antigravityAuthSupport.ts).
     path.join(home.stateDir, "providers", "antigravity"),
   ],
-  // Management tokens for the owner's other machines.
-  files: [path.join(home.baseDir, FLEET_CONFIG_FILE)],
+  files: [
+    // Management tokens for the owner's other machines.
+    path.join(home.baseDir, FLEET_CONFIG_FILE),
+    // No secret, but it says where work for those machines may be sent.
+    path.join(home.baseDir, FLEET_WORK_FALLBACK_FILE),
+  ],
 });
 
 /** An extra account home's stores and its Electron profile (the desktop's accountProfilePath). */

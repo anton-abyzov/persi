@@ -392,6 +392,33 @@ Moving to another network needs nothing, and work already running there continue
 gets a new Tailscale name, make a new line on it and add that line on the sending machine. The
 machine keeps its name and permissions. A new line also renews the year.
 
+## Add a Tailscale fallback for agents
+
+Agents cannot reach a machine added over Persi alone while its Persi remote access is down. You can
+save its Tailscale address for them without a new line.
+
+1. Set up [Tailscale on both machines](#optional-tailscale-on-both-machines). The machine that does
+   the work must already publish Persi there: on it, `tailscale serve status` shows its
+   `https://….ts.net` address.
+2. On the machine that sends work, check the address. This changes nothing.
+
+   ```bash
+   persi fleet add-address <machine> https://<name>.ts.net --check
+   ```
+
+3. Run the same command without `--check` to save it. `persi fleet remove-address <machine>` undoes
+   it.
+
+The address is saved only if it answers with the ID already saved for that machine, and no access
+key is sent during the check. Persi goes first. Agents use the fallback for the work you already
+allowed there: threads, copying files and projects, routines and the Chrome paired on that machine.
+This keeps working while Persi remote access is off on that machine. To stop it, remove the address
+or stop their access.
+
+Browsers, phones, updates, thread moves, handoffs, project sync and **Settings > Machines** do not
+use it, so that page and `persi fleet list` can still show the machine as unreachable. To give them
+Tailscale too, add a new line.
+
 ## Projects in an umbrella folder
 
 A project folder can hold several separate repositories and needs no Git remote of its own. When you

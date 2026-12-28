@@ -39,6 +39,11 @@ import { readFile } from "node:fs/promises";
 import { fleetProbeFetch, probeFleetList, renderFleetTable } from "../fleet/fleetListTable.ts";
 import { makeFleetLink } from "../fleet/fleetTransport.ts";
 import {
+  addFleetWorkFallback,
+  FleetWorkFallbackError,
+  removeFleetWorkFallbackOf,
+} from "../fleet/fleetWorkFallback.ts";
+import {
   StudioFleetDiskRoomFullRead,
   StudioFleetUpdateVersion,
 } from "@specweave-studio/contracts/studioFleet";
@@ -91,7 +96,9 @@ export class FleetCommandError extends Schema.TaggedError<FleetCommandError>()(
 const fleetFailure = (error: unknown) =>
   new FleetCommandError({
     detail:
-      error instanceof FleetJoinError || error instanceof FleetError
+      error instanceof FleetJoinError ||
+      error instanceof FleetError ||
+      error instanceof FleetWorkFallbackError
         ? error.message
         : "The private machine list could not be changed.",
   });
@@ -312,6 +319,76 @@ const addCommand = Command.make("add", {
             : "Browsers add the new address on their own. Workers already allowed there carry over the next time a coordinator uses them.",
           "",
         ].join("\n"),
+      );
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+  ),
+);
+
+const addAddressCommand = Command.make("add-address", {
+  baseDir: baseDirFlag,
+  check: Flag.Boolean("check").pipe(
+    Flag.withDescription("Check that the address can be saved, and change nothing."),
+    Flag.withDefault(false),
+  ),
+  machine: Argument.String("machine").pipe(
+    Argument.withDescription("The machine's id or name, as `fleet list` shows it."),
+  ),
+  address: Argument.String("address").pipe(
+    Argument.withDescription("Its Tailscale address, such as https://studio-mac.example.ts.net."),
+  ),
+}).pipe(
+  Command.withDescription(
+    "On the primary machine: save a Tailscale address that agents here fall back to when a machine added over Persi does not answer there. Browsers and phones do not use it, and no access changes.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const baseDir = yield* resolveFleetBaseDir(flags.baseDir);
+      const added = yield* Effect.tryPromise({
+        try: () =>
+          addFleetWorkFallback({
+            baseDir,
+            machine: flags.machine,
+            address: flags.address,
+            check: flags.check,
+            link: makeFleetLink({ fetch: globalThis.fetch, baseDir }),
+          }),
+        catch: fleetFailure,
+      });
+      yield* Console.log(
+        [
+          `${added.tailscaleUrl} answers as ${added.label} (${added.environmentId}).`,
+          added.change === "checked"
+            ? "It can be saved. Nothing was changed."
+            : added.change === "unchanged"
+              ? "It was already saved. Nothing was changed."
+              : `Saved. Agents here use it when ${added.label} does not answer over Persi. Remove it with \`${cliName()} fleet remove-address ${added.id}\`.`,
+          "",
+        ].join("\n"),
+      );
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+  ),
+);
+
+const removeAddressCommand = Command.make("remove-address", {
+  baseDir: baseDirFlag,
+  machine: Argument.String("machine").pipe(
+    Argument.withDescription("The machine's id or name, as `fleet list` shows it."),
+  ),
+}).pipe(
+  Command.withDescription(
+    "On the primary machine: forget the address `add-address` saved. The machine and its access stay.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const baseDir = yield* resolveFleetBaseDir(flags.baseDir);
+      const { label, removed } = yield* Effect.tryPromise({
+        try: () => removeFleetWorkFallbackOf(baseDir, flags.machine),
+        catch: fleetFailure,
+      });
+      yield* Console.log(
+        removed
+          ? `Removed the Tailscale address saved for ${label}.\n`
+          : `No Tailscale address was saved for ${label}. Nothing was changed.\n`,
       );
     }).pipe(Effect.provide(FetchHttpClient.layer)),
   ),
@@ -972,6 +1049,8 @@ export const fleetCommand = Command.make("fleet").pipe(
   Command.withSubcommands([
     inviteCommand,
     addCommand,
+    addAddressCommand,
+    removeAddressCommand,
     listCommand,
     removeCommand,
     updateCommand,
