@@ -17,7 +17,7 @@ const MAX_TAKEOVER_TOKENS = 16;
 
 /**
  * Priority tier of a proven viewer on this host (2090):
- * - 0: unapproved, first-use, or one-time view (`allowed_once`)
+ * - 0: unapproved, first-use, or one-time view (`allowed_once`, unless live with a stored control grant)
  * - 1: permanent view grant (without control)
  * - 2: permanent control grant (unlock/login grants add lock/login ability, not extra priority)
  */

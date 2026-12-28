@@ -116,6 +116,7 @@ const ALLOWED: ReadonlyArray<{ readonly file: string; readonly text: string }> =
   { file: "apps/desktop/src/screenShare/screenShareSession.deps.ts", text: '"lock"' },
   { file: "apps/desktop/src/screenShare/screenShareSession.deps.ts", text: '"unlock"' },
   { file: "apps/desktop/src/screenShare/screenShareSession.logic.ts", text: '"lock"' },
+  { file: "apps/desktop/src/screenShare/screenShareSlot.logic.ts", text: '"lock"' },
   // The update check's reason after an Electron "unlock-screen" event.
   { file: "apps/desktop/src/app/DesktopApp.ts", text: '"unlock"' },
   // Saved project icon names, drawn as a lightbulb, a CPU and a shield.
