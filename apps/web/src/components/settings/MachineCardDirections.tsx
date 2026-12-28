@@ -393,14 +393,14 @@ export function WorkerAccessSelect({
       }}
     >
       <SelectTrigger size="xs" className="w-auto min-w-0" aria-label={label}>
-        <SelectValue>{tx(chosen?.label ?? "Allowed")}</SelectValue>
+        <SelectValue>{chosen?.label ?? tx("Allowed")}</SelectValue>
       </SelectTrigger>
       <SelectPopup align="start" alignItemWithTrigger={false}>
         <SelectGroup>
           <SelectGroupLabel>{tx("Most access a worker gets")}</SelectGroupLabel>
           {FLEET_WORKER_ACCESS_CHOICES.map((choice) => (
             <SelectItem key={choice.value} value={choice.value}>
-              {tx(choice.label)}
+              {choice.label}
             </SelectItem>
           ))}
         </SelectGroup>

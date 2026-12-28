@@ -1,6 +1,6 @@
 /**
  * The two direction lines on a machine card, each one sentence naming both machines,
- * with at most one action: "m4 can start work on linux-mini · All projects · until Nov 20 · Stop".
+ * with at most one action: "Studio Mac can start work on Work laptop · All projects · until Nov 20 · Stop".
  * An allowed outgoing line carries its access level instead: a pick is a draft until
  * Change access is pressed, and a grant that cannot renew offers Extend. A stopped or ended
  * direction says what happened and offers the one action that undoes it. A direction this

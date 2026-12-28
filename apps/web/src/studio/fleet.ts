@@ -371,6 +371,17 @@ export function fleetAddFailureMessage(cause: Cause.Cause<unknown>): string {
   );
 }
 
+/** Why Allow was refused, in the server's words: a second change within a minute has to wait. */
+export function allowWorkersFailureMessage(cause: Cause.Cause<unknown>): string {
+  return (
+    messageOfDeclared(cause, [
+      "EnvironmentHttpBadRequestError",
+      "EnvironmentHttpForbiddenError",
+      "EnvironmentHttpInternalServerError",
+    ]) ?? "Could not allow workers on this machine. Refresh, then retry."
+  );
+}
+
 // The older build's own words, under the earlier name it carried.
 const OLD_BUILD_ACCOUNT_JOIN_REFUSAL =
   "Only a sign-in through this machine's own SpecWithCode Connect account";
@@ -460,15 +471,7 @@ export async function allowStudioFleetWorkers(
     reportDefect: false,
   });
   appAtomRegistry.refresh(fleetAtom(environmentId));
-  if (result._tag === "Failure")
-    // The server says when to press again: a second change within a minute is refused.
-    throw new Error(
-      messageOfDeclared(result.cause, [
-        "EnvironmentHttpBadRequestError",
-        "EnvironmentHttpForbiddenError",
-        "EnvironmentHttpInternalServerError",
-      ]) ?? "Could not allow workers on this machine. Refresh, then retry.",
-    );
+  if (result._tag === "Failure") throw new Error(allowWorkersFailureMessage(result.cause));
   return result.value;
 }
 

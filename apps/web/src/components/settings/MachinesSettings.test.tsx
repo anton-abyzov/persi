@@ -656,6 +656,7 @@ describe("the access level on the outgoing line", () => {
   });
   const mount = async (line: OutgoingAccessLine | null) => {
     setUp();
+    runtime.nicknames = { [m4]: "Studio Mac", [m3]: "Work laptop" };
     runtime.fleet = {
       ...(runtime.fleet as object),
       snapshot: { ...snapshot, machines: [snapshot.machines[0]!] },
@@ -666,7 +667,7 @@ describe("the access level on the outgoing line", () => {
     document.body.append(container);
     const root = createRoot(container);
     await act(async () => root.render(<OpenCardsPanel />));
-    const card = container.querySelector<HTMLElement>('li[aria-label="MacBook Pro"]')!;
+    const card = container.querySelector<HTMLElement>('li[aria-label="Work laptop"]')!;
     return {
       card,
       outgoing: card.querySelector<HTMLElement>('[data-direction="outgoing"]')!,
@@ -677,14 +678,16 @@ describe("the access level on the outgoing line", () => {
     };
   };
   const level = (row: HTMLElement) =>
-    row.querySelector<HTMLButtonElement>('[aria-label="Most access for agents from M4MAX"]');
+    row.querySelector<HTMLButtonElement>('[aria-label="Most access for agents from Studio Mac"]');
 
   it("carries the level, the end date and Extend, and nothing opens the panel", async () => {
     const line = access();
     const { card, outgoing, done } = await mount(line);
     expect(outgoing.dataset.directionAllowed).toBe("yes");
     expect(level(outgoing)!.textContent).toBe("Auto");
-    expect(outgoing.textContent).toMatch(/Ends January 2\d\. M4MAX cannot renew it by itself\./u);
+    expect(outgoing.textContent).toMatch(
+      /Ends January 2\d\. Studio Mac cannot renew it by itself\./u,
+    );
     const extend = outgoing.querySelector<HTMLButtonElement>('[data-direction-action="extend"]')!;
     expect(extend.textContent).toBe("Extend");
     await act(async () => extend.click());
@@ -702,8 +705,8 @@ describe("the access level on the outgoing line", () => {
       }),
     );
     expect(level(outgoing)!.textContent).toBe("Full access");
-    const code = outgoing.querySelector('[aria-label="Pairing code made on MacBook Pro"]')!;
-    expect(code.getAttribute("placeholder")).toBe("Code made on MacBook Pro for this machine");
+    const code = outgoing.querySelector('[aria-label="Pairing code made on Work laptop"]')!;
+    expect(code.getAttribute("placeholder")).toBe("Code made on Work laptop for this machine");
     const change = outgoing.querySelector<HTMLButtonElement>(
       '[data-direction-action="change-access"]',
     )!;
@@ -729,7 +732,7 @@ describe("the access level on the outgoing line", () => {
   it("says the level in words on a card without controls", async () => {
     const { outgoing, done } = await mount(null);
     expect(outgoing.textContent).toBe(
-      "M4MAX can start work on MacBook Pro · Auto · renews by itself",
+      "Studio Mac can start work on Work laptop · Auto · renews by itself",
     );
     expect(outgoing.querySelector("button")).toBeNull();
     await done();

@@ -155,12 +155,12 @@ describe("outgoingLine", () => {
   });
 
   const line = (workers: MachineWorkerGrant | null, canSetUp: boolean, levelOnLine = false) =>
-    outgoingLine({ there: "m4", here: "linux-mini", workers, canSetUp, levelOnLine });
+    outgoingLine({ there: "Work laptop", here: "Studio Mac", workers, canSetUp, levelOnLine });
 
   it("names the access this machine has there, or leaves it to the control on the line", () => {
     expect(line(workers("allowed"), true)).toEqual({
       allowed: true,
-      sentence: "linux-mini can start work on m4",
+      sentence: "Studio Mac can start work on Work laptop",
       facts: ["Full access", "renews by itself"],
       note: null,
       action: null,
@@ -176,7 +176,7 @@ describe("outgoingLine", () => {
     });
     expect(line(workers("allowed", { renewable: false, expiresAt }), true, true)).toMatchObject({
       facts: [],
-      note: `Ends ${date}. linux-mini cannot renew it by itself.`,
+      note: `Ends ${date}. Studio Mac cannot renew it by itself.`,
     });
     expect(line(workers("allowed", { expiresAt }), true, true).note).toBeNull();
     expect(line(workers("allowed", { renewable: false }), true)).toMatchObject({
@@ -187,16 +187,16 @@ describe("outgoingLine", () => {
 
   it("says Not set up with Set up…, and who stopped it", () => {
     expect(line(null, true)).toMatchObject({
-      sentence: "linux-mini can't start work on m4",
+      sentence: "Studio Mac can't start work on Work laptop",
       facts: ["Not set up"],
       action: "set-up",
     });
     expect(line(workers("not-allowed", { status: "not_allowed" }), false)).toMatchObject({
-      note: "m4 has not allowed it yet.",
+      note: "Work laptop has not allowed it yet.",
       action: null,
     });
     expect(line(workers("not-allowed", { status: "revoked" }), false)).toMatchObject({
-      note: "m4 stopped it.",
+      note: "Work laptop stopped it.",
       action: null,
     });
     expect(line(workers("not-allowed", { status: "allowed" }), false)).toMatchObject({
@@ -212,8 +212,8 @@ describe("outgoingLine", () => {
   it("says where to allow it, with no button, when this app cannot set it up", () => {
     expect(line(null, false)).toEqual({
       allowed: false,
-      sentence: "linux-mini can't start work on m4",
-      facts: ["Allow it on m4 in Settings > Machines"],
+      sentence: "Studio Mac can't start work on Work laptop",
+      facts: ["Allow it on Work laptop in Settings > Machines"],
       note: null,
       action: null,
     });
