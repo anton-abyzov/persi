@@ -47,6 +47,22 @@ other one. If either machine has ever held an OpenAI key for live voice, first r
 [what pairing does to it](#the-openai-key-for-live-voice). Then choose **Set up…** on that
 machine's card, then **Add** and **Allow**.
 
+### Change or extend the access
+
+Once Studio Mac allows Work Laptop, its card on Work Laptop has the access on the line "Work Laptop
+can start work on Studio Mac".
+
+- **Change it.** Pick another access in that list, then choose **Change access**. Nothing changes
+  until you do.
+- **Extend it.** When Work Laptop cannot renew the access by itself, the line shows the day it ends.
+  Choose **Extend** to allow it again at the same access.
+- **If it asks for a code**, Work Laptop cannot renew its access by itself any more. Without a code
+  from Studio Mac, choose Work Laptop again there, under **Let another of your machines run work
+  here**.
+
+You need **Manage access** on Work Laptop to change it. If a change does not take, the line says why
+and shows the access still in force.
+
 ### What Allow gives
 
 - **Work.** The other machine's agents may start threads here, up to the access you chose, until you
@@ -85,10 +101,10 @@ Agents start work in a project folder on the other machine, so it needs a copy o
 1. On the sending machine, open the project and open the machine menu in the message box.
 2. Choose **Add to another machine…** and follow
    [Copy a project to another machine](./moving-a-project.md).
-3. In **Settings > Machines**, open **Connection details** from the **…** menu of the machine's
-   card, then choose **Check readiness**.
+3. In **Settings > Machines**, open **Set up and repair** on the machine's card, then choose
+   **Check readiness**.
 4. Fix what it names. **Machine basics** covers Git, Node.js, SpecWeave and the GitHub CLI.
-   **Provision** installs missing tools: see [Provision a machine](./provision-a-machine.md).
+   **Install tools** installs what is missing: see [Provision a machine](./provision-a-machine.md).
 5. Sign in to the agents on that machine. Each machine keeps its own sign-ins.
 
 In a new chat, choose the machine under **Run on**. To choose where a project's workers go by
@@ -106,9 +122,25 @@ a [background service](./background-service.md).
 
 ### Open its terminal
 
-In the machine's **Connection details**, choose **Terminal on Studio Mac**. It opens a shell in that
+Open **Set up and repair** on the machine's card and choose **Terminal**. It opens a shell in that
 machine's home folder over the connection you already have. Your connection needs terminal access
 there. **Close terminal** ends it.
+
+### What is on a machine's card
+
+A folded card shows the machine's name and status, how many projects it has and who can start work
+where. The arrow opens it:
+
+- **Two work lines**, one for each direction, with **Stop** or **Allow…** on one and the access on
+  the other.
+- **A screen line** while the machine is connected. It says whether you can view its screen and, if
+  not, what is missing. See [Use your computer's screen](./shared-desktop.md#use-it).
+- **Set up and repair**, closed at first: **Check readiness**, **Install tools** and **Terminal**,
+  the address the machine was last reached at, and how many providers are signed in there.
+- **Projects** on that machine.
+
+The **…** menu at the top has **Rename…**, **Stop Work Laptop's workers on Studio Mac** and
+**Remove machine**. It is the card's only menu.
 
 ### See it in this app and give it a name
 
@@ -175,7 +207,8 @@ run work here** there. Each machine has a row with a summary, a time limit, **St
   thread's open questions, and a thread whose queue is held (for example by **Stop**) takes no
   message from them until someone continues it here. A thread that gets a message keeps its own access level and is not
   ended by **Stop**.
-- **Access:** the most its threads may do. The sending machine chooses it; here you only see it.
+- **Access:** the most its threads may do. The sending machine
+  [chooses it on its card](#change-or-extend-the-access); here you only see it.
 
 **Stop** refuses new work at once. Threads it already started here stop after 2 minutes. Their
 worktrees, changes and history stay. **Allow again** lets it back in. The **Allow…** button on a
@@ -187,18 +220,18 @@ allows this one. Any other return to a machine it already passed through is refu
 
 ## Stop or remove a machine
 
-| To stop                              | Do this                                                                                                                |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| New work there, but keep your access | On its card open **Connection details**, then **Stop workers** in the **…** menu. Work already running there continues |
-| Another machine starting work here   | **Stop** under **Settings > Machines > Who can run work here**                                                         |
-| Using it at all                      | **Remove machine**, see below                                                                                          |
-| One app or phone seeing it           | **Settings > Machines > Advanced > Saved connections**, then **Remove from this device…**                              |
-| Its public Persi address             | Turn off **Persi remote access** on that machine                                                                       |
+| To stop                              | Do this                                                                                                          |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| New work there, but keep your access | **Stop Work Laptop's workers on Studio Mac** in the **…** menu of its card. Work already running there continues |
+| Another machine starting work here   | **Stop** under **Settings > Machines > Who can run work here**                                                   |
+| Using it at all                      | **Remove machine**, see below                                                                                    |
+| One app or phone seeing it           | **Settings > Machines > Advanced > Saved connections**, then **Remove from this device…**                        |
+| Its public Persi address             | Turn off **Persi remote access** on that machine                                                                 |
 
 ### Remove a machine
 
-On the machine that sends work, open **Connection details** on its card, then choose **Remove
-machine** in the **…** menu. In a terminal, run `persi fleet remove <name>`.
+On the machine that sends work, choose **Remove machine** in the **…** menu of the other machine's
+card. In a terminal, run `persi fleet remove <name>`.
 
 Persi first gives up its key and its permission on the other machine. Threads already running there
 keep running. If that machine is off, it is still removed here, and Persi says what stays valid

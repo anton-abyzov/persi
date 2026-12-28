@@ -3818,7 +3818,7 @@
       "name": "Terminal on another machine",
       "benefit": "Open a shell on a linked computer inside Persi, without setting up SSH.",
       "area": "your-machines-and-remote-access",
-      "where": "Settings > Machines > Other machines > a machine's card > ⋯ > Connection details > Terminal on <machine>",
+      "where": "Settings > Machines > Other machines > a machine's card > Set up and repair > Terminal",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "add-a-machine#open-its-terminal"
     },
@@ -3827,7 +3827,7 @@
       "name": "Check readiness",
       "benefit": "See what a computer still needs before agents can work on it: sign-ins, Git, GitHub and command-line tools.",
       "area": "your-machines-and-remote-access",
-      "where": "Settings > Machines > Other machines > a machine's card > ⋯ > Connection details > Check readiness",
+      "where": "Settings > Machines > Other machines > a machine's card > Set up and repair > Check readiness",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "add-a-machine#give-it-a-project-and-check-it"
     },
@@ -3836,7 +3836,7 @@
       "name": "Remove a machine",
       "benefit": "Unlink a computer you no longer use. An old record left by a computer you set up again can be cleared too.",
       "area": "your-machines-and-remote-access",
-      "where": "Settings > Machines > Other machines > a machine's card > ⋯ > Connection details > ⋯ > Remove machine; phone: a machine's page > Remove machine; Terminal: persi fleet remove <machine>",
+      "where": "Settings > Machines > Other machines > a machine's card > ⋯ > Remove machine; phone: a machine's page > Remove machine; Terminal: persi fleet remove <machine>",
       "platforms": ["mac", "windows", "linux", "web", "ios", "android"],
       "guide": "add-a-machine#remove-a-machine"
     },
@@ -3959,7 +3959,7 @@
       "name": "Provision a machine",
       "benefit": "Checks a Mac or Linux computer, installs the tools it is missing where it can, and shows what needs your help, such as Git on a Mac.",
       "area": "your-machines-and-remote-access",
-      "where": "Settings > Machines > Other machines > a machine's card > ⋯ > Connection details > Provision; Terminal: persi provision",
+      "where": "Settings > Machines > Other machines > a machine's card > Set up and repair > Install tools; Terminal: persi provision",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "provision-a-machine"
     },
@@ -4131,7 +4131,7 @@
       "name": "Remind a machine to set up screen sharing",
       "benefit": "See what another computer still needs for screen sharing and leave a reminder in Persi there, then see whether it was seen.",
       "area": "your-machines-and-remote-access",
-      "where": "Settings > Machines > Other machines > a machine's card > Remind me on <machine> (shown when something is missing)",
+      "where": "Settings > Machines > Other machines > a machine's card > the arrow that opens it > Remind me on <machine> (shown when something is missing)",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "shared-desktop#use-it"
     },

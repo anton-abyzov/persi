@@ -1954,9 +1954,7 @@ export const ja: PhraseCatalog = {
   "Could not read who can run work here. Refresh to retry.":
     "ここで作業を実行できるユーザーを読み取れませんでした。更新して再試行してください。",
   "Checking who can run work here…": "ここで作業を実行できるユーザーを確認しています…",
-  "Checking your machines…": "マシンを確認しています…",
   "No machines yet.": "マシンはまだありません。",
-  "Advanced connection settings": "接続の詳細設定",
   "also on {value}": "{value} にもあり",
   "also on": "ほかにもあり:",
   "Same account on {value}": "{value} でも同じアカウント",
@@ -4433,8 +4431,6 @@ export const ja: PhraseCatalog = {
   "Turn on Network access": "ネットワークアクセスをオンにする",
   "Your phone needs an address for this computer. Turn on one of these first:":
     "スマートフォンにはこのコンピューターのアドレスが必要です。先にどちらかをオンにしてください：",
-  "Add a machine, manage its routes and allow or stop workers in {link}. Machines that may run work here are under Who can run work here. To disconnect one, use its card there: Remove machine stops agents here from using it, and Remove under Saved connections stops this app seeing it.":
-    "マシンの追加、ルートの管理、ワーカーの許可と停止は {link} で行えます。ここで作業を実行できるマシンは「ここで作業を実行できるユーザー」にあります。接続を解除するには、そこにあるカードを使います。「マシンを削除」を選ぶと、ここのエージェントがそのマシンを使えなくなり、「保存済みの接続」の「削除」を選ぶと、このアプリからそのマシンが見えなくなります。",
   "Projects and accounts on this machine": "このマシンのプロジェクトとアカウント",
   "Activity for phone notifications": "スマートフォン通知用のアクティビティ",
   "Machine icon": "マシンのアイコン",
@@ -4778,7 +4774,6 @@ export const ja: PhraseCatalog = {
     "上のそのマシンのカードで、ここのエージェントがそのマシンで作業を開始する行の「許可」を選んでください。",
   Chosen: "選択済み",
   "Chosen projects": "選択したプロジェクト",
-  "Connection details": "接続の詳細",
   "Connects this app to your machines that answer, so their projects show here. Off: you connect each one yourself. Changes no permissions. This device only.":
     "応答するあなたのマシンにこのアプリを接続し、そのプロジェクトをここに表示します。オフ: 各マシンに自分で接続します。権限は変わりません。このデバイスのみ。",
   "Could not open {label} through Persi. Check that it is online, then choose it again.":
@@ -4791,7 +4786,6 @@ export const ja: PhraseCatalog = {
     "期限切れ: そのマシンでもう一度ワーカーを許可する必要があります",
   Filter: "フィルター",
   "Filter: {label}": "フィルター: {label}",
-  "Its app sees this machine": "そのアプリからこのマシンが見える",
   "Its work may use any sign-in on this machine.":
     "その作業は、このマシンのどのサインインでも使えます。",
   "Its work may use no sign-in here, so every launch is refused.":
@@ -4834,8 +4828,6 @@ export const ja: PhraseCatalog = {
   "No sign-ins on this machine yet. Add one under Settings > Providers.":
     "このマシンにはまだサインインがありません。設定 > プロバイダー で追加してください。",
   "No sign-ins: every launch is refused": "サインインなし: すべての起動が拒否されます",
-  "No. To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "いいえ。{machineLabel} からこのマシンのプロジェクトを開くには、ここで 1 回限りのリンクを作成し、そちらで開いてください。",
   "Not set up yet.": "まだ設定されていません。",
   "Nothing allowed yet: tick a project or pick All projects":
     "まだ何も許可されていません: プロジェクトにチェックを入れるか、「すべてのプロジェクト」を選んでください",
@@ -5216,7 +5208,6 @@ export const ja: PhraseCatalog = {
   "Change…": "変更…",
   "Allow {there} to start work here for": "{there} にここで作業の開始を許可する期間",
   "More for {machine}": "{machine} のその他",
-  "Hide connection details": "接続の詳細を隠す",
   "Let {thereLabel} start work here": "{thereLabel} にここで作業を開始させる",
   "Allow {there} to start work here": "{there} にここで作業の開始を許可",
   "Stop {there} starting work here": "{there} によるここでの作業開始を停止",
@@ -6066,10 +6057,15 @@ export const ja: PhraseCatalog = {
   "{from} can't start work on {to}": "{from} は {to} で作業を開始できません",
   "Allow it on {there} in Settings > Machines": "{there} の 設定 > マシン で許可してください",
   "Set up {here} to start work on {there}": "{here} が {there} で作業を開始できるよう設定",
-  "Change what {here} may do on {there}": "{here} が {there} でできることを変更",
+  "Ends {date}. {here} cannot renew it by itself.":
+    "{date} に終了します。{here} だけでは更新できません。",
+  Extend: "延長",
+  "Extend {here}'s access to {there}": "{here} の {there} へのアクセスを延長",
+  "Pairing code made on {there}": "{there} で作成したペアリングコード",
+  "Code made on {there} for this machine": "{there} でこのマシン用に作成したコード",
   "Only on {machine}": "{machine} のみ",
-  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access {there} allows.":
-    "{there} は {here} で作業を開始できます: {there} のエージェントは {here} のプロジェクトでスレッドを開始できます。停止すると新しい作業はすぐに拒否され、実行中のスレッドは 2 分後に停止します。{here} は {there} で作業を開始できます: {here} のエージェントは {there} が許可するアクセスの範囲で、そこでスレッドを開始できます。",
+  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
+    "{there} は {here} で作業を開始できます: {there} のエージェントは {here} のプロジェクトでスレッドを開始できます。停止すると新しい作業はすぐに拒否され、実行中のスレッドは 2 分後に停止します。{here} は {there} で作業を開始できます: {here} のエージェントは その行で選んだアクセスの範囲で、そこでスレッドを開始できます。アクセスはどちらのマシンでも選べます。",
   "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
     "許可できるのは {machineLabel} だけです。{machineLabel} で 設定 > マシン を開き、{hereLabel} のカードを探してください。「接続」が表示されていれば先に接続し、それから「許可…」を選んでください。",
   "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":
@@ -6289,6 +6285,9 @@ export const ja: PhraseCatalog = {
   "Existing copies on {machine} have not been checked yet.":
     "{machine} 上の既存のコピーはまだ確認されていません。",
   "Screen sharing:": "画面共有:",
+  "View screen": "画面を表示",
+  "Screen is off": "画面共有はオフ",
+  "Can't view yet": "まだ表示できません",
   "You can't view {machine}'s screen yet": "{machine} の画面はまだ表示できません",
   "Remind me on {machine}": "{machine} でリマインド",
   "Screen sharing is off there. It is turned on at {machine}, with Touch ID or the password.":
@@ -6342,4 +6341,56 @@ export const ja: PhraseCatalog = {
   "Turn on…": "オンにする…",
   "Open Screen sharing": "画面共有を開く",
   "{device} wants to control this Mac": "{device} がこの Mac を操作しようとしています",
+  "Set up and repair": "セットアップと修復",
+  "Tools on {machine}": "{machine} のツール",
+  "Install tools": "ツールをインストール",
+  Terminal: "ターミナル",
+  "This app reaches {machine} at an address this machine's list does not have, so its tools are hidden.":
+    "このアプリは、このマシンのリストにないアドレスで {machine} に接続しているため、ツールは表示されません。",
+  "Choose {action} on this card to add the listed address.":
+    "このカードで「{action}」を選ぶと、リストのアドレスが追加されます。",
+  "Reached through Persi": "Persi 経由で接続",
+  "Reached through Tailscale": "Tailscale 経由で接続",
+  "Reached at": "接続先",
+  "Last address": "最後のアドレス",
+  "The address {here}'s server has for it. This window may use another.":
+    "{here} のサーバーが持っているアドレスです。このウィンドウは別のアドレスを使うことがあります。",
+  "Through {machine}, port {port}": "{machine} 経由、ポート {port}",
+  "Copy address {host}": "アドレス {host} をコピー",
+  "Accounts on {machine}": "{machine} のアカウント",
+  "1 provider signed in": "1 件のプロバイダーにサインイン済み",
+  "{count} providers signed in": "{count} 件のプロバイダーにサインイン済み",
+  "Open in Providers": "プロバイダーで開く",
+  "Stop {here}'s workers on {there}": "{there} での {here} のワーカーを停止",
+  "Address needs attention": "アドレスの確認が必要です",
+  "Let its app open this machine": "相手のアプリでこのマシンを開けるようにする",
+  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
+    "{machineLabel} からこのマシンのプロジェクトを開くには、ここで 1 回限りのリンクを作成し、そちらで開いてください。",
+  "Could not change access on {machine}.": "{machine} のアクセスを変更できませんでした。",
+  "{machine} did not allow workers from this machine.":
+    "{machine} はこのマシンからのワーカーを許可しませんでした。",
+  "Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where.":
+    "相手のマシンの Persi アプリで、このマシンのプロジェクトを開けるようにします。対象はエージェントではなくあなた自身なので、誰がどこで作業を開始できるかは変わりません。",
+  "Wait a minute before allowing workers on this machine again.":
+    "このマシンでワーカーをもう一度許可するには、1 分お待ちください。",
+  "This machine is not configured.": "このマシンは設定されていません。",
+  "The worker grant could not be saved.": "ワーカーの許可を保存できませんでした。",
+  "Private machine configuration could not be read securely.":
+    "プライベートマシンの設定を安全に読み取れませんでした。",
+  "Could not allow workers on this machine. Refresh, then retry.":
+    "このマシンでワーカーを許可できませんでした。更新してからもう一度お試しください。",
+  "Allowing workers on another machine needs Manage access on this server.":
+    "別のマシンでワーカーを許可するには、このサーバーでアクセス管理の権限が必要です。",
+  "Refresh, then retry.": "更新してからもう一度お試しください。",
+  "That machine's Persi is too old to run workers for another machine.":
+    "そのマシンの Persi は古すぎるため、別のマシンのワーカーを実行できません。",
+  "That machine answers on a different address than configured here.":
+    "そのマシンは、ここで設定されているものとは別のアドレスで応答しています。",
+  "This machine's key there cannot make a code. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "このマシンのキーでは、そのマシンでコードを作成できません。そのマシンで 設定 > マシン > 自分の別のマシンにここで作業を実行させる を開き、このマシンを選んでください。",
+  "That machine did not accept the code. A code from Create link does not work here. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "そのマシンはコードを受け付けませんでした。「リンクを作成」のコードはここでは使えません。そのマシンで 設定 > マシン > 自分の別のマシンにここで作業を実行させる を開き、このマシンを選んでください。",
+  "That machine could not be reached.": "そのマシンに接続できませんでした。",
+  "A different Persi answers at that machine's address.":
+    "そのマシンのアドレスで別の Persi が応答しています。",
 };

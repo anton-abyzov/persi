@@ -1949,9 +1949,7 @@ export const ru: PhraseCatalog = {
   "Could not read who can run work here. Refresh to retry.":
     "Не удалось прочитать, кто может запускать работу здесь. Обновите, чтобы повторить.",
   "Checking who can run work here…": "Проверка, кто может запускать работу здесь…",
-  "Checking your machines…": "Проверка ваших машин…",
   "No machines yet.": "Машин пока нет.",
-  "Advanced connection settings": "Расширенные настройки подключения",
   "also on {value}": "также на {value}",
   "also on": "также на",
   "Same account on {value}": "Тот же аккаунт на {value}",
@@ -4426,8 +4424,6 @@ export const ru: PhraseCatalog = {
   "Turn on Network access": "Включить «Доступ к сети»",
   "Your phone needs an address for this computer. Turn on one of these first:":
     "Телефону нужен адрес этого компьютера. Сначала включите один из вариантов:",
-  "Add a machine, manage its routes and allow or stop workers in {link}. Machines that may run work here are under Who can run work here. To disconnect one, use its card there: Remove machine stops agents here from using it, and Remove under Saved connections stops this app seeing it.":
-    "Добавляйте машины, управляйте их маршрутами и разрешайте или останавливайте исполнителей в {link}. Машины, которые могут запускать работу здесь, находятся в разделе «Кто может запускать работу здесь». Чтобы отключить машину, используйте её карточку там: «Удалить машину» запрещает агентам здесь использовать её, а «Удалить» в разделе «Сохранённые подключения» скрывает её от этого приложения.",
   "Projects and accounts on this machine": "Проекты и аккаунты на этой машине",
   "Activity for phone notifications": "Активность для уведомлений на телефоне",
   "Machine icon": "Значок машины",
@@ -4770,7 +4766,6 @@ export const ru: PhraseCatalog = {
     "Нажмите «Разрешить» на её карточке выше, в строке о том, что агенты отсюда запускают на ней работу.",
   Chosen: "Выбрано",
   "Chosen projects": "Выбранные проекты",
-  "Connection details": "Сведения о подключении",
   "Connects this app to your machines that answer, so their projects show here. Off: you connect each one yourself. Changes no permissions. This device only.":
     "Подключает это приложение к вашим машинам, которые отвечают, чтобы их проекты были видны здесь. Выключено: вы подключаете каждую сами. Разрешения не меняет. Только на этом устройстве.",
   "Could not open {label} through Persi. Check that it is online, then choose it again.":
@@ -4783,7 +4778,6 @@ export const ru: PhraseCatalog = {
     "Истекло: та машина должна снова разрешить исполнителей здесь",
   Filter: "Фильтр",
   "Filter: {label}": "Фильтр: {label}",
-  "Its app sees this machine": "Её приложение видит эту машину",
   "Its work may use any sign-in on this machine.":
     "Её работа может использовать любой вход на этой машине.",
   "Its work may use no sign-in here, so every launch is refused.":
@@ -4828,8 +4822,6 @@ export const ru: PhraseCatalog = {
   "No sign-ins on this machine yet. Add one under Settings > Providers.":
     "На этой машине пока нет входов. Добавьте вход в «Настройки > Провайдеры».",
   "No sign-ins: every launch is refused": "Нет входов: каждый запуск отклоняется",
-  "No. To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "Нет. Чтобы открыть проекты этой машины с {machineLabel}, создайте здесь одноразовую ссылку и откройте её там.",
   "Not set up yet.": "Ещё не настроено.",
   "Nothing allowed yet: tick a project or pick All projects":
     "Пока ничего не разрешено: отметьте проект или выберите «Все проекты»",
@@ -5211,7 +5203,6 @@ export const ru: PhraseCatalog = {
   "Change…": "Изменить…",
   "Allow {there} to start work here for": "Разрешить {there} начинать работу здесь на",
   "More for {machine}": "Ещё для {machine}",
-  "Hide connection details": "Скрыть сведения о подключении",
   "Let {thereLabel} start work here": "Разрешить {thereLabel} начинать работу здесь",
   "Allow {there} to start work here": "Разрешить {there} начинать работу здесь",
   "Stop {there} starting work here": "Запретить {there} начинать работу здесь",
@@ -6058,10 +6049,15 @@ export const ru: PhraseCatalog = {
   "{from} can't start work on {to}": "{from} не может начинать работу на {to}",
   "Allow it on {there} in Settings > Machines": "Разрешите это на {there} в «Настройки > Машины»",
   "Set up {here} to start work on {there}": "Настроить {here}, чтобы начинать работу на {there}",
-  "Change what {here} may do on {there}": "Изменить, что {here} можно на {there}",
+  "Ends {date}. {here} cannot renew it by itself.":
+    "Закончится {date}. {here} не может продлить это автоматически.",
+  Extend: "Продлить",
+  "Extend {here}'s access to {there}": "Продлить доступ {here} к {there}",
+  "Pairing code made on {there}": "Код связывания, созданный на {there}",
+  "Code made on {there} for this machine": "Код, созданный на {there} для этой машины",
   "Only on {machine}": "Только на {machine}",
-  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access {there} allows.":
-    "{there} может начинать работу на {here}: агенты на {there} могут запускать треды в проектах {here}. «Остановить» сразу отклоняет новую работу; уже запущенные треды останавливаются через 2 минуты. {here} может начинать работу на {there}: агенты на {here} могут запускать там треды в пределах доступа, который разрешает {there}.",
+  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
+    "{there} может начинать работу на {here}: агенты на {there} могут запускать треды в проектах {here}. «Остановить» сразу отклоняет новую работу; уже запущенные треды останавливаются через 2 минуты. {here} может начинать работу на {there}: агенты на {here} могут запускать там треды в пределах доступа, выбранного в этой строке. Его можно выбрать на любой из двух машин.",
   "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
     "Разрешить это может только {machineLabel}. На {machineLabel} откройте «Настройки > Машины» и найдите карточку {hereLabel}: если там есть «Подключить», сначала подключите, затем нажмите «Разрешить…».",
   "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":
@@ -6277,6 +6273,9 @@ export const ru: PhraseCatalog = {
   "Existing copies on {machine} have not been checked yet.":
     "Существующие копии на {machine} ещё не проверены.",
   "Screen sharing:": "Общий экран:",
+  "View screen": "Смотреть экран",
+  "Screen is off": "Общий экран выключен",
+  "Can't view yet": "Пока нельзя посмотреть",
   "You can't view {machine}'s screen yet": "Пока нельзя посмотреть экран {machine}",
   "Remind me on {machine}": "Напомнить на {machine}",
   "Screen sharing is off there. It is turned on at {machine}, with Touch ID or the password.":
@@ -6330,4 +6329,56 @@ export const ru: PhraseCatalog = {
   "Turn on…": "Включить…",
   "Open Screen sharing": "Открыть «Общий экран»",
   "{device} wants to control this Mac": "{device} хочет управлять этим Mac",
+  "Set up and repair": "Настройка и починка",
+  "Tools on {machine}": "Инструменты на {machine}",
+  "Install tools": "Установить инструменты",
+  Terminal: "Терминал",
+  "This app reaches {machine} at an address this machine's list does not have, so its tools are hidden.":
+    "Приложение связано с {machine} по адресу, которого нет в списке этой машины, поэтому её инструменты скрыты.",
+  "Choose {action} on this card to add the listed address.":
+    "Нажмите «{action}» на этой карточке, чтобы добавить адрес из списка.",
+  "Reached through Persi": "Связь через Persi",
+  "Reached through Tailscale": "Связь через Tailscale",
+  "Reached at": "Связь по адресу",
+  "Last address": "Последний адрес",
+  "The address {here}'s server has for it. This window may use another.":
+    "Адрес, который знает сервер {here}. Это окно может использовать другой.",
+  "Through {machine}, port {port}": "Через {machine}, порт {port}",
+  "Copy address {host}": "Скопировать адрес {host}",
+  "Accounts on {machine}": "Аккаунты на {machine}",
+  "1 provider signed in": "Вход выполнен у 1 провайдера",
+  "{count} providers signed in": "Провайдеров с выполненным входом: {count}",
+  "Open in Providers": "Открыть в «Провайдерах»",
+  "Stop {here}'s workers on {there}": "Остановить воркеров {here} на {there}",
+  "Address needs attention": "Проверьте адрес",
+  "Let its app open this machine": "Разрешить её приложению открывать эту машину",
+  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
+    "Чтобы открыть проекты этой машины с {machineLabel}, создайте здесь одноразовую ссылку и откройте её там.",
+  "Could not change access on {machine}.": "Не удалось изменить доступ на {machine}.",
+  "{machine} did not allow workers from this machine.":
+    "{machine} не разрешил воркеров с этой машины.",
+  "Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where.":
+    "Позволяет приложению Persi на той машине открывать проекты этой машины. Это касается вас, человека, а не агентов, поэтому не меняет, кто и где может начинать работу.",
+  "Wait a minute before allowing workers on this machine again.":
+    "Подождите минуту, прежде чем снова разрешать воркеров на этой машине.",
+  "This machine is not configured.": "Эта машина не настроена.",
+  "The worker grant could not be saved.": "Не удалось сохранить разрешение для воркеров.",
+  "Private machine configuration could not be read securely.":
+    "Не удалось безопасно прочитать настройки личных машин.",
+  "Could not allow workers on this machine. Refresh, then retry.":
+    "Не удалось разрешить воркеров на этой машине. Обновите и повторите.",
+  "Allowing workers on another machine needs Manage access on this server.":
+    "Чтобы разрешить воркеров на другой машине, нужно право управления доступом на этом сервере.",
+  "Refresh, then retry.": "Обновите и повторите.",
+  "That machine's Persi is too old to run workers for another machine.":
+    "На той машине слишком старая версия Persi: она не может запускать воркеров для другой машины.",
+  "That machine answers on a different address than configured here.":
+    "Та машина отвечает по другому адресу, чем указан здесь.",
+  "This machine's key there cannot make a code. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "Ключ этой машины не может создать там код. На той машине откройте «Настройки > Машины > Разрешить другой вашей машине запускать здесь работу» и выберите эту машину.",
+  "That machine did not accept the code. A code from Create link does not work here. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "Та машина не приняла код. Код из «Создать ссылку» здесь не подходит. На той машине откройте «Настройки > Машины > Разрешить другой вашей машине запускать здесь работу» и выберите эту машину.",
+  "That machine could not be reached.": "Не удалось связаться с той машиной.",
+  "A different Persi answers at that machine's address.":
+    "По адресу той машины отвечает другой Persi.",
 };

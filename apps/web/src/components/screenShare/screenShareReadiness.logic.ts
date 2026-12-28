@@ -313,6 +313,61 @@ export function machineReadinessModel(
   };
 }
 
+/**
+ * 2081: what the screen button of a machine's card knows. `off`: sharing is off there. `cannot`:
+ * something else there keeps the screen from being shown. `unknown`: that machine has not said.
+ * `offline`: this window is not connected to it.
+ */
+export type ViewScreenState = "ready" | "off" | "cannot" | "unknown" | "offline";
+
+/** `answer` is undefined before the first read. */
+export function viewScreenState(
+  answer: MachineReadinessAnswer | undefined,
+  connected: boolean,
+): ViewScreenState {
+  if (!connected) return "offline";
+  if (answer === undefined || typeof answer === "string" || answer.app === "connecting")
+    return "unknown";
+  const ready = answer.readiness;
+  const reason = ready?.reason ?? answer.reason;
+  // Only Linux says this, and also while its screen service is not running.
+  if (reason === "service_off") return "off";
+  // `enabled` means nothing while the app there is closed.
+  if (answer.app === "not_running" || !answer.supported) return "cannot";
+  // An app from before 1519 does not say what it needs.
+  if (ready === undefined) return "unknown";
+  if (!answer.enabled) return "off";
+  if (!ready.screenRecording) return "cannot";
+  // Linux reports no permission for its screen, but why there is nothing of it to show. At the
+  // login screen a device allowed there may still view it, so that one is left to the viewer.
+  const block = reason ?? ready.control;
+  return block === "no_display" || block === "other_session" ? "cannot" : "ready";
+}
+
+export interface ViewScreenAction {
+  readonly label: "View screen" | "Screen is off" | "Can't view yet";
+  readonly enabled: boolean;
+  /** `view` opens the screen; `line` opens the card at its screen line, which says what to do. */
+  readonly press: "view" | "line";
+  /** Whether the other ways to view are offered beside it. */
+  readonly ways: boolean;
+}
+
+/** The screen button in each state. An unknown one views, and the machine itself refuses. */
+export function viewScreenAction(state: ViewScreenState): ViewScreenAction {
+  switch (state) {
+    case "ready":
+    case "unknown":
+      return { label: "View screen", enabled: true, press: "view", ways: true };
+    case "offline":
+      return { label: "View screen", enabled: false, press: "view", ways: false };
+    case "off":
+      return { label: "Screen is off", enabled: true, press: "line", ways: false };
+    case "cannot":
+      return { label: "Can't view yet", enabled: true, press: "line", ways: false };
+  }
+}
+
 /** What a machine answered an ask, or why there is no answer (see `askMachineToSetUp`). */
 export type AskSetupAnswer = ScreenShareAskSetupResult | "refused" | "unreachable";
 

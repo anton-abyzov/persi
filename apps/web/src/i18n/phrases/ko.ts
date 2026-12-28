@@ -1933,9 +1933,7 @@ export const ko: PhraseCatalog = {
   "Could not read who can run work here. Refresh to retry.":
     "여기서 작업을 실행할 수 있는 대상을 읽지 못했습니다. 새로 고쳐 다시 시도하세요.",
   "Checking who can run work here…": "여기서 작업을 실행할 수 있는 대상을 확인하는 중…",
-  "Checking your machines…": "컴퓨터를 확인하는 중…",
   "No machines yet.": "아직 컴퓨터가 없습니다.",
-  "Advanced connection settings": "고급 연결 설정",
   "also on {value}": "{value}에도 있음",
   "also on": "다른 위치:",
   "Same account on {value}": "{value}의 같은 계정",
@@ -4388,8 +4386,6 @@ export const ko: PhraseCatalog = {
   "Turn on Network access": "네트워크 접근 켜기",
   "Your phone needs an address for this computer. Turn on one of these first:":
     "휴대폰에 이 컴퓨터의 주소가 필요합니다. 먼저 다음 중 하나를 켜세요:",
-  "Add a machine, manage its routes and allow or stop workers in {link}. Machines that may run work here are under Who can run work here. To disconnect one, use its card there: Remove machine stops agents here from using it, and Remove under Saved connections stops this app seeing it.":
-    "{link}에서 컴퓨터를 추가하고, 경로를 관리하고, 워커를 허용하거나 중지하세요. 여기서 작업을 실행할 수 있는 컴퓨터는 ‘여기서 작업을 실행할 수 있는 사람’에 있습니다. 연결을 끊으려면 그곳의 카드를 사용하세요. ‘컴퓨터 제거’를 누르면 여기의 에이전트가 그 컴퓨터를 사용하지 못하고, ‘저장된 연결’의 ‘제거’를 누르면 이 앱에서 그 컴퓨터가 보이지 않습니다.",
   "Projects and accounts on this machine": "이 컴퓨터의 프로젝트와 계정",
   "Activity for phone notifications": "휴대폰 알림용 활동",
   "Machine icon": "컴퓨터 아이콘",
@@ -4725,7 +4721,6 @@ export const ko: PhraseCatalog = {
     "위의 해당 카드에서 여기의 에이전트가 그 컴퓨터에서 작업을 시작하는 줄의 허용을 선택하세요.",
   Chosen: "선택됨",
   "Chosen projects": "선택한 프로젝트",
-  "Connection details": "연결 세부 정보",
   "Connects this app to your machines that answer, so their projects show here. Off: you connect each one yourself. Changes no permissions. This device only.":
     "응답하는 내 컴퓨터에 이 앱을 연결해 해당 프로젝트를 여기에 표시합니다. 끄면 각 컴퓨터를 직접 연결합니다. 권한은 바뀌지 않습니다. 이 기기에만 적용됩니다.",
   "Could not open {label} through Persi. Check that it is online, then choose it again.":
@@ -4738,7 +4733,6 @@ export const ko: PhraseCatalog = {
     "만료됨: 해당 컴퓨터에서 이곳의 워커를 다시 허용해야 합니다",
   Filter: "필터",
   "Filter: {label}": "필터: {label}",
-  "Its app sees this machine": "해당 앱에서 이 컴퓨터가 보임",
   "Its work may use any sign-in on this machine.":
     "해당 작업은 이 컴퓨터의 모든 로그인을 사용할 수 있습니다.",
   "Its work may use no sign-in here, so every launch is refused.":
@@ -4781,8 +4775,6 @@ export const ko: PhraseCatalog = {
   "No sign-ins on this machine yet. Add one under Settings > Providers.":
     "아직 이 컴퓨터에 로그인이 없습니다. 설정 > 제공업체에서 추가하세요.",
   "No sign-ins: every launch is refused": "로그인 없음: 모든 실행이 거부됩니다",
-  "No. To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "아니요. {machineLabel}에서 이 컴퓨터의 프로젝트를 열려면 여기서 일회용 링크를 만들어 그곳에서 여세요.",
   "Not set up yet.": "아직 설정되지 않았습니다.",
   "Nothing allowed yet: tick a project or pick All projects":
     "아직 허용된 항목 없음: 프로젝트를 체크하거나 모든 프로젝트를 선택하세요",
@@ -5158,7 +5150,6 @@ export const ko: PhraseCatalog = {
   "Change…": "변경…",
   "Allow {there} to start work here for": "{there}이(가) 여기서 작업을 시작하도록 허용할 기간",
   "More for {machine}": "{machine} 더 보기",
-  "Hide connection details": "연결 세부 정보 숨기기",
   "Let {thereLabel} start work here": "{thereLabel}이(가) 여기서 작업을 시작하도록 허용",
   "Allow {there} to start work here": "{there}이(가) 여기서 작업을 시작하도록 허용",
   "Stop {there} starting work here": "{there}의 여기서 작업 시작 중지",
@@ -5995,10 +5986,15 @@ export const ko: PhraseCatalog = {
   "{from} can't start work on {to}": "{from}은(는) {to}에서 작업을 시작할 수 없습니다",
   "Allow it on {there} in Settings > Machines": "{there}의 설정 > 머신에서 허용하세요",
   "Set up {here} to start work on {there}": "{here}이(가) {there}에서 작업을 시작하도록 설정",
-  "Change what {here} may do on {there}": "{here}이(가) {there}에서 할 수 있는 것 변경",
+  "Ends {date}. {here} cannot renew it by itself.":
+    "{date}에 끝납니다. {here}에서 자동으로 갱신할 수 없습니다.",
+  Extend: "연장",
+  "Extend {here}'s access to {there}": "{there}에 대한 {here}의 권한 연장",
+  "Pairing code made on {there}": "{there}에서 만든 페어링 코드",
+  "Code made on {there} for this machine": "{there}에서 이 컴퓨터용으로 만든 코드",
   "Only on {machine}": "{machine}에만 있음",
-  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access {there} allows.":
-    "{there}은(는) {here}에서 작업을 시작할 수 있습니다: {there}의 에이전트가 {here}의 프로젝트에서 스레드를 시작할 수 있습니다. 중지하면 새 작업은 즉시 거부되고, 이미 실행 중인 스레드는 2분 후 중지됩니다. {here}은(는) {there}에서 작업을 시작할 수 있습니다: {here}의 에이전트가 {there}이(가) 허용하는 접근 범위 안에서 그곳에서 스레드를 시작할 수 있습니다.",
+  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
+    "{there}은(는) {here}에서 작업을 시작할 수 있습니다: {there}의 에이전트가 {here}의 프로젝트에서 스레드를 시작할 수 있습니다. 중지하면 새 작업은 즉시 거부되고, 이미 실행 중인 스레드는 2분 후 중지됩니다. {here}은(는) {there}에서 작업을 시작할 수 있습니다: {here}의 에이전트가 해당 줄에서 선택한 권한 범위 안에서 그곳에서 스레드를 시작할 수 있습니다. 권한은 두 컴퓨터 어디에서나 선택할 수 있습니다.",
   "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
     "{machineLabel}만 허용할 수 있습니다. {machineLabel}에서 설정 > 머신을 열고 {hereLabel}의 카드를 찾으세요. 연결이 보이면 먼저 연결한 다음 허용…을 선택하세요.",
   "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":
@@ -6212,6 +6208,9 @@ export const ko: PhraseCatalog = {
   "Existing copies on {machine} have not been checked yet.":
     "{machine}의 기존 복사본을 아직 확인하지 않았습니다.",
   "Screen sharing:": "화면 공유:",
+  "View screen": "화면 보기",
+  "Screen is off": "화면 공유 꺼짐",
+  "Can't view yet": "아직 볼 수 없음",
   "You can't view {machine}'s screen yet": "아직 {machine}의 화면을 볼 수 없습니다",
   "Remind me on {machine}": "{machine}에 알림 남기기",
   "Screen sharing is off there. It is turned on at {machine}, with Touch ID or the password.":
@@ -6265,4 +6264,56 @@ export const ko: PhraseCatalog = {
   "Turn on…": "켜기…",
   "Open Screen sharing": "화면 공유 열기",
   "{device} wants to control this Mac": "{device}에서 이 Mac을 제어하려고 합니다",
+  "Set up and repair": "설정 및 복구",
+  "Tools on {machine}": "{machine}의 도구",
+  "Install tools": "도구 설치",
+  Terminal: "터미널",
+  "This app reaches {machine} at an address this machine's list does not have, so its tools are hidden.":
+    "이 앱은 이 컴퓨터의 목록에 없는 주소로 {machine}에 연결되어 있어 도구가 숨겨져 있습니다.",
+  "Choose {action} on this card to add the listed address.":
+    "이 카드에서 {action}을(를) 선택하면 목록의 주소가 추가됩니다.",
+  "Reached through Persi": "Persi를 통해 연결됨",
+  "Reached through Tailscale": "Tailscale을 통해 연결됨",
+  "Reached at": "연결된 주소",
+  "Last address": "마지막 주소",
+  "The address {here}'s server has for it. This window may use another.":
+    "{here}의 서버가 가지고 있는 주소입니다. 이 창은 다른 주소를 사용할 수 있습니다.",
+  "Through {machine}, port {port}": "{machine} 경유, 포트 {port}",
+  "Copy address {host}": "주소 {host} 복사",
+  "Accounts on {machine}": "{machine}의 계정",
+  "1 provider signed in": "제공업체 1개 로그인됨",
+  "{count} providers signed in": "제공업체 {count}개 로그인됨",
+  "Open in Providers": "제공업체에서 열기",
+  "Stop {here}'s workers on {there}": "{there}에서 {here}의 워커 중지",
+  "Address needs attention": "주소를 확인해야 합니다",
+  "Let its app open this machine": "상대 앱에서 이 컴퓨터를 열 수 있게 하기",
+  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
+    "{machineLabel}에서 이 컴퓨터의 프로젝트를 열려면 여기서 일회용 링크를 만들어 그곳에서 여세요.",
+  "Could not change access on {machine}.": "{machine}의 권한을 변경하지 못했습니다.",
+  "{machine} did not allow workers from this machine.":
+    "{machine}이(가) 이 머신의 워커를 허용하지 않았습니다.",
+  "Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where.":
+    "상대 컴퓨터의 Persi 앱에서 이 컴퓨터의 프로젝트를 열 수 있게 합니다. 에이전트가 아니라 사용자 본인에 관한 설정이므로 누가 어디에서 작업을 시작할 수 있는지는 바뀌지 않습니다.",
+  "Wait a minute before allowing workers on this machine again.":
+    "이 컴퓨터에서 워커를 다시 허용하려면 1분 기다리세요.",
+  "This machine is not configured.": "이 컴퓨터는 구성되어 있지 않습니다.",
+  "The worker grant could not be saved.": "워커 허용 권한을 저장하지 못했습니다.",
+  "Private machine configuration could not be read securely.":
+    "비공개 컴퓨터 구성을 안전하게 읽지 못했습니다.",
+  "Could not allow workers on this machine. Refresh, then retry.":
+    "이 컴퓨터에서 워커를 허용하지 못했습니다. 새로 고친 후 다시 시도하세요.",
+  "Allowing workers on another machine needs Manage access on this server.":
+    "다른 컴퓨터에서 워커를 허용하려면 이 서버에서 액세스 관리 권한이 필요합니다.",
+  "Refresh, then retry.": "새로 고친 후 다시 시도하세요.",
+  "That machine's Persi is too old to run workers for another machine.":
+    "그 머신의 Persi가 너무 오래되어 다른 머신의 워커를 실행할 수 없습니다.",
+  "That machine answers on a different address than configured here.":
+    "그 머신이 여기에 설정된 것과 다른 주소에서 응답합니다.",
+  "This machine's key there cannot make a code. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "이 머신의 키로는 그 머신에서 코드를 만들 수 없습니다. 그 머신에서 설정 > 머신 > 내 다른 컴퓨터가 여기서 작업을 실행하도록 허용을 열고 이 머신을 선택하세요.",
+  "That machine did not accept the code. A code from Create link does not work here. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "그 머신이 코드를 받아들이지 않았습니다. 링크 만들기의 코드는 여기서 사용할 수 없습니다. 그 머신에서 설정 > 머신 > 내 다른 컴퓨터가 여기서 작업을 실행하도록 허용을 열고 이 머신을 선택하세요.",
+  "That machine could not be reached.": "그 머신에 연결할 수 없습니다.",
+  "A different Persi answers at that machine's address.":
+    "그 머신의 주소에서 다른 Persi가 응답합니다.",
 };

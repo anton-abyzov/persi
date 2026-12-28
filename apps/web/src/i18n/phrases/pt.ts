@@ -1953,9 +1953,7 @@ export const pt: PhraseCatalog = {
   "Could not read who can run work here. Refresh to retry.":
     "Não foi possível ler quem pode executar trabalho aqui. Atualize para tentar de novo.",
   "Checking who can run work here…": "Verificando quem pode executar trabalho aqui…",
-  "Checking your machines…": "Verificando suas máquinas…",
   "No machines yet.": "Nenhuma máquina ainda.",
-  "Advanced connection settings": "Configurações avançadas de conexão",
   "also on {value}": "também em {value}",
   "also on": "também em",
   "Same account on {value}": "Mesma conta em {value}",
@@ -4440,8 +4438,6 @@ export const pt: PhraseCatalog = {
   "Turn on Network access": "Ligar Acesso à rede",
   "Your phone needs an address for this computer. Turn on one of these first:":
     "O celular precisa de um endereço para este computador. Primeiro ligue uma destas opções:",
-  "Add a machine, manage its routes and allow or stop workers in {link}. Machines that may run work here are under Who can run work here. To disconnect one, use its card there: Remove machine stops agents here from using it, and Remove under Saved connections stops this app seeing it.":
-    "Adicione uma máquina, gerencie suas rotas e permita ou pare workers em {link}. As máquinas que podem executar trabalho aqui ficam em Quem pode executar trabalho aqui. Para desconectar uma, use o cartão dela lá: Remover máquina impede os agentes daqui de usá-la, e Remover em Conexões salvas faz o app deixar de vê-la.",
   "Projects and accounts on this machine": "Projetos e contas desta máquina",
   "Activity for phone notifications": "Atividade para as notificações do celular",
   "Machine icon": "Ícone da máquina",
@@ -4783,7 +4779,6 @@ export const pt: PhraseCatalog = {
     "Escolha Permitir no cartão dela acima, na linha sobre agentes daqui iniciarem trabalho nela.",
   Chosen: "Escolhidos",
   "Chosen projects": "Projetos escolhidos",
-  "Connection details": "Detalhes da conexão",
   "Connects this app to your machines that answer, so their projects show here. Off: you connect each one yourself. Changes no permissions. This device only.":
     "Conecta este app às suas máquinas que respondem, para que os projetos delas apareçam aqui. Desligado: você conecta cada uma por conta própria. Não altera permissões. Só neste dispositivo.",
   "Could not open {label} through Persi. Check that it is online, then choose it again.":
@@ -4796,7 +4791,6 @@ export const pt: PhraseCatalog = {
     "Expirada: aquela máquina precisa permitir workers aqui de novo",
   Filter: "Filtrar",
   "Filter: {label}": "Filtro: {label}",
-  "Its app sees this machine": "O app dela vê esta máquina",
   "Its work may use any sign-in on this machine.":
     "O trabalho dela pode usar qualquer login desta máquina.",
   "Its work may use no sign-in here, so every launch is refused.":
@@ -4840,8 +4834,6 @@ export const pt: PhraseCatalog = {
   "No sign-ins on this machine yet. Add one under Settings > Providers.":
     "Ainda não há logins nesta máquina. Adicione um em Configurações > Provedores.",
   "No sign-ins: every launch is refused": "Nenhum login: todo início é recusado",
-  "No. To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "Não. Para abrir os projetos desta máquina a partir de {machineLabel}, gere um link de uso único aqui e abra-o lá.",
   "Not set up yet.": "Ainda não configurado.",
   "Nothing allowed yet: tick a project or pick All projects":
     "Nada permitido ainda: marque um projeto ou escolha Todos os projetos",
@@ -5218,7 +5210,6 @@ export const pt: PhraseCatalog = {
   "Change…": "Alterar…",
   "Allow {there} to start work here for": "Permitir que {there} inicie trabalho aqui por",
   "More for {machine}": "Mais para {machine}",
-  "Hide connection details": "Ocultar detalhes da conexão",
   "Let {thereLabel} start work here": "Deixar {thereLabel} iniciar trabalho aqui",
   "Allow {there} to start work here": "Permitir que {there} inicie trabalho aqui",
   "Stop {there} starting work here": "Impedir que {there} inicie trabalho aqui",
@@ -6059,10 +6050,15 @@ export const pt: PhraseCatalog = {
   "{from} can't start work on {to}": "{from} não pode iniciar trabalho em {to}",
   "Allow it on {there} in Settings > Machines": "Permita em {there}, em Configurações > Máquinas",
   "Set up {here} to start work on {there}": "Configurar {here} para iniciar trabalho em {there}",
-  "Change what {here} may do on {there}": "Alterar o que {here} pode fazer em {there}",
+  "Ends {date}. {here} cannot renew it by itself.":
+    "Termina em {date}. {here} não pode renovar isso sozinho.",
+  Extend: "Estender",
+  "Extend {here}'s access to {there}": "Estender o acesso de {here} a {there}",
+  "Pairing code made on {there}": "Código de pareamento criado em {there}",
+  "Code made on {there} for this machine": "Código criado em {there} para esta máquina",
   "Only on {machine}": "Só em {machine}",
-  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access {there} allows.":
-    "{there} pode iniciar trabalho em {here}: os agentes de {there} podem iniciar threads nos projetos de {here}. Parar recusa trabalho novo na hora; threads que já estão rodando param 2 minutos depois. {here} pode iniciar trabalho em {there}: os agentes de {here} podem iniciar threads lá, até o acesso que {there} permitir.",
+  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
+    "{there} pode iniciar trabalho em {here}: os agentes de {there} podem iniciar threads nos projetos de {here}. Parar recusa trabalho novo na hora; threads que já estão rodando param 2 minutos depois. {here} pode iniciar trabalho em {there}: os agentes de {here} podem iniciar threads lá, até o acesso escolhido nessa linha. Você pode escolhê-lo em qualquer uma das máquinas.",
   "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
     "Só {machineLabel} pode permitir isso. Em {machineLabel}, abra Configurações > Máquinas e encontre o cartão de {hereLabel}: se ele oferecer Conectar, conecte primeiro e depois escolha Permitir… lá.",
   "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":
@@ -6279,6 +6275,9 @@ export const pt: PhraseCatalog = {
   "Existing copies on {machine} have not been checked yet.":
     "As cópias existentes em {machine} ainda não foram verificadas.",
   "Screen sharing:": "Compartilhamento de tela:",
+  "View screen": "Ver tela",
+  "Screen is off": "Tela não compartilhada",
+  "Can't view yet": "Ainda não dá para ver",
   "You can't view {machine}'s screen yet": "Você ainda não pode ver a tela de {machine}",
   "Remind me on {machine}": "Lembrar em {machine}",
   "Screen sharing is off there. It is turned on at {machine}, with Touch ID or the password.":
@@ -6333,4 +6332,56 @@ export const pt: PhraseCatalog = {
   "Turn on…": "Ativar…",
   "Open Screen sharing": "Abrir Compartilhamento de tela",
   "{device} wants to control this Mac": "{device} quer controlar este Mac",
+  "Set up and repair": "Configurar e reparar",
+  "Tools on {machine}": "Ferramentas em {machine}",
+  "Install tools": "Instalar ferramentas",
+  Terminal: "Terminal",
+  "This app reaches {machine} at an address this machine's list does not have, so its tools are hidden.":
+    "Este app acessa {machine} por um endereço que não está na lista desta máquina, por isso as ferramentas dela estão ocultas.",
+  "Choose {action} on this card to add the listed address.":
+    "Escolha {action} neste cartão para adicionar o endereço da lista.",
+  "Reached through Persi": "Acessada pelo Persi",
+  "Reached through Tailscale": "Acessada pelo Tailscale",
+  "Reached at": "Acessada em",
+  "Last address": "Último endereço",
+  "The address {here}'s server has for it. This window may use another.":
+    "O endereço que o servidor de {here} tem para ela. Esta janela pode usar outro.",
+  "Through {machine}, port {port}": "Por {machine}, porta {port}",
+  "Copy address {host}": "Copiar o endereço {host}",
+  "Accounts on {machine}": "Contas em {machine}",
+  "1 provider signed in": "1 provedor conectado",
+  "{count} providers signed in": "{count} provedores conectados",
+  "Open in Providers": "Abrir em Provedores",
+  "Stop {here}'s workers on {there}": "Parar os workers de {here} em {there}",
+  "Address needs attention": "O endereço precisa de atenção",
+  "Let its app open this machine": "Permitir que o app dela abra esta máquina",
+  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
+    "Para abrir os projetos desta máquina a partir de {machineLabel}, gere um link de uso único aqui e abra-o lá.",
+  "Could not change access on {machine}.": "Não foi possível alterar o acesso em {machine}.",
+  "{machine} did not allow workers from this machine.":
+    "{machine} não permitiu workers desta máquina.",
+  "Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where.":
+    "Permite que o app Persi daquela máquina abra os projetos desta máquina. Trata-se de você, a pessoa, e não dos agentes, então não muda quem pode iniciar trabalho nem onde.",
+  "Wait a minute before allowing workers on this machine again.":
+    "Espere um minuto antes de permitir workers nesta máquina de novo.",
+  "This machine is not configured.": "Esta máquina não está configurada.",
+  "The worker grant could not be saved.": "Não foi possível salvar a permissão para workers.",
+  "Private machine configuration could not be read securely.":
+    "Não foi possível ler com segurança a configuração das máquinas privadas.",
+  "Could not allow workers on this machine. Refresh, then retry.":
+    "Não foi possível permitir workers nesta máquina. Atualize e tente de novo.",
+  "Allowing workers on another machine needs Manage access on this server.":
+    "Permitir workers em outra máquina exige acesso de Gerenciar neste servidor.",
+  "Refresh, then retry.": "Atualize e tente de novo.",
+  "That machine's Persi is too old to run workers for another machine.":
+    "O Persi dessa máquina é antigo demais para executar workers de outra máquina.",
+  "That machine answers on a different address than configured here.":
+    "Essa máquina responde em um endereço diferente do configurado aqui.",
+  "This machine's key there cannot make a code. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "A chave desta máquina não consegue criar um código lá. Nessa máquina, abra Configurações > Máquinas > Permitir que outra das suas máquinas execute trabalho aqui e escolha esta máquina.",
+  "That machine did not accept the code. A code from Create link does not work here. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "Essa máquina não aceitou o código. Um código de Criar link não funciona aqui. Nessa máquina, abra Configurações > Máquinas > Permitir que outra das suas máquinas execute trabalho aqui e escolha esta máquina.",
+  "That machine could not be reached.": "Não foi possível acessar essa máquina.",
+  "A different Persi answers at that machine's address.":
+    "Outro Persi responde no endereço dessa máquina.",
 };

@@ -1883,9 +1883,7 @@ export const zh: PhraseCatalog = {
   "Could not read who can run work here. Refresh to retry.":
     "无法读取谁可以在这里运行工作。请刷新重试。",
   "Checking who can run work here…": "正在检查谁可以在这里运行工作…",
-  "Checking your machines…": "正在检查你的电脑…",
   "No machines yet.": "还没有电脑。",
-  "Advanced connection settings": "高级连接设置",
   "also on {value}": "也在 {value} 上",
   "also on": "也在",
   "Same account on {value}": "{value} 上的同一账户",
@@ -4264,8 +4262,6 @@ export const zh: PhraseCatalog = {
   "Turn on Network access": "开启“网络访问”",
   "Your phone needs an address for this computer. Turn on one of these first:":
     "你的手机需要这台电脑的地址。请先开启以下其中一项：",
-  "Add a machine, manage its routes and allow or stop workers in {link}. Machines that may run work here are under Who can run work here. To disconnect one, use its card there: Remove machine stops agents here from using it, and Remove under Saved connections stops this app seeing it.":
-    "在{link}中添加电脑、管理其路由，以及允许或停止工作者。可以在这里运行工作的电脑位于“谁可以在这里运行工作”下。要断开某台电脑，请使用那里的卡片：“移除电脑”会让这里的智能体停止使用它，“已保存的连接”下的“移除”会让此应用不再看到它。",
   "Projects and accounts on this machine": "这台电脑上的项目和账户",
   "Activity for phone notifications": "手机通知的活动",
   "Machine icon": "电脑图标",
@@ -4592,7 +4588,6 @@ export const zh: PhraseCatalog = {
     "在上方它的卡片上，于“这里的智能体在它上面开始工作”那一行选择“允许”。",
   Chosen: "已选",
   "Chosen projects": "已选项目",
-  "Connection details": "连接详情",
   "Connects this app to your machines that answer, so their projects show here. Off: you connect each one yourself. Changes no permissions. This device only.":
     "将此应用连接到有响应的电脑，让它们的项目显示在这里。关闭时，需要你逐台自行连接。不会更改任何权限。仅限此设备。",
   "Could not open {label} through Persi. Check that it is online, then choose it again.":
@@ -4605,7 +4600,6 @@ export const zh: PhraseCatalog = {
     "已过期：那台电脑需要再次允许这里的工作节点",
   Filter: "筛选",
   "Filter: {label}": "筛选：{label}",
-  "Its app sees this machine": "它的应用能看到这台电脑",
   "Its work may use any sign-in on this machine.": "它的工作可以使用这台电脑上的任何登录。",
   "Its work may use no sign-in here, so every launch is refused.":
     "它的工作不能使用这里的任何登录，因此每次启动都会被拒绝。",
@@ -4646,8 +4640,6 @@ export const zh: PhraseCatalog = {
   "No sign-ins on this machine yet. Add one under Settings > Providers.":
     "这台电脑上还没有登录。请在 设置 > 提供方 中添加。",
   "No sign-ins: every launch is refused": "没有登录：每次启动都会被拒绝",
-  "No. To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "否。要从 {machineLabel} 打开这台电脑的项目，请在这里生成一次性链接，然后在那里打开。",
   "Not set up yet.": "尚未设置。",
   "Nothing allowed yet: tick a project or pick All projects":
     "尚未允许任何内容：请勾选一个项目或选择“所有项目”",
@@ -5017,7 +5009,6 @@ export const zh: PhraseCatalog = {
   "Change…": "更改…",
   "Allow {there} to start work here for": "允许 {there} 在这里开始工作的时长",
   "More for {machine}": "{machine} 的更多选项",
-  "Hide connection details": "隐藏连接详情",
   "Let {thereLabel} start work here": "让 {thereLabel} 在这里开始工作",
   "Allow {there} to start work here": "允许 {there} 在此开始工作",
   "Stop {there} starting work here": "停止 {there} 在此开始工作",
@@ -5808,10 +5799,14 @@ export const zh: PhraseCatalog = {
   "{from} can't start work on {to}": "{from} 不能在 {to} 上开始工作",
   "Allow it on {there} in Settings > Machines": "请在 {there} 的 设置 > 机器 中允许",
   "Set up {here} to start work on {there}": "设置 {here}，使其可以在 {there} 上开始工作",
-  "Change what {here} may do on {there}": "更改 {here} 在 {there} 上可以做的事",
+  "Ends {date}. {here} cannot renew it by itself.": "{date} 结束。{here} 无法自动续期。",
+  Extend: "延长",
+  "Extend {here}'s access to {there}": "延长 {here} 对 {there} 的访问权限",
+  "Pairing code made on {there}": "在 {there} 上生成的配对码",
+  "Code made on {there} for this machine": "在 {there} 上为这台电脑生成的代码",
   "Only on {machine}": "仅在 {machine} 上",
-  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access {there} allows.":
-    "{there} 可以在 {here} 上开始工作：{there} 上的智能体可以在 {here} 的项目中开始线程。停止会立即拒绝新工作；已在运行的线程会在 2 分钟后停止。{here} 可以在 {there} 上开始工作：{here} 上的智能体可以在那里开始线程，权限以 {there} 允许的为上限。",
+  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
+    "{there} 可以在 {here} 上开始工作：{there} 上的智能体可以在 {here} 的项目中开始线程。停止会立即拒绝新工作；已在运行的线程会在 2 分钟后停止。{here} 可以在 {there} 上开始工作：{here} 上的智能体可以在那里开始线程，权限以该行所选的为上限。你可以在任意一台电脑上选择。",
   "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
     "只有 {machineLabel} 能允许此操作。在 {machineLabel} 上打开 设置 > 机器，找到 {hereLabel} 的卡片：如果它显示“连接”，先连接，再选择“允许…”。",
   "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":
@@ -6018,6 +6013,9 @@ export const zh: PhraseCatalog = {
   "Permission required": "需要权限",
   "Existing copies on {machine} have not been checked yet.": "尚未检查 {machine} 上的现有副本。",
   "Screen sharing:": "屏幕共享：",
+  "View screen": "查看屏幕",
+  "Screen is off": "屏幕共享已关闭",
+  "Can't view yet": "暂时无法查看",
   "You can't view {machine}'s screen yet": "还不能查看 {machine} 的屏幕",
   "Remind me on {machine}": "在 {machine} 上提醒",
   "Screen sharing is off there. It is turned on at {machine}, with Touch ID or the password.":
@@ -6070,4 +6068,54 @@ export const zh: PhraseCatalog = {
   "Turn on…": "开启…",
   "Open Screen sharing": "打开屏幕共享",
   "{device} wants to control this Mac": "{device} 想控制这台 Mac",
+  "Set up and repair": "设置和修复",
+  "Tools on {machine}": "{machine} 上的工具",
+  "Install tools": "安装工具",
+  Terminal: "终端",
+  "This app reaches {machine} at an address this machine's list does not have, so its tools are hidden.":
+    "此应用连接 {machine} 所用的地址不在这台电脑的列表中，因此其工具已隐藏。",
+  "Choose {action} on this card to add the listed address.":
+    "在此卡片上选择“{action}”以添加列表中的地址。",
+  "Reached through Persi": "通过 Persi 连接",
+  "Reached through Tailscale": "通过 Tailscale 连接",
+  "Reached at": "连接地址",
+  "Last address": "上次的地址",
+  "The address {here}'s server has for it. This window may use another.":
+    "{here} 的服务器所记录的地址。此窗口可能使用其他地址。",
+  "Through {machine}, port {port}": "通过 {machine}，端口 {port}",
+  "Copy address {host}": "复制地址 {host}",
+  "Accounts on {machine}": "{machine} 上的账户",
+  "1 provider signed in": "1 个提供方已登录",
+  "{count} providers signed in": "{count} 个提供方已登录",
+  "Open in Providers": "在“提供方”中打开",
+  "Stop {here}'s workers on {there}": "停止 {here} 在 {there} 上的 worker",
+  "Address needs attention": "地址需要处理",
+  "Let its app open this machine": "让对方的应用打开这台电脑",
+  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
+    "要从 {machineLabel} 打开这台电脑的项目，请在这里生成一次性链接，然后在那里打开。",
+  "Could not change access on {machine}.": "无法更改 {machine} 上的权限。",
+  "{machine} did not allow workers from this machine.": "{machine} 未允许来自此机器的工作节点。",
+  "Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where.":
+    "让那台电脑上的 Persi 应用打开这台电脑的项目。这只涉及你本人，不涉及智能体，因此不会改变谁可以在哪里开始工作。",
+  "Wait a minute before allowing workers on this machine again.":
+    "请等待一分钟，再重新允许这台电脑上的工作节点。",
+  "This machine is not configured.": "这台电脑尚未配置。",
+  "The worker grant could not be saved.": "无法保存工作节点的授权。",
+  "Private machine configuration could not be read securely.": "无法安全读取私有电脑的配置。",
+  "Could not allow workers on this machine. Refresh, then retry.":
+    "无法允许这台电脑上的工作节点。请刷新后重试。",
+  "Allowing workers on another machine needs Manage access on this server.":
+    "要允许另一台电脑上的工作节点，需要此服务器上的管理访问权限。",
+  "Refresh, then retry.": "请刷新后重试。",
+  "That machine's Persi is too old to run workers for another machine.":
+    "那台机器上的 Persi 版本过旧，无法为其他机器运行工作节点。",
+  "That machine answers on a different address than configured here.":
+    "那台机器的响应地址与此处配置的不同。",
+  "This machine's key there cannot make a code. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "此机器在那里的密钥无法生成代码。请在那台机器上打开 设置 > 机器 > 让你的另一台电脑在这里运行工作，然后选择此机器。",
+  "That machine did not accept the code. A code from Create link does not work here. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.":
+    "那台机器未接受该代码。“创建链接”生成的代码在这里无效。请在那台机器上打开 设置 > 机器 > 让你的另一台电脑在这里运行工作，然后选择此机器。",
+  "That machine could not be reached.": "无法连接到那台机器。",
+  "A different Persi answers at that machine's address.":
+    "在那台机器的地址上响应的是另一个 Persi。",
 };
