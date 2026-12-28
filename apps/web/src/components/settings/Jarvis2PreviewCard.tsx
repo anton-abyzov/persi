@@ -682,7 +682,7 @@ export function Jarvis2PreviewCard({
                   size="sm"
                   aria-label="Jarvis 2 command input"
                   placeholder="Open Calculator"
-                  disabled={busy}
+                  readOnly={busy}
                   value={turnInput}
                   onChange={(e) => setTurnInput(e.target.value)}
                   onKeyDown={(e) => {

@@ -1137,6 +1137,25 @@ const make = Effect.gen(function* () {
                 return { ok: false, error: built.ok ? startupAbortError() : built.error };
               }
               sessionRunning = true;
+              const abortIfStartupInterrupted = async (): Promise<
+                { readonly ok: false; readonly error: string } | null
+              > => {
+                if (
+                  mySessionToken !== activeSessionToken ||
+                  !sessionRunning ||
+                  !previewEnabledCached
+                ) {
+                  if (mySessionToken === activeSessionToken) {
+                    await stopSessionAsync("Cancelled during startup.", {
+                      expectedSessionToken: mySessionToken,
+                    });
+                  } else if (stopInFlight !== null) {
+                    await stopInFlight;
+                  }
+                  return { ok: false, error: startupAbortError() };
+                }
+                return null;
+              };
               let hudLabel = "Jarvis 2 Preview - Ready";
               let startListeningAfterMonitor = false;
               if (listenRequested) {
@@ -1164,16 +1183,8 @@ const make = Effect.gen(function* () {
                       );
                     },
                   });
-                  if (mySessionToken !== activeSessionToken || !sessionRunning || !previewEnabledCached) {
-                    if (mySessionToken === activeSessionToken) {
-                      await stopSessionAsync("Cancelled during startup.", {
-                        expectedSessionToken: mySessionToken,
-                      });
-                    } else if (stopInFlight !== null) {
-                      await stopInFlight;
-                    }
-                    return { ok: false, error: startupAbortError() };
-                  }
+                  const abortedAfterPermissions = await abortIfStartupInterrupted();
+                  if (abortedAfterPermissions) return abortedAfterPermissions;
                   if (voicePerm.canListen) {
                     startListeningAfterMonitor = true;
                   } else if (voicePerm.statusMessage) {
@@ -1181,27 +1192,11 @@ const make = Effect.gen(function* () {
                   }
                 }
               }
-              if (mySessionToken !== activeSessionToken || !sessionRunning || !previewEnabledCached) {
-                if (mySessionToken === activeSessionToken) {
-                  await stopSessionAsync("Cancelled during startup.", {
-                    expectedSessionToken: mySessionToken,
-                  });
-                } else if (stopInFlight !== null) {
-                  await stopInFlight;
-                }
-                return { ok: false, error: startupAbortError() };
-              }
+              const abortedBeforeMonitor = await abortIfStartupInterrupted();
+              if (abortedBeforeMonitor) return abortedBeforeMonitor;
               await helperAdapter?.startTakeoverMonitor?.();
-              if (mySessionToken !== activeSessionToken || !sessionRunning || !previewEnabledCached) {
-                if (mySessionToken === activeSessionToken) {
-                  await stopSessionAsync("Cancelled during startup.", {
-                    expectedSessionToken: mySessionToken,
-                  });
-                } else if (stopInFlight !== null) {
-                  await stopInFlight;
-                }
-                return { ok: false, error: startupAbortError() };
-              }
+              const abortedAfterMonitor = await abortIfStartupInterrupted();
+              if (abortedAfterMonitor) return abortedAfterMonitor;
               if (startListeningAfterMonitor) {
                 try {
                   await voiceCoordinator?.startSession();
@@ -1209,8 +1204,12 @@ const make = Effect.gen(function* () {
                 } catch {
                   hudLabel = "Jarvis 2 Preview - Ready (mic unavailable)";
                 }
+                const abortedAfterListening = await abortIfStartupInterrupted();
+                if (abortedAfterListening) return abortedAfterListening;
               }
               await helperAdapter?.showHud?.(hudLabel);
+              const abortedAfterHud = await abortIfStartupInterrupted();
+              if (abortedAfterHud) return abortedAfterHud;
               if (startupInFlightToken === mySessionToken) {
                 startupInFlightToken = null;
               }

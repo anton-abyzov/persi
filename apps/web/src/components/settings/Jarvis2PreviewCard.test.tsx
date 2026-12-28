@@ -383,7 +383,8 @@ describe("Jarvis2PreviewCard", () => {
     act(() => {
       startMicBtn!.click();
     });
-    expect(input!.disabled).toBe(true);
+    expect(input!.readOnly).toBe(true);
+    expect(input!.disabled).toBe(false);
 
     await act(async () => {
       input!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));

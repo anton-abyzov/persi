@@ -56,7 +56,7 @@ import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopJarvis2 from "./Jarvis2DesktopService.ts";
 import { Jarvis2NativeProcess } from "./Jarvis2NativeProcess.ts";
 
-type FakeHelperMode = "grant" | "hang_auth" | "timeout_auth" | "crash_auth";
+type FakeHelperMode = "grant" | "hang_auth" | "timeout_auth" | "crash_auth" | "crash_listen" | "takeover_listen";
 
 interface Harness {
   readonly call: (channel: string, raw?: unknown) => Effect.Effect<DesktopJarvis2Result>;
@@ -110,6 +110,16 @@ rl.on("line", (line) => {
       permissions: { accessibility: "denied", screenRecording: "denied", microphone: mic, speechRecognition: speech },
     });
     return;
+  }
+  if (req.op === "start_listening") {
+    if (mode === "crash_listen") {
+      process.exit(1);
+    }
+    if (mode === "takeover_listen") {
+      emit({ event: "takeover", reason: "mouse_move", atMs: Date.now() });
+      setTimeout(() => emit({ event: "response", id: req.id, ok: true, detail: "ok:start_listening" }), 30);
+      return;
+    }
   }
   if (req.op === "shutdown") {
     emit({ event: "response", id: req.id, ok: true, detail: "bye" });
@@ -380,6 +390,40 @@ describe("Jarvis2DesktopService start-handler voice authorization lifecycle", ()
         ).toBe(true);
 
         // Lease is released so a subsequent Start Preview succeeds cleanly.
+        const retryRes = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: false });
+        expect(retryRes.ok).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("returns helper_exited_during_startup when helper crashes during start_listening", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* bootService("crash_listen");
+        const res = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: true });
+        expect(res).toEqual({ ok: false, error: "helper_exited_during_startup" });
+        expect(emittedEvents.some((e) => e.detail === "Jarvis 2 preview active.")).toBe(false);
+        expect(
+          emittedEvents.some((e) => e.detail.includes("Native helper exited unexpectedly")),
+        ).toBe(true);
+        expect(harness.sentOps).not.toContain("show_hud");
+
+        const retryRes = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: false });
+        expect(retryRes.ok).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("returns cancelled_during_startup when mouse takeover fires during start_listening", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* bootService("takeover_listen");
+        const res = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: true });
+        expect(res).toEqual({ ok: false, error: "cancelled_during_startup" });
+        expect(emittedEvents.some((e) => e.detail === "Jarvis 2 preview active.")).toBe(false);
+        expect(emittedEvents.some((e) => e.kind === "takeover")).toBe(true);
+        expect(harness.sentOps).not.toContain("show_hud");
+
         const retryRes = yield* harness.call(IpcChannels.JARVIS2_START_CHANNEL, { listen: false });
         expect(retryRes.ok).toBe(true);
       }),
