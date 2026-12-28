@@ -12,9 +12,9 @@ struct PairMachineView: View {
 
   private var message: String {
     if let id = expectedMachineId, let machine = model.machine(id) {
-      return "Use a new QR code from \(machine.displayName). This phone must be on the same Wi-Fi or Tailscale network."
+      return "Use a new QR code from \(machine.displayName). This \(DeviceKind.current.generic) must be on the same Wi-Fi or Tailscale network."
     }
-    return "This phone must be on the same Wi-Fi or Tailscale network as the computer."
+    return "This \(DeviceKind.current.generic) must be on the same Wi-Fi or Tailscale network as the computer."
   }
 
   var body: some View {
@@ -67,11 +67,11 @@ struct QRConnectForm: View {
   private var trimmed: String { link.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   /// The desktop app's own labels, in the order the person meets them.
-  static let steps = [
+  static var steps: [String] { [
     "On the computer, open Persi and go to Settings > Machines.",
     "Press Add a device or machine, choose A phone, then Show QR code.",
-    "Scan the QR code with this phone.",
-  ]
+    "Scan the QR code with this \(DeviceKind.current.generic).",
+  ] }
 
   var body: some View {
     VStack(alignment: .leading, spacing: WeaveSpacing.s6) {

@@ -33,7 +33,9 @@ public enum OutgoingMediaStore {
     if let file { try? FileManager.default.removeItem(at: file) }
   }
 
-  public static let gone = PhotoAttachmentError(errorDescription: "A video is no longer on this phone. Remove it and attach it again.")
+  public static var gone: PhotoAttachmentError {
+    PhotoAttachmentError(errorDescription: "A video is no longer on this \(DeviceKind.current.generic). Remove it and attach it again.")
+  }
 
   /// Copies a file the system lends for a moment (a picker's export, a camera
   /// recording, a document from Files) to a place that outlives the callback.

@@ -86,7 +86,7 @@ struct ApprovalCodesBlock: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .accessibilityHint("Shows each machine's code for this phone")
+    .accessibilityHint("Shows each machine's code for this \(DeviceKind.current.generic)")
     .accessibilityIdentifier("approval-block.show")
   }
 
@@ -137,7 +137,7 @@ struct ApprovalCodesBlock: View {
           .contentShape(Rectangle())
           .buttonStyle(.plain)
           .disabled(stopping)
-          .accessibilityHint("Pauses this phone on every machine listed")
+          .accessibilityHint("Pauses this \(DeviceKind.current.generic) on every machine listed")
           .accessibilityIdentifier("approval-block.stop")
       }
     }
@@ -224,7 +224,7 @@ struct ApprovalCodesBlock: View {
     confirmStop = true
   }
 
-  /// Pauses this phone on each listed machine with the machine page's
+  /// Pauses this \(DeviceKind.current.generic) on each listed machine with the machine page's
   /// Disconnect, so each one keeps offering Reconnect.
   private func stopAsking(_ ids: [String]) {
     stopIds = []
