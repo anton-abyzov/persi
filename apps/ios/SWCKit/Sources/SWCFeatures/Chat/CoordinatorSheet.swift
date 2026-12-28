@@ -169,6 +169,7 @@ struct CoordinatorSheet: View {
         ModelPickerSheet(models: settings.coordinatorChoices, selectedId: settings.selectedChoice?.id, machine: session.machineLabel) {
           draft?.pickCoordinatorModel($0)
         }
+        .presentationSizing(.form)
       }
     }
   }

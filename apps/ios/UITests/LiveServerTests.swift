@@ -36,6 +36,7 @@ final class LiveServerTests: XCTestCase {
     if env["SWC_LIVE_RECONNECT"] == "1" { throw XCTSkip("Reconnect run only.") }
     let stamp = String(Int(Date().timeIntervalSince1970) % 100_000)
     app.launch()
+    try SWCUITestCase.requireModalDrawer(in: app)
 
     step("Pair from the welcome screen") {
       connectFromWelcome(app, link: link)
@@ -176,6 +177,7 @@ final class LiveServerTests: XCTestCase {
       throw XCTSkip("Set SWC_LIVE_RECONNECT=1 to run the reconnect check.")
     }
     app.launch()
+    try SWCUITestCase.requireModalDrawer(in: app)
 
     step("Already paired and online") {
       openDrawer()
@@ -226,6 +228,7 @@ final class LiveServerTests: XCTestCase {
       throw XCTSkip("Set SWC_LIVE_LINK and SWC_LIVE_DEVICE=1 with a simulator open on the server.")
     }
     app.launch()
+    try SWCUITestCase.requireModalDrawer(in: app)
 
     step("Pair from the welcome screen") {
       connectFromWelcome(app, link: link)

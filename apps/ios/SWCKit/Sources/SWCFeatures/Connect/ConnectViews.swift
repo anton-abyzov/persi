@@ -53,7 +53,7 @@ struct ConnectAccountCard: View {
   var body: some View {
     Group {
       if let user = state.user {
-        GroupedCard(label: "Account", footer: "Every computer signed in to this account appears on this phone.", separatorInset: 56) {
+        GroupedCard(label: "Account", footer: "Every computer signed in to this account appears on this \(DeviceKind.current.generic).", separatorInset: 56) {
           WeaveRow(user.displayName ?? user.email ?? "Signed in", subtitle: user.displayName == nil ? nil : user.email, symbol: "person.crop.circle")
           WeaveRow("Sign out", symbol: "rectangle.portrait.and.arrow.right") { confirmSignOut = true }
           WeaveRow("Delete account", symbol: "trash", isDestructive: true) { confirmDelete = true }
@@ -79,7 +79,7 @@ struct ConnectAccountCard: View {
       Button("Sign out", role: .destructive) { Task { await model.engine.connectSignOut() } }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("This phone forgets the computers it reached through your account. Computers you connected with a QR code stay.")
+      Text("This \(DeviceKind.current.generic) forgets the computers it reached through your account. Computers you connected with a QR code stay.")
     }
     .alert("Delete your account?", isPresented: $confirmDelete) {
       Button("Delete account", role: .destructive) { deleteAccount() }

@@ -21,9 +21,9 @@ final class PersiSwitcherUITests: SWCUITestCase {
     saveShot("persi-chat-title")
 
     openDrawer()
-    waitFor(app.buttons["drawer.percy.env-studio"], "The drawer should list the linked Persi")
+    waitFor(percyRow("env-studio"), "The drawer should list the linked Persi")
     saveShot("persi-drawer")
-    tap(app.buttons["drawer.percy.env-studio"])
+    tap(percyRow("env-studio"))
 
     tap(control)
     let laptop = app.buttons["coordinator.view.env-laptop"]
@@ -47,8 +47,8 @@ final class PersiSwitcherUITests: SWCUITestCase {
 
     // Its row now opens Laptop's seat, and the sheet shows the choice.
     openDrawer()
-    waitFor(app.buttons["drawer.percy.env-laptop"], "The linked row should lead with Laptop")
-    tap(app.buttons["drawer.percy.env-laptop"])
+    waitFor(percyRow("env-laptop"), "The linked row should lead with Laptop")
+    tap(percyRow("env-laptop"))
     XCTAssertTrue(control.label.contains("Laptop"), "The row should open on Laptop: \(control.label)")
     tap(control)
     XCTAssertTrue(waitUntil {
@@ -65,7 +65,7 @@ final class PersiSwitcherUITests: SWCUITestCase {
     launch(fixture: "one-percy", appearance: "dark")
     waitForHome()
     openDrawer()
-    waitFor(app.buttons["drawer.percy.env-studio"])
+    waitFor(percyRow("env-studio"))
     saveShot("persi-drawer-dark")
   }
 }

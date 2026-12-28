@@ -1,6 +1,6 @@
-# Persi for iPhone
+# Persi for iPhone and iPad
 
-A native SwiftUI app for controlling Persi on your own machines from your phone. You can talk to Persi, follow project coordinators and threads, answer approvals and change a few settings. It talks to the server each machine already runs (orchestration protocol 2). It reaches that server in one of two ways: through Persi, where you sign in with the same account as on the Mac and it works from anywhere, or through a direct pairing with a link or QR code.
+A native SwiftUI app for controlling Persi on your own machines from your iPhone or iPad. One Universal build: on iPad it fills the screen in every orientation and in resizable windows, with the project list beside the chat from 744 points of width. You can talk to Persi, follow project coordinators and threads, answer approvals and change a few settings. It talks to the server each machine already runs (orchestration protocol 2). It reaches that server in one of two ways: through Persi, where you sign in with the same account as on the Mac and it works from anywhere, or through a direct pairing with a link or QR code.
 
 The design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). In short, `App/` contains only the `@main` entry point, its scene-phase and device-name glue, assets, the privacy manifest and the shell's unit tests (`App/Tests`). Everything else lives in the local Swift package `SWCKit`:
 
@@ -76,7 +76,7 @@ GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=all m
 ## Run in the simulator
 
 1. Run `make project`, then open `SpecWithCode.xcodeproj`.
-2. Choose the `SpecWithCode` scheme and an iPhone simulator, then run.
+2. Choose the `SpecWithCode` scheme and an iPhone or iPad simulator, then run.
 
 You can also run it from the command line once a simulator is booted:
 
@@ -108,15 +108,15 @@ bash Tools/sim.sh logs 10                        # the app's log from the last 1
 make sim-stop
 ```
 
-Each test run writes `build/sim-first/<time>/` with the result bundle, `summary.json`, the test log and every screenshot the tests attach. Set `SIM_NAME` to give a worktree its own simulator so parallel runs don't collide.
+Each test run writes `build/sim-first/<time>/` with the result bundle, `summary.json`, the test log and every screenshot the tests attach. Set `SIM_NAME` to give a worktree its own simulator so parallel runs don't collide. For an iPad set both the name and the type, because an existing simulator is reused by name: `SIM_NAME="SWC iPad" SIM_DEVICE_TYPE=com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB make sim-smoke`. When the selected Xcode has no runtime for the installed simulators, point `DEVELOPER_DIR` at a side-by-side Xcode instead of switching the shared toolchain.
 
-What the simulator covers: every screen on fixture data, long chats and scrolling (`long` fixture), links, deep links, background and foreground, drafts, machine outages (`m4-blip`, `minis-blip`), and pairing UI. SWCKit's wire, transport and sync logic runs in `make test-core` on macOS. Keep a physical iPhone for what a simulator can't prove: push notification delivery, Sign in with Apple and signing, the real network path from the phone (cellular, Tailscale or the Connect relay), the Secure Enclave key, and a final acceptance pass on a release build. Ask before such a run and say which of these it proves.
+What the simulator covers: every screen on fixture data, long chats and scrolling (`long` fixture), links, deep links, background and foreground, drafts, machine outages (`m4-blip`, `minis-blip`), and pairing UI. SWCKit's wire, transport and sync logic runs in `make test-core` on macOS. Keep a physical iPhone or iPad for what a simulator can't prove: push notification delivery, Sign in with Apple and signing, the real network path from the phone (cellular, Tailscale or the Connect relay), the Secure Enclave key, and a final acceptance pass on a release build. Ask before such a run and say which of these it proves.
 
 ## Apple Watch app
 
 The watch app (`Watch/`, complication in `WatchWidgets/`) talks to Persi or a project coordinator and answers approvals. It holds no sign-in: every command goes over WatchConnectivity to the iPhone app, where `WatchBridge` (`SWCKit/Sources/SWCSync`) runs it with the phone's own session. What both sides share is the `SWCWatchCore` module.
 
-Every `make testflight` build embeds the watch app and its complication using `project-watch.yml`. Plain `make project` generates an iPhone-only project. Use `make project WATCH=1` for local watch development.
+Every `make testflight` build embeds the watch app and its complication using `project-watch.yml`. Plain `make project` generates the project without the watch app. Use `make project WATCH=1` for local watch development.
 
 ```sh
 make watch-build       # generate with the watch app and build it for the watch simulator

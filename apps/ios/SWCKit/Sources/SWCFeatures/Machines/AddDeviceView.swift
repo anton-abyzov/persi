@@ -33,6 +33,7 @@ struct AddDeviceView: View {
           ScanRow()
         }
       }
+      .readableWidth(WeaveSize.readableForm)
       .padding(.horizontal, WeaveSpacing.gutter)
       .padding(.top, WeaveSpacing.s4)
       .padding(.bottom, WeaveSpacing.s8)

@@ -67,6 +67,40 @@ struct ConnectPhonesTests {
     #expect(!ConnectPhonesCard.confirmMessage(other).contains("this iPhone"))
   }
 
+  @Test func confirmationNamesThisIPad() {
+    let this = ConnectPhone(id: "t", label: "Studio iPad", isThisPhone: true)
+    let other = ConnectPhone(id: "o", label: "Old iPhone")
+    #expect(ConnectPhonesCard.confirmTitle(this, on: .tablet) == "Remove this iPad?")
+    #expect(ConnectPhonesCard.confirmMessage(this, on: .tablet).hasPrefix("This signs this iPad out of Persi."))
+    // Another device keeps its own name wherever it is read.
+    #expect(ConnectPhonesCard.confirmTitle(other, on: .tablet) == "Remove Old iPhone?")
+    #expect(ConnectPhonesCard.confirmMessage(other, on: .tablet) == ConnectPhonesCard.confirmMessage(other, on: .phone))
+  }
+
+  /// A row is drawn by its own model, not by the device that reads it.
+  @Test func anIPadRowReadsAsAnIPad() {
+    let pro = ConnectPhone(id: "p", label: "iPad", model: "iPad Pro 11-inch (M5)", iosMajorVersion: 26, isThisPhone: true)
+    #expect(pro.kind == .tablet)
+    #expect(pro.title == "iPad Pro 11-inch (M5)")
+    #expect(pro.settingsSubtitle() == "iPadOS 26")
+    // An iPad that still runs an iPhone-only build reports just "iPad".
+    let old = ConnectPhone(id: "o", label: "iPad", model: "iPad", appVersion: "0.1.4")
+    #expect(old.kind == .tablet)
+    #expect(old.title == "iPad")
+    #expect(old.settingsSubtitle() == "Model shows after the app updates · App 0.1.4")
+    #expect(ConnectPhone(id: "i", label: "Work phone", model: "iPhone 17").kind == .phone)
+    #expect(ConnectPhone(id: "n", label: "iPhone").kind == .phone)
+  }
+
+  @Test func simulatorsAreDrawnByTheirOwnName() {
+    func symbol(_ name: String, android: Bool = false) -> String {
+      DeviceSessionSummary(environmentId: "e", hostId: "local", deviceId: name, isAndroid: android, name: name).symbol
+    }
+    #expect(symbol("iPhone 17 Pro") == "iphone")
+    #expect(symbol("iPad Pro 11-inch (M5)") == "ipad")
+    #expect(symbol("Pixel 9", android: true) == "candybarphone")
+  }
+
   @Test func orderingKeepsTheRelayOrderForTies() {
     let a = ConnectPhone(id: "a", label: "A")
     let b = ConnectPhone(id: "b", label: "B")
@@ -79,6 +113,10 @@ struct ConnectPhonesTests {
     #expect(ConnectDevice.modelName("iPhone99,9") == "iPhone99,9")
     #expect(ConnectDevice.modelName("iPhone19,4") == "iPhone Duo")
     #expect(ConnectDevice.modelName("iPhone19,2") == "iPhone 18 Pro")
+    #expect(ConnectDevice.modelName("iPad17,2") == "iPad Pro 11-inch (M5)")
+    #expect(ConnectDevice.modelName("iPad14,1") == "iPad mini (6th generation)")
+    #expect(ConnectDevice.modelName("iPad13,8") == "iPad Pro (12.9-inch) (5th generation)")
+    #expect(ConnectDevice.modelName("iPad99,9") == "iPad99,9")
     #expect(ConnectDevice.modelName("arm64") == nil)
     #expect(ConnectDevice.modelName(nil) == nil)
   }

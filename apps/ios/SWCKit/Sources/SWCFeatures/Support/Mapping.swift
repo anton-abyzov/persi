@@ -41,7 +41,7 @@ extension MachineSummary {
 
   var statusLabel: String { statusLabel(now: .now) }
 
-  func statusLabel(now: Date) -> String { isDisconnected ? "Disconnected on this phone" : deviceApprovalCode != nil ? "Waiting for approval" : teamRulesRefusal != nil ? "Turned off by team rules" : connectStatusLabel(now: now) ?? (isStale ? "Catching up" : status.label) }
+  func statusLabel(now: Date) -> String { isDisconnected ? "Disconnected on this \(DeviceKind.current.generic)" : deviceApprovalCode != nil ? "Waiting for approval" : teamRulesRefusal != nil ? "Turned off by team rules" : connectStatusLabel(now: now) ?? (isStale ? "Catching up" : status.label) }
 }
 
 extension UserMessageState {
@@ -209,4 +209,12 @@ extension ThreadSummary {
 
 extension Date {
   var menuMinute: Date { Date(timeIntervalSinceReferenceDate: floor(timeIntervalSinceReferenceDate / 60) * 60) }
+}
+
+extension DeviceSessionSummary {
+  /// The symbol for a simulator or emulator, by its own name and not by the
+  /// device this app runs on.
+  var symbol: String {
+    isAndroid ? "candybarphone" : AccessRequestCard.symbol(kind: "device", platform: "ios", label: name)
+  }
 }

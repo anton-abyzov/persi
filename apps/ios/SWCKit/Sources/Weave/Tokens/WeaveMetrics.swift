@@ -56,12 +56,23 @@ public nonisolated enum WeaveSize {
   /// Hairline width.
   public static let hairline: CGFloat = 0.5
   /// Widest a transcript, composer or list grows in a wide detail column, so
-  /// lines stay readable on an unfolded or rotated phone.
+  /// lines stay readable on an iPad and on an unfolded or rotated phone.
   public static let readableColumn: CGFloat = 720
+  /// Widest a form grows: a field, its instructions and full-width buttons.
+  public static let readableForm: CGFloat = 560
+  /// Widest a short centered message runs, such as a recovery card's.
+  public static let readableMessage: CGFloat = 420
+  /// Widest a sent message's bubble grows, so it still reads as one side of
+  /// the conversation in a wide column.
+  public static let bubble: CGFloat = 560
+  /// Widest the header's glass title grows. Without a limit it stretched
+  /// across an iPad's whole header.
+  public static let titleCapsule: CGFloat = 420
   /// Scene width from which navigation sits beside the detail as a column.
   /// Below it (a folded phone, an unfolded Duo held upright, Split View) the
-  /// chat keeps the whole width and navigation is the modal drawer.
-  public static let sidebarBreakpoint: CGFloat = 760
+  /// chat keeps the whole width and navigation is the modal drawer. An iPad
+  /// mini held upright is exactly this wide.
+  public static let sidebarBreakpoint: CGFloat = 744
   /// An iPhone Duo reports its status bar as a trailing rail and no top inset,
   /// but the system still takes touches along the top edge: on the Duo
   /// simulator a button there did not fire above about 15 points. Headers start

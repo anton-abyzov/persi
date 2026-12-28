@@ -1,4 +1,4 @@
-# Persi for iPhone. Run from apps/ios.
+# Persi for iPhone and iPad. Run from apps/ios.
 
 PROJECT := SpecWithCode.xcodeproj
 SCHEME := SpecWithCode

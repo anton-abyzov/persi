@@ -1,12 +1,12 @@
 # App Store and TestFlight listing
 
-Listing copy and answers for Persi for iPhone. The App Store Connect app is `6824245458` (`com.specwithcode.ios`); 0.1.10 (60) is on the App Store (December 9, 2026). Releasing is under Release below.
+Listing copy and answers for Persi for iPhone and iPad. The App Store Connect app is `6824245458` (`com.specwithcode.ios`); 0.1.10 (60) is on the App Store (December 9, 2026). Releasing is under Release below.
 
 | Field            | Value                                                                         |
 | ---------------- | ----------------------------------------------------------------------------- |
 | Bundle id        | `com.specwithcode.ios` (Release); Debug builds use `com.specwithcode.ios.dev` |
 | Version          | `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml`            |
-| Platform         | iPhone only, iOS 26.0 or later, portrait                                      |
+| Platform         | iPhone and iPad (one Universal build), iOS and iPadOS 26.0 or later, every orientation on iPad |
 | Primary language | English (U.S.)                                                                |
 | Suggested SKU    | `specwithcode-ios`                                                            |
 | Copyright        | 2026 Anton Abyzov                                                             |
@@ -183,7 +183,7 @@ Please try:
 
 No machine at hand? Tap "Explore with sample data" on the welcome screen.
 
-Not in this build: push notifications, attachments, terminal and diffs, iPad layout. A pairing lasts 30 days; pair again after that.
+Not in this build: push notifications, attachments, terminal and diffs. A pairing lasts 30 days; pair again after that.
 
 To send feedback, take a screenshot in the app and tap Share Beta Feedback.
 ```
@@ -201,6 +201,17 @@ To send feedback, take a screenshot in the app and tap Share Beta Feedback.
 
 The shots use neutral sample names: the main machine is "Office Mac" and the coordinator model shows "Default". The sample data the app ships with (`SWCKit/Sources/SWCSync/FixtureEngine.swift`, also shown to App Review through Explore with sample data) uses the same names.
 
+## iPad
+
+The build is Universal from increment 2083: device families 1 and 2, all four orientations on iPad, resizable windows, no `UIRequiresFullScreen`. The store listing above still describes the iPhone app. Before the first App Store version with iPad support:
+
+- Upload a 13-inch iPad screenshot set (2064 x 2752 portrait or 2752 x 2064 landscape) of the same six scenes, from fixture data on an iPad Pro 13-inch simulator: `SIM_NAME="SWC iPad 13" SIM_DEVICE_TYPE=com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB make sim-run FIXTURE=fleet ROUTE=thread`. `--copy-metadata-from` carries no iPad set forward.
+- Say iPhone and iPad in the subtitle, description, review notes and What to Test, and recount their character limits.
+- Install the TestFlight build on a real iPad as well as a real iPhone and launch it (Release step 3).
+- Check the archive: `UIDeviceFamily` holds 1 and 2 and `UISupportedInterfaceOrientations~ipad` holds four orientations, for the app; `UIDeviceFamily` for the voice extension.
+
+A store version cannot drop a device family the live version supports, so the first App Store submission with iPad support is one-way. TestFlight builds do not commit to it.
+
 ## When the build includes Persi
 
 Every build includes Connect, so this section applies to every submission and replaces what the notes above say about needing no account. Connect lets people create an account and sign in, which changes the submission:
@@ -217,7 +228,7 @@ Every build includes Connect, so this section applies to every submission and re
 
 1. Raise `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml`. App Store Connect refuses a build number it has seen, and a version that is already on the App Store takes no new builds for review.
 2. `make testflight V=<version> B=<build> NOTES="<What to Test>"` runs `Tools/release.sh`: Xcode 27.2 archive, export with `Config/ExportOptions.plist`, `asc builds upload`, wait for processing, then the Internal TestFlight group. It needs `~/.config/skill-studio-release/release.env` and never submits for review.
-3. Install the TestFlight build on a real iPhone and launch it.
+3. Install the TestFlight build on a real iPhone and a real iPad and launch it.
 4. Stage and submit: `asc release stage --app 6824245458 --version <version> --build <buildId> --copy-metadata-from <previous>`, then `ASC_LAUNCH_VERIFIED="<device, iOS, time>" asc review submit --app 6824245458 --version <version> --build <buildId> --confirm`. The local `asc` guard refuses the submit without `ASC_LAUNCH_VERIFIED`. Between the two commands, check the staged version's URLs against URLs above: `--copy-metadata-from` carries the previous version's values forward, so a URL that is ready to switch has to be changed on the staged version, in App Store Connect, before the submit.
 
 ## Steps that need the owner's go-ahead

@@ -53,7 +53,7 @@ private struct SetupWelcomeView: View {
         ComputersPicture()
           .padding(.top, isShort ? WeaveSpacing.s4 : WeaveSpacing.s8 + WeaveSpacing.s4)
         VStack(spacing: WeaveSpacing.s3) {
-          Text("All your computers,\non your phone")
+          Text("All your computers,\non your \(DeviceKind.current.generic)")
             .weaveFont(.display)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .foregroundStyle(Color.weave.ink)
