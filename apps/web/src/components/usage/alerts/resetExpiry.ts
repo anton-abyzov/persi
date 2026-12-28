@@ -6,6 +6,7 @@ import type {
 } from "@specweave-studio/contracts";
 import {
   collectLimitAccounts,
+  creditsReadAt,
   limitAccountKey,
   providersWithLimits,
   type LimitPresentations,
@@ -43,6 +44,18 @@ export function resetExpiryMessage(count: number, first: string) {
     : `${count} full resets expire within 48 hours. The first expires ${date} at ${time}.`;
 }
 
+/** When a reading was taken, oldest when its time is not readable. */
+const readTime = (iso: string) => {
+  const at = Date.parse(iso);
+  return Number.isFinite(at) ? at : -Infinity;
+};
+
+/**
+ * Each account's expiring resets, from the machine that read its balance last.
+ * A turn's usage update carries the balance over unread, so the newest usage
+ * reading can hold an older balance. The weekly use comes from the newest usage
+ * reading that has a live weekly window. Equal times go to the lower machine id.
+ */
 export function resetExpiryAccounts(presentations: LimitPresentations, now: number) {
   const latest = new Map<
     string,
@@ -50,10 +63,14 @@ export function resetExpiryAccounts(presentations: LimitPresentations, now: numb
       environmentId: EnvironmentId;
       instanceId: ProviderInstanceId;
       credits: ServerProviderResetCredits;
-      checkedAt: number;
+      /** When the balance was read, not the usage around it. */
+      readAt: number;
       label: string;
-      weekly: FullResetWeekly | null;
     }
+  >();
+  const usage = new Map<
+    string,
+    { environmentId: EnvironmentId; checkedAt: number; weekly: FullResetWeekly }
   >();
   for (const [environmentId, host] of presentations) {
     if (host.connection && host.connection.phase !== "connected") continue;
@@ -63,24 +80,33 @@ export function resetExpiryAccounts(presentations: LimitPresentations, now: numb
       const key =
         limitAccountKey(provider.driver, provider.auth.email, limits) ??
         JSON.stringify([environmentId, provider.instanceId]);
-      const checkedAt = Date.parse(limits.checkedAt);
+      const checkedAt = readTime(limits.checkedAt);
+      const weekly = fullResetWeekly(limits.windows, now);
+      const known = usage.get(key);
+      if (
+        weekly &&
+        (!known ||
+          checkedAt > known.checkedAt ||
+          (checkedAt === known.checkedAt && environmentId < known.environmentId))
+      )
+        usage.set(key, { environmentId, checkedAt, weekly });
+      const readAt = readTime(creditsReadAt(limits));
       const previous = latest.get(key);
       if (
         previous &&
-        (previous.checkedAt > checkedAt ||
-          (previous.checkedAt === checkedAt && previous.environmentId <= environmentId))
+        (previous.readAt > readAt ||
+          (previous.readAt === readAt && previous.environmentId <= environmentId))
       )
         continue;
       latest.set(key, {
         environmentId,
         instanceId: provider.instanceId,
         credits: limits.resetCredits,
-        checkedAt,
+        readAt,
         label:
           maskedAccountText(provider.auth.email) ??
           maskedAccountText(provider.displayName) ??
           host.entry.target.label,
-        weekly: fullResetWeekly(limits.windows, now),
       });
     }
   }
@@ -97,9 +123,10 @@ export function resetExpiryAccounts(presentations: LimitPresentations, now: numb
   );
   return [...latest].map(([key, account]) => {
     const pooled = merged.get(key);
+    const weekly = usage.get(key)?.weekly ?? null;
     const credits =
       pooled?.limits.resetCredits?.availableCount === 0 &&
-      Date.parse(pooled.limits.checkedAt) >= account.checkedAt
+      readTime(pooled.creditsCheckedAt ?? creditsReadAt(pooled.limits)) >= account.readAt
         ? pooled.limits.resetCredits
         : account.credits;
     const expiring = expiringFullResets(credits, now);
@@ -135,10 +162,10 @@ export function resetExpiryAccounts(presentations: LimitPresentations, now: numb
       message: first
         ? withHint(
             resetExpiryMessage(expiring.length, first.expiresAt),
-            fullResetHint(account.weekly, Date.parse(first.expiresAt)),
+            fullResetHint(weekly, Date.parse(first.expiresAt)),
           )
         : null,
-      weekly: account.weekly,
+      weekly,
       laterExpiresAt: later[0] ?? null,
       due: dueFullResetReminders(credits, now),
     };
