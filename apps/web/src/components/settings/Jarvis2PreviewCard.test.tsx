@@ -124,26 +124,49 @@ function makeMockBridge(
 }
 
 describe("Jarvis2PreviewCard", () => {
-  it("renders off by default without probing permissions, and toggles preview via saveConfig", async () => {
+  it("renders classic in use without probing permissions, and switches back to the new Persi Jarvis via saveConfig", async () => {
     const { bridge, saveConfig, permissions } = makeMockBridge(false);
     await act(async () => {
       root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
     });
 
-    expect(container.textContent).toContain("Jarvis 2 (Mac Preview)");
+    expect(container.textContent).toContain("Persi Jarvis (new)");
     expect(container.textContent).toContain("Off");
+    expect(container.textContent).toContain("Classic Persi Jarvis is in use.");
     expect(container.querySelector('select[aria-label="Jarvis 2 planner model provider"]')).toBeNull();
-    // Critical off-by-default invariant: zero native helper probes while preview is off.
+    // While Jarvis 2 is off: zero native helper probes.
     expect(permissions).not.toHaveBeenCalled();
 
     const toggle = container.querySelector<HTMLButtonElement>(
-      '[aria-label="Enable Jarvis 2 Preview"]',
+      '[aria-label="Use classic Persi Jarvis"]',
     );
     expect(toggle).not.toBeNull();
+    expect(toggle!.getAttribute("aria-checked")).toBe("true");
     await act(async () => {
       toggle!.click();
     });
     expect(saveConfig).toHaveBeenCalledWith({ previewEnabled: true });
+  });
+
+  it("turns on classic Persi Jarvis with one click when the new Persi Jarvis is the default", async () => {
+    const { bridge, saveConfig } = makeMockBridge(true, { consentValid: false });
+    await act(async () => {
+      root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
+    });
+
+    expect(container.textContent).toContain("The new Persi Jarvis is the default on this Mac.");
+    // Default-on never consents for the user.
+    expect(container.querySelector('[aria-label="Jarvis 2 recipient consent"]')).not.toBeNull();
+    expect(saveConfig).not.toHaveBeenCalled();
+    const toggle = container.querySelector<HTMLButtonElement>(
+      '[aria-label="Use classic Persi Jarvis"]',
+    );
+    expect(toggle!.getAttribute("aria-checked")).toBe("false");
+    await act(async () => {
+      toggle!.click();
+    });
+    expect(saveConfig).toHaveBeenCalledWith({ previewEnabled: false });
+    expect(saveConfig).toHaveBeenCalledTimes(1);
   });
 
   it("shows replaceable selectors, read-only permissions, and physical-click approval bar when enabled", async () => {

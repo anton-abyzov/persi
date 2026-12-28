@@ -92,6 +92,44 @@ export function platformRolloutFor(nodePlatform: string): Jarvis2PlatformRollout
   return JARVIS2_PLATFORM_MATRIX[jarvis2PlatformFor(nodePlatform)];
 }
 
+/** Where the effective Jarvis 2 on/off state came from. */
+export type Jarvis2EnabledSource =
+  | "env_hard_off"
+  | "explicit_choice"
+  | "legacy_saved"
+  | "platform_default";
+
+/**
+ * Effective Jarvis 2 on/off state (spec 2069 phase 3: default on for macOS).
+ *
+ * Order: `JARVIS_2_ENABLED=0` forces off; else the user's explicit choice; else a value saved
+ * by an older build; else the platform default (macOS on, Windows and Linux off).
+ *
+ * Older builds wrote `previewEnabled` without a choice record. The config store never writes on
+ * read, and Settings showed only the enable switch while the preview was off, so a saved file
+ * with `version > 1` came from a user's patch: a saved `false` there is respected as an explicit
+ * off. Only a `version: 1` file (the untouched default written verbatim) counts as a default and
+ * follows the new platform default. `JARVIS_2_ENABLED=1` is applied by callers on top, as before.
+ */
+export function resolveJarvis2Enabled(input: {
+  readonly stored: Jarvis2Config | null;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly nodePlatform: string;
+}): { readonly enabled: boolean; readonly source: Jarvis2EnabledSource } {
+  if (isJarvis2HardDisabled(input.env)) return { enabled: false, source: "env_hard_off" };
+  const stored = input.stored;
+  if (stored?.enabledChoice !== undefined) {
+    return { enabled: stored.enabledChoice === "on", source: "explicit_choice" };
+  }
+  if (stored !== null && (stored.previewEnabled || stored.version > 1)) {
+    return { enabled: stored.previewEnabled, source: "legacy_saved" };
+  }
+  return {
+    enabled: jarvis2PlatformFor(input.nodePlatform) === "macos",
+    source: "platform_default",
+  };
+}
+
 export type Jarvis2CapabilityState =
   | "verified"
   | "unverified_unknown"
@@ -408,6 +446,10 @@ const Jarvis2ConsentSchema = Schema.Struct({
 });
 export type Jarvis2Consent = typeof Jarvis2ConsentSchema.Type;
 
+/** The user's explicit Jarvis 2 on/off choice. Absent until they flip the switch. */
+const Jarvis2EnabledChoiceSchema = Schema.Literals(["on", "off"]);
+export type Jarvis2EnabledChoice = typeof Jarvis2EnabledChoiceSchema.Type;
+
 export const Jarvis2ConfigSchema = Schema.Struct({
   version: Schema.Number,
   previewEnabled: Schema.Boolean,
@@ -426,6 +468,9 @@ export const Jarvis2ConfigSchema = Schema.Struct({
   halfDuplexEchoSafe: Schema.Boolean,
   allowPaidFallback: Schema.Literal(false),
   consent: Schema.NullOr(Jarvis2ConsentSchema),
+  // Additive and optional, so an older build still decodes a file this build wrote.
+  enabledChoice: Schema.optional(Jarvis2EnabledChoiceSchema),
+  enabledChoiceAtMs: Schema.optional(Schema.Number),
 });
 export type Jarvis2Config = typeof Jarvis2ConfigSchema.Type;
 
@@ -577,6 +622,17 @@ export function applyJarvis2ConfigPatch(
     halfDuplexEchoSafe: patch.halfDuplexEchoSafe ?? current.halfDuplexEchoSafe,
     allowPaidFallback: false,
     consent: current.consent,
+    ...(patch.previewEnabled !== undefined
+      ? {
+          enabledChoice: patch.previewEnabled ? ("on" as const) : ("off" as const),
+          enabledChoiceAtMs: nowMs,
+        }
+      : {
+          ...(current.enabledChoice !== undefined ? { enabledChoice: current.enabledChoice } : {}),
+          ...(current.enabledChoiceAtMs !== undefined
+            ? { enabledChoiceAtMs: current.enabledChoiceAtMs }
+            : {}),
+        }),
   };
 
   const prevRecipients = jarvis2RecipientsOf(current).join("|");

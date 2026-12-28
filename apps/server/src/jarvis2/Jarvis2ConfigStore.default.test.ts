@@ -1,0 +1,159 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Writes and checks fixture files in a temporary state folder.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { it as effectIt } from "@effect/vitest";
+import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
+import { JARVIS2_CONFIG_FILE, JARVIS2_DEFAULT_CONFIG } from "@specweave-studio/shared/jarvis2/protocol";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import { describe, expect } from "vite-plus/test";
+
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as Jarvis2ConfigStoreLayer from "./Jarvis2ConfigStore.ts";
+
+const memorySecrets = Layer.succeed(ServerSecretStore.ServerSecretStore, {
+  get: () => Effect.succeed(Option.none()),
+  set: () => Effect.void,
+  create: () => Effect.void,
+  getOrCreateRandom: (_name, bytes) => Effect.succeed(new Uint8Array(bytes)),
+  remove: () => Effect.void,
+});
+
+const storeLayer = () =>
+  Layer.mergeAll(
+    Jarvis2ConfigStoreLayer.layer.pipe(Layer.provide(memorySecrets)),
+    memorySecrets,
+  ).pipe(
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "jarvis2-default-" })),
+    Layer.provideMerge(NodeServices.layer),
+  );
+
+// Classic Persi Jarvis files the migration must never write, move or delete.
+const CLASSIC_FILES = [
+  "live-agent.json",
+  "live-agent-plan-voice.json",
+  "live-agent-plan-choice.json",
+  "live-agent-spend.json",
+  "live-agent-voice-check.json",
+  NodePath.join("live-agent-voice", "fixture.json"),
+] as const;
+
+function writeClassicFixtures(stateDir: string) {
+  NodeFS.mkdirSync(NodePath.join(stateDir, "live-agent-voice"), { recursive: true });
+  const pastSeconds = 1_600_000_000;
+  for (const name of CLASSIC_FILES) {
+    const file = NodePath.join(stateDir, name);
+    NodeFS.writeFileSync(file, `{"fixture":"${name}","enabled":true}\n`);
+    NodeFS.utimesSync(file, pastSeconds, pastSeconds);
+  }
+}
+
+function classicSnapshot(stateDir: string) {
+  return CLASSIC_FILES.map((name) => {
+    const file = NodePath.join(stateDir, name);
+    return { name, bytes: NodeFS.readFileSync(file, "utf8"), mtimeMs: NodeFS.statSync(file).mtimeMs };
+  });
+}
+
+const onPlatform =
+  (platform: NodeJS.Platform, env: NodeJS.ProcessEnv = {}) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.provideService(HostProcessPlatform, platform),
+      Effect.provideService(HostProcessEnvironment, env),
+    );
+
+describe("Jarvis 2 config store default on for macOS", () => {
+  effectIt.effect(
+    "turns on by default on a Mac, rolls back to classic and back, and never writes classic files",
+    () =>
+      Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        writeClassicFixtures(stateDir);
+        const before = classicSnapshot(stateDir);
+        const store = yield* Jarvis2ConfigStoreLayer.Jarvis2ConfigStore;
+        const configFile = NodePath.join(stateDir, JARVIS2_CONFIG_FILE);
+
+        const fresh = yield* store.read;
+        expect(fresh.config.previewEnabled).toBe(true);
+        expect(fresh.enabledSource).toBe("platform_default");
+        expect(fresh.consentValid).toBe(false);
+        // Reading migrates in memory only.
+        expect(NodeFS.existsSync(configFile)).toBe(false);
+
+        const classic = yield* store.patch({ previewEnabled: false });
+        expect(classic.ok && classic.snapshot.config.previewEnabled).toBe(false);
+        expect(classic.ok && classic.snapshot.enabledSource).toBe("explicit_choice");
+        expect(JSON.parse(NodeFS.readFileSync(configFile, "utf8"))).toMatchObject({
+          previewEnabled: false,
+          enabledChoice: "off",
+        });
+        expect((yield* store.read).config.previewEnabled).toBe(false);
+
+        // Another setting keeps the explicit off.
+        yield* store.patch({ speedMode: "ultra-fast" });
+        expect((yield* store.read).config.previewEnabled).toBe(false);
+
+        const back = yield* store.patch({ previewEnabled: true });
+        expect(back.ok && back.snapshot.config.previewEnabled).toBe(true);
+        const reread = yield* store.read;
+        expect(reread.config.previewEnabled).toBe(true);
+        expect(reread.config.speedMode).toBe("ultra-fast");
+        expect(reread.consentValid).toBe(false);
+
+        expect(classicSnapshot(stateDir)).toEqual(before);
+      }).pipe(onPlatform("darwin"), Effect.provide(storeLayer())),
+  );
+
+  effectIt.effect("keeps Jarvis 2 off on Windows and Linux and when hard-disabled", () =>
+    Effect.gen(function* () {
+      const store = yield* Jarvis2ConfigStoreLayer.Jarvis2ConfigStore;
+      expect((yield* onPlatform("win32")(store.read)).config.previewEnabled).toBe(false);
+      expect((yield* onPlatform("linux")(store.read)).config.previewEnabled).toBe(false);
+      const hardOff = yield* onPlatform("darwin", { JARVIS_2_ENABLED: "0" })(store.read);
+      expect(hardOff.config.previewEnabled).toBe(false);
+      expect(hardOff.enabledSource).toBe("env_hard_off");
+    }).pipe(Effect.provide(storeLayer())),
+  );
+
+  effectIt.effect("respects a legacy saved off, migrates a written default, and survives corruption", () =>
+    Effect.gen(function* () {
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      writeClassicFixtures(stateDir);
+      const before = classicSnapshot(stateDir);
+      const store = yield* Jarvis2ConfigStoreLayer.Jarvis2ConfigStore;
+      const configFile = NodePath.join(stateDir, JARVIS2_CONFIG_FILE);
+      const writeLegacy = (contents: string) => {
+        NodeFS.writeFileSync(configFile, contents);
+        return NodeFS.readFileSync(configFile, "utf8");
+      };
+
+      const savedOff = writeLegacy(`${JSON.stringify({ ...JARVIS2_DEFAULT_CONFIG, version: 3 })}\n`);
+      const off = yield* store.read;
+      expect(off.config.previewEnabled).toBe(false);
+      expect(off.enabledSource).toBe("legacy_saved");
+      expect(NodeFS.readFileSync(configFile, "utf8")).toBe(savedOff);
+
+      writeLegacy(`${JSON.stringify({ ...JARVIS2_DEFAULT_CONFIG, version: 2, previewEnabled: true })}\n`);
+      expect((yield* store.read).config.previewEnabled).toBe(true);
+
+      const writtenDefault = writeLegacy(`${JSON.stringify(JARVIS2_DEFAULT_CONFIG)}\n`);
+      const migrated = yield* store.read;
+      expect(migrated.config.previewEnabled).toBe(true);
+      expect(migrated.enabledSource).toBe("platform_default");
+      expect(NodeFS.readFileSync(configFile, "utf8")).toBe(writtenDefault);
+
+      writeLegacy("{not json");
+      const corrupt = yield* store.read;
+      expect(corrupt.config.previewEnabled).toBe(true);
+      expect(corrupt.enabledSource).toBe("platform_default");
+      expect(NodeFS.readFileSync(configFile, "utf8")).toBe("{not json");
+
+      expect(classicSnapshot(stateDir)).toEqual(before);
+    }).pipe(onPlatform("darwin"), Effect.provide(storeLayer())),
+  );
+});

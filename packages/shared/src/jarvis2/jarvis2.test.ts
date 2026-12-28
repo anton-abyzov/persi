@@ -639,7 +639,7 @@ describe("Jarvis 2 safety gate, 0 ms instant Mac commands, and layout cache", ()
     ).toBeNull();
   });
 
-  it("defaults optional Mac preview to off, supports hard-disable env, and parses planner JSON safely", () => {
+  it("keeps the written default previewEnabled false (effective default comes from resolveJarvis2Enabled), supports hard-disable env, and parses planner JSON safely", () => {
     expect(JARVIS2_DEFAULT_CONFIG.previewEnabled).toBe(false);
     expect(isJarvis2HardDisabled({ JARVIS_2_ENABLED: "0" })).toBe(true);
     expect(isJarvis2HardDisabled({ JARVIS_2_ENABLED: "false" })).toBe(true);
