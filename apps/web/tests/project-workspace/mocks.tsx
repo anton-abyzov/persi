@@ -641,10 +641,6 @@ export const useEnvironmentShellLive = (environmentId) => environmentId !== null
 export const waitForThreadMoveOutcome = async () => null;
 export const useEnvironmentScopeAccess = () => "granted";
 export const readEnvironmentScopeAccess = () => "granted";
-// The fixture session records no person-or-code presence for card answers.
-export const useEnvironmentCardAnswerPresence = () => null;
-// Every fixture machine answered its session read.
-export const useEnvironmentSessionReadFailed = () => false;
 export const environmentScopeAccess = () => "granted";
 export const providerManageBlockedText = () => null;
 export const useEnvironmentAcceptsBrowserSignIn = () => true;

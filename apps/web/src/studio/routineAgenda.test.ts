@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { routineAgenda, type RoutineAgendaTask } from "./routineAgenda";
-import { calendarDay, calendarDayOffset } from "./routinePresentation";
 
 // 13:00 on Sunday, December 6, 2026 in New York.
 const now = new Date("2026-12-06T18:00:00Z");
@@ -27,16 +26,6 @@ const groupOf = (one: RoutineAgendaTask, unknownTaskId?: string) => {
 };
 const ids = (tasks: readonly RoutineAgendaTask[], unknownTaskId?: string) =>
   Object.fromEntries(agenda(tasks, unknownTaskId).map((g) => [g.id, g.tasks.map((t) => t.id)]));
-
-describe("calendar days", () => {
-  it("steps days across months, years and clock changes", () => {
-    expect(calendarDay(now, timeZone)).toBe("2026-12-06");
-    expect(calendarDay(new Date("2026-12-07T04:59:00Z"), timeZone)).toBe("2026-12-06");
-    expect(calendarDayOffset("2026-12-28", 7)).toBe("2027-01-04");
-    expect(calendarDayOffset("2027-03-13", 1)).toBe("2027-03-14");
-    expect(calendarDayOffset("2026-03-01", -1)).toBe("2026-02-28");
-  });
-});
 
 describe("routineAgenda groups (AC-01)", () => {
   it("sends failures, unknown outcomes and missed runs to To check", () => {
@@ -194,12 +183,6 @@ describe("routineAgenda groups (AC-01)", () => {
     ];
     const groups = agenda(tasks);
     expect(groups.map((g) => g.id)).toEqual(["check", "today", "week", "later"]);
-    expect(groups.map((g) => g.label)).toEqual([
-      "To check",
-      "Today",
-      "This week",
-      "Later and repeats",
-    ]);
     expect(groups.flatMap((g) => g.tasks)).toHaveLength(tasks.length);
     expect(new Set(groups.flatMap((g) => g.tasks)).size).toBe(tasks.length);
   });

@@ -39,7 +39,7 @@ try {
     await groups.evaluateAll((nodes) => nodes.map((node) => node.dataset.agendaGroup)),
     ["week", "later"],
   );
-  assert.deepEqual(await groups.locator("> .sws-routines-summary").allInnerTexts(), [
+  assert.deepEqual(await groups.locator(":scope > .sws-routines-summary").allInnerTexts(), [
     "This week",
     "Later and repeats",
   ]);
@@ -80,6 +80,7 @@ try {
       "Research brief",
       "Email triage and draft replies",
       "Reset announcement watch",
+      "Memory Dream",
     ],
   );
 
@@ -150,7 +151,7 @@ try {
   await page.getByRole("button", { name: /^Overview/ }).click();
   await page.getByRole("tab", { name: /Agenda/ }).click();
   await pane.getByRole("heading", { name: "Monthly tax prep" }).waitFor();
-  assert.deepEqual(await groups.locator("> .sws-routines-summary").allInnerTexts(), [
+  assert.deepEqual(await groups.locator(":scope > .sws-routines-summary").allInnerTexts(), [
     "This week",
     "Later and repeats",
   ]);
@@ -184,7 +185,7 @@ try {
           "inputs and result shown on the card; only this project's routines",
           "no Pause for a routine run by hand",
           "Run now sends one request for that routine",
-          "six templates, proactive briefing first; a template opens a form and saves nothing until Save",
+          "seven templates, proactive briefing first; a template opens a form and saves nothing until Save",
           "proactive briefing: Every day at 08:00 preselected, saved as a fixed_time schedule at the chosen time",
           "template defaults: When you ask, prepare and draft only, own thread",
           "saved routine payload: manual schedule, ownThread, brief",

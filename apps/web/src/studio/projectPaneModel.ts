@@ -24,7 +24,7 @@ export function projectPaneTabOf(value: unknown): ProjectPaneTab | null {
   if (value === "designs") return "artifacts";
   return PROJECT_PANE_TABS.find((tab) => tab === value) ?? null;
 }
-export const PROJECT_PANE_TAB_LABELS: Record<ProjectPaneTab, string> = {
+const PROJECT_PANE_TAB_LABELS: Record<ProjectPaneTab, string> = {
   threads: "Threads",
   artifacts: "Artifacts",
   // SpecWeave increments by state; only projects that use SpecWeave show it.

@@ -7,10 +7,10 @@ import type { ScheduledTask } from "@specweave-studio/contracts";
 
 import { calendarDay, calendarDayOffset, routineState } from "./routinePresentation";
 
-export const ROUTINE_AGENDA_GROUPS = ["check", "today", "week", "later"] as const;
+const ROUTINE_AGENDA_GROUPS = ["check", "today", "week", "later"] as const;
 export type RoutineAgendaGroupId = (typeof ROUTINE_AGENDA_GROUPS)[number];
 
-export const ROUTINE_AGENDA_GROUP_LABELS: Record<RoutineAgendaGroupId, string> = {
+const ROUTINE_AGENDA_GROUP_LABELS: Record<RoutineAgendaGroupId, string> = {
   check: "To check",
   today: "Today",
   week: "This week",
