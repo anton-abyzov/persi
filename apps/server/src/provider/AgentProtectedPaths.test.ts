@@ -55,6 +55,7 @@ describe("AgentProtectedPaths", () => {
       assert.isTrue(yield* isProtected(config.secretsDir));
       assert.isTrue(yield* isProtected(path.join(config.secretsDir, "new-key.bin")));
       assert.isTrue(yield* isProtected(path.join(config.baseDir, "studio-fleet.json")));
+      assert.isTrue(yield* isProtected(path.join(config.baseDir, "studio-fleet-fallback.json")));
       assert.isTrue(yield* isProtected("userdata/secrets/anthropic-api-key.bin", config.baseDir));
       assert.isTrue(
         yield* isProtected(path.join(config.stateDir, "server-browser", "profiles", "Cookies")),

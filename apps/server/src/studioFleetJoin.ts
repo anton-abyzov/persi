@@ -25,8 +25,10 @@ import {
   reachFleetMachine,
   toFleetLink,
 } from "./fleet/fleetTransport.ts";
+import { removeFleetWorkFallback } from "./fleet/fleetWorkFallback.ts";
 import { join } from "./nodePath.ts";
 import {
+  FLEET_WORK_FALLBACK_FILE,
   FLEET_CONFIG_FILE,
   type FleetFetch,
   FleetError,
@@ -238,16 +240,22 @@ export function fleetMachineIdFor(label: string, taken: ReadonlySet<string>): st
  */
 export async function writeFleetConfigSource(baseDir: string, value: unknown): Promise<void> {
   parseFleetConfig(value);
-  const target = join(baseDir, FLEET_CONFIG_FILE);
+  await writePrivateFleetFile(baseDir, FLEET_CONFIG_FILE, value);
+}
+
+/** The write itself, also for the files kept beside the fleet file. */
+export async function writePrivateFleetFile(
+  baseDir: string,
+  name: string,
+  value: unknown,
+): Promise<void> {
+  const target = join(baseDir, name);
   const existing = await NodeFSP.lstat(target).catch((error: unknown) => {
     if (isRecord(error) && error.code === "ENOENT") return null;
     throw new FleetJoinError("write");
   });
   if (existing !== null && !existing.isFile()) throw new FleetJoinError("write");
-  const temp = join(
-    baseDir,
-    `.${FLEET_CONFIG_FILE}.${NodeCrypto.randomBytes(6).toString("hex")}.tmp`,
-  );
+  const temp = join(baseDir, `.${name}.${NodeCrypto.randomBytes(6).toString("hex")}.tmp`);
   try {
     const file = await NodeFSP.open(temp, "wx", 0o600);
     try {
@@ -553,6 +561,15 @@ export async function removeFleetMachine(input: {
       String(machine.id) === wanted || String(machine.label).trim().toLowerCase() === wanted,
   );
   if (!found) throw new FleetJoinError("unknown-machine");
+  // First, so a machine added again later never starts with it. An untrusted
+  // file gives no fallback; it is deleted, or repairing it would bring this one
+  // back. A failed write or delete stops the removal.
+  await removeFleetWorkFallback(input.baseDir, String(found.environmentId)).catch(async (error) => {
+    if (!(error instanceof FleetError)) throw error;
+    await NodeFSP.rm(join(input.baseDir, FLEET_WORK_FALLBACK_FILE), { force: true }).catch(() => {
+      throw new FleetJoinError("write");
+    });
+  });
   await writeFleetConfigSource(input.baseDir, {
     ...document,
     machines: document.machines.filter((machine) => machine !== found),
