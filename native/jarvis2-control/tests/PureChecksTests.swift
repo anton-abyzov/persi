@@ -4,6 +4,7 @@
 // asked; files live in a temp folder. Run with `bash native/jarvis2-control/check.sh pure`.
 import CoreGraphics
 import Foundation
+import Security
 
 var failures = 0
 func check(_ ok: Bool, _ name: String) {
@@ -300,6 +301,86 @@ check(Jarvis2PathLinks.aliasRefusal(root.appendingPathComponent("alias-dir/inner
 check(Jarvis2PathLinks.aliasRefusal(root.appendingPathComponent("symdir/alias-file").path) == "finder_alias_blocked", "alias: an alias reached through a symlinked folder is refused")
 check(Jarvis2PathLinks.aliasRefusal(root.appendingPathComponent("sym").path) == nil, "alias: a symbolic link is left to symlink resolution")
 check(Jarvis2PathLinks.aliasRefusal(root.appendingPathComponent("missing.txt").path) == nil, "alias: a missing path is left to path_not_found")
+
+// MARK: hotkey key names agree with the TypeScript side
+
+for name in ["pageup", "pagedown", "home", "end", "return", "tab", "space", "delete", "escape", "up", "down", "left", "right", "=", "-", "[", "]"]
+    + (1...12).map({ "f\($0)" }) + (0...9).map({ "\($0)" }) + "abcdefghijklmnopqrstuvwxyz".map({ String($0) }) {
+    check(Jarvis2KeyMap.virtualKeyCode(for: name) != nil, "keys: \(name) has a key code")
+}
+check(Jarvis2KeyMap.virtualKeyCode(for: "pageup") == 116 && Jarvis2KeyMap.virtualKeyCode(for: "pagedown") == 121, "keys: page keys map to 116 and 121")
+check(Jarvis2KeyMap.virtualKeyCode(for: "f1") == 122 && Jarvis2KeyMap.virtualKeyCode(for: "f12") == 111, "keys: f1 and f12 map to 122 and 111")
+check(Jarvis2KeyMap.virtualKeyCode(for: "f13") == nil && Jarvis2KeyMap.virtualKeyCode(for: "power") == nil, "keys: unknown names stay unknown")
+check(Set(Jarvis2KeyMap.table.filter { $0.key != "enter" && $0.key != "backspace" && $0.key != "esc" }.values).count
+    == Jarvis2KeyMap.table.count - 3, "keys: no two key names share a code except aliases")
+
+// MARK: numeric limits never trap
+
+check(Jarvis2InputLimits.scrollWheel(-120) == -120, "limits: ordinary scroll passes")
+check(Jarvis2InputLimits.scrollWheel(10_000) == 10_000, "limits: the largest scroll passes")
+for bad in [1e300, -1e300, Double.infinity, -Double.infinity, Double.nan, 10_000.5, 3_000_000_000] {
+    check(Jarvis2InputLimits.scrollWheel(bad) == nil, "limits: scroll \(bad) refused")
+}
+check(Jarvis2InputLimits.validPoint(x: 100, y: -50), "limits: an ordinary point passes")
+for (x, y) in [(1e300, 0.0), (0.0, Double.nan), (Double.infinity, 1.0), (16_385.0, 0.0)] {
+    check(!Jarvis2InputLimits.validPoint(x: x, y: y), "limits: point (\(x), \(y)) refused")
+}
+
+// MARK: apps open only from allowed folders, links resolved
+
+let fakeHome = root.appendingPathComponent("home")
+let homeApps = fakeHome.appendingPathComponent("Applications")
+let elsewhere = root.appendingPathComponent("elsewhere")
+try! fm.createDirectory(at: homeApps.appendingPathComponent("Real.app"), withIntermediateDirectories: true)
+try! fm.createDirectory(at: elsewhere.appendingPathComponent("Evil.app"), withIntermediateDirectories: true)
+try! fm.createSymbolicLink(atPath: homeApps.appendingPathComponent("Link.app").path, withDestinationPath: elsewhere.appendingPathComponent("Evil.app").path)
+try! fm.createSymbolicLink(atPath: homeApps.appendingPathComponent("Calc.app").path, withDestinationPath: "/System/Applications/Calculator.app")
+check(Jarvis2AppLocation.allowedRealPath(homeApps.appendingPathComponent("Real.app").path, home: fakeHome.path) == Jarvis2AppLocation.realPath(homeApps.appendingPathComponent("Real.app").path), "apps: a bundle in ~/Applications passes")
+check(Jarvis2AppLocation.allowedRealPath(homeApps.appendingPathComponent("Link.app").path, home: fakeHome.path) == nil, "apps: a link in ~/Applications to a bundle elsewhere is refused")
+check(Jarvis2AppLocation.allowedRealPath(homeApps.appendingPathComponent("../../elsewhere/Evil.app").path, home: fakeHome.path) == nil, "apps: a path that climbs out is refused")
+check(Jarvis2AppLocation.allowedRealPath(homeApps.appendingPathComponent("Missing.app").path, home: fakeHome.path) == nil, "apps: a missing bundle is refused")
+if fm.fileExists(atPath: "/System/Applications/Calculator.app") {
+    check(Jarvis2AppLocation.allowedRealPath(homeApps.appendingPathComponent("Calc.app").path, home: fakeHome.path) == "/System/Applications/Calculator.app", "apps: a link to a system app resolves to it")
+}
+if fm.fileExists(atPath: "/Applications/Safari.app") {
+    check(Jarvis2AppLocation.allowedRealPath("/Applications/Safari.app", home: fakeHome.path) != nil, "apps: Safari through its cryptex link passes")
+}
+
+// MARK: static code signature (no UI, nothing launched)
+
+check(Jarvis2CodeIdentity.requirementText(bundleId: "com.specweave.studio", teamId: "ABC1234567")
+    == "identifier \"com.specweave.studio\" and anchor apple generic and certificate leaf[subject.OU] = \"ABC1234567\"", "signature: team requirement text")
+check(Jarvis2CodeIdentity.requirementText(bundleId: "com.specweave.studio", teamId: nil)
+    == "identifier \"com.specweave.studio\" and anchor apple generic", "signature: no team still needs an Apple-issued certificate")
+check(!Jarvis2CodeIdentity.requirementText(bundleId: "com.specweave.studio", teamId: "X\" or true or \"").contains("or true"), "signature: a malformed team id is never spliced in")
+check(!Jarvis2CodeIdentity.satisfies(path: homeApps.appendingPathComponent("Real.app").path, requirement: "identifier \"com.specweave.studio\" and anchor apple generic"), "signature: an unsigned bundle is refused")
+if fm.fileExists(atPath: "/System/Applications/Calculator.app") {
+    check(Jarvis2CodeIdentity.satisfies(path: "/System/Applications/Calculator.app", requirement: "identifier \"com.apple.calculator\" and anchor apple"), "signature: a signed system app meets its requirement")
+    check(!Jarvis2CodeIdentity.satisfies(path: "/System/Applications/Calculator.app", requirement: Jarvis2CodeIdentity.requirementText(bundleId: "com.specweave.studio", teamId: "ABC1234567")), "signature: another app's signature does not pass as Persi")
+}
+
+// MARK: speech_done after a stop
+
+final class FakeUtterance {}
+do {
+    var tracker = Jarvis2UtteranceTracker()
+    let first = FakeUtterance()
+    tracker.started(first)
+    check(tracker.stopped(), "speech: stopping a current utterance owes an interrupted speech_done")
+    check(!tracker.ended(first), "speech: the synthesizer's later didCancel adds no second event")
+    check(!tracker.stopped(), "speech: a second stop owes nothing")
+
+    let second = FakeUtterance()
+    tracker.started(second)
+    check(tracker.ended(second), "speech: a finished utterance owes its speech_done")
+    check(!tracker.stopped(), "speech: a stop after it finished owes nothing")
+
+    let old = FakeUtterance(), new = FakeUtterance()
+    tracker.started(old)
+    tracker.started(new)
+    check(!tracker.ended(old), "speech: a replaced utterance's cancel is ignored")
+    check(tracker.ended(new), "speech: the replacing utterance still reports")
+}
 
 if failures > 0 {
     print("jarvis2 pure checks: \(failures) FAILED")

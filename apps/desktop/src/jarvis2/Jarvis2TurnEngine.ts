@@ -125,6 +125,8 @@ function sameElement(
   a: Jarvis2NativeElementInfo | null,
   b: Jarvis2NativeElementInfo | null,
 ): boolean {
+  // Nothing read on either side proves nothing: an unreadable target never counts as unchanged.
+  if (a === null || b === null) return false;
   const norm = (v: string | null | undefined) => (v ?? "").trim();
   return (
     norm(a?.ownerBundleId) === norm(b?.ownerBundleId) &&
@@ -1221,7 +1223,10 @@ export class Jarvis2TurnEngine {
             // The window can stay the same while what is under the point changes: the approved
             // click or stroke must still land on the element it was classified with.
             if (
-              (action.kind === "click" || action.kind === "drag" || action.kind === "draw") &&
+              (action.kind === "click" ||
+                action.kind === "move_pointer" ||
+                action.kind === "drag" ||
+                action.kind === "draw") &&
               this.adapter.elementAtPoint !== undefined
             ) {
               const start =

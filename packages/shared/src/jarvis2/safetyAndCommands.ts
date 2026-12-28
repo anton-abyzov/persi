@@ -473,12 +473,22 @@ function matchesAnyApp(candidates: readonly string[], patterns: readonly string[
 /** Bounds shared by the planner parser, the helper request schema and the Swift helper. */
 export const JARVIS2_MAX_DRAW_POINTS = 200;
 export const JARVIS2_MAX_GESTURE_COORD = 16_384;
+/** Largest scroll per axis, in helper pixels; well above the 6000 px "scroll to top" step. */
+export const JARVIS2_MAX_SCROLL_DELTA = 10_000;
 export const JARVIS2_MAX_OPEN_URL_LENGTH = 2_048;
 export const JARVIS2_MAX_OPEN_PATH_LENGTH = 1_024;
 
 interface Jarvis2GesturePoint {
   readonly x: number;
   readonly y: number;
+}
+
+function isScrollDelta(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    Math.abs(value) <= JARVIS2_MAX_SCROLL_DELTA
+  );
 }
 
 function isGestureCoord(value: unknown): value is number {
@@ -1042,11 +1052,29 @@ export function classifyJarvis2Action(
       };
     }
 
-    case "scroll":
+    case "scroll": {
+      if (!isScrollDelta(action.deltaX ?? 0) || !isScrollDelta(action.deltaY ?? 0)) {
+        return { decision: "blocked", reason: "Scroll amount is missing or out of range." };
+      }
+      // A scroll lands on whatever is under the pointer: when that was looked up but its owner
+      // could not be read (no element, or the helper failed), fail closed like a gesture does.
+      if (
+        context?.elementUnderPointerChecked === true &&
+        ownerAppLower.length === 0 &&
+        ownerBundleLower.length === 0
+      ) {
+        return {
+          decision: "confirm_physical_click",
+          reason:
+            "The app under the pointer could not be verified for this scroll; physical click required.",
+          voiceApprovalAllowed: false,
+        };
+      }
       return {
         decision: "harmless_immediate",
         reason: "Deterministic harmless Mac step (scroll); executes without extra LLM risk check.",
       };
+    }
 
     case "hotkey": {
       const normalized = normalizeHotkeyChord(action.hotkey ?? "");
@@ -1104,6 +1132,12 @@ export function classifyJarvis2Action(
     }
 
     case "click": {
+      if (
+        (action.x !== undefined || action.y !== undefined) &&
+        (!isGestureCoord(action.x) || !isGestureCoord(action.y))
+      ) {
+        return { decision: "blocked", reason: "Click coordinates are out of range." };
+      }
       const declaredLabel = (action.label ?? "").trim();
       const role = (context?.elementUnderPointerRole ?? "").trim();
       const rawPointerTitle = (context?.elementUnderPointerTitle ?? "").trim();
@@ -1936,6 +1970,10 @@ const GestureCoord = Schema.Finite.check(
   Schema.isBetween({ minimum: -JARVIS2_MAX_GESTURE_COORD, maximum: JARVIS2_MAX_GESTURE_COORD }),
 );
 
+const ScrollDelta = Schema.Finite.check(
+  Schema.isBetween({ minimum: -JARVIS2_MAX_SCROLL_DELTA, maximum: JARVIS2_MAX_SCROLL_DELTA }),
+);
+
 export const Jarvis2NativeRequestSchema = Schema.Union([
   Schema.Struct({ id: Schema.String, op: Schema.Literal("ping") }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("capabilities") }),
@@ -1960,24 +1998,24 @@ export const Jarvis2NativeRequestSchema = Schema.Union([
   Schema.Struct({
     id: Schema.String,
     op: Schema.Literal("element_at_point"),
-    x: Schema.Number,
-    y: Schema.Number,
+    x: GestureCoord,
+    y: GestureCoord,
   }),
   /** The element under the live pointer, where a scroll event lands. */
   Schema.Struct({ id: Schema.String, op: Schema.Literal("element_under_pointer") }),
   Schema.Struct({
     id: Schema.String,
     op: Schema.Literal("click"),
-    x: Schema.Number,
-    y: Schema.Number,
+    x: GestureCoord,
+    y: GestureCoord,
   }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("type_text"), text: Schema.String }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("hotkey"), hotkey: Schema.String }),
   Schema.Struct({
     id: Schema.String,
     op: Schema.Literal("scroll"),
-    deltaX: Schema.Number,
-    deltaY: Schema.Number,
+    deltaX: ScrollDelta,
+    deltaY: ScrollDelta,
   }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("move_pointer"), x: GestureCoord, y: GestureCoord }),
   Schema.Struct({

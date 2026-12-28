@@ -74,21 +74,42 @@ enum Jarvis2AppResolver {
 enum Jarvis2InstalledPersi {
     static let bundleId = "com.specweave.studio"
 
+    /// Release and Nightly bundle names (scripts/desktop-naming.ts); both use the same bundle id.
+    static let bundleNames = ["Persi.app", "Persi (Nightly).app"]
+
     static func candidatePaths(home: String = NSHomeDirectory()) -> [String] {
-        ["/Applications/Persi.app", (home as NSString).appendingPathComponent("Applications/Persi.app")]
+        let folders = ["/Applications", (home as NSString).appendingPathComponent("Applications")]
+        return folders.flatMap { folder in bundleNames.map { (folder as NSString).appendingPathComponent($0) } }
     }
 
-    /// The identity check, pure for tests: the path is a candidate, not a link, and the bundle id matches.
-    static func accepts(path: String, resolvedPath: String, bundleIdentifier: String?, home: String = NSHomeDirectory()) -> Bool {
+    /// The identity check, pure for tests: the path is a candidate, not a link, the bundle id
+    /// matches and the code signature meets `signatureRequirement()` (checked by the caller).
+    static func accepts(
+        path: String,
+        resolvedPath: String,
+        bundleIdentifier: String?,
+        signatureValid: Bool = true,
+        home: String = NSHomeDirectory()
+    ) -> Bool {
         candidatePaths(home: home).contains(path) && resolvedPath == path && bundleIdentifier == bundleId
+            && signatureValid
+    }
+
+    /// Apple-issued certificate, Persi's bundle id and, when this helper is team-signed (it ships
+    /// inside Persi), the same team. A lookalike bundle that only copies the id is refused.
+    static func signatureRequirement() -> String {
+        Jarvis2CodeIdentity.requirementText(bundleId: bundleId, teamId: Jarvis2CodeIdentity.ownTeamIdentifier())
     }
 
     static func installedURL() -> URL? {
         for path in candidatePaths() {
             let url = URL(fileURLWithPath: path)
             guard FileManager.default.fileExists(atPath: path) else { continue }
-            let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path
-            if accepts(path: path, resolvedPath: resolved, bundleIdentifier: Bundle(url: url)?.bundleIdentifier) {
+            let resolved = Jarvis2AppLocation.realPath(path) ?? ""
+            let bundleIdentifier = Bundle(url: url)?.bundleIdentifier
+            // The signature check is the costly one: run it only once the cheap checks pass.
+            guard accepts(path: path, resolvedPath: resolved, bundleIdentifier: bundleIdentifier) else { continue }
+            if Jarvis2CodeIdentity.satisfies(path: resolved, requirement: signatureRequirement()) {
                 return url
             }
         }
