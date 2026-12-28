@@ -140,6 +140,17 @@ points instead. It runs in
 the Persi app on a Mac with macOS 14 or later, and it is off until you turn
 it on.
 
+### New and classic Persi Jarvis
+
+On a Mac, **Settings > Persi Jarvis** shows **Persi Jarvis (new)** first. It is
+on by default and does nothing until you start it. It asks you to approve who
+receives screen or audio data before its first cloud turn. Your earlier
+settings stay below under **Classic Persi Jarvis**. To go back, switch on **Use
+classic Persi Jarvis**. That turns the new Persi Jarvis off and leaves the
+classic settings exactly as they were. Switch it off again to return. Only one
+of the two controls your Mac at a time. On Windows and Linux the page is
+unchanged.
+
 ### Try your voice first
 
 On your Mac, click the Persi Jarvis speech bubble to the right of your account at the

@@ -1,7 +1,9 @@
 /**
- * Optional Mac preview settings and live control panel for Jarvis 2 (2069).
+ * Settings and live control panel for Jarvis 2 (2069), shown as Persi Jarvis (new).
  *
- * - Off by default (`previewEnabled: false`); legacy Persi Jarvis stays the working fallback.
+ * - On by default for macOS (the server resolves the effective `previewEnabled`). The visible
+ *   "Use classic Persi Jarvis" switch records an explicit off and hands over to classic Persi
+ *   Jarvis, whose settings stay untouched; switching it back restores Jarvis 2.
  * - Completely isolated from `LiveAgentSettings.tsx` (zero imports from `liveAgent`).
  * - Spawns zero native helpers while preview is off (never calls `permissions()` when off).
  * - Exposes replaceable Model / Speech Input / Text Parser / Output Voice selectors with honest
@@ -192,9 +194,9 @@ export function Jarvis2PreviewCard({
 
   if (!onThisMac || !bridge) {
     return (
-      <SettingsSection title="Jarvis 2 (Mac Preview)">
+      <SettingsSection title="Persi Jarvis (new)">
         <SettingsRow
-          title="Optional Mac Preview"
+          title="Mac Only for Now"
           description="Available only in the Persi desktop app on macOS. Windows and Linux follow after Mac verification."
           control={<Badge variant="secondary">Mac first</Badge>}
         />
@@ -248,7 +250,7 @@ export function Jarvis2PreviewCard({
       if (!res.ok && res.error !== "cancelled_during_startup") {
         setErrorMsg(
           res.error === "old_jarvis_running"
-            ? "Stop Persi Jarvis above before starting Jarvis 2. Only one voice controller can run at once."
+            ? "Stop Classic Persi Jarvis below before starting Persi Jarvis (new). Only one voice controller can run at once."
             : `Could not start Jarvis 2: ${res.error}`,
         );
       }
@@ -324,7 +326,7 @@ export function Jarvis2PreviewCard({
 
   return (
     <SettingsSection
-      title="Jarvis 2 (Mac Preview)"
+      title="Persi Jarvis (new)"
       headerAction={
         <Badge variant={config.previewEnabled ? (isRunning ? "success" : "info") : "secondary"}>
           {!config.previewEnabled ? "Off" : isRunning ? "Active" : "Ready"}
@@ -332,15 +334,19 @@ export function Jarvis2PreviewCard({
       }
     >
       <SettingsRow
-        title="Enable Jarvis 2 Preview"
-        description="Optional clean-room Mac preview beside Persi Jarvis. Off by default; legacy Persi Jarvis remains your working fallback and both never run at once."
+        title="Use Classic Persi Jarvis"
+        description={
+          config.previewEnabled
+            ? "The new Persi Jarvis is the default on this Mac. Switch this on to go back to Classic Persi Jarvis; its settings stay exactly as you left them, and only one of the two runs at a time."
+            : "Classic Persi Jarvis is in use. Switch this off to use the new Persi Jarvis again."
+        }
         control={
           <Switch
-            aria-label="Enable Jarvis 2 Preview"
-            checked={config.previewEnabled}
+            aria-label="Use classic Persi Jarvis"
+            checked={!config.previewEnabled}
             disabled={busy}
             onCheckedChange={(checked) => {
-              void patchConfig({ previewEnabled: checked });
+              void patchConfig({ previewEnabled: !checked });
             }}
           />
         }

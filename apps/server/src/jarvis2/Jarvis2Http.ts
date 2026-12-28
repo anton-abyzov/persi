@@ -1,14 +1,15 @@
 /**
  * Desktop-only HTTP routes for Jarvis 2 under `/api/jarvis2/*`.
  *
- * - Optional Mac preview, off by default (`previewEnabled: false` in `jarvis2-config.json`):
+ * - Default on for macOS, off on Windows and Linux (`resolveJarvis2Enabled`; the user's explicit
+ *   choice in `jarvis2-config.json` wins, and "Use classic Persi Jarvis" records an explicit off):
  *   - Hard-disabled (`JARVIS_2_ENABLED=0`) returns 404 `jarvis2_disabled` on every route.
  *   - Config/status/capabilities routes are desktop-only (`isOwnApp` + desktop owner proof +
  *     `AuthOrchestrationOperateScope`, refusing requests with `cookie` or `origin` headers) so
  *     Settings > Persi Jarvis can display and toggle the optional Mac preview without disturbing
  *     old Persi Jarvis (`liveAgent`).
  *   - Execution routes (`/instant`, `/turn`, `/speak`) refuse with 409 `jarvis2_preview_disabled`
- *     until `previewEnabled` is explicitly turned on (or `JARVIS_2_ENABLED=1`), and `/turn` and
+ *     while the effective `previewEnabled` is off (unless `JARVIS_2_ENABLED=1`), and `/turn` and
  *     `/speak` enforce explicit recipient consent (`409 consent_required`) before sending screen
  *     or audio data to any cloud provider.
  */
@@ -197,6 +198,7 @@ const routeLayer = HttpRouter.use(
         return jsonResponse({
           enabled: previewActive,
           previewEnabled: snapshot.config.previewEnabled,
+          enabledSource: snapshot.enabledSource,
           separateFromLiveAgent: true,
           platform: platformRolloutFor(hostPlatform),
           configVersion: snapshot.config.version,

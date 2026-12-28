@@ -6,6 +6,10 @@
  * - Never falls back to environment variables (`OPENAI_API_KEY`, etc.) or other providers' keys.
  * - Read snapshots expose only boolean `hasKey` presence per slot, never secret values.
  * - Reports storage write/remove failures explicitly instead of claiming success.
+ * - `config.previewEnabled` in snapshots is the effective state from `resolveJarvis2Enabled`
+ *   (default on for macOS, off elsewhere, explicit choice and `JARVIS_2_ENABLED=0` respected).
+ *   The migration is read-only: reading never writes any file; only a patch writes
+ *   `jarvis2-config.json`.
  */
 import {
   JARVIS2_CONFIG_FILE,
@@ -15,11 +19,14 @@ import {
   applyJarvis2ConfigPatch,
   jarvis2ConsentValid,
   jarvis2RecipientsOf,
+  resolveJarvis2Enabled,
   type Jarvis2Config,
   type Jarvis2ConfigPatch,
+  type Jarvis2EnabledSource,
   type Jarvis2PatchResult,
   type Jarvis2SecretSlot,
 } from "@specweave-studio/shared/jarvis2/protocol";
+import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -40,6 +47,7 @@ export interface Jarvis2ConfigSnapshot {
   readonly consentValid: boolean;
   readonly recipients: readonly string[];
   readonly keys: Jarvis2KeyPresence;
+  readonly enabledSource: Jarvis2EnabledSource;
 }
 
 const ConfigJson = Schema.fromJsonString(Jarvis2ConfigSchema);
@@ -73,11 +81,24 @@ const make = Effect.gen(function* () {
 
   const filePath = path.join(serverConfig.stateDir, JARVIS2_CONFIG_FILE);
 
-  const loadConfig = Effect.gen(function* () {
+  const loadStoredConfig = Effect.gen(function* () {
     const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
-    if (Option.isNone(raw)) return JARVIS2_DEFAULT_CONFIG;
+    if (Option.isNone(raw)) return null;
     const decoded = yield* decodeConfigJson(raw.value).pipe(Effect.option);
-    return Option.isSome(decoded) ? decoded.value : JARVIS2_DEFAULT_CONFIG;
+    return Option.isSome(decoded) ? decoded.value : null;
+  });
+
+  // Effective view only; never written back on read.
+  const loadConfig = Effect.gen(function* () {
+    const stored = yield* loadStoredConfig;
+    const env = yield* HostProcessEnvironment;
+    const nodePlatform = yield* HostProcessPlatform;
+    const resolved = resolveJarvis2Enabled({ stored, env, nodePlatform });
+    const base = stored ?? JARVIS2_DEFAULT_CONFIG;
+    return {
+      config: { ...base, previewEnabled: resolved.enabled } satisfies Jarvis2Config,
+      enabledSource: resolved.source,
+    };
   });
 
   const saveConfig = (config: Jarvis2Config): Effect.Effect<boolean> =>
@@ -101,7 +122,7 @@ const make = Effect.gen(function* () {
     return Object.fromEntries(entries) as Jarvis2KeyPresence;
   });
 
-  const makeSnapshot = (config: Jarvis2Config) =>
+  const makeSnapshot = (config: Jarvis2Config, enabledSource: Jarvis2EnabledSource) =>
     Effect.gen(function* () {
       const keys = yield* readKeys;
       return {
@@ -109,13 +130,14 @@ const make = Effect.gen(function* () {
         consentValid: jarvis2ConsentValid(config),
         recipients: jarvis2RecipientsOf(config),
         keys,
+        enabledSource,
       } satisfies Jarvis2ConfigSnapshot;
     });
 
   const read = lock.withPermits(1)(
     Effect.gen(function* () {
-      const config = yield* loadConfig;
-      return yield* makeSnapshot(config);
+      const loaded = yield* loadConfig;
+      return yield* makeSnapshot(loaded.config, loaded.enabledSource);
     }),
   );
 
@@ -124,7 +146,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const current = yield* loadConfig;
         const nowMs = yield* Clock.currentTimeMillis;
-        const applied = applyJarvis2ConfigPatch(current, input, nowMs);
+        const applied = applyJarvis2ConfigPatch(current.config, input, nowMs);
         if (!applied.ok) return applied;
         const saved = yield* saveConfig(applied.config);
         if (!saved) {
@@ -134,7 +156,13 @@ const make = Effect.gen(function* () {
             message: "Could not write Jarvis 2 configuration file.",
           };
         }
-        const snapshot = yield* makeSnapshot(applied.config);
+        const env = yield* HostProcessEnvironment;
+        const nodePlatform = yield* HostProcessPlatform;
+        const resolved = resolveJarvis2Enabled({ stored: applied.config, env, nodePlatform });
+        const snapshot = yield* makeSnapshot(
+          { ...applied.config, previewEnabled: resolved.enabled },
+          resolved.source,
+        );
         return { ok: true as const, snapshot, warnings: applied.warnings };
       }),
     );

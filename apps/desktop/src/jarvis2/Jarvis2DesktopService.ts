@@ -1,6 +1,6 @@
 // @effect-diagnostics globalFetch:off globalFetchInEffect:off globalTimers:off nodeBuiltinImport:off -- Loopback requests to this Mac's own server, bounded approval timeout, and afplay playback for cloud TTS.
 /**
- * Desktop main-process service for Jarvis 2 (optional Mac preview, off by default).
+ * Desktop main-process service for Jarvis 2 (default Persi Jarvis on macOS; off elsewhere).
  *
  * - Completely isolated from legacy `liveAgent`: zero imports from `liveAgent`, separate config
  *   file (`jarvis2-config.json`), separate secret slots (`jarvis2-*`), separate native binary
@@ -8,9 +8,11 @@
  * - Shares `liveControlGate` mutual-exclusion lock (`"jarvis2"` vs `"agent"`) via owned session
  *   leases so old Jarvis and Jarvis 2 can never hold control at once and a stale turn can never
  *   release a newer session's lock.
- * - Off by default (`previewEnabled: false`): registers zero global hotkeys, opens zero HUD
- *   windows, spawns zero native helpers (not even for permission probes) until the user explicitly
- *   enables the preview.
+ * - On by default for macOS (the server resolves the effective `previewEnabled`, honouring the
+ *   user's explicit choice and "Use classic Persi Jarvis"). Being on only makes Jarvis 2
+ *   available: it registers zero global hotkeys, opens zero HUD windows and keeps zero native
+ *   helpers running until the user starts a session (Settings may run a one-shot,
+ *   non-prompting permission probe). While off, not even permission probes run.
  * - Never triggers macOS TCC permission prompts automatically.
  */
 import * as NodeChildProcess from "node:child_process";
