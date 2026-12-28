@@ -42,9 +42,10 @@ import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
+import { until } from "./harness.mjs";
+import { standInAgent, standInSettings } from "./stand-in-agent.mjs";
 import { projectModPath, SHARED_MOD, sharedManifest, teamModule } from "./verify-live-project.mjs";
 
 const SCRIPT = NodeURL.fileURLToPath(import.meta.url);
@@ -79,156 +80,34 @@ const moduleSource = (mark) => `export function register(on) {
 }
 `;
 
-// ── The stand-in agent: ACP over stdio, and the app's own tools over HTTP ─────
-
-/** One call of an app tool, the way an agent's MCP client makes it. */
-async function callAppTool(server, name, args) {
-  const env = Object.fromEntries((server.env ?? []).map((entry) => [entry.name, entry.value]));
-  const headers = Object.fromEntries(
-    (server.headers ?? []).map((entry) => [entry.name, entry.value]),
-  );
-  const url = server.url ?? env.STUDIO_ACP_MCP_ENDPOINT;
-  const authorization = headers.Authorization ?? env.STUDIO_ACP_MCP_AUTHORIZATION;
-  if (!url || !authorization) {
-    throw new Error(
-      `no app tool server in the session: ${JSON.stringify(Object.keys(server ?? {}))}`,
-    );
-  }
-  let sessionId;
-  let protocolVersion;
-  const post = async (body) => {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        authorization,
-        ...(sessionId ? { "mcp-session-id": sessionId } : {}),
-        ...(protocolVersion ? { "mcp-protocol-version": protocolVersion } : {}),
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", ...body }),
-    });
-    sessionId = response.headers.get("mcp-session-id") ?? sessionId;
-    const text = await response.text();
-    if (!response.ok)
-      throw new Error(`app tools answered ${response.status}: ${text.slice(0, 200)}`);
-    if (body.id === undefined) return null;
-    const payloads = (response.headers.get("content-type") ?? "").includes("text/event-stream")
-      ? text
-          .split(/\r?\n\r?\n/u)
-          .flatMap((block) =>
-            block
-              .split(/\r?\n/u)
-              .filter((entry) => entry.startsWith("data:"))
-              .map((entry) => entry.slice(5).trim()),
-          )
-          .filter((entry) => entry.length > 0)
-          .map((entry) => JSON.parse(entry))
-      : [JSON.parse(text)];
-    const answer = payloads.flat().find((payload) => payload?.id === body.id);
-    protocolVersion = answer?.result?.protocolVersion ?? protocolVersion;
-    return answer ?? null;
-  };
-  await post({
-    id: 1,
-    method: "initialize",
-    params: {
-      protocolVersion: "2025-06-18",
-      capabilities: {},
-      clientInfo: { name: "mods-live-e2e", version: "0.0.0" },
-    },
-  });
-  await post({ method: "notifications/initialized" });
-  const answer = await post({ id: 2, method: "tools/call", params: { name, arguments: args } });
-  const result = answer?.result ?? answer;
-  const text = (result?.content ?? []).map((part) => part.text ?? "").join("");
-  return result?.structuredContent ?? (text.startsWith("{") ? JSON.parse(text) : { text });
-}
+// ── The stand-in agent: proposes one mod per mark it finds in the prompt ──────
 
 function fakeAgent() {
-  const send = (message) =>
-    process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
-  const models = {
-    availableModels: [{ modelId: "default", name: "Default" }],
-    currentModelId: "default",
-  };
-  const servers = new Map();
   const toolLog = process.env.MODS_LIVE_E2E_TOOL_LOG;
-  let sessions = 0;
-  NodeReadline.createInterface({ input: process.stdin }).on("line", async (line) => {
-    let message;
-    try {
-      message = JSON.parse(line);
-    } catch {
-      return;
-    }
-    const { id, method, params = {} } = message;
-    if (method === undefined) return;
-    if (method === "initialize")
-      return send({
-        id,
-        result: {
-          protocolVersion: 1,
-          agentCapabilities: {
-            loadSession: false,
-            promptCapabilities: {},
-            mcpCapabilities: { http: true, sse: false },
-          },
-          authMethods: [],
-          agentInfo: { name: "mods-live-e2e", version: "0.0.0" },
-        },
-      });
-    if (method === "session/new") {
-      const sessionId = `mods-live-${process.pid}-${++sessions}`;
-      servers.set(
-        sessionId,
-        (params.mcpServers ?? []).find((server) => server.name === "studio-code"),
-      );
-      return send({ id, result: { sessionId, models } });
-    }
-    if (method.startsWith("session/set_") || method === "authenticate")
-      return send({ id, result: {} });
-    if (method === "session/prompt") {
-      const text = (params.prompt ?? []).map((part) => part.text ?? "").join(" ");
-      const replies = [];
-      for (const [, kind, mark] of text.matchAll(PROPOSE)) {
-        let outcome;
-        try {
-          outcome = await callAppTool(
-            servers.get(params.sessionId),
-            "mod_propose",
-            kind === "SHARE"
-              ? {
-                  name: SHARED_MOD,
-                  manifest: sharedManifest,
-                  source: teamModule(SHARED_MOD, mark),
-                  scope: "project",
-                }
-              : { name: MOD, manifest, source: moduleSource(mark), scope: "machine" },
-          );
-        } catch (error) {
-          outcome = { status: "failed", error: String(error?.message ?? error) };
-        }
-        if (toolLog) NodeFS.appendFileSync(toolLog, `${JSON.stringify({ mark, outcome })}\n`);
-        replies.push(`Proposed ${mark}: ${outcome.status}.`);
+  standInAgent(async (text, callTool) => {
+    const replies = [];
+    for (const [, kind, mark] of text.matchAll(PROPOSE)) {
+      let outcome;
+      try {
+        outcome = await callTool(
+          "mod_propose",
+          kind === "SHARE"
+            ? {
+                name: SHARED_MOD,
+                manifest: sharedManifest,
+                source: teamModule(SHARED_MOD, mark),
+                scope: "project",
+              }
+            : { name: MOD, manifest, source: moduleSource(mark), scope: "machine" },
+        );
+      } catch (error) {
+        outcome = { status: "failed", error: String(error?.message ?? error) };
       }
-      send({
-        method: "session/update",
-        params: {
-          sessionId: params.sessionId,
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: replies.join(" ") || "Nothing to do." },
-          },
-        },
-      });
-      return send({ id, result: { stopReason: "end_turn" } });
+      if (toolLog) NodeFS.appendFileSync(toolLog, `${JSON.stringify({ mark, outcome })}\n`);
+      replies.push(`Proposed ${mark}: ${outcome.status}.`);
     }
-    if (method === "session/cancel") return;
-    if (id !== undefined)
-      send({ id, error: { code: -32601, message: `Method not found: ${method}` } });
+    return replies.join(" ");
   });
-  process.stdin.on("end", () => process.exit(0));
 }
 
 // ── The run ──────────────────────────────────────────────────────────────────
@@ -242,21 +121,6 @@ const freePort = () =>
       socket.close(() => done(port));
     });
   });
-const delay = (ms) => new Promise((done) => setTimeout(done, ms));
-
-async function until(what, read, timeoutMs = 60_000) {
-  const end = Date.now() + timeoutMs;
-  let last;
-  while (Date.now() < end) {
-    last = await read();
-    if (last.ok) return last.value;
-    await delay(250);
-  }
-  throw new Error(
-    `${what}: not reached in ${timeoutMs} ms (${JSON.stringify(last?.seen ?? null).slice(0, 600)})`,
-  );
-}
-
 /** One RPC over the app's WebSocket, with a ticket from a signed-in session. */
 async function rpc(session, tag, payload = {}) {
   const ticket = await fetch(`${session.origin}/api/auth/websocket-ticket`, {
@@ -305,33 +169,11 @@ async function run(out) {
   for (const dir of [modsDir, NodePath.join(home, "tmp"), NodePath.join(home, "Projects")])
     NodeFS.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const toolLog = NodePath.join(home, "tool-calls.jsonl");
-  const fixture = { instanceId: "fixture", model: "default" };
-  const natives = ["codex", "claudeAgent", "cursor", "grok", "pi", "opencode", "antigravity"];
-  NodeFS.writeFileSync(
-    NodePath.join(state, "userdata/settings.json"),
-    JSON.stringify({
-      defaultModelSelection: fixture,
-      textGenerationModelSelection: fixture,
-      providers: Object.fromEntries(natives.map((driver) => [driver, { enabled: false }])),
-      providerInstances: {
-        ...Object.fromEntries(
-          natives.map((driver) => [driver, { driver, enabled: false, config: {} }]),
-        ),
-        fixture: {
-          driver: "acpRegistry",
-          enabled: true,
-          displayName: "Mods live e2e",
-          config: {
-            source: "local",
-            commandPath: process.execPath,
-            commandArgs: [SCRIPT, "--fake-agent"],
-            customModels: ["default"],
-          },
-        },
-      },
-    }),
-    { mode: 0o600 },
-  );
+  const settings = standInSettings([SCRIPT, "--fake-agent"]);
+  const fixture = settings.defaultModelSelection;
+  NodeFS.writeFileSync(NodePath.join(state, "userdata/settings.json"), JSON.stringify(settings), {
+    mode: 0o600,
+  });
 
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
