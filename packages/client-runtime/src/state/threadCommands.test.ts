@@ -731,6 +731,12 @@ describe("thread move commands", () => {
           expect(outcome._tag).toBe("Success");
           expect(registry.get(visible)?.threads[0]?.projectId).toBe(TARGET_PROJECT_ID);
 
+          const emissions: Array<ProjectId | undefined> = [];
+          const unsubscribe = registry.subscribe(visible, (snapshot) => {
+            emissions.push(snapshot?.threads[0]?.projectId);
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+
           // Single atomic write changing both snapshot (10 -> 9) and status (live -> synchronizing)
           // without an intervening null snapshot must never drop the confirmed overlay.
           registry.set(rawShell, {
@@ -738,6 +744,75 @@ describe("thread move commands", () => {
             status: "synchronizing",
           });
           expect(registry.get(visible)?.threads[0]?.projectId).toBe(TARGET_PROJECT_ID);
+          expect(emissions).not.toContain(SNAPSHOT.threads[0]!.projectId);
+        }
+      }),
+  );
+
+  it.effect(
+    "never emits the previous project when a single shell write catches up from live(10) to live(12) regardless of mount order",
+    () =>
+      Effect.gen(function* () {
+        const { createOptimisticThreadLifecycle } = yield* Effect.promise(
+          () => import("./threadLifecycle.ts"),
+        );
+        for (const order of ["snapshot-first", "state-first"] as const) {
+          const registry = AtomRegistry.make();
+          yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+          const base: OrchestrationV2ShellSnapshot = {
+            ...SNAPSHOT,
+            snapshotSequence: 10,
+          };
+          const rawShell = Atom.make<{
+            readonly snapshot: OrchestrationV2ShellSnapshot | null;
+            readonly status: "live" | "synchronizing";
+          }>({ snapshot: base, status: "live" }).pipe(Atom.keepAlive);
+          const derivedSnapshot = Atom.map(rawShell, (shell) => shell.snapshot);
+          const derivedState = Atom.map(rawShell, (shell) => ({
+            snapshot: shell.snapshot,
+            live: shell.status === "live",
+          }));
+          const optimistic = createOptimisticThreadLifecycle(() => derivedSnapshot, {
+            shellStateAtom: () => derivedState,
+          });
+          const visible = optimistic.snapshotAtom(ENVIRONMENT_ID);
+          if (order === "state-first") registry.mount(derivedState);
+          registry.mount(visible);
+          const moveCommand = optimistic.wrap(
+            {
+              label: "test-move",
+              run: async () => AsyncResult.success({ sequence: 12 }),
+            },
+            (thread) => ({ ...thread, projectId: TARGET_PROJECT_ID }),
+          );
+          const outcome = yield* Effect.promise(() =>
+            moveCommand.run(registry, {
+              environmentId: ENVIRONMENT_ID,
+              input: { threadId: THREAD_ID },
+            }),
+          );
+          expect(outcome._tag).toBe("Success");
+          expect(registry.get(visible)?.threads[0]?.projectId).toBe(TARGET_PROJECT_ID);
+
+          const emissions: Array<ProjectId | undefined> = [];
+          const unsubscribe = registry.subscribe(visible, (snapshot) => {
+            emissions.push(snapshot?.threads[0]?.projectId);
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+
+          const authoritative: OrchestrationV2ShellSnapshot = {
+            ...SNAPSHOT,
+            snapshotSequence: 12,
+            threads: [{ ...SNAPSHOT.threads[0]!, projectId: TARGET_PROJECT_ID }],
+          };
+          registry.set(rawShell, {
+            snapshot: authoritative,
+            status: "live",
+          });
+          expect(registry.get(visible)).toBe(authoritative);
+          expect(emissions.length).toBeGreaterThan(0);
+          expect(emissions).not.toContain(SNAPSHOT.threads[0]!.projectId);
+          expect(emissions.every((projectId) => projectId === TARGET_PROJECT_ID)).toBe(true);
         }
       }),
   );

@@ -897,7 +897,9 @@ function ThreadMoveDialog({
                 <label className="flex items-start gap-2 text-sm">
                   <Checkbox
                     checked={alsoInChats}
+                    disabled={submitting || activeFailedRetry !== null}
                     onCheckedChange={(checked) => {
+                      if (submitting || activeFailedRetry !== null) return;
                       setAlsoInChats(checked === true);
                       setIds(newMoveIds());
                       setFailedRetry(null);

@@ -23,7 +23,8 @@ export interface OptimisticThreadShellState {
 export interface OptimisticThreadLifecycleOptions {
   /**
    * Combined snapshot and authoritative-live status from one shell state atom so
-   * transitions that update both in a single write are observed atomically.
+   * visible snapshots and overlay reconciliation observe single-write transitions
+   * atomically from the same source.
    * When omitted, every non-null snapshot from `sourceSnapshotAtom` is treated as live.
    */
   readonly shellStateAtom?: (environmentId: EnvironmentId) => Atom.Atom<OptimisticThreadShellState>;
@@ -40,7 +41,10 @@ export function createOptimisticThreadLifecycle(
   );
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
-      const snapshot = get(sourceSnapshotAtom(environmentId));
+      const snapshot =
+        options?.shellStateAtom !== undefined
+          ? get(options.shellStateAtom(environmentId)).snapshot
+          : get(sourceSnapshotAtom(environmentId));
       const pending = get(pendingAtom(environmentId));
       if (snapshot === null || pending.length === 0) return snapshot;
       const byThread = new Map<ThreadId, PendingThreadUpdate[]>();
