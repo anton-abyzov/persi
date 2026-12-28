@@ -5,6 +5,7 @@ import android.app.Application
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import android.view.Choreographer
@@ -72,6 +73,8 @@ class SheetClosingTest {
     @Volatile private var onClosed: () -> Unit = { open = false }
     /** The frames this phone takes to close the sheet, measured before each test. */
     private var closingFrames = 0
+    /** Android built the activity again with the sheet open, so the test touched one that is gone. */
+    @Volatile private var rebuiltWhileOpen = false
     private lateinit var memo: RecordedMemoFlow
     private lateinit var scenario: ActivityScenario<ComponentActivity>
 
@@ -138,7 +141,7 @@ class SheetClosingTest {
     /** Closing it before the opening animation ended. */
     @Test fun aSheetTappedAwayWhileItOpensClosesOnce() = everySheet {
         val wrong = mutableListOf<String>()
-        for (frame in 2..OPENING_FRAMES step 3) {
+        for (frame in 2..OPENING_FRAMES step every) {
             val window = openSheet(settle = false)
             onMain { afterFrames(frame) { tapAbove(window) } }
             waitFor(CLOSING_MILLIS) { !open }
@@ -153,6 +156,22 @@ class SheetClosingTest {
     @Test fun aRebuiltActivityShowsTheSheet() = inActivity(Kind.Picker) {
         scenario.recreate()
         closesOnce("tap in a rebuilt activity") { onMain { tapAbove(it) } }
+    }
+
+    /** A rebuilt activity opens a new sheet, which nobody touched, so what the test saw means nothing. */
+    @Test fun aTestWhoseSheetWasRebuiltRunsAgain() {
+        for (fails in listOf(true, false)) {
+            var tries = 0
+            inActivity(Kind.Picker) {
+                openSheet()
+                if (++tries == 1) {
+                    scenario.recreate()
+                    if (fails) error("not a finding")
+                }
+                leave()
+            }
+            assertEquals("tries when the first ${if (fails) "fails" else "passes"}", 2, tries)
+        }
     }
 
     // Staying open
@@ -252,17 +271,27 @@ class SheetClosingTest {
         leave()
     }
 
-    /** Opened again before the screen drew without it, so it is the same sheet. */
+    /** Opened again before the screen drew without it, so it is the same sheet, and it closes again. */
     @Test fun aSheetOpenedAgainInTheSameFrameComesBack() = everySheet {
-        val window = openSheet()
-        onClosed = { open = false; open = true }
-        onMain { tapAbove(window) }
-        waitFor(CLOSING_MILLIS) { closings == 1 }
-        onClosed = { open = false }
-        SystemClock.sleep(OPENING_MILLIS + LATE_MILLIS)
-        assertEquals("$name closings", 1, closings)
-        check(onScreen(title) != null) { "$name did not come back" }
-        leave()
+        for (settled in listOf(true, false)) {
+            val closing = "$name, closed again ${if (settled) "once open" else "on its way back"}"
+            val window = openSheet()
+            val openTop = checkNotNull(onScreen(title)) { "$closing: not on the screen" }.top
+            onClosed = { open = false; open = true }
+            onMain { tapAbove(window) }
+            waitFor(CLOSING_MILLIS) { closings == 1 }
+            onClosed = { open = false }
+            SystemClock.sleep(if (settled) OPENING_MILLIS + LATE_MILLIS else RETURNING_MILLIS)
+            val back = checkNotNull(onScreen(title)) { "$closing: did not come back" }
+            // A slow phone may show it only once it is open; then this try was a settled one too.
+            if (!settled && back.top <= openTop) Log.w("SheetClosingTest", "$closing: already open")
+            assertEquals("$closing: closings", 1, closings)
+            onMain { tapAbove(window) }
+            waitFor(CLOSING_MILLIS) { !open }
+            SystemClock.sleep(LATE_MILLIS)
+            assertEquals("$closing: closings the second time", 2, closings)
+            leave()
+        }
     }
 
     /** Words to review that arrive while the memo slides away keep it, and it is on the screen. */
@@ -312,8 +341,18 @@ class SheetClosingTest {
      * Test phones run with animations off, which leaves one frame of each to test, and Compose
      * may miss a change of that setting. So the screen gets an animation speed of its own.
      */
-    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
     private fun inActivity(kind: Kind, animated: Boolean = true, test: Kind.() -> Unit) {
+        repeat(TRIES) {
+            rebuiltWhileOpen = false
+            val result = runCatching { tryInActivity(kind, animated, test) }
+            if (!rebuiltWhileOpen) return result.getOrThrow()
+            Log.w("SheetClosingTest", "Android rebuilt the activity under an open sheet: again", result.exceptionOrNull())
+        }
+        error("Android rebuilt the activity under an open sheet $TRIES times")
+    }
+
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+    private fun tryInActivity(kind: Kind, animated: Boolean, test: Kind.() -> Unit) {
         val speed = object : MotionDurationScale {
             override val scaleFactor = if (animated) 1f else 0f
         }
@@ -328,7 +367,9 @@ class SheetClosingTest {
             override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
             override fun onActivityDestroyed(activity: Activity) = Unit
             override fun onActivityCreated(activity: Activity, state: Bundle?) {
-                (activity as? ComponentActivity)?.setContent(recomposer) {
+                if (activity.javaClass != ComponentActivity::class.java) return
+                if (open) rebuiltWhileOpen = true
+                (activity as ComponentActivity).setContent(recomposer) {
                     WeaveTheme(appearance = AppearancePreference.Light) { if (open) key(round) { Sheet(kind) } }
                 }
             }
@@ -378,8 +419,20 @@ class SheetClosingTest {
     private fun openSheet(settle: Boolean = true): View {
         onMain { closings = 0; onClosed = { open = false }; round++; open = true }
         check(waitFor(10_000) { windows() > 1 }) { "the sheet did not open" }
-        if (settle) SystemClock.sleep(OPENING_MILLIS)
+        if (settle) {
+            SystemClock.sleep(OPENING_MILLIS)
+            check(onMain { windows() > 1 }) { "the sheet closed by itself as it opened" }
+            // Without the focus, Back goes elsewhere and the screen reads as another window.
+            check(waitFor(FOCUS_MILLIS) { windows() > 1 && sheetWindow().hasWindowFocus() }) { "the sheet is gone or does not have the focus: ${focus()}" }
+        }
         return onMain { sheetWindow() }
+    }
+
+    /** Which window has the focus, as Android says it. */
+    private fun focus(): String = instrumentation.uiAutomation.executeShellCommand("dumpsys window displays").let { output ->
+        ParcelFileDescriptor.AutoCloseInputStream(output).bufferedReader().useLines { lines ->
+            lines.map { it.trim() }.filter { it.startsWith("mCurrentFocus") || it.startsWith("mFocusedApp") }.distinct().joinToString()
+        }
     }
 
     /** How many frames the sheet takes to close, with nothing else moving. */
@@ -532,11 +585,16 @@ class SheetClosingTest {
         const val KEYBOARD = 600
 
         const val CATCHES = 6
+        const val TRIES = 3
 
         /** Past the end of the opening animation. */
         const val OPENING_FRAMES = 34
         const val OPENING_MILLIS = 700L
         const val SETTLING_MILLIS = 300L
+        const val FOCUS_MILLIS = 5_000L
+
+        /** A kept sheet waits a moment, then opens again: by now it moves. */
+        const val RETURNING_MILLIS = 300L
         const val CLOSING_MILLIS = 1_200L
 
         /** Long enough for a second report to come. */
