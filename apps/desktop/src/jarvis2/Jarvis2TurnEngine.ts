@@ -27,6 +27,7 @@ import {
   JARVIS2_LOOP_MAX_IDENTICAL_PLANS,
   JARVIS2_LOOP_MAX_STEPS,
   JARVIS2_LOOP_MAX_WALL_MS,
+  JARVIS2_PROPOSED_ACTION_FIELDS,
   Jarvis2LayoutCache,
   classifyJarvis2Action,
   formatJarvis2ApprovalSummary,
@@ -142,20 +143,18 @@ export interface Jarvis2PlanRequestInput {
   readonly stepHistory: readonly Jarvis2StepHistoryEntry[];
 }
 
-/** Ids are ignored so a planner that renumbers the same actions still counts as repeating. */
+/**
+ * Ids are ignored so a planner that renumbers the same actions still counts as repeating. Every
+ * other schema field counts, so plans that differ only in a drag end, a polyline, a URL, a path
+ * or a Persi destination are different plans.
+ */
 export function jarvis2PlanSignature(plan: Jarvis2TurnPlan): string {
   return JSON.stringify(
-    plan.actions.map((a) => [
-      a.kind,
-      a.targetApp ?? null,
-      a.label ?? null,
-      a.text ?? null,
-      a.hotkey ?? null,
-      a.x ?? null,
-      a.y ?? null,
-      a.deltaX ?? null,
-      a.deltaY ?? null,
-    ]),
+    plan.actions.map((a) =>
+      JARVIS2_PROPOSED_ACTION_FIELDS.filter((field) => field !== "id").map(
+        (field) => a[field] ?? null,
+      ),
+    ),
   );
 }
 

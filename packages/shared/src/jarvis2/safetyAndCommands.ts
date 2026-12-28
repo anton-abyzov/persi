@@ -66,6 +66,11 @@ const Jarvis2ProposedActionSchema = Schema.Struct({
 });
 export type Jarvis2ProposedAction = typeof Jarvis2ProposedActionSchema.Type;
 
+/** Every field a proposed action may carry, read from the schema so a new field is never missed. */
+export const JARVIS2_PROPOSED_ACTION_FIELDS = Object.keys(
+  Jarvis2ProposedActionSchema.fields,
+) as readonly (keyof Jarvis2ProposedAction)[];
+
 const Jarvis2SafetyVerdictSchema = Schema.Union([
   Schema.Struct({ decision: Schema.Literal("harmless_immediate"), reason: Schema.String }),
   Schema.Struct({

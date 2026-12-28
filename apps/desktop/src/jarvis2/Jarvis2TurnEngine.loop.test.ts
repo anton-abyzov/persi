@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { JARVIS2_PLATFORM_MATRIX } from "@specweave-studio/shared/jarvis2/protocol";
 import {
   JARVIS2_LOOP_MAX_STEPS,
+  JARVIS2_PROPOSED_ACTION_FIELDS,
   parseInstantMacCommand,
   type Jarvis2ProposedAction,
 } from "@specweave-studio/shared/jarvis2/safetyAndCommands";
@@ -13,6 +14,7 @@ import type {
 import {
   Jarvis2EngineLock,
   Jarvis2TurnEngine,
+  jarvis2PlanSignature,
   type Jarvis2LoopBudget,
   type Jarvis2PhysicalApprovalResult,
   type Jarvis2PlanRequestInput,
@@ -312,6 +314,81 @@ describe("Jarvis 2 multi-step look-act-look loop", () => {
     expect(outcome.budgetReason).toBe("repeated_plan");
     expect(h.dispatched).toEqual(["c1"]);
     expect(h.planInputs).toHaveLength(2);
+  });
+
+  it("plan signature counts every action schema field except the id", () => {
+    // Two values per field; a new schema field without an entry here fails the test.
+    const samples: Record<string, readonly [unknown, unknown]> = {
+      kind: ["click", "drag"],
+      targetApp: ["Safari", "Notes"],
+      label: ["Next", "Back"],
+      text: ["a", "b"],
+      hotkey: ["cmd+l", "cmd+t"],
+      x: [1, 2],
+      y: [1, 2],
+      deltaX: [1, 2],
+      deltaY: [1, 2],
+      irreversibleHint: [false, true],
+      destination: ["settings", "models"],
+      toX: [10, 20],
+      toY: [10, 20],
+      points: [
+        [
+          { x: 1, y: 1 },
+          { x: 2, y: 2 },
+        ],
+        [
+          { x: 1, y: 1 },
+          { x: 3, y: 3 },
+        ],
+      ],
+      url: ["https://example.com/a", "https://example.com/b"],
+      path: ["/Users/me/a.txt", "/Users/me/b.txt"],
+    };
+    expect(JARVIS2_PROPOSED_ACTION_FIELDS).toEqual(
+      expect.arrayContaining(["toX", "toY", "points", "url", "path", "destination"]),
+    );
+    for (const field of JARVIS2_PROPOSED_ACTION_FIELDS) {
+      if (field === "id") continue;
+      const pair = samples[field];
+      expect(pair, `add sample values for schema field ${field}`).toBeDefined();
+      const withValue = (value: unknown): Jarvis2TurnPlan => ({
+        replyText: "",
+        actions: [{ id: `x-${String(value)}`, kind: "drag", [field]: value } as Jarvis2ProposedAction],
+      });
+      expect(
+        jarvis2PlanSignature(withValue(pair![0])),
+        `signature ignores ${field}`,
+      ).not.toBe(jarvis2PlanSignature(withValue(pair![1])));
+    }
+    // Renumbered ids alone still count as the same plan.
+    expect(
+      jarvis2PlanSignature({ replyText: "", actions: [{ id: "a", kind: "scroll", deltaY: 1 }] }),
+    ).toBe(jarvis2PlanSignature({ replyText: "", actions: [{ id: "b", kind: "scroll", deltaY: 1 }] }));
+  });
+
+  it("drags that differ only in their end point are not a repeated plan", async () => {
+    let n = 0;
+    const h = makeLoopHarness({
+      plans: [
+        () => {
+          n += 1;
+          return {
+            replyText: n === 3 ? "Done." : "",
+            actions: [{ id: `d${n}`, kind: "drag", x: 50, y: 50, toX: 100 + n * 10, toY: 100 }],
+            done: n === 3,
+          };
+        },
+      ],
+      // The gesture asks for a physical click without a verified element; approve it.
+      approve: () => ({ approved: true, method: "physical_click" }),
+    });
+
+    const outcome = await h.engine.handleUtterance("drag the slider right step by step");
+
+    expect(outcome.budgetReason).toBeUndefined();
+    expect(outcome.status).toBe("completed_planned");
+    expect(h.dispatched).toEqual(["d1", "d2", "d3"]);
   });
 
   it("halts between steps: a takeover after step 2's plan runs none of its actions", async () => {
