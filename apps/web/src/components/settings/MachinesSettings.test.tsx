@@ -365,6 +365,21 @@ afterEach(async () => {
 });
 
 describe("Settings > Machines", () => {
+  it("counts one project in the singular on a folded card", () => {
+    setUp();
+    const summary = () => {
+      const html = renderToStaticMarkup(<MachinesSettingsPanel />);
+      return /data-machine-summary="">([^<]*)</u.exec(html)![1];
+    };
+    expect(summary()).toMatch(/^1 project ·/u);
+    const first = runtime.projects[0] as object;
+    runtime.projects = [
+      first,
+      { ...first, id: "p-two", title: "Two", workspaceRoot: "/Users/a/two", workspaceSettings: {} },
+    ];
+    expect(summary()).toMatch(/^2 projects ·/u);
+  });
+
   it("offers to add a project only on a connected machine that holds none", () => {
     setUp();
     // MacBook Pro (m3) is connected and has a project; M1Max is not connected, M4MAX is here.

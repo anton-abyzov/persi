@@ -505,7 +505,9 @@ export function MachineRow({
   const summary = foldable
     ? [
         row.projects.own.length > 0
-          ? tx("{count} projects", { count: String(row.projects.own.length) })
+          ? tx(row.projects.own.length === 1 ? "{count} project" : "{count} projects", {
+              count: String(row.projects.own.length),
+            })
           : null,
         ...(directions.length > 0 || gone ? directions : [incoming.sentence]),
       ].filter((part): part is string => part !== null)
