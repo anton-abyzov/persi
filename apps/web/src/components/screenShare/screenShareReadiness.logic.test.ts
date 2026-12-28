@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   askSetupWords,
+  askStateLine,
   machineReadinessModel,
   readinessWithoutAsking,
 } from "./screenShareReadiness.logic";
@@ -47,7 +48,8 @@ describe("machineReadinessModel (1519)", () => {
       ),
       MACHINE,
     );
-    expect(fill(model.summary)).toBe("Screen sharing is off on Mac Studio.");
+    expect(fill(model.summary)).toBe("You can't view Mac Studio's screen yet");
+    expect(model.lines).toEqual([]);
     const steps = model.steps.map(fill);
     expect(steps).toHaveLength(4);
     expect(steps.every((step) => step.startsWith("On Mac Studio: "))).toBe(true);
@@ -87,6 +89,36 @@ describe("machineReadinessModel (1519)", () => {
   });
 });
 
+describe("one missing step (2081)", () => {
+  const lines = (...args: Parameters<typeof attached>) =>
+    machineReadinessModel(attached(...args), MACHINE).lines.map(fill);
+
+  it("is a sentence, not a list of one", () => {
+    expect(lines({ enabled: false })).toEqual([
+      "Screen sharing is off there. It is turned on at Mac Studio, with Touch ID or the password.",
+    ]);
+    expect(lines({}, { screenRecording: false })[0]).toContain("Persi needs Screen Recording");
+    expect(lines({}, { control: "helper_missing" })).toEqual(["Update Persi there."]);
+  });
+
+  it("keeps the summary when only control is missing", () => {
+    const model = machineReadinessModel(attached({}, { control: "accessibility" }), MACHINE);
+    expect(fill(model.summary)).toMatch(/^Viewing ready · control needs .* on Mac Studio$/);
+    expect(model.steps).toHaveLength(2);
+    expect(model.lines).toEqual([]);
+  });
+
+  it("does not say twice that Persi is not open", () => {
+    const closed = { app: "not_running", supported: false, enabled: false } as const;
+    expect(machineReadinessModel(closed, MACHINE).lines.map(fill)).toEqual([
+      "Persi is not open on Mac Studio. Open it there.",
+    ]);
+    expect(
+      machineReadinessModel({ ...closed, ask: { state: "held", at: 1 } }, MACHINE).lines,
+    ).toEqual([]);
+  });
+});
+
 describe("a Linux machine's readiness (2018)", () => {
   const linux = (
     readiness: Partial<ScreenShareReadiness> = {},
@@ -114,17 +146,129 @@ describe("a Linux machine's readiness (2018)", () => {
       expect(all).not.toMatch(/System Settings|macOS|Privacy|Accessibility|cannot share its/);
     }
   });
+
+  it("offers the reminder only where that machine would not answer nothing_missing (2081)", () => {
+    expect(linux({}, { enabled: false }).askable).toBe(true);
+    expect(linux({}, { enabled: false, supported: false }).askable).toBe(false);
+  });
+
+  it("keeps its reason when the screen cannot be viewed (2081)", () => {
+    const off = linux({}, { enabled: false });
+    expect(fill(off.summary)).toBe("You can't view tower's screen yet");
+    expect(off.lines.map(fill)).toEqual(["Screen sharing is off on tower."]);
+    const dark = linux({ screenRecording: false, reason: "no_display" });
+    expect(dark.lines.map(fill)).toEqual([
+      "No display is connected to tower.",
+      "Connect a display there.",
+    ]);
+    const helper = linux({ screenRecording: false, control: "helper_missing" });
+    expect(helper.lines.map(fill).join(" ")).not.toContain("Viewing ready");
+  });
 });
 
-describe("askSetupWords (1519)", () => {
-  it("says what happened to the ask", () => {
-    expect(askSetupWords({ asked: true }, MACHINE).kind).toBe("success");
-    expect(fill(askSetupWords({ asked: false, reason: "too_soon" }, MACHINE).title)).toContain(
-      "10 minutes",
+describe("askSetupWords (1519, 2081)", () => {
+  const said = (result: Parameters<typeof askSetupWords>[0]) => {
+    const words = askSetupWords(result, MACHINE);
+    return [
+      words.kind,
+      fill(words.title),
+      ...(words.description === undefined ? [] : [fill(words.description)]),
+    ];
+  };
+
+  it("claims only what the machine confirmed", () => {
+    expect(said({ asked: true, delivery: "queued" })).toEqual([
+      "success",
+      "Reminder waiting on Mac Studio",
+      "Nobody has seen it yet.",
+    ]);
+    expect(said({ asked: true, delivery: "shown" })).toEqual([
+      "success",
+      "Seen on Mac Studio",
+      "Persi showed it there just now.",
+    ]);
+    // An app or a server from before 2081.
+    expect(said({ asked: true }).slice(0, 2)).toEqual(["info", "Update Persi on Mac Studio first"]);
+  });
+
+  it("tells a closed app from a silent one and from a machine without a window", () => {
+    const reason = "not_running";
+    expect(said({ asked: false, reason, delivery: "held" })).toEqual([
+      "info",
+      "Persi is not open on Mac Studio",
+      "The reminder will show when it opens.",
+    ]);
+    expect(said({ asked: false, reason })).toEqual(["info", "Persi is not open on Mac Studio."]);
+    expect(said({ asked: false, reason, delivery: "cannot" })).toEqual([
+      "info",
+      "Mac Studio cannot show a reminder",
+      "Turn screen sharing on at that machine.",
+    ]);
+    expect(said({ asked: false, reason, delivery: "no_answer" })).toEqual([
+      "error",
+      "Persi on Mac Studio did not answer",
+      "You can remind it again now.",
+    ]);
+  });
+
+  it("says how long is left, and 10 minutes for a server that does not", () => {
+    const title = (retryInMs?: number) =>
+      said({
+        asked: false,
+        reason: "too_soon",
+        ...(retryInMs === undefined ? {} : { retryInMs }),
+      })[1];
+    expect(title(6 * 60_000 + 1)).toBe(
+      "Already asked. You can remind Mac Studio again in 7 minutes.",
     );
-    expect(askSetupWords(null, MACHINE).kind).toBe("error");
-    for (const reason of ["not_running", "old_app", "nothing_missing"] as const)
-      expect(askSetupWords({ asked: false, reason }, MACHINE).kind).toBe("info");
+    expect(title(60_000)).toBe("Already asked. You can remind Mac Studio again in 1 minute.");
+    expect(title(0)).toContain("in 1 minute.");
+    expect(title()).toContain("in 10 minutes.");
+  });
+
+  it("says why nothing was sent", () => {
+    expect(said({ asked: false, reason: "old_app" })).toEqual([
+      "info",
+      "Update Persi on Mac Studio first.",
+    ]);
+    expect(said({ asked: false, reason: "nothing_missing" })).toEqual([
+      "info",
+      "Mac Studio is already set up.",
+    ]);
+    expect(said("refused")).toEqual(["error", "This device is not on Mac Studio's approved list."]);
+    expect(said("unreachable")).toEqual(["error", "Could not reach Mac Studio."]);
+    expect(said(null)).toEqual(said("unreachable"));
+  });
+});
+
+describe("askStateLine (2081)", () => {
+  const line = (ask?: ScreenShareMachineReadiness["ask"]) => {
+    const at = askStateLine(
+      attached({ enabled: false, ...(ask === undefined ? {} : { ask }) }),
+      MACHINE,
+      (ms) => `T${ms}`,
+    );
+    return at === null ? null : [at.state, fill(at.title), fill(at.description)];
+  };
+
+  it("says where the ask stands, and nothing without one", () => {
+    expect(line({ state: "held", at: 1 })).toEqual([
+      "held",
+      "Persi is not open on Mac Studio",
+      "The reminder will show when it opens.",
+    ]);
+    expect(line({ state: "queued", at: 1 })).toEqual([
+      "queued",
+      "Reminder waiting on Mac Studio",
+      "Sent T1. Nobody has seen it yet.",
+    ]);
+    expect(line({ state: "shown", at: 1, seenAt: 2 })).toEqual([
+      "shown",
+      "Seen on Mac Studio",
+      "Shown in Persi at T2.",
+    ]);
+    expect(line()).toBeNull();
+    expect(askStateLine("unreachable", MACHINE, String)).toBeNull();
   });
 });
 

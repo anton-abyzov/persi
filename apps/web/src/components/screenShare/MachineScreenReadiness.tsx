@@ -1,12 +1,12 @@
 /**
  * Another machine's screen sharing readiness on its card (1519): what it still
  * needs before this device can view and control it, as steps for the person
- * at that machine, and "Ask <machine> to set up", which puts a notice up
- * there. Nothing here can grant or turn anything on: only a person at that
+ * at that machine, and "Remind me on <machine>", which leaves a reminder in
+ * Persi there and says what became of it (2081). Nothing here can grant or turn anything on: only a person at that
  * machine can.
  */
 import type { EnvironmentId } from "@specweave-studio/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { readExpiry } from "./screenShareExpiry";
 import { readStoredBrowserDpopKey } from "../../cloud/dpop";
@@ -15,9 +15,12 @@ import { useTx, useT, useLocale } from "../../i18n";
 import { useServerConfigs } from "../../state/entities";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { formatTime } from "../settings/machineWorkGrants.logic";
 import { askMachineToSetUp, readMachineReadiness } from "./screenShareBrowser";
 import {
   askSetupWords,
+  askStateLine,
+  CANNOT_VIEW,
   machineReadinessModel,
   type MachineReadinessAnswer,
   readinessWithoutAsking,
@@ -50,12 +53,17 @@ export function MachineScreenReadinessView({
   const tx = useTx();
   if (answer === undefined) return null;
   const model = machineReadinessModel(answer, machine, os);
+  const asked =
+    model.tone === "missing"
+      ? askStateLine(answer, machine, (at) => formatTime(new Date(at).toISOString()))
+      : null;
   return (
     <div className="flex min-w-0 flex-col gap-1 text-xs" data-screen-share-readiness={model.tone}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${DOT[model.tone]}`} />
         <span className="min-w-0 text-foreground/80">
-          {tx("Screen sharing:")} {tx(model.summary.text, model.summary.params)}
+          {model.summary.text === CANNOT_VIEW ? null : `${tx("Screen sharing:")} `}
+          {tx(model.summary.text, model.summary.params)}
         </span>
         {model.askable ? (
           <Button
@@ -65,11 +73,16 @@ export function MachineScreenReadinessView({
             onClick={onAsk}
             data-screen-share-ask-setup=""
           >
-            {tx("Ask {machine} to set up", { machine })}
+            {tx("Remind me on {machine}", { machine })}
           </Button>
         ) : null}
       </div>
-      {model.steps.length > 0 ? (
+      {model.lines.length > 0 ? (
+        <p className="pl-3.5 text-muted-foreground" data-screen-share-missing="">
+          {model.lines.map((line) => tx(line.text, line.params)).join(" ")}
+        </p>
+      ) : null}
+      {model.steps.length > 1 ? (
         <ol
           className="list-decimal space-y-0.5 pl-6 text-muted-foreground"
           data-screen-share-steps=""
@@ -79,6 +92,15 @@ export function MachineScreenReadinessView({
           ))}
         </ol>
       ) : null}
+      {asked === null ? null : (
+        <p
+          className="flex flex-col pl-3.5 text-muted-foreground"
+          data-screen-share-ask-state={asked.state}
+        >
+          <span className="text-foreground/80">{tx(asked.title.text, asked.title.params)}</span>
+          <span>{tx(asked.description.text, asked.description.params)}</span>
+        </p>
+      )}
     </div>
   );
 }
@@ -101,12 +123,16 @@ export function MachineScreenReadiness({
   const shares = capability?.screenShare === true;
   const [answer, setAnswer] = useState<MachineReadinessAnswer | undefined>(undefined);
   const [asking, setAsking] = useState(false);
+  /** Reads at once after an ask was answered, so the card shows where it stands. */
+  const readAfterAsk = useRef(() => {});
 
   useEffect(() => {
     if (!shares) return;
     let gone = false;
     let reading = false;
     let refused = false;
+    /** An ask was answered while a read was under way: that read may be from before it. */
+    let again = false;
     /** `poll`: the timer. A device that machine refused is read again only when the window comes back. */
     const refresh = (poll = false) => {
       // One read at a time, so a slow older answer never replaces a newer one.
@@ -118,10 +144,19 @@ export function MachineScreenReadiness({
           reading = false;
           // Not on that machine's approved list: no polling, but approving it there shows on return.
           refused = next === "refused";
-          if (!gone) setAnswer(next);
+          if (gone) return;
+          setAnswer(next);
+          if (again) {
+            again = false;
+            refresh();
+          }
         });
     };
     const back = () => refresh();
+    readAfterAsk.current = () => {
+      if (reading) again = true;
+      else refresh();
+    };
     refresh();
     const timer = setInterval(() => refresh(true), READ_EVERY_MS);
     // Back from System Settings or another app: read at once.
@@ -129,6 +164,7 @@ export function MachineScreenReadiness({
     document.addEventListener("visibilitychange", back);
     return () => {
       gone = true;
+      readAfterAsk.current = () => {};
       clearInterval(timer);
       window.removeEventListener("focus", back);
       document.removeEventListener("visibilitychange", back);
@@ -151,11 +187,18 @@ export function MachineScreenReadiness({
   const ask = () => {
     setAsking(true);
     void askMachineToSetUp(environmentId)
-      .catch(() => null)
+      .catch(() => "unreachable" as const)
       .then((result) => {
         const words = askSetupWords(result, name);
-        toastManager.add({ type: words.kind, title: tx(words.title.text, words.title.params) });
+        toastManager.add({
+          type: words.kind,
+          title: tx(words.title.text, words.title.params),
+          ...(words.description === undefined
+            ? {}
+            : { description: tx(words.description.text, words.description.params) }),
+        });
         setAsking(false);
+        readAfterAsk.current();
       });
   };
   return (
