@@ -16,7 +16,7 @@ export const lookUpThreadShell = <E1, E2>(input: {
   readonly getThreadShell: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadShell | null, E1>;
-  /** The thread's record is kept after a delete. */
+  /** A deleted thread keeps its record: true when one is kept for this id. */
   readonly hasThreadRecord: (threadId: ThreadId) => Effect.Effect<boolean, E2>;
 }): Effect.Effect<OrchestrationV2ThreadShellLookup, E1 | E2> =>
   Effect.gen(function* () {

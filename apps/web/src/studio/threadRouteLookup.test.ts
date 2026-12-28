@@ -49,6 +49,11 @@ describe("lookUpThreadRoute", () => {
     expect(result).toEqual({ kind: "elsewhere", environmentId: other });
   });
 
+  it("says deleted when the machine that had it deleted it", async () => {
+    const { result } = await look({ [here]: { kind: "missing" }, [other]: { kind: "deleted" } });
+    expect(result).toEqual({ kind: "deleted" });
+  });
+
   it("says who was asked and who could not be", async () => {
     const { result } = await look({ [here]: { kind: "missing" }, [other]: { kind: "missing" } });
     expect(result).toEqual({ kind: "missing", asked: [other], unasked: [old, away] });

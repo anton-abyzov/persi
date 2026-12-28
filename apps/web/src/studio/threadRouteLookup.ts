@@ -46,7 +46,8 @@ export async function askMachineForThread(
   const release = appAtomRegistry.mount(atom);
   try {
     const askedAt = Date.now();
-    appAtomRegistry.refresh(atom);
+    // A request already on its way is the fresh one; refreshing would only restart it.
+    if (!appAtomRegistry.get(atom).waiting) appAtomRegistry.refresh(atom);
     await waitForAtomValue({
       registry: appAtomRegistry,
       atom,
@@ -92,6 +93,8 @@ export async function lookUpThreadRoute(input: {
   );
   const holder = answers.find((entry) => entry.answer.kind === "found");
   if (holder) return { kind: "elsewhere", environmentId: holder.id };
+  // An id names one thread across machines: deleted where it lived is deleted.
+  if (answers.some((entry) => entry.answer.kind === "deleted")) return { kind: "deleted" };
   const unasked = [
     ...answers.filter((entry) => entry.answer.kind === "unavailable").map((entry) => entry.id),
     ...input.unreachable.filter((id) => id !== input.environmentId),

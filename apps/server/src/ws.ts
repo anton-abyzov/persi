@@ -2737,6 +2737,7 @@ const layerWsRpc = (
                 SELECT 1 AS found
                 FROM orchestration_v2_projection_threads
                 WHERE thread_id = ${threadId}
+                  AND deleted_at IS NOT NULL
                 LIMIT 1
               `.pipe(Effect.map((rows) => rows.length > 0)),
           }).pipe(
