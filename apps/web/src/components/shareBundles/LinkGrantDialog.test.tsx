@@ -205,7 +205,7 @@ it("opens the form with the fix for Web links off and for an unlinked machine", 
   expect(host.textContent).not.toContain("not linked to Connect");
   await click("Private link");
   expect(create()?.disabled).toBe(true);
-  run.mockResolvedValueOnce({ _tag: "Failure", error: { refusal: "Only a person can." } });
+  run.mockRejectedValueOnce({ refusal: "Only a person can." });
   await act(async () => host.querySelector<HTMLElement>('[role="switch"]')!.click());
   expect(run).toHaveBeenCalledExactlyOnceWith({
     environmentId,

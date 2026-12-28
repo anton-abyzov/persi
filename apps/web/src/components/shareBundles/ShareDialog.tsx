@@ -331,9 +331,13 @@ export function PreviewDetails({
 }) {
   const tx = useTx();
   const locale = useLocale();
-  // Short lists start open. Once the person opens or closes the list, it stays that way.
+  // A short list opens by itself and then stays open as it grows: leaving a file out must
+  // not hide the list it went to. Once the person opens or closes it, that choice holds.
   const [excludedChoice, setExcludedChoice] = useState<boolean | null>(null);
-  const excludedOpen = excludedChoice ?? (p.excluded.length > 0 && p.excluded.length <= 6);
+  const [excludedShown, setExcludedShown] = useState(false);
+  const short = p.excluded.length > 0 && p.excluded.length <= 6;
+  if (short && !excludedShown) setExcludedShown(true);
+  const excludedOpen = excludedChoice ?? (short || (excludedShown && p.excluded.length > 0));
   const size = useMemo(() => sizeFormatter(locale), [locale]);
   const rowClass = "flex flex-wrap items-center justify-between gap-2 border-b py-2 text-xs";
   const pathClass = "min-w-32 flex-1 [overflow-wrap:anywhere] whitespace-pre-wrap";

@@ -199,6 +199,7 @@ const SCENES = {
     await shot("failed");
     await button(page, "Undo the last change").click();
     await page.getByText("The bundle exceeds 4 GB.").waitFor({ state: "detached" });
+    await page.locator('[aria-busy="false"]').waitFor();
     assert.equal(await button(page, "Leave out").first().isEnabled(), true, "choices work again");
   },
   excluded: async (page) => {
