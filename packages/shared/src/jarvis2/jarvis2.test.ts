@@ -332,15 +332,19 @@ describe("Jarvis 2 safety gate, 0 ms instant Mac commands, and layout cache", ()
       ).decision,
     ).toBe("harmless_immediate");
 
-    // Native non-browser navigation tabs still run immediately, while browser cells/rows/tabs/menus require allowlisted safe labels.
+    // Native non-browser navigation tabs with verified macOS bundle id still run immediately,
+    // while missing bundle ids and browsers require allowlisted safe labels or physical click.
     expect(
       classifyJarvis2Action(
         { id: "safe-native-tab", kind: "click", targetApp: "Notes", label: "General" },
         {
           frontmostApp: "Notes",
+          frontmostBundleId: "com.apple.Notes",
           elementUnderPointerChecked: true,
           elementUnderPointerRole: "AXTab",
           elementUnderPointerTitle: "General",
+          elementUnderPointerOwnerApp: "Notes",
+          elementUnderPointerOwnerBundleId: "com.apple.Notes",
         },
       ).decision,
     ).toBe("harmless_immediate");
@@ -509,12 +513,150 @@ describe("Jarvis 2 safety gate, 0 ms instant Mac commands, and layout cache", ()
         { id: "curly-dont-save", kind: "click", targetApp: "Notes", label: "Don’t Save" },
         {
           frontmostApp: "Notes",
+          frontmostBundleId: "com.apple.Notes",
           elementUnderPointerChecked: true,
           elementUnderPointerRole: "AXTab",
           elementUnderPointerTitle: "Don’t Save",
         },
       ),
     ).toMatchObject({ decision: "confirm_physical_click", voiceApprovalAllowed: false });
+
+    // Round 6: Exact macOS bundle-id native nav allowlist never trusts planner targetApp,
+    // defers to clicked element's owner bundle id over frontmost app, rejects PWAs/STP/unknown ids,
+    // and applies to both checked and unchecked click branches.
+    const r6Rows: Array<{
+      id: string;
+      targetApp?: string;
+      context: Parameters<typeof classifyJarvis2Action>[1];
+    }> = [
+      {
+        id: "safari-forged-notes",
+        targetApp: "Notes",
+        context: {
+          frontmostApp: "Safari",
+          frontmostBundleId: "com.apple.Safari",
+          elementUnderPointerChecked: true,
+          elementUnderPointerRole: "AXCell",
+          elementUnderPointerTitle: "Удалить",
+          elementUnderPointerOwnerApp: "Safari",
+          elementUnderPointerOwnerBundleId: "com.apple.Safari",
+        },
+      },
+      {
+        id: "chrome-forged-google-calendar",
+        targetApp: "Google Calendar",
+        context: {
+          frontmostApp: "Google Chrome",
+          frontmostBundleId: "com.google.Chrome",
+          elementUnderPointerChecked: true,
+          elementUnderPointerRole: "AXCell",
+          elementUnderPointerTitle: "Удалить",
+          elementUnderPointerOwnerApp: "Google Chrome",
+          elementUnderPointerOwnerBundleId: "com.google.Chrome",
+        },
+      },
+      {
+        id: "chrome-behind-finder",
+        context: {
+          frontmostApp: "Finder",
+          frontmostBundleId: "com.apple.finder",
+          elementUnderPointerChecked: true,
+          elementUnderPointerRole: "AXCell",
+          elementUnderPointerTitle: "Удалить",
+          elementUnderPointerOwnerApp: "Google Chrome",
+          elementUnderPointerOwnerBundleId: "com.google.Chrome",
+        },
+      },
+      {
+        id: "safari-tech-preview",
+        context: {
+          frontmostApp: "Safari Technology Preview",
+          frontmostBundleId: "com.apple.SafariTechnologyPreview",
+          elementUnderPointerChecked: true,
+          elementUnderPointerRole: "AXCell",
+          elementUnderPointerTitle: "Удалить",
+          elementUnderPointerOwnerApp: "Safari Technology Preview",
+          elementUnderPointerOwnerBundleId: "com.apple.SafariTechnologyPreview",
+        },
+      },
+      {
+        id: "chrome-pwa-youtube-music",
+        context: {
+          frontmostApp: "YouTube Music",
+          frontmostBundleId: "com.google.Chrome.app.cinhimbnkkaeohfgghhklpknlkffjgod",
+          elementUnderPointerChecked: true,
+          elementUnderPointerRole: "AXCell",
+          elementUnderPointerTitle: "Удалить",
+          elementUnderPointerOwnerApp: "YouTube Music",
+          elementUnderPointerOwnerBundleId: "com.google.Chrome.app.cinhimbnkkaeohfgghhklpknlkffjgod",
+        },
+      },
+      {
+        id: "dia-forged-notes",
+        targetApp: "Notes",
+        context: {
+          frontmostApp: "Dia",
+          frontmostBundleId: "company.thebrowser.dia",
+          elementUnderPointerChecked: true,
+          elementUnderPointerRole: "AXCell",
+          elementUnderPointerTitle: "Удалить",
+        },
+      },
+      {
+        id: "quickbooks-no-target",
+        context: {
+          frontmostApp: "QuickBooks",
+          frontmostBundleId: "com.intuit.QuickBooks",
+          elementUnderPointerChecked: true,
+          elementUnderPointerRole: "AXCell",
+          elementUnderPointerTitle: "Удалить",
+        },
+      },
+      {
+        id: "missing-bundle-id-fails-closed",
+        targetApp: "Notes",
+        context: {
+          frontmostApp: "Notes",
+          elementUnderPointerChecked: true,
+          elementUnderPointerRole: "AXCell",
+          elementUnderPointerTitle: "Удалить",
+        },
+      },
+      {
+        id: "unchecked-safari-forged-notes",
+        targetApp: "Notes",
+        context: {
+          frontmostApp: "Safari",
+          frontmostBundleId: "com.apple.Safari",
+          elementUnderPointerRole: "AXCell",
+          elementUnderPointerTitle: "Удалить",
+        },
+      },
+    ];
+    for (const row of r6Rows) {
+      expect(
+        classifyJarvis2Action(
+          { id: row.id, kind: "click", targetApp: row.targetApp, label: "Удалить" },
+          row.context,
+        ),
+        row.id,
+      ).toMatchObject({ decision: "confirm_physical_click", voiceApprovalAllowed: false });
+    }
+
+    // Round 6: Default_Ignorable_Code_Point (U+3164, U+034F, U+E0100) and U+2800 are escaped in approval summaries.
+    const blankPayload = `run \u3164\u2800\u034f\u{e0100}cmd`;
+    const blankSummary = formatJarvis2ApprovalSummary(
+      { id: "t-blank", kind: "type_text", targetApp: "Terminal", text: blankPayload },
+      { frontmostApp: "Terminal" },
+    );
+    expect(blankSummary).not.toContain("\u3164");
+    expect(blankSummary).not.toContain("\u2800");
+    expect(blankSummary).not.toContain("\u034f");
+    expect(blankSummary).not.toContain("\u{e0100}");
+    expect(blankSummary).toContain("\\u3164");
+    expect(blankSummary).toContain("\\u2800");
+    expect(blankSummary).toContain("\\u034f");
+    expect(blankSummary).toContain("\\u{e0100}");
   });
 
   it("decodes wrapped server plan responses via shared schema", () => {

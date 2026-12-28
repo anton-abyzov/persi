@@ -137,33 +137,7 @@ const PROTECTED_APP_PATTERNS = [
  * allowlist (including all browsers and Electron web wrappers) must match the strict click
  * label allowlist or require physical click approval.
  */
-const SAFE_NATIVE_NAV_APP_PATTERNS = [
-  "finder",
-  "notes",
-  "textedit",
-  "preview",
-  "calculator",
-  "calendar",
-  "reminders",
-  "contacts",
-  "music",
-  "photos",
-  "keynote",
-  "pages",
-  "numbers",
-  "freeform",
-  "activity monitor",
-  "console",
-  "books",
-  "maps",
-  "weather",
-  "stocks",
-  "clock",
-  "podcasts",
-  "voice memos",
-  "xcode",
-  "blender",
-  "garageband",
+const SAFE_NATIVE_NAV_BUNDLE_IDS = new Set<string>([
   "com.apple.finder",
   "com.apple.notes",
   "com.apple.textedit",
@@ -190,7 +164,7 @@ const SAFE_NATIVE_NAV_APP_PATTERNS = [
   "com.apple.dt.xcode",
   "org.blenderfoundation.blender",
   "com.apple.garageband10",
-] as const;
+]);
 
 const COMMS_APP_PATTERNS = [
   "messages",
@@ -361,6 +335,25 @@ function matchesAnyApp(candidates: readonly string[], patterns: readonly string[
   return candidates.some(
     (value) => value.length > 0 && patterns.some((pattern) => value.includes(pattern)),
   );
+}
+
+/**
+ * Exact macOS bundle-id allowlist check for native navigation controls.
+ * Never consults planner-supplied `targetApp`: if the clicked element's owner bundle id
+ * is known, it alone decides; otherwise the frontmost app's bundle id decides; if neither
+ * is known, fails closed (returns false -> requires physical click).
+ */
+function isSafeNativeNavClickTarget(context?: Jarvis2ActionSafetyContext): boolean {
+  const ownerBundleLower = (context?.elementUnderPointerOwnerBundleId ?? "").trim().toLowerCase();
+  if (ownerBundleLower.length > 0) {
+    return SAFE_NATIVE_NAV_BUNDLE_IDS.has(ownerBundleLower);
+  }
+  const ownerAppLower = (context?.elementUnderPointerOwnerApp ?? "").trim().toLowerCase();
+  if (ownerAppLower.length > 0) {
+    return false;
+  }
+  const frontBundleLower = (context?.frontmostBundleId ?? "").trim().toLowerCase();
+  return frontBundleLower.length > 0 && SAFE_NATIVE_NAV_BUNDLE_IDS.has(frontBundleLower);
 }
 
 /**
@@ -555,8 +548,7 @@ export function classifyJarvis2Action(
             reason: `Allowlisted focus/disclosure control (${role}).`,
           };
         }
-        const isSafeNativeNavApp = matchesAnyApp(effectiveApps, SAFE_NATIVE_NAV_APP_PATTERNS);
-        if (isSafeNativeNavApp && SAFE_NAVIGATION_ROLES.has(role) && cleanPointerTitle.length > 0) {
+        if (isSafeNativeNavClickTarget(context) && SAFE_NAVIGATION_ROLES.has(role) && cleanPointerTitle.length > 0) {
           return {
             decision: "harmless_immediate",
             reason: `Allowlisted native navigation control (${role} "${cleanPointerTitle}").`,
@@ -589,7 +581,7 @@ export function classifyJarvis2Action(
           reason: `Allowlisted focus/disclosure control (${role}).`,
         };
       }
-      if (matchesAnyApp(effectiveApps, SAFE_NATIVE_NAV_APP_PATTERNS) && SAFE_NAVIGATION_ROLES.has(role)) {
+      if (isSafeNativeNavClickTarget(context) && SAFE_NAVIGATION_ROLES.has(role)) {
         return {
           decision: "harmless_immediate",
           reason: `Allowlisted native navigation control (${role} "${effectiveLabel}").`,
@@ -621,7 +613,7 @@ export function classifyJarvis2Action(
  * Formats the real action payload for the physical-click approval prompt so a planner-supplied
  * harmless `label` can never conceal typed shell commands, hotkeys, or real button titles.
  */
-const UNICODE_FORMAT_CHAR_PATTERN = /^\p{Cf}$/u;
+const UNICODE_INVISIBLE_OR_FORMAT_PATTERN = /^(?:\p{Cf}|\p{Default_Ignorable_Code_Point})$/u;
 
 function escapeJarvis2ApprovalText(value: string): string {
   let out = "";
@@ -648,7 +640,8 @@ function escapeJarvis2ApprovalText(value: string): string {
       (code >= 0x7f && code <= 0x9f) ||
       code === 0x2028 ||
       code === 0x2029 ||
-      UNICODE_FORMAT_CHAR_PATTERN.test(ch)
+      code === 0x2800 ||
+      UNICODE_INVISIBLE_OR_FORMAT_PATTERN.test(ch)
     ) {
       out +=
         code <= 0xffff
