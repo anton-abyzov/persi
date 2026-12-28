@@ -309,6 +309,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
             jarvis2Call(IpcChannels.JARVIS2_SET_KEY_CHANNEL, { slot, apiKey }),
           capabilities: () => jarvis2Call(IpcChannels.JARVIS2_CAPABILITIES_CHANNEL),
           permissions: () => jarvis2Call(IpcChannels.JARVIS2_PERMISSIONS_CHANNEL),
+          openPermissionSettings: (pane) =>
+            jarvis2Call(IpcChannels.JARVIS2_OPEN_PERMISSION_SETTINGS_CHANNEL, { pane }),
           start: (options) => jarvis2Call(IpcChannels.JARVIS2_START_CHANNEL, options),
           stop: () => jarvis2Call(IpcChannels.JARVIS2_STOP_CHANNEL),
           runTurn: (transcript) => jarvis2Call(IpcChannels.JARVIS2_RUN_TURN_CHANNEL, { transcript }),

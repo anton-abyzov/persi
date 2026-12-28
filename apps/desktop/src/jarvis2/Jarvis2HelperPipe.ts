@@ -48,6 +48,14 @@ export interface Jarvis2ExecutionReceipt {
   readonly detail: string;
 }
 
+export interface Jarvis2VoicePermissionRequestResult {
+  readonly ok: boolean;
+  readonly detail: string;
+  readonly permissions: Jarvis2PermissionSnapshot | null;
+}
+
+export const JARVIS2_VOICE_PERMISSION_PROMPT_TIMEOUT_MS = 120_000;
+
 export interface Jarvis2PlatformAdapter {
   readonly rollout: Jarvis2PlatformRollout;
   readonly openApp: (canonicalApp: string) => Promise<Jarvis2ExecutionReceipt>;
@@ -58,6 +66,9 @@ export interface Jarvis2PlatformAdapter {
   readonly screenFingerprint?: () => Promise<Jarvis2ScreenFingerprint | null>;
   readonly elementAtPoint?: (x: number, y: number) => Promise<Jarvis2NativeElementInfo | null>;
   readonly permissions?: () => Promise<Jarvis2PermissionSnapshot | null>;
+  readonly requestVoicePermissions?: (options?: {
+    readonly includeSpeech?: boolean;
+  }) => Promise<Jarvis2VoicePermissionRequestResult>;
   readonly executeAction: (action: Jarvis2ProposedAction) => Promise<Jarvis2ExecutionReceipt>;
   readonly cancelTurn?: () => Promise<void>;
   readonly haltExecution: () => Promise<void>;
@@ -70,7 +81,10 @@ export interface Jarvis2PlatformAdapter {
 }
 
 export interface Jarvis2HelperPipeTransport {
-  readonly send: (request: Jarvis2NativeRequest) => Promise<Jarvis2NativeEvent>;
+  readonly send: (
+    request: Jarvis2NativeRequest,
+    options?: { readonly timeoutMs?: number },
+  ) => Promise<Jarvis2NativeEvent>;
 }
 
 function asReceipt(event: Jarvis2NativeEvent): Jarvis2ExecutionReceipt {
@@ -211,6 +225,28 @@ export function createMacHelperAdapter(
         return event.permissions;
       }
       return null;
+    },
+    requestVoicePermissions: async (reqOptions) => {
+      const event = await transport.send(
+        {
+          id: nextId(),
+          op: "request_voice_permissions",
+          includeSpeech: reqOptions?.includeSpeech ?? true,
+        },
+        { timeoutMs: JARVIS2_VOICE_PERMISSION_PROMPT_TIMEOUT_MS },
+      );
+      if (event.event === "response") {
+        return {
+          ok: event.ok,
+          detail: event.detail,
+          permissions: event.permissions ?? null,
+        };
+      }
+      return {
+        ok: false,
+        detail: `unexpected_helper_event:${event.event}`,
+        permissions: null,
+      };
     },
     executeAction: async (action) => {
       if (options?.executeAction !== undefined) {

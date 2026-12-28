@@ -915,10 +915,15 @@ export class Jarvis2LayoutCache {
   }
 }
 
-const Jarvis2NativeRequestSchema = Schema.Union([
+export const Jarvis2NativeRequestSchema = Schema.Union([
   Schema.Struct({ id: Schema.String, op: Schema.Literal("ping") }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("capabilities") }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("permissions") }),
+  Schema.Struct({
+    id: Schema.String,
+    op: Schema.Literal("request_voice_permissions"),
+    includeSpeech: Schema.optional(Schema.Boolean),
+  }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("resolve_app"), appName: Schema.String }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("open_app"), appName: Schema.String }),
   Schema.Struct({ id: Schema.String, op: Schema.Literal("focus_app"), appName: Schema.String }),

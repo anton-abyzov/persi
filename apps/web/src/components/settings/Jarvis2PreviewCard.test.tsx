@@ -34,21 +34,36 @@ function makeMockBridge(
     readonly recipients?: readonly string[];
     readonly running?: boolean;
     readonly runTurn?: () => Promise<{ readonly ok: true; readonly value: unknown }>;
+    readonly start?: (options?: {
+      readonly listen?: boolean;
+    }) => Promise<
+      | { readonly ok: true; readonly value: unknown }
+      | { readonly ok: false; readonly error: string }
+    >;
+    readonly permissionsValue?: {
+      readonly accessibility: string;
+      readonly screenRecording: string;
+      readonly microphone: string;
+      readonly speechRecognition: string;
+    };
   },
 ) {
   let listener: ((event: DesktopJarvis2Event) => void) | null = null;
   const saveConfig = vi.fn(async () => ({ ok: true as const, value: {} }));
   const approveAction = vi.fn(async () => ({ ok: true as const, value: {} }));
+  const openPermissionSettings = vi.fn(async () => ({ ok: true as const, value: {} }));
   const permissions = vi.fn(async () => ({
     ok: true as const,
-    value: {
+    value: options?.permissionsValue ?? {
       accessibility: "granted",
       screenRecording: "granted",
       microphone: "not_determined",
       speechRecognition: "not_determined",
     },
   }));
-  const start = vi.fn(async () => ({ ok: true as const, value: {} }));
+  const start = vi.fn(
+    options?.start ?? (async () => ({ ok: true as const, value: {} })),
+  );
   const stop = vi.fn(async () => ({ ok: true as const, value: {} }));
   const runTurn = vi.fn(options?.runTurn ?? (async () => ({ ok: true as const, value: {} })));
   const bridge: DesktopJarvis2Bridge = {
@@ -83,6 +98,7 @@ function makeMockBridge(
     setKey: vi.fn(async () => ({ ok: true as const, value: {} })),
     capabilities: vi.fn(async () => ({ ok: true as const, value: {} })),
     permissions,
+    openPermissionSettings,
     start,
     stop,
     runTurn,
@@ -99,6 +115,8 @@ function makeMockBridge(
     saveConfig,
     approveAction,
     permissions,
+    openPermissionSettings,
+    start,
     stop,
     runTurn,
     emit: (ev: DesktopJarvis2Event) => listener?.(ev),
@@ -242,5 +260,141 @@ describe("Jarvis2PreviewCard", () => {
     await act(async () => {
       finishTurn?.({ ok: true, value: {} });
     });
+  });
+
+  it("shows System Settings recovery buttons when Microphone or Speech is denied and routes via openPermissionSettings", async () => {
+    const { bridge, openPermissionSettings, start, permissions } = makeMockBridge(true, {
+      permissionsValue: {
+        accessibility: "granted",
+        screenRecording: "granted",
+        microphone: "denied",
+        speechRecognition: "denied",
+      },
+    });
+    await act(async () => {
+      root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
+    });
+
+    expect(container.textContent).toContain("Open Microphone Settings");
+    expect(container.textContent).toContain("Open Speech Settings");
+    expect(container.textContent).toContain("text-turn mode stays available");
+
+    const micBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Open Microphone Settings"),
+    );
+    const speechBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Open Speech Settings"),
+    );
+    expect(micBtn).toBeDefined();
+    expect(speechBtn).toBeDefined();
+
+    await act(async () => {
+      micBtn!.click();
+      speechBtn!.click();
+    });
+    expect(openPermissionSettings).toHaveBeenCalledWith("microphone");
+    expect(openPermissionSettings).toHaveBeenCalledWith("speech-recognition");
+
+    const startMicBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Start with Mic"),
+    );
+    expect(startMicBtn).toBeDefined();
+    const permCallsBeforeStart = permissions.mock.calls.length;
+    await act(async () => {
+      startMicBtn!.click();
+    });
+    expect(start).toHaveBeenCalledWith({ listen: true });
+    expect(permissions.mock.calls.length).toBeGreaterThan(permCallsBeforeStart);
+  });
+
+  it("shows macOS policy note without System Settings buttons when voice permission is restricted", async () => {
+    const { bridge } = makeMockBridge(true, {
+      permissionsValue: {
+        accessibility: "granted",
+        screenRecording: "granted",
+        microphone: "restricted",
+        speechRecognition: "not_determined",
+      },
+    });
+    await act(async () => {
+      root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
+    });
+
+    expect(container.textContent).toContain("restricted by macOS policy");
+    expect(container.textContent).not.toContain("Open Microphone Settings");
+    expect(container.textContent).not.toContain("Open Speech Settings");
+  });
+
+  it("does not show a red error alert when user cancels Start with Mic mid-prompt and still refreshes permissions", async () => {
+    const { bridge, permissions } = makeMockBridge(true, {
+      start: async () => ({ ok: false, error: "cancelled_during_startup" }),
+    });
+    await act(async () => {
+      root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
+    });
+
+    const permCallsBefore = permissions.mock.calls.length;
+    const startMicBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Start with Mic"),
+    );
+    expect(startMicBtn).toBeDefined();
+
+    await act(async () => {
+      startMicBtn!.click();
+    });
+    expect(container.textContent).not.toContain("Could not start Jarvis 2");
+    expect(container.textContent).not.toContain("cancelled_during_startup");
+    expect(permissions.mock.calls.length).toBeGreaterThan(permCallsBefore);
+  });
+
+  it("ignores Enter in the command input while Start with Mic is pending and surfaces helper crash errors", async () => {
+    let resolveStart: ((val: { readonly ok: false; readonly error: string }) => void) | null = null;
+    const runTurn = vi.fn(async () => ({ ok: true as const, value: {} }));
+    const { bridge } = makeMockBridge(true, {
+      start: () =>
+        new Promise((resolve) => {
+          resolveStart = resolve;
+        }),
+      runTurn,
+    });
+    await act(async () => {
+      root.render(<Jarvis2PreviewCard onThisMac bridgeOverride={bridge} />);
+    });
+
+    const input = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Jarvis 2 command input"]',
+    );
+    expect(input).not.toBeNull();
+    const nativeInputSetter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    await act(async () => {
+      nativeInputSetter?.call(input, "Open Notes");
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const startMicBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Start with Mic"),
+    );
+    expect(startMicBtn).toBeDefined();
+
+    // Begin Start with Mic without resolving (simulates open macOS prompt).
+    act(() => {
+      startMicBtn!.click();
+    });
+    expect(input!.readOnly).toBe(true);
+    expect(input!.disabled).toBe(false);
+
+    await act(async () => {
+      input!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(runTurn).toHaveBeenCalledTimes(0);
+
+    // Helper crash mid-prompt must surface a visible error alert.
+    await act(async () => {
+      resolveStart?.({ ok: false, error: "helper_exited_during_startup" });
+    });
+    expect(container.textContent).toContain("Could not start Jarvis 2: helper_exited_during_startup");
   });
 });

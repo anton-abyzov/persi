@@ -245,15 +245,14 @@ export function Jarvis2PreviewCard({
     setErrorMsg(null);
     try {
       const res = await bridge.start({ listen });
-      if (!res.ok) {
+      if (!res.ok && res.error !== "cancelled_during_startup") {
         setErrorMsg(
           res.error === "old_jarvis_running"
             ? "Stop Persi Jarvis above before starting Jarvis 2. Only one voice controller can run at once."
             : `Could not start Jarvis 2: ${res.error}`,
         );
-      } else {
-        await loadAll();
       }
+      await loadAll();
     } finally {
       setBusy(false);
     }
@@ -272,6 +271,7 @@ export function Jarvis2PreviewCard({
   };
 
   const handleRunTurn = async () => {
+    if (busy) return;
     const text = turnInput.trim();
     if (!text) return;
     setBusy(true);
@@ -296,6 +296,27 @@ export function Jarvis2PreviewCard({
     const id = pendingApproval.id;
     setPendingApproval(null);
     await bridge.approveAction(id, approved);
+  };
+
+  const handleOpenPermissionSettings = async (
+    pane: "microphone" | "speech-recognition" | "screen-recording" | "accessibility",
+  ) => {
+    setErrorMsg(null);
+    try {
+      if (bridge.openPermissionSettings) {
+        const res = await bridge.openPermissionSettings(pane);
+        if (!res.ok) {
+          setErrorMsg(`Could not open System Settings (${pane}): ${res.error}`);
+        }
+        return;
+      }
+      const opened = await window.desktopBridge?.openSystemSettings?.({ pane });
+      if (opened === false) {
+        setErrorMsg(`Could not open System Settings (${pane}).`);
+      }
+    } catch {
+      setErrorMsg(`Could not open System Settings (${pane}).`);
+    }
   };
 
   const isRunning = status?.running === true;
@@ -535,22 +556,57 @@ export function Jarvis2PreviewCard({
 
           <SettingsRow
             title="Mac Permissions (Read-Only Check)"
-            description="Screenshots run only on demand, never continuously. Checking permissions never opens macOS prompts."
+            description="Screenshots run only on demand, never continuously. Checking permissions never opens macOS prompts; Start with Mic asks macOS only when Microphone or Speech is not yet determined."
             status={
               permissions ? (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  <Badge size="sm" variant={permissionBadgeVariant(permissions.accessibility)}>
-                    Accessibility: {permissions.accessibility}
-                  </Badge>
-                  <Badge size="sm" variant={permissionBadgeVariant(permissions.screenRecording)}>
-                    Screen: {permissions.screenRecording}
-                  </Badge>
-                  <Badge size="sm" variant={permissionBadgeVariant(permissions.microphone)}>
-                    Mic: {permissions.microphone}
-                  </Badge>
-                  <Badge size="sm" variant={permissionBadgeVariant(permissions.speechRecognition)}>
-                    Speech: {permissions.speechRecognition}
-                  </Badge>
+                <div className="space-y-2 pt-1">
+                  <div className="flex flex-wrap gap-1.5">
+                    <Badge size="sm" variant={permissionBadgeVariant(permissions.accessibility)}>
+                      Accessibility: {permissions.accessibility}
+                    </Badge>
+                    <Badge size="sm" variant={permissionBadgeVariant(permissions.screenRecording)}>
+                      Screen: {permissions.screenRecording}
+                    </Badge>
+                    <Badge size="sm" variant={permissionBadgeVariant(permissions.microphone)}>
+                      Mic: {permissions.microphone}
+                    </Badge>
+                    <Badge size="sm" variant={permissionBadgeVariant(permissions.speechRecognition)}>
+                      Speech: {permissions.speechRecognition}
+                    </Badge>
+                  </div>
+                  {permissions.microphone === "denied" || permissions.speechRecognition === "denied" ? (
+                    <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
+                      <span>
+                        Voice permission denied in macOS. Allow Persi in System Settings, then click
+                        Refresh; text-turn mode stays available.
+                      </span>
+                      {permissions.microphone === "denied" ? (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => void handleOpenPermissionSettings("microphone")}
+                        >
+                          Open Microphone Settings
+                        </Button>
+                      ) : null}
+                      {permissions.speechRecognition === "denied" ? (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => void handleOpenPermissionSettings("speech-recognition")}
+                        >
+                          Open Speech Settings
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {permissions.microphone === "restricted" ||
+                  permissions.speechRecognition === "restricted" ? (
+                    <div className="text-2xs text-muted-foreground">
+                      Voice permission is restricted by macOS policy on this Mac; text-turn mode
+                      stays available.
+                    </div>
+                  ) : null}
                 </div>
               ) : (
                 "Checking macOS permissions..."
@@ -626,10 +682,11 @@ export function Jarvis2PreviewCard({
                   size="sm"
                   aria-label="Jarvis 2 command input"
                   placeholder="Open Calculator"
+                  readOnly={busy}
                   value={turnInput}
                   onChange={(e) => setTurnInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") void handleRunTurn();
+                    if (e.key === "Enter" && !busy) void handleRunTurn();
                   }}
                 />
                 <Button

@@ -265,6 +265,7 @@ export const JARVIS2_SAVE_CONFIG_CHANNEL = "desktop:jarvis2-save-config";
 export const JARVIS2_SET_KEY_CHANNEL = "desktop:jarvis2-set-key";
 export const JARVIS2_CAPABILITIES_CHANNEL = "desktop:jarvis2-capabilities";
 export const JARVIS2_PERMISSIONS_CHANNEL = "desktop:jarvis2-permissions";
+export const JARVIS2_OPEN_PERMISSION_SETTINGS_CHANNEL = "desktop:jarvis2-open-permission-settings";
 export const JARVIS2_START_CHANNEL = "desktop:jarvis2-start";
 export const JARVIS2_STOP_CHANNEL = "desktop:jarvis2-stop";
 export const JARVIS2_RUN_TURN_CHANNEL = "desktop:jarvis2-run-turn";

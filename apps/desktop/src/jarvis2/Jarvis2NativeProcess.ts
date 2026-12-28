@@ -286,7 +286,10 @@ export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
     }
   }
 
-  async send(request: Jarvis2NativeRequest): Promise<Jarvis2NativeEvent> {
+  async send(
+    request: Jarvis2NativeRequest,
+    options?: { readonly timeoutMs?: number },
+  ): Promise<Jarvis2NativeEvent> {
     if (this.stopped) {
       return {
         event: "response",
@@ -313,11 +316,12 @@ export class Jarvis2NativeProcess implements Jarvis2HelperPipeTransport {
       };
     }
 
+    const timeoutMs = options?.timeoutMs ?? REQUEST_TIMEOUT_MS;
     return await new Promise<Jarvis2NativeEvent>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(request.id);
         reject(new Error(`jarvis2_helper_timeout:${request.op}`));
-      }, REQUEST_TIMEOUT_MS);
+      }, timeoutMs);
 
       this.pending.set(request.id, { resolve, reject, timer });
       try {

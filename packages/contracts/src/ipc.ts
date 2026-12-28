@@ -1159,6 +1159,8 @@ export const SystemSettingsPaneSchema = Schema.Literals([
   "app-data",
   "screen-recording",
   "accessibility",
+  "microphone",
+  "speech-recognition",
   "automation",
   "sharing",
   "login-items",
@@ -1330,6 +1332,9 @@ export interface DesktopJarvis2Bridge {
   readonly setKey: (slot: string, apiKey: string | null) => Promise<DesktopJarvis2Result>;
   readonly capabilities: () => Promise<DesktopJarvis2Result>;
   readonly permissions: () => Promise<DesktopJarvis2Result>;
+  readonly openPermissionSettings?: (
+    pane: "microphone" | "speech-recognition" | "screen-recording" | "accessibility",
+  ) => Promise<DesktopJarvis2Result>;
   readonly start: (options?: { readonly listen?: boolean }) => Promise<DesktopJarvis2Result>;
   readonly stop: () => Promise<DesktopJarvis2Result>;
   readonly runTurn: (transcript: string) => Promise<DesktopJarvis2Result>;
