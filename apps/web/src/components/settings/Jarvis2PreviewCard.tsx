@@ -185,37 +185,40 @@ function Jarvis2KeyRow({
   readonly onRemove: () => void;
 }) {
   const tx = useTx();
+  const replacementHint = configured ? tx("Saved (enter to replace)") : undefined;
   return (
     <SettingsRow
       title={title}
       description={description}
       control={
-        <div
-          className="flex min-w-0 flex-wrap items-center gap-1.5 [&_input]:min-w-24 [&_input]:flex-1"
-          data-jarvis2-key-slot={slot}
-        >
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5" data-jarvis2-key-slot={slot}>
           <Input
             type="password"
+            className={configured ? "min-w-28 flex-1" : "min-w-40 flex-1"}
             size="sm"
             aria-label={tx(ariaLabel)}
             autoComplete="off"
-            placeholder={tx(configured ? "Saved (enter to replace)" : "Paste key")}
+            placeholder={tx(configured ? "Saved" : "Paste key")}
+            title={replacementHint}
+            aria-description={replacementHint}
             value={draft}
             onChange={(e) => onDraftChange(e.target.value)}
           />
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy || draft.trim().length === 0}
-            onClick={onSave}
-          >
-            {tx("Save")}
-          </Button>
-          {configured ? (
-            <Button size="sm" variant="destructive-outline" disabled={busy} onClick={onRemove}>
-              {tx("Remove")}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || draft.trim().length === 0}
+              onClick={onSave}
+            >
+              {tx("Save")}
             </Button>
-          ) : null}
+            {configured ? (
+              <Button size="sm" variant="destructive-outline" disabled={busy} onClick={onRemove}>
+                {tx("Remove")}
+              </Button>
+            ) : null}
+          </div>
         </div>
       }
     />

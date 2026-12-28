@@ -42,6 +42,14 @@ try {
     if (!baseline || lang === "en") cases.push(["ready", lang, 375]);
   }
   cases.push(["paid", "de", 375], ["no-voice", "ru", 375], ["ready", "en", 650]);
+  if (!baseline) {
+    cases.push(
+      ["paid", "en", 1800],
+      ["saved-keys", "en", 860],
+      ["saved-keys", "en", 1800],
+      ["saved-keys", "de", 375],
+    );
+  }
   for (const [state, lang, width] of cases) {
     const id = [state, lang, width].join("-");
     const errors = [];
@@ -71,6 +79,35 @@ try {
       NodeAssert.equal(overflow, 0, id + " scrolls horizontally");
       if (state === "classic") NodeAssert.equal(await page.locator("select").count(), 0);
       else {
+        if (state === "paid" || state === "saved-keys") {
+          const saved = state === "saved-keys";
+          const keyRows = page.locator("[data-jarvis2-key-slot]");
+          NodeAssert.equal(await keyRows.count(), saved ? 3 : 2, id);
+          for (const row of await keyRows.all()) {
+            const field = row.locator('input[type="password"]');
+            const actions = row.getByRole("button");
+            NodeAssert.equal(await field.inputValue(), "", id);
+            NodeAssert.equal(await actions.count(), saved ? 2 : 1, id);
+            if (saved) {
+              const hint = await field.getAttribute("aria-description");
+              NodeAssert.ok(hint && hint === (await field.getAttribute("title")), id);
+            }
+            const inputBox = await field.boundingBox();
+            NodeAssert.ok(inputBox && inputBox.width > 0, id);
+            for (const button of await actions.all()) {
+              const box = await button.boundingBox();
+              NodeAssert.ok(box && box.width > 0 && box.x >= 0 && box.x + box.width <= width, id);
+              if (width >= 860) {
+                // The field and button heights can differ. Compare their vertical centers.
+                const offset = box.y + box.height / 2 - (inputBox.y + inputBox.height / 2);
+                NodeAssert.ok(
+                  Math.abs(offset) <= 1,
+                  id + " key action wrapped by " + offset + "px",
+                );
+              }
+            }
+          }
+        }
         if (lang === "en" && width === 860) {
           NodeAssert.ok(y !== null && y < 790, id + " shortcut below fold");
           if (state === "running") {
