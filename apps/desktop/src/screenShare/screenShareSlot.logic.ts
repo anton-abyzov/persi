@@ -2,6 +2,8 @@ import {
   SCREEN_SHARE_SILENCE_MS,
   SCREEN_SHARE_TAKEOVER_TTL_MS,
   type ScreenShareBusyDetail,
+  type ScreenShareEndReason,
+  type ScreenShareHostBlock,
 } from "@specweave-studio/contracts";
 
 import type { ScreenShareStore } from "./ScreenShareStore.ts";
@@ -34,10 +36,59 @@ export function viewerGrantTier(
 
 export function incumbentGrantTier(
   store: GrantReader,
-  session: Pick<Session, "device" | "outcome" | "firstUse">,
+  session: Pick<Session, "device" | "outcome" | "firstUse" | "phase">,
 ): ScreenShareGrantTier {
   if (session.outcome === "allowed_once") return 0;
-  return viewerGrantTier(store, session.device.thumbprint, session.firstUse);
+  // Once a first-use session has passed the 6-digit code and gone live, rank it by its current
+  // grants in the store rather than its initial `firstUse` flag (2090 AC-04).
+  const firstUse = session.phase === "live" ? false : session.firstUse;
+  return viewerGrantTier(store, session.device.thumbprint, firstUse);
+}
+
+export interface ScreenShareChallengerBlock {
+  readonly reason: ScreenShareEndReason;
+  readonly why?: "locked_no_grant";
+  readonly block?: ScreenShareHostBlock;
+}
+
+/**
+ * Checks whether a proven challenger can be admitted on this host right now, before any incumbent
+ * is evicted or any takeover token is offered or consumed (2090).
+ */
+export function challengerAdmissibilityBlock(input: {
+  readonly platformSupported: boolean;
+  readonly storeSupported: boolean;
+  readonly enabled: boolean;
+  readonly screenRecording: boolean;
+  readonly inCooldown: boolean;
+  readonly granted: boolean;
+  readonly front: "desktop" | "lock" | "login" | "other" | "none" | undefined;
+  readonly locked: boolean;
+  readonly mayLogin: boolean;
+  readonly systemPresent: boolean;
+  readonly displayCount: number;
+  readonly noDisplay: boolean;
+}): ScreenShareChallengerBlock | null {
+  if (!input.platformSupported || !input.storeSupported) return { reason: "unsupported" };
+  if (!input.enabled) return { reason: "off" };
+  if (!input.screenRecording) return { reason: "no_permission" };
+  if (input.inCooldown) return { reason: "cooldown" };
+  if (!input.granted && (input.front === "lock" || input.locked)) {
+    return { reason: "denied", why: "locked_no_grant" };
+  }
+  if (input.front === "login" && (!input.granted || !input.mayLogin)) {
+    return { reason: "denied", block: "login_screen" };
+  }
+  if (input.front === "other" || input.front === "none") {
+    return { reason: "busy", block: "other_session" };
+  }
+  if (input.granted) {
+    if (input.systemPresent && (input.displayCount === 0 || input.noDisplay)) {
+      return { reason: "unsupported", block: "no_display" };
+    }
+    if (input.displayCount === 0) return { reason: "no_permission" };
+  }
+  return null;
 }
 
 interface TakeOverTokenEntry {
@@ -127,8 +178,8 @@ export type ContentionDecision =
  *
  * - An unanswered pending ask (`hello`, `proof`, `prompt`) yields immediately to any approved
  *   viewer (`tier >= 1`) without striking the preempted device.
- * - An active human approval (`authenticating`, `code`, or live control `authenticating`) is
- *   protected from preemption for every challenger.
+ * - An active human approval (`authenticating`, `code`, live control `authenticating`) or pending
+ *   remote unlock (`unlockPending`) is protected from preemption for every challenger.
  * - A stale live viewer (`now - lastHeard > SCREEN_SHARE_SILENCE_MS`) is reaped immediately so
  *   a stuck connection cannot block the next viewer.
  * - A healthy live viewer is never silently kicked: an approved challenger of equal or higher
@@ -140,13 +191,23 @@ export function decideContention(input: {
   readonly incumbentTier: ScreenShareGrantTier;
   readonly now: number;
   readonly promoting: boolean;
+  readonly unlockPending: boolean;
   readonly consumeTakeOver: () => boolean;
 }): ContentionDecision {
-  const { incumbent, challengerTier, incumbentTier, now, promoting, consumeTakeOver } = input;
+  const {
+    incumbent,
+    challengerTier,
+    incumbentTier,
+    now,
+    promoting,
+    unlockPending,
+    consumeTakeOver,
+  } = input;
   if (promoting) {
     return { kind: "refuse", busy: "viewing", offerTakeOver: false };
   }
   if (
+    unlockPending ||
     incumbent.phase === "authenticating" ||
     incumbent.phase === "code" ||
     (incumbent.phase === "live" && incumbent.control.mode === "authenticating")

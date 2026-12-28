@@ -40,7 +40,9 @@ export const screenViewerEndTone = (end: ScreenViewerEnd): ScreenViewerTone => {
     case "ended_here":
       return "neutral";
     case "reason":
-      if (end.reason === "busy" && end.busy === "preempted") return "neutral";
+      if (end.reason === "busy" && end.busy === "preempted" && end.wasLive !== false) {
+        return "neutral";
+      }
       return REASON_TONES[end.reason];
     case "machine_key_changed":
     case "wrong_machine":

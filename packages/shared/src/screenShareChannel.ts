@@ -30,6 +30,8 @@ import { p256 } from "@noble/curves/nist";
 import { hkdf } from "@noble/hashes/hkdf";
 import { sha256 } from "@noble/hashes/sha2";
 
+import { SCREEN_SHARE_TAKEOVER_TOKEN_PATTERN } from "@specweave-studio/contracts";
+
 import { computeDpopJwkThumbprint, type DpopPublicJwk } from "./dpop.ts";
 
 export const SCREEN_SHARE_PROTOCOL = "specwithcode screen share v1";
@@ -72,9 +74,6 @@ export interface ScreenShareSessionKeys {
   readonly toViewer: Uint8Array;
   readonly toTarget: Uint8Array;
 }
-
-/** Opaque single-use takeover token signed inside the proof payload (2090). */
-const TAKEOVER_TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
 
 /** What a finished handshake gives each side. */
 export interface ScreenShareSession {
@@ -386,7 +385,7 @@ export const answerScreenShareChallenge = async (input: {
   readonly sign: (data: Uint8Array<ArrayBuffer>) => Promise<Uint8Array>;
 }): Promise<ScreenShareViewerAnswer> => {
   const challenge = parseScreenShareChallenge(input.challenge);
-  if (input.takeOver !== undefined && !TAKEOVER_TOKEN.test(input.takeOver))
+  if (input.takeOver !== undefined && !SCREEN_SHARE_TAKEOVER_TOKEN_PATTERN.test(input.takeOver))
     throw new ScreenShareHandshakeError("malformed");
   // A viewer that said it knows the machine must hold a key, and the reverse.
   if (input.start.hello.knowsMachine !== (input.pinnedMachineKey !== undefined))
@@ -646,7 +645,7 @@ export const acceptScreenShareProof = (input: {
     throw new ScreenShareHandshakeError("commit_mismatch");
   let takeOver: string | undefined;
   if (payload.to !== undefined) {
-    if (typeof payload.to !== "string" || !TAKEOVER_TOKEN.test(payload.to))
+    if (typeof payload.to !== "string" || !SCREEN_SHARE_TAKEOVER_TOKEN_PATTERN.test(payload.to))
       throw new ScreenShareHandshakeError("malformed");
     takeOver = payload.to;
   }

@@ -1,10 +1,19 @@
 import {
+  decodeScreenShareJson,
+  encodeScreenShareWireJson,
+  packScreenShareUnlock,
   SCREEN_SHARE_RECORD,
   SCREEN_SHARE_SILENCE_MS,
   SCREEN_SHARE_TAKEOVER_TTL_MS,
+  SCREEN_SHARE_WIRE,
 } from "@specweave-studio/contracts";
+import {
+  answerScreenShareChallenge,
+  makeScreenShareOpener,
+  startScreenShareViewer,
+} from "@specweave-studio/shared/screenShareChannel";
 import { deviceShortIdOfThumbprint } from "@specweave-studio/shared/deviceShortId";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   connect,
@@ -231,7 +240,9 @@ describe("screen share slot priority and takeover (2090)", () => {
     // 2. Wrong device (chalB) cannot use chalA's token
     const crossDevice = (await connect(r, chalB, { sid: SID3, takeOver: tokenA }))!;
     expect(crossDevice.states[0]?.phase).toBe("ended");
+    await s1.drain();
     expect(s1.states.at(-1)?.phase).toBe("live");
+    expect(r.sessions.active()?.label).toBe("Incumbent 1");
 
     // 3. Expired token is rejected after TTL (fresh token offered instead)
     await r.advance(SCREEN_SHARE_TAKEOVER_TTL_MS + 1);
@@ -256,7 +267,9 @@ describe("screen share slot priority and takeover (2090)", () => {
     // 5. Replaying freshToken against the new incumbent fails
     const replay = (await connect(r, chalA, { sid: SID2, takeOver: freshToken }))!;
     expect(replay.states[0]?.phase).toBe("ended");
+    await taken.drain();
     expect(taken.states.at(-1)?.phase).toBe("live");
+    expect(r.sessions.active()?.label).toBe("Challenger A");
 
     // 6. Wrong incumbent: token issued against `taken` becomes invalid once `taken` ends and `inc2` connects
     const offerForB = (await connect(r, chalB, { sid: SID2 }))!;
@@ -269,18 +282,23 @@ describe("screen share slot priority and takeover (2090)", () => {
 
     const staleIncumbent = (await connect(r, chalB, { sid: SID3, takeOver: tokenForTaken }))!;
     expect(staleIncumbent.states[0]?.phase).toBe("ended");
+    await s2.drain();
     expect(s2.states.at(-1)?.phase).toBe("live");
+    expect(r.sessions.active()?.label).toBe("Incumbent 2");
 
-    // 7. Revoking challenger's grant invalidates its issued token and demotes it to tier 0
+    // 7. Revoking challenger's grant invalidates its issued token even if re-granted immediately
     const offerBeforeRevoke = (await connect(r, chalB, { sid: SID2 }))!;
-    const revokedToken =
-      offerBeforeRevoke.states[0]?.phase === "ended"
-        ? offerBeforeRevoke.states[0].takeOver
-        : undefined;
-    expect(revokedToken).toBeDefined();
+    const revokedToken = requireTakeOver(offerBeforeRevoke.states[0]);
     r.sessions.removeGrant(chalB.device.thumbprint);
-    const afterRevoke = (await connect(r, chalB, { sid: SID3, takeOver: revokedToken! }))!;
+    const afterRevoke = (await connect(r, chalB, { sid: SID3, takeOver: revokedToken }))!;
     expect(afterRevoke.states).toEqual([{ phase: "ended", reason: "busy", busy: "viewing" }]);
+    // Even after re-granting control, the pre-revocation token was cleared by revokeDevice and cannot evict s2
+    grantControl(r, chalB);
+    const replayAfterRegrant = (await connect(r, chalB, { sid: SID2, takeOver: revokedToken }))!;
+    expect(replayAfterRegrant.states[0]?.phase).toBe("ended");
+    await s2.drain();
+    expect(s2.states.at(-1)?.phase).toBe("live");
+    expect(r.sessions.active()?.label).toBe("Incumbent 2");
   });
 
   it("reaps a stale live viewer (>120s silent) immediately without bypassing consent for unapproved challengers", async () => {
@@ -493,6 +511,279 @@ describe("screen share slot priority and takeover (2090)", () => {
         block: "other_session",
       });
       expect(r.sessions.active()).toBeNull();
+    }
+  });
+
+  it("ranks a first-use live controller by its grants rather than tier 0 (review High #1)", async () => {
+    const r = rig({ control: true });
+    const firstUseCtrl = await makeDevice("New M5");
+    const viewOnly = await makeDevice("View iPad");
+    grantView(r, viewOnly);
+
+    // First-use device approved Always + 6-digit code, then granted Always allow control.
+    const inc = (await connect(r, firstUseCtrl, { sid: SID, knowsMachine: false }))!;
+    await r.sessions.answerPrompt(SID, "always");
+    await inc.drain();
+    expect(inc.states.at(-1)?.phase).toBe("needs_code");
+    await inc.tell(SCREEN_SHARE_RECORD.confirmCode, { code: inc.code });
+    expect(inc.states.at(-1)?.phase).toBe("live");
+    await inc.tell(SCREEN_SHARE_RECORD.controlRequest, {});
+    await r.sessions.answerPrompt(SID, "always");
+    await inc.drain();
+    expect(r.store.hasControlGrant(firstUseCtrl.device.thumbprint)).toBe(true);
+
+    // View-only challenger (tier 1) must NOT receive a takeOver token against tier-2 first-use controller.
+    const lower = (await connect(r, viewOnly, { sid: SID2 }))!;
+    expect(lower.states).toEqual([{ phase: "ended", reason: "busy", busy: "viewing" }]);
+    await inc.drain();
+    expect(inc.states.at(-1)?.phase).toBe("live");
+    expect(r.sessions.active()?.label).toBe("New M5");
+  });
+
+  it("never preempts an in-flight remote unlock, even with a valid takeOver token (review High #2)", async () => {
+    const r = rig({ control: true, lockScreen: true });
+    const inc = await makeDevice("M5");
+    const chal = await makeDevice("M4 Pro");
+    const incLinked = {
+      ...inc,
+      device: { ...inc.device, kind: "connect" as const, linked: true as const },
+    };
+    grantControl(r, incLinked);
+    r.store.addUnlockGrant(incLinked.device.thumbprint);
+    grantControl(r, chal);
+
+    r.state.lockState = "locked";
+    r.state.grabs.push({ kind: "locked" });
+    const s1 = (await connect(r, incLinked, { sid: SID }))!;
+    await s1.tell(SCREEN_SHARE_RECORD.viewport, {
+      picture: "auto",
+      width: 1200,
+      height: 800,
+      lockScreen: true,
+    });
+    await s1.tell(SCREEN_SHARE_RECORD.controlRequest, {});
+
+    // Challenger obtains a valid takeover token before unlock starts.
+    const offer = (await connect(r, chal, { sid: SID2 }))!;
+    const token = requireTakeOver(offer.states[0]);
+
+    // Hold unlock in flight so lock.hasPending() is true.
+    const unlockGate = deferred<{ ok: boolean; reason?: "wrong_password" }>();
+    r.control.heldUnlock = unlockGate.promise;
+    const unlockBytes = packScreenShareUnlock("fixture");
+    if (typeof unlockBytes === "string") throw new Error(unlockBytes);
+    const unlockPromise = s1.tellBytes(SCREEN_SHARE_RECORD.unlock, unlockBytes);
+    await vi.waitFor(() => expect(r.control.unlocks).toHaveLength(1));
+
+    // Run challenger handshake while unlock is still pending (cannot await sessions.idle() until unlock finishes).
+    const start = startScreenShareViewer({
+      mode: "view",
+      deviceJwk: chal.jwk,
+      knowsMachine: true,
+    });
+    r.sessions.opened(SID3, ENV, chal.device);
+    r.sessions.received(SID3, encodeScreenShareWireJson(SCREEN_SHARE_WIRE.hello, start.hello));
+    await vi.waitFor(() =>
+      expect((r.sentBySid.get(SID3) ?? []).some((m) => m[0] === SCREEN_SHARE_WIRE.challenge)).toBe(
+        true,
+      ),
+    );
+    const challengeMsg = (r.sentBySid.get(SID3) ?? []).find(
+      (m) => m[0] === SCREEN_SHARE_WIRE.challenge,
+    )!;
+    const answer = await answerScreenShareChallenge({
+      start,
+      challenge: decodeScreenShareJson(challengeMsg.subarray(1)),
+      environmentId: ENV,
+      sessionId: SID3,
+      pinnedMachineKey: r.store.machineKey.publicKey,
+      nowEpochSeconds: Math.floor(r.now() / 1000),
+      takeOver: token,
+      sign: chal.sign,
+    });
+    r.sessions.received(SID3, encodeScreenShareWireJson(SCREEN_SHARE_WIRE.proof, answer.proof));
+    await vi.waitFor(() => expect(r.closes).toContainEqual({ sid: SID3, reason: "busy" }));
+    const opener = makeScreenShareOpener(answer.keys.toViewer, SID3);
+    const sealed = (r.sentBySid.get(SID3) ?? []).find((m) => m[0] === SCREEN_SHARE_WIRE.sealed)!;
+    const rec = await opener.open(sealed.subarray(1));
+    expect(decodeScreenShareJson(rec.data)).toEqual({
+      phase: "ended",
+      reason: "busy",
+      busy: "approving",
+    });
+    expect(r.sessions.active()?.label).toBe("M5");
+
+    // Finish unlock cleanly for the incumbent; afterward, the unconsumed token can still take over.
+    unlockGate.resolve({ ok: true });
+    await unlockPromise;
+    r.state.lockState = "unlocked";
+    await r.advance(5_000);
+    await s1.drain();
+    expect(r.sessions.active()?.label).toBe("M5");
+
+    const afterUnlockPromise = connect(r, chal, { sid: SID2, takeOver: token });
+    await vi.waitFor(() => expect(r.control.relocks).toBe(1));
+    r.state.lockState = "locked";
+    await r.advance(2_000);
+    const afterUnlock = (await afterUnlockPromise)!;
+    await s1.drain();
+    expect(s1.states.at(-1)).toEqual({ phase: "ended", reason: "busy", busy: "preempted" });
+    expect(afterUnlock.states.at(-1)?.phase).toBe("live");
+    expect(r.sessions.active()?.label).toBe("M4 Pro");
+  });
+
+  it("checks Linux login/front/noDisplay admissibility before offering tokens or evicting incumbents (review Medium #3)", async () => {
+    let front: "desktop" | "lock" | "login" | "other" | "none" = "login";
+    let noDisplay = false;
+    const r = rig({
+      control: true,
+      lockScreen: true,
+      system: {
+        platform: "linux",
+        features: [],
+        front: () => front,
+        noDisplay: () => noDisplay,
+        openedRemotely: () => false,
+        bannerWaitMs: () => 2_000,
+      },
+    });
+    const makeLinuxDevice = async (label: string) => {
+      const d = await makeDevice(label);
+      return {
+        ...d,
+        device: {
+          ...d.device,
+          kind: "connect" as const,
+          linked: true as const,
+          shortId: deviceShortIdOfThumbprint(d.device.thumbprint) ?? d.device.shortId,
+        },
+      };
+    };
+    const loginAllowed = await makeLinuxDevice("M5");
+    const noLoginGrant = await makeLinuxDevice("M4");
+    grantControl(r, loginAllowed);
+    r.store.addUnlockGrant(loginAllowed.device.thumbprint);
+    r.store.addLoginGrant(loginAllowed.device.thumbprint);
+    grantControl(r, noLoginGrant);
+    r.store.addUnlockGrant(noLoginGrant.device.thumbprint);
+
+    const inc = (await connect(r, loginAllowed, { sid: SID }))!;
+    expect(inc.states.at(-1)?.phase).toBe("live");
+
+    // 1. At login screen, challenger without login grant is refused with login_screen and NO token.
+    const refusedLogin = (await connect(r, noLoginGrant, { sid: SID2 }))!;
+    expect(refusedLogin.states).toEqual([
+      { phase: "ended", reason: "denied", block: "login_screen" },
+    ]);
+    await inc.drain();
+    expect(inc.states.at(-1)?.phase).toBe("live");
+    expect(r.sessions.active()?.label).toBe("M5");
+
+    // 2. When front is "none", challenger is refused with other_session without evicting live incumbent.
+    front = "none";
+    const refusedNone = (await connect(r, noLoginGrant, { sid: SID3 }))!;
+    expect(refusedNone.states).toEqual([
+      { phase: "ended", reason: "busy", block: "other_session" },
+    ]);
+    await inc.drain();
+    expect(r.sessions.active()?.label).toBe("M5");
+
+    // 3. When noDisplay() is true, challenger is refused with no_display without evicting incumbent.
+    front = "desktop";
+    noDisplay = true;
+    const refusedNoDisplay = (await connect(r, noLoginGrant, { sid: SID2 }))!;
+    expect(refusedNoDisplay.states).toEqual([
+      { phase: "ended", reason: "unsupported", block: "no_display" },
+    ]);
+    await inc.drain();
+    expect(r.sessions.active()?.label).toBe("M5");
+  });
+
+  it("honors local banner Stop while a takeover promotion is awaiting helper teardown (review Medium #4)", async () => {
+    const r = rig({ control: true });
+    const inc = await makeDevice("Incumbent");
+    const chal = await makeDevice("M5");
+    grantControl(r, inc);
+    grantControl(r, chal);
+
+    const s1 = (await connect(r, inc, { sid: SID }))!;
+    await s1.tell(SCREEN_SHARE_RECORD.controlRequest, {});
+    const offer = (await connect(r, chal, { sid: SID2 }))!;
+    const token = requireTakeOver(offer.states[0]);
+
+    const exitGate = deferred();
+    r.control.heldExit = exitGate.promise;
+    const stopped = nextStop(r);
+    const takeoverPromise = connect(r, chal, { sid: SID3, takeOver: token });
+    await stopped;
+
+    // Local person clicks Stop on the banner while promotion is suspended on helper teardown.
+    r.sessions.stop();
+    exitGate.resolve();
+
+    const s2 = (await takeoverPromise)!;
+    expect(s2.states.at(-1)).toEqual({ phase: "ended", reason: "stopped_at_machine" });
+    expect(r.sessions.active()).toBeNull();
+    expect(r.sessions.status().busy).toBe(false);
+  });
+
+  it("enforces host challenger caps, protects live control auth, and promotes if incumbent ends mid-handshake", async () => {
+    // 1. Live control authenticating -> busy: "approving" without token
+    {
+      const r = rig({ control: true });
+      const inc = await makeDevice("View Incumbent");
+      const chal = await makeDevice("M5");
+      grantView(r, inc);
+      grantControl(r, chal);
+
+      const authGate = deferred<boolean>();
+      r.state.auth = () => authGate.promise;
+
+      const s1 = (await connect(r, inc, { sid: SID }))!;
+      await s1.tell(SCREEN_SHARE_RECORD.controlRequest, {});
+      const controlAuth = r.sessions.answerPrompt(SID, "always");
+
+      const blocked = (await connect(r, chal, { sid: SID2 }))!;
+      expect(blocked.states).toEqual([{ phase: "ended", reason: "busy", busy: "approving" }]);
+
+      authGate.resolve(true);
+      await controlAuth;
+      await s1.drain();
+      expect(r.sessions.active()?.label).toBe("View Incumbent");
+    }
+
+    // 2. Host challenger cap (max 2 concurrent challengers) + promotion after incumbent ends mid-handshake
+    {
+      const r = rig();
+      const inc = await makeDevice("Incumbent");
+      const chal1 = await makeDevice("Chal 1");
+      const chal2 = await makeDevice("Chal 2");
+      const chal3 = await makeDevice("Chal 3");
+      grantControl(r, inc);
+      grantControl(r, chal1);
+      grantControl(r, chal2);
+      grantControl(r, chal3);
+
+      const s1 = (await connect(r, inc, { sid: SID }))!;
+      expect(s1.states.at(-1)?.phase).toBe("live");
+
+      const sidC1 = "11111111-1111-4111-8111-111111111111";
+      const sidC2 = "22222222-2222-4222-8222-222222222222";
+      const sidC3 = "33333333-3333-4333-8333-333333333333";
+      r.sessions.opened(sidC1, ENV, chal1.device);
+      r.sessions.opened(sidC2, ENV, chal2.device);
+      // 3rd challenger exceeds SCREEN_SHARE_HOST_MAX_CHALLENGERS (2) and is closed immediately
+      r.sessions.opened(sidC3, ENV, chal3.device);
+      expect(r.closes).toContainEqual({ sid: sidC3, reason: "busy" });
+
+      // Close both queued challengers cleanly, then test incumbent ending mid-handshake -> idle promotion
+      r.sessions.closed(sidC1);
+      r.sessions.closed(sidC2);
+      r.sessions.closed(s1.sid);
+      await settle(r);
+      const promoted = (await connect(r, chal1, { sid: SID2 }))!;
+      expect(promoted.states.at(-1)?.phase).toBe("live");
+      expect(r.sessions.active()?.label).toBe("Chal 1");
     }
   });
 });

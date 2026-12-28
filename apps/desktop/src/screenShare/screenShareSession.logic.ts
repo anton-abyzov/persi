@@ -105,11 +105,13 @@ import { desktopReady, grabSessionFrame, type FrameDecision } from "./screenShar
 import { ScreenShareLock } from "./screenShareLock.logic.ts";
 import { ScreenShareConsent } from "./screenShareConsent.logic.ts";
 import {
+  challengerAdmissibilityBlock,
   decideContention,
   incumbentGrantTier,
   SCREEN_SHARE_HOST_MAX_CHALLENGERS,
   TakeOverTokens,
   viewerGrantTier,
+  type ScreenShareChallengerBlock,
 } from "./screenShareSlot.logic.ts";
 export { AUTHENTICATE_PAUSE_MS, AUTHENTICATE_TRIES } from "./screenShareConsent.logic.ts";
 
@@ -528,6 +530,8 @@ export class ScreenShareSessions {
 
   /** Stop on the banner. */
   stop(): void {
+    this.takeOvers.clearAll();
+    if (this.promoting !== null) this.endChallenger(this.promoting, "stopped_at_machine");
     if (this.session !== null) this.end(this.session, "stopped_at_machine");
   }
 
@@ -1169,10 +1173,34 @@ export class ScreenShareSessions {
     }
   }
 
+  private challengerBlock(challenger: Session): ScreenShareChallengerBlock | null {
+    const { store, platformSupported, capture, system } = this.deps;
+    const granted = !challenger.firstUse && store.hasGrant(challenger.device.thumbprint);
+    return challengerAdmissibilityBlock({
+      platformSupported,
+      storeSupported: store.supported,
+      enabled: store.enabled,
+      screenRecording: this.deps.screenRecording(),
+      inCooldown: store.inCooldown(challenger.device.thumbprint),
+      granted,
+      front: system?.front(),
+      locked: capture.lockState?.() === "locked",
+      mayLogin: this.mayLogin(challenger),
+      systemPresent: system !== undefined,
+      displayCount: granted ? capture.displays().length : 1,
+      noDisplay: granted && system !== undefined ? system.noDisplay() : false,
+    });
+  }
+
   private endChallenger(
     challenger: Session,
     reason: ScreenShareEndReason,
-    extra?: { readonly busy?: ScreenShareBusyDetail; readonly takeOver?: string },
+    extra?: {
+      readonly busy?: ScreenShareBusyDetail;
+      readonly takeOver?: string;
+      readonly why?: "locked_no_grant";
+      readonly block?: ScreenShareHostBlock;
+    },
     notify = true,
   ): void {
     const inMap = this.challengers.get(challenger.sid) === challenger;
@@ -1202,6 +1230,8 @@ export class ScreenShareSessions {
             JSON.stringify({
               phase: "ended",
               reason,
+              ...(extra?.why === undefined ? {} : { why: extra.why }),
+              ...(extra?.block === undefined ? {} : { block: extra.block }),
               ...(extra?.busy === undefined ? {} : { busy: extra.busy }),
               ...(extra?.takeOver === undefined ? {} : { takeOver: extra.takeOver }),
             } satisfies ScreenShareSessionState),
@@ -1220,8 +1250,19 @@ export class ScreenShareSessions {
     challenger.cancelStage?.();
     delete challenger.cancelStage;
 
+    // Never evict an incumbent or offer/consume a takeover token if this challenger cannot be admitted.
+    const block = this.challengerBlock(challenger);
+    if (block !== null) {
+      this.endChallenger(challenger, block.reason, block);
+      return;
+    }
+
     const incumbent = this.session;
     if (incumbent === null) {
+      if (this.lock.hasPending()) {
+        this.endChallenger(challenger, "busy", { busy: "approving" });
+        return;
+      }
       if (this.promoting !== null || this.updateFences.size > 0) {
         this.endChallenger(challenger, "busy", { busy: "viewing" });
         return;
@@ -1244,6 +1285,7 @@ export class ScreenShareSessions {
       incumbentTier,
       now,
       promoting: this.promoting !== null,
+      unlockPending: this.lock.hasPending(),
       consumeTakeOver: () =>
         challenger.takeOver !== undefined &&
         this.takeOvers.consume(
@@ -1270,7 +1312,7 @@ export class ScreenShareSessions {
 
   /**
    * 2090: serializes incumbent teardown and promotes one proven challenger after rechecking every
-   * local invariant (enabled, supported, permission, update fence, grant, admission, front screen).
+   * local invariant (enabled, supported, permission, update fence, pending unlock, grant, admission, front screen).
    */
   private async promoteChallenger(
     challenger: Session,
@@ -1287,21 +1329,19 @@ export class ScreenShareSessions {
     while (this.pendingReleases.size > 0) await Promise.all(this.pendingReleases);
     if (this.promoting !== challenger) return;
 
-    const { store, platformSupported } = this.deps;
-    if (!platformSupported || !store.supported)
-      return this.endChallenger(challenger, "unsupported");
-    if (!store.enabled) return this.endChallenger(challenger, "off");
-    if (!this.deps.screenRecording()) return this.endChallenger(challenger, "no_permission");
-    if (this.session !== null || this.teardowns.size > 0 || this.updateFences.size > 0)
-      return this.endChallenger(challenger, "busy", { busy: "viewing" });
-    if (store.inCooldown(challenger.device.thumbprint))
-      return this.endChallenger(challenger, "cooldown");
+    const { store } = this.deps;
     if (
       (kind === "preempt_ask" || kind === "take_over") &&
       (challenger.firstUse || !store.hasGrant(challenger.device.thumbprint))
     ) {
       return this.endChallenger(challenger, "grant_removed");
     }
+    const block = this.challengerBlock(challenger);
+    if (block !== null) return this.endChallenger(challenger, block.reason, block);
+    if (this.lock.hasPending())
+      return this.endChallenger(challenger, "busy", { busy: "approving" });
+    if (this.session !== null || this.teardowns.size > 0 || this.updateFences.size > 0)
+      return this.endChallenger(challenger, "busy", { busy: "viewing" });
     const releaseViewer = this.deps.admitViewer ? this.deps.admitViewer() : () => undefined;
     if (releaseViewer === null) return this.endChallenger(challenger, "busy");
 

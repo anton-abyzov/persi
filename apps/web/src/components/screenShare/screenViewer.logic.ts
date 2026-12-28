@@ -95,6 +95,8 @@ export type ScreenViewerEnd =
       readonly busy?: string;
       /** 2090: one-use token allowing this device to take over a live view. */
       readonly takeOver?: string;
+      /** 2090: whether this viewer was already live when preempted (false when still waiting for approval). */
+      readonly wasLive?: boolean;
     }
   /** The machine answered with another key than the one saved on this device. */
   | { readonly kind: "machine_key_changed" }
@@ -552,6 +554,7 @@ function onState(
         ...(state.block === undefined ? {} : { block: state.block }),
         ...(state.busy === undefined ? {} : { busy: state.busy }),
         ...(state.takeOver === undefined ? {} : { takeOver: state.takeOver }),
+        ...(state.busy === "preempted" ? { wasLive: phase.kind === "live" } : {}),
       });
     case "waiting_for_approval":
       return phase.kind === "connecting"
@@ -1156,13 +1159,20 @@ const REASON_WORDS: Readonly<Record<ScreenShareEndReason, string>> = {
     "Another program took over the screen sharing link of {machine}. Check at that machine.",
 };
 
-/** Why the view is over, in words. `{machine}` stands for the machine's name. */
+/** Honest busy-slot wording keyed by sealed `ScreenShareBusyDetail` (2090). */
 const busyEndWords = (
   busy: string,
   canTakeOver: boolean,
+  wasLive: boolean | undefined,
 ): { readonly title: string; readonly detail: string } | null => {
   switch (busy) {
     case "preempted":
+      if (wasLive === false) {
+        return {
+          title: "Request ended",
+          detail: "Another device started viewing {machine}.",
+        };
+      }
       return {
         title: "The view has ended",
         detail: "Another device took over viewing {machine}.",
@@ -1171,8 +1181,8 @@ const busyEndWords = (
       return {
         title: "{machine} is already being viewed",
         detail: canTakeOver
-          ? "Another device is viewing {machine}. You can take over to view it here instead."
-          : "Another device is currently viewing {machine}. Try again in a moment.",
+          ? "Another window or device is viewing {machine}. You can take over to view it here instead."
+          : "Another window or device is currently viewing {machine}. Try again in a moment.",
       };
     case "asking":
       return {
@@ -1190,6 +1200,7 @@ const busyEndWords = (
   }
 };
 
+/** Why the view is over, in words. `{machine}` stands for the machine's name. */
 export const screenViewerEndWords = (
   end: ScreenViewerEnd,
   /** 2018: the machine's system; a Mac when it is not told. */
@@ -1198,7 +1209,7 @@ export const screenViewerEndWords = (
   switch (end.kind) {
     case "reason":
       if (end.reason === "busy" && end.busy !== undefined) {
-        const specific = busyEndWords(end.busy, end.takeOver !== undefined);
+        const specific = busyEndWords(end.busy, end.takeOver !== undefined, end.wasLive);
         if (specific !== null) return specific;
       }
       return {

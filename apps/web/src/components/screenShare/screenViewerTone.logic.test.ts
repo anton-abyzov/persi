@@ -106,7 +106,8 @@ describe("screen viewer tone", () => {
       { kind: "reason", reason: "busy", busy: "viewing", takeOver: "takeover_token_0123456789" },
       { kind: "reason", reason: "busy", busy: "asking" },
       { kind: "reason", reason: "busy", busy: "approving" },
-      { kind: "reason", reason: "busy", busy: "preempted" },
+      { kind: "reason", reason: "busy", busy: "preempted", wasLive: false },
+      { kind: "reason", reason: "busy", busy: "preempted", wasLive: true },
     ];
     const said = (text: string) => text.toLowerCase().replace(/[^a-z ]/g, "");
     for (const end of busyEnds) {
@@ -119,14 +120,21 @@ describe("screen viewer tone", () => {
       "caution",
       "caution",
       "caution",
+      "caution",
       "neutral",
     ]);
     expect(
       screenViewerHeaderState({
         kind: "ended",
-        end: { kind: "reason", reason: "busy", busy: "preempted" },
+        end: { kind: "reason", reason: "busy", busy: "preempted", wasLive: true },
       }),
     ).toEqual({ label: "Ended", variant: "outline" });
+    expect(
+      screenViewerHeaderState({
+        kind: "ended",
+        end: { kind: "reason", reason: "busy", busy: "preempted", wasLive: false },
+      }),
+    ).toEqual({ label: "Not shown", variant: "warning" });
     expect(
       screenViewerHeaderState({
         kind: "ended",
