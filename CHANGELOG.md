@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Machines shows who can start work where.** Connect app opens a machine’s projects. Agent access lists each direction separately and marks the other direction as optional. Allow now checks whether access actually started, including when an older machine reports an expired session as renewable. Pending changes show progress and block repeat clicks.
+
 - **The Status page shows Persi's own services.** A new **Persi services** section has the overall state, the Connect relay, sign-in and the update feeds, read from the public status page, with a link to [status.persi.dev](https://status.persi.dev/). When that page cannot be read or its data is out of date, the section says so and shows no state. Persi only downloads the public file: your machine names, project names and errors are not sent.
 
 - **Fixed: save a picture from a chat on iPhone.** A picture in a reply could not be saved from the iPhone app. Touch and hold it and choose **Save to Photos** or **Share…**; the file viewer and a message photo's full-screen view have the same two buttons. The picture is saved full size and unchanged, and the first save asks for permission to add to Photos.

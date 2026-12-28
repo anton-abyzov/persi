@@ -816,6 +816,7 @@ const ServerWsCoreRpcGroup = WsCoreRpcGroup.middleware(RpcInstrumentation).omit(
   WS_METHODS.scheduledTasksGetWebhookDelivery,
   WS_METHODS.serverSubscribeMachineResources,
   WS_METHODS.serverRunMachineResourceAction,
+  ORCHESTRATION_V2_WS_METHODS.getThreadShell,
 );
 // When a resuming client's cursor is more than this many events behind the
 // current head, skip the per-event catch-up replay and send a fresh shell
@@ -2728,28 +2729,6 @@ const layerWsRpc = (
                 ),
             ),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.getThreadShell]: (input) =>
-          lookUpThreadShell({
-            threadId: input.threadId,
-            getThreadShell: threadManagement.getThreadShell,
-            hasThreadRecord: (threadId) =>
-              sql<{ readonly found: number }>`
-                SELECT 1 AS found
-                FROM orchestration_v2_projection_threads
-                WHERE thread_id = ${threadId}
-                  AND deleted_at IS NOT NULL
-                LIMIT 1
-              `.pipe(Effect.map((rows) => rows.length > 0)),
-          }).pipe(
-            Effect.mapError(
-              (cause) =>
-                new OrchestrationV2GetThreadProjectionError({
-                  threadId: input.threadId,
-                  message: `Failed to look up orchestration V2 thread ${input.threadId}`,
-                  cause,
-                }),
-            ),
-          ),
         [ORCHESTRATION_V2_WS_METHODS.launchThread]: (input) =>
           Effect.annotateCurrentSpan({
             "orchestration_v2.command_id": input.commandId,
@@ -4134,6 +4113,39 @@ const layerWsRpc = (
     Layer.merge(ProjectCopiesRpc.layerRpcHandlers(currentSession, answeredBy)),
     // Machine resource leaderboard (1904): the stream and the owner actions.
     Layer.merge(MachineResourcesRpc.layerRpcHandlers),
+    Layer.merge(
+      // One thread's list entry by id (2097), registered alone so the core
+      // group's typing stays under TypeScript's instantiation limit.
+      ServerWsRpcGroup.toLayerHandler(
+        ORCHESTRATION_V2_WS_METHODS.getThreadShell,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+          return (input) =>
+            lookUpThreadShell({
+              threadId: input.threadId,
+              getThreadShell: threadManagement.getThreadShell,
+              hasThreadRecord: (threadId) =>
+                sql<{ readonly found: number }>`
+                  SELECT 1 AS found
+                  FROM orchestration_v2_projection_threads
+                  WHERE thread_id = ${threadId}
+                    AND deleted_at IS NOT NULL
+                  LIMIT 1
+                `.pipe(Effect.map((rows) => rows.length > 0)),
+            }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationV2GetThreadProjectionError({
+                    threadId: input.threadId,
+                    message: `Failed to look up orchestration V2 thread ${input.threadId}`,
+                    cause,
+                  }),
+              ),
+            );
+        }),
+      ),
+    ),
     Layer.merge(
       ServerWsRpcGroup.toLayerHandler(
         WS_METHODS.pullRequestsCheckFailureLog,

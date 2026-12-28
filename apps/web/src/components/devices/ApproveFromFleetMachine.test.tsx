@@ -80,6 +80,34 @@ describe("ApproveFromFleetMachine", () => {
     expect(button()?.disabled).toBe(true);
   });
 
+  it("locks approval before the next render and reports a late answer", async () => {
+    vi.useFakeTimers();
+    try {
+      let finish!: () => void;
+      vi.mocked(approveDeviceOnFleetMachine).mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve({ status: "approved" });
+          }),
+      );
+      mount();
+      act(() => {
+        button()!.click();
+        button()!.click();
+      });
+      expect(approveDeviceOnFleetMachine).toHaveBeenCalledTimes(1);
+      expect(button()?.textContent).toBe("Approving…");
+      act(() => vi.advanceTimersByTime(20_000));
+      expect(host?.querySelector('[role="alert"]')?.textContent).toContain("No reply yet");
+      expect(button()?.disabled).toBe(true);
+      await act(async () => finish());
+      expect(host?.textContent).toContain("Agent access is unchanged.");
+      expect(retry).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("offers the button again for a new code after an approval", async () => {
     vi.mocked(approveDeviceOnFleetMachine).mockResolvedValue({ status: "approved" });
     mount();
@@ -102,7 +130,7 @@ describe("ApproveFromFleetMachine", () => {
     );
     mount();
     await click();
-    expect(host?.querySelector('[role="alert"]')?.textContent).toBe(
+    expect(host?.querySelector('[role="alert"]')?.textContent).toContain(
       "No management key for build-box is saved here, so it cannot be approved from here.",
     );
     expect(retry).not.toHaveBeenCalled();

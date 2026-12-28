@@ -16,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
+import { actionError, beginMachineAction, useMachineAction } from "./machineAction";
 import { useTx } from "../../i18n";
 import { renderRich } from "../../i18n/rich";
 import { isElectron } from "../../env";
@@ -74,9 +75,11 @@ export interface CreatedLink {
  */
 export function ConnectBothWays({
   row,
+  hereLabel,
   primaryEnvironmentId,
 }: {
   row: MachineRowModel;
+  hereLabel: string;
   primaryEnvironmentId: EnvironmentId;
 }) {
   // The address the other machine's server already uses for this one, if it lists it.
@@ -85,7 +88,9 @@ export function ConnectBothWays({
   const advertised = useDesktopAdvertisedEndpoints();
   const canCreate = useEnvironmentScope(primaryEnvironmentId, AuthAccessWriteScope);
   const nickname = useMachineNickname(row.environmentId, row.label);
-  const [creating, setCreating] = useState(false);
+  const key = JSON.stringify(["link", primaryEnvironmentId, row.environmentId]);
+  const creating = !!useMachineAction(key);
+  const tx = useTx();
   const [created, setCreated] = useState<CreatedLink | null>(null);
 
   async function create() {
@@ -93,8 +98,18 @@ export function ConnectBothWays({
     const scopes = AuthStandardClientScopes.filter((scope) =>
       readEnvironmentScope(primaryEnvironmentId, scope),
     );
-    if (scopes.length === 0) return;
-    setCreating(true);
+    if (scopes.length === 0) {
+      toastManager.add({
+        type: "error",
+        title: tx("Changing this needs Manage access on this machine."),
+      });
+      return;
+    }
+    const operation = beginMachineAction(key, "link");
+    if (!operation) return;
+    operation.watch((message) =>
+      toastManager.add({ type: "error", title: nickname, description: message }),
+    );
     try {
       const result = await createServerPairingCredential({
         label: `App on ${nickname}`,
@@ -122,16 +137,17 @@ export function ConnectBothWays({
         stackedThreadToast({
           type: "error",
           title: "Could not create a connection link",
-          description: failure instanceof Error ? failure.message : "Try again in a moment.",
+          description: actionError(failure),
         }),
       );
     } finally {
-      setCreating(false);
+      operation.finish();
     }
   }
 
   return (
     <ConnectBothWaysView
+      hereLabel={hereLabel}
       machineLabel={nickname}
       canCreate={canCreate}
       creating={creating}
@@ -159,6 +175,7 @@ async function copyText(value: string, what: string) {
 }
 
 export function ConnectBothWaysView({
+  hereLabel = "this machine",
   machineLabel,
   canCreate,
   creating,
@@ -168,6 +185,7 @@ export function ConnectBothWaysView({
   onDone,
 }: {
   machineLabel: string;
+  hereLabel?: string;
   canCreate: boolean;
   creating: boolean;
   created: CreatedLink | null;
@@ -178,7 +196,7 @@ export function ConnectBothWaysView({
   const tx = useTx();
   return (
     <DetailLine
-      label={tx("Let its app open this machine")}
+      label={tx("Optional app connection")}
       help={tx(
         "Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where.",
       )}
@@ -189,8 +207,8 @@ export function ConnectBothWaysView({
         <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-xs text-muted-foreground">
             {tx(
-              "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.",
-              { machineLabel },
+              "This link lets Persi on {from} open {to}. Depending on your permissions, that includes chats, terminals, files, settings and sign-ins. Agent access is unchanged.",
+              { from: machineLabel, to: hereLabel },
             )}
           </p>
           <Button

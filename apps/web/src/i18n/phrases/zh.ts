@@ -1615,8 +1615,6 @@ export const zh: PhraseCatalog = {
     "邀请码包含这台电脑的 Persi 地址，因此你的主电脑可以从任何地方访问它。在这里关联 Connect 后会自动更新。你的主电脑无需登录。",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "Persi 已在这台电脑上关联，现在就可以生成邀请码。无需在此窗口中登录。",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "之后你的主电脑就可以在这里开始工作。邀请码包含这台电脑的 Persi 地址、Tailscale 地址，或两者都有，所以请先在这里开启 Persi 远程访问或 Tailscale。之后，主电脑自己的密钥即可访问这台电脑；无需任何人保持登录。",
   "Search fonts…": "搜索字体…",
   "No fonts found.": "未找到字体。",
   "Hidden account": "隐藏的账户",
@@ -1759,11 +1757,6 @@ export const zh: PhraseCatalog = {
   "Not allowed": "未允许",
   Revoked: "已撤销",
   Expired: "已过期",
-  "On {coordinatorLabel}: done": "{coordinatorLabel} 上：已完成",
-  "{coordinatorLabel} can run work here · {access} · until {date}":
-    "{coordinatorLabel} 可以在这里运行工作 · {access} · 有效期至 {date}",
-  "{coordinatorLabel} can run work here · {access}":
-    "{coordinatorLabel} 可以在这里运行工作 · {access}",
   "Open the installed desktop app to set this up.": "请打开已安装的桌面应用来设置。",
   "Connect to {coordinatorLabel} first.": "请先连接到 {coordinatorLabel}。",
   "Manage access is needed on {hereLabel}.": "{hereLabel} 上需要管理访问权限。",
@@ -2735,7 +2728,6 @@ export const zh: PhraseCatalog = {
   "Private machines could not be checked. Refresh to retry.": "无法检查私有电脑。刷新以重试。",
   "Saved for the machine picker": "已保存到电脑选择器",
   "Approve again": "再次批准",
-  "Connect machine": "连接电脑",
   "Stop workers": "停止 worker",
   "Coordinators on this machine can no longer start threads on {label}. Workers already running there keep running.":
     "此电脑上的协调者不能再在 {label} 上启动会话。已在那里运行的 worker 会继续运行。",
@@ -2745,8 +2737,6 @@ export const zh: PhraseCatalog = {
   "No other machines yet. Add another computer or a server you rent below.":
     "还没有其他电脑。在下方添加另一台电脑或租用的服务器。",
   "Connect automatically": "自动连接",
-  "Let agents on this machine start work on another computer.":
-    "允许此电脑上的智能体在另一台电脑上开始工作。",
   "Connect command": "连接命令",
   "this machine's ID": "此电脑的 ID",
   "Without its window, run this command on that machine instead:":
@@ -4037,10 +4027,6 @@ export const zh: PhraseCatalog = {
   "Each new thread gets its own branch and worktree, so parallel threads never share a checkout. Off: threads work in the project folder.":
     "每个新线程都有自己的分支和 worktree，并行线程不会共用同一个检出。关闭：线程在项目文件夹中工作。",
   "Adding a machine to this one?": "要把电脑添加到这台电脑吗？",
-  "Agents on {here} already start work on {machines}. A line made here lets the machine you pick start work on {here}. To add a new machine to {here} instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "{here} 上的智能体已经可以在 {machines} 上开始工作。在这里生成的加入命令会让你选择的电脑在 {here} 上开始工作。如果是要把新电脑添加到 {here}，请在新电脑上打开 Persi，在那里选择“加入你的一台电脑”，然后把它的加入命令粘贴到这里的“添加电脑”中。",
-  "Agents here already start work on {machines}. A line made here lets the machine you pick start work on this one. To add a new machine to this one instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "这台电脑上的智能体已经可以在 {machines} 上开始工作。在这里生成的加入命令会让你选择的电脑在这台电脑上开始工作。如果是要把新电脑添加到这台电脑，请在新电脑上打开 Persi，在那里选择“加入你的一台电脑”，然后把它的加入命令粘贴到这里的“添加电脑”中。",
   "{count} more": "另外 {count} 台",
   "The app updates when idle if enabled below, or the next time you quit it. The service updates once no session is working. With “Pause running work for updates” on, running work pauses for it after the wait below and continues after the update. Off means you install from here.":
     "如果下方已启用，应用会在空闲时更新，否则在下次退出时更新。服务在没有会话运行时更新。开启“为更新暂停运行中的工作”后，运行中的工作会在下方的等待时间后为其暂停，并在更新后继续。“关闭”表示你从这里安装。",
@@ -4093,8 +4079,6 @@ export const zh: PhraseCatalog = {
   "{label} can start work on this {machine}": "{label} 可以在这台{machine}上启动工作",
   "{count} of your machines can start work on this {machine}":
     "你有 {count} 台电脑可以在这台{machine}上启动工作",
-  "Pick it below and press Allow. Nothing to copy or paste.":
-    "在下方选择它并按“允许”。无需复制或粘贴。",
   "If this is your first machine, there is nothing to choose: continue.":
     "如果这是你的第一台电脑，就没有可选的：请继续。",
   "Your phone: get Persi from the App Store or Google Play and sign in as {account}. This {machine} shows up there by itself, with every other computer on this account.":
@@ -4566,8 +4550,6 @@ export const zh: PhraseCatalog = {
   "1 running thread stops at {time}": "1 个运行中的会话将于 {time} 停止",
   "Active until {time}": "有效至 {time}",
   "Add {machineLabel}": "添加 {machineLabel}",
-  "Added {machineLabel}. Choose Allow on this line after Refresh.":
-    "已添加 {machineLabel}。刷新后，请在这一行选择“允许”。",
   "After each turn, copies this machine's threads, existing ones too, to your other machines with the same project, so any of them can pick up. Uses a few more tokens.":
     "每轮结束后，将这台电脑的会话（包括已有会话）复制到有同一项目的其他电脑，任何一台都可以接着做。会多用一些 token。",
   "After you left with Away. Ask shows one button to bring it back.":
@@ -4576,8 +4558,6 @@ export const zh: PhraseCatalog = {
     "这台电脑尚未确认合上盖子不会转移任何内容。这台电脑无响应时，另一台电脑仍可能继续某个会话。可能发生这种情况时，这份副本会暂停。",
   "{machine} may still run an older version that continues a thread when this machine goes quiet. Until it confirms, such a thread pauses here. Update {machine} to end this.":
     "{machine} 可能仍在运行旧版本，会在这台电脑无响应时继续会话。在 {machine} 确认之前，这类会话会在这里暂停。更新 {machine} 即可解除。",
-  "Agents on {hereLabel} can start work on {thereLabel}":
-    "{hereLabel} 上的智能体可以在 {thereLabel} 上开始工作",
   "All sign-ins": "所有登录",
   "All sign-ins on this machine": "这台电脑上的所有登录",
   Allow: "允许",
@@ -4603,8 +4583,6 @@ export const zh: PhraseCatalog = {
     "无法读取这台电脑的项目。授权会保留其已有的选择。",
   "Every other machine this app knows is already listed under Who can run work here in Settings > Machines. Change, revoke or restore it there.":
     "此应用知道的其他所有电脑都已列在 设置 > 机器 的“谁可以在这里运行工作”下。请在那里更改、撤销或恢复。",
-  "Expired: that machine must allow workers here again":
-    "已过期：那台电脑需要再次允许这里的工作节点",
   Filter: "筛选",
   "Filter: {label}": "筛选：{label}",
   "Its work may use any sign-in on this machine.": "它的工作可以使用这台电脑上的任何登录。",
@@ -5010,13 +4988,11 @@ export const zh: PhraseCatalog = {
   "Stopped {date}.": "已于 {date} 停止。",
   "Stopped.": "已停止。",
   "{there} stopped it.": "{there} 已停止它。",
-  "{there} has not allowed it yet.": "{there} 尚未允许。",
   "Allow…": "允许…",
   "Set up…": "设置…",
   "Change…": "更改…",
   "Allow {there} to start work here for": "允许 {there} 在这里开始工作的时长",
   "More for {machine}": "{machine} 的更多选项",
-  "Let {thereLabel} start work here": "让 {thereLabel} 在这里开始工作",
   "Allow {there} to start work here": "允许 {there} 在此开始工作",
   "Stop {there} starting work here": "停止 {there} 在此开始工作",
   "Allow {there} again to start work here": "再次允许 {there} 在此开始工作",
@@ -5170,7 +5146,6 @@ export const zh: PhraseCatalog = {
   "Each one shows its own code. Type the code from the device you want to allow.":
     "每台设备显示各自的代码。请输入你要允许的那台设备上的代码。",
   "Type the code shown on the device you want to allow": "输入你要允许的设备上显示的代码",
-  "Allowed {device}. It can now use {machine}.": "已允许 {device}。它现在可以使用 {machine}。",
   "ID {id}": "ID {id}",
   "Deny {device}": "拒绝 {device}",
   "Signed in to Persi as {account}": "已以 {account} 登录 Persi",
@@ -5182,8 +5157,6 @@ export const zh: PhraseCatalog = {
     "此设备的 ID 是 {id}。电脑会在它旁边显示相同的 ID。",
   "Open Persi on each machine below and type its code:":
     "在下面的每台电脑上打开 Persi，然后输入对应的代码：",
-  "This device connects on its own once a machine allows it.":
-    "任意一台电脑允许后，此设备会自动连接。",
   "A phone": "一部手机",
   "A tablet": "一台平板",
   "Allow {coordinatorLabel} to run work on {hereLabel}?":
@@ -5217,8 +5190,6 @@ export const zh: PhraseCatalog = {
     "没有设备在用这个代码等待。请核对申请使用 {machine} 的设备上显示的代码。",
   "No other devices yet. A phone or computer signed in to Persi asks here first, with a code.":
     "还没有其他设备。登录 Persi 的手机或电脑会先在这里用代码申请。",
-  "Not sent on their own. Each secret transfer asks first, and that card appears on the machine that asks, not on this one.":
-    "不会自动发送。每次传输机密都会先询问，该卡片显示在发起请求的电脑上，而不是这台电脑上。",
   "Open Persi on {machine} and type this code:": "在 {machine} 上打开 Persi，然后输入此代码：",
   "Remove {device}?": "移除 {device}？",
   "Sign in to Persi again on this device to ask {machine} for approval.":
@@ -5230,8 +5201,6 @@ export const zh: PhraseCatalog = {
   "The list is right": "列表没问题",
   "These devices were in use when {machine} updated, so they were kept. Remove any you do not know.":
     "{machine} 更新时这些设备正在使用，因此被保留。请移除你不认识的设备。",
-  "This device connects on its own once {machine} allows it.":
-    "{machine} 允许后，此设备会自动连接。",
   "This machine cannot check new devices yet. Open Persi on it and update.":
     "这台电脑还不能检查新设备。请在这台电脑上打开 Persi 并更新。",
   "This machine does not ask before new devices connect yet. Update it to choose which devices can use it.":
@@ -5808,10 +5777,6 @@ export const zh: PhraseCatalog = {
   "Only on {machine}": "仅在 {machine} 上",
   "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
     "{there} 可以在 {here} 上开始工作：{there} 上的智能体可以在 {here} 的项目中开始线程。停止会立即拒绝新工作；已在运行的线程会在 2 分钟后停止。{here} 可以在 {there} 上开始工作：{here} 上的智能体可以在那里开始线程，权限以该行所选的为上限。你可以在任意一台电脑上选择。",
-  "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
-    "只有 {machineLabel} 能允许此操作。在 {machineLabel} 上打开 设置 > 机器，找到 {hereLabel} 的卡片：如果它显示“连接”，先连接，再选择“允许…”。",
-  "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":
-    "尚未设置。第 1 步：添加 {machineLabel}，让 {hereLabel} 的服务器能连到它。第 2 步：允许。",
   "Its app": "它的应用",
   "When that machine's app opens this one, it asks once for a code: the code shows there, and you type it here.":
     "当那台电脑的应用打开这台电脑时，会请求一次代码：代码显示在那边，你在这里输入。",
@@ -6092,8 +6057,6 @@ export const zh: PhraseCatalog = {
   "Stop {here}'s workers on {there}": "停止 {here} 在 {there} 上的 worker",
   "Address needs attention": "地址需要处理",
   "Let its app open this machine": "让对方的应用打开这台电脑",
-  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "要从 {machineLabel} 打开这台电脑的项目，请在这里生成一次性链接，然后在那里打开。",
   "Could not change access on {machine}.": "无法更改 {machine} 上的权限。",
   "{machine} did not allow workers from this machine.": "{machine} 未允许来自此机器的工作节点。",
   "Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where.":

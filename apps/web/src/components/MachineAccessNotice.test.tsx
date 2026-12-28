@@ -23,6 +23,7 @@ vi.mock("../studio/machineNickname", () => ({
 }));
 vi.mock("../studio/fleet", () => ({
   usePrimaryFleetSnapshot: () => state.snapshot,
+  useMachineWorkGrants: () => ({ snapshot: { grants: [] }, failed: false }),
   askMachineToAllow: state.ask,
   declineMachineAsk: state.decline,
   allowStudioFleetWorkers: state.extend,
@@ -90,11 +91,13 @@ describe("a request from another machine", () => {
   });
   it("names the machine, runs the usual Allow, and goes once it is allowed", async () => {
     await render();
-    expect(text()).toContain("Work laptop asks to start work here");
+    expect(text()).toContain("Work laptop asks to start work on Studio Mac");
     await press("data-access-allow");
     expect(state.allow).toHaveBeenCalledOnce();
     expect(state.decline).not.toHaveBeenCalled();
-    await act(async () => state.input!.onGranted({}));
+    await act(async () =>
+      state.input!.onGranted({ access: "auto", expiresAt: null, renewable: true }),
+    );
     // An open Settings > Machines reads the new access too.
     expect(state.refreshGrants).toHaveBeenCalledExactlyOnceWith("env-here");
     expect(renderer.toJSON()).toBeNull();
@@ -171,6 +174,14 @@ describe("this machine's own access", () => {
       }),
     ).toBeNull();
   });
+  it("offers a request instead of extending at a guessed access level", async () => {
+    state.snapshot = fleet([laptop({ status: "expiring", expiresAt: inDays(3), access: null })]);
+    await render();
+    expect(text()).not.toContain("data-access-extend");
+    expect(text()).toContain("data-access-ask");
+    expect(state.extend).not.toHaveBeenCalled();
+  });
+
   it("asks in one press, and remembers Not now for this end only", async () => {
     state.snapshot = fleet([laptop({ status: "expired", expiresAt: inDays(-1) })]);
     await render();

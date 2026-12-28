@@ -87,7 +87,9 @@ export function FleetWorkersRow({
   onDraftChange,
   onAction,
   bare = false,
+  saving = false,
 }: {
+  saving?: boolean;
   machine: StudioFleetMachine;
   /** The card already names the direction and shows the status, so only the controls render. */
   bare?: boolean;
@@ -142,7 +144,7 @@ export function FleetWorkersRow({
           {allowed ? (
             changed ? (
               <Button size="xs" disabled={busy} onClick={() => onAction("allow")}>
-                {tx("Change access")}
+                {saving ? tx("Saving…") : tx("Change access")}
               </Button>
             ) : null
           ) : (
@@ -152,7 +154,7 @@ export function FleetWorkersRow({
               title={`Let coordinators on this machine start threads on ${machine.label}`}
               onClick={() => onAction("allow")}
             >
-              {bare ? tx("Allow") : tx("Allow workers")}
+              {saving ? tx("Saving…") : bare ? tx("Allow") : tx("Allow workers")}
             </Button>
           )}
           {codeNeeded ? (
@@ -386,6 +388,7 @@ export function fleetMachineWorkers({
   machine,
   lock,
   bare,
+  saving = false,
   disabled,
   canManage,
   draft,
@@ -395,6 +398,7 @@ export function fleetMachineWorkers({
   machine: StudioFleetMachine;
   lock: TeamRulesLock | null;
   bare: boolean;
+  saving?: boolean;
   disabled: boolean;
   canManage: boolean;
   draft: WorkerDraft;
@@ -407,6 +411,7 @@ export function fleetMachineWorkers({
       <FleetWorkersRow
         machine={machine}
         bare={bare}
+        saving={saving}
         disabled={disabled}
         canManage={canManage}
         draft={draft}

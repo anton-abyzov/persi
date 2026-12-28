@@ -247,7 +247,9 @@ export function SignInFirstStep({
             title: tx("Join one of your machines"),
             detail:
               toAllow > 0
-                ? tx("Pick it below and press Allow. Nothing to copy or paste.")
+                ? tx(
+                    "Choose which machine may send work here. A device code only approves app access.",
+                  )
                 : tx("If this is your first machine, there is nothing to choose: continue."),
           };
 
@@ -293,7 +295,7 @@ export function SignInFirstStep({
         <Button
           variant="link"
           size="sm"
-          className="mt-3 px-0 font-normal text-muted-foreground underline"
+          className="mt-3"
           data-testid="sign-in-first-no-account"
           {...WIZARD_NEUTRAL}
           onClick={onContinue}
@@ -323,10 +325,12 @@ export function SignInFirstStep({
           card, then Continue here. Until then going on is a skip, which Enter never presses. */}
       <WizardStepFooter
         leading={
-          // Outlined: as quiet text it did not read as something to press.
-          <Button variant="outline" onClick={onOtherComputers}>
-            {tx("Set up other computers too")}
-          </Button>
+          justAllowed ? undefined : (
+            // Outlined: as quiet text it did not read as something to press.
+            <Button variant="outline" onClick={onOtherComputers}>
+              {tx("Set up other computers too")}
+            </Button>
+          )
         }
         skip={
           !choosing && mainActionPending && signedIn !== null
