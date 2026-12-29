@@ -12,6 +12,16 @@ describe("the route a copy took", () => {
     expect(copyRouteOf({})).toBeNull();
     expect(copyRouteOf(transport("connect", 0, 0))).toBeNull();
   });
+
+  it("names the local network, Connect, or both", () => {
+    expect(COPY_ROUTE_TEXT[copyRouteOf(transport("lan", 10, 0))!]).toBe("Over your local network");
+    expect(COPY_ROUTE_TEXT[copyRouteOf(transport("connect", 0, 10))!]).toBe(
+      "Over SpecWithCode Connect",
+    );
+    expect(COPY_ROUTE_TEXT[copyRouteOf(transport("mixed", 4, 6))!]).toBe(
+      "Partly over your local network, the rest over SpecWithCode Connect",
+    );
+  });
 });
 
 describe("the Sync dialog's offer", () => {

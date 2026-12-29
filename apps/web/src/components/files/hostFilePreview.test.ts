@@ -38,4 +38,8 @@ describe("hostArtifactPath", () => {
       "C:\\work\\project\\brief.docx",
     );
   });
+
+  it("leaves a relative path alone without a workspace root", () => {
+    expect(hostArtifactPath("out/brief.docx", undefined)).toBe("out/brief.docx");
+  });
 });

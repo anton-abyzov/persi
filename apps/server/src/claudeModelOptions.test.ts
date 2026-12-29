@@ -199,6 +199,15 @@ describe("compileClaudeModelSelection", () => {
     });
   });
 
+  it("keeps control characters out of a background work name", () => {
+    expect(
+      describeBackgroundWork([{ kind: "command", description: "a\tb\u001b[31mc\rsecond" }]),
+    ).toEqual({ label: 'command "a b [31mc"', count: 1 });
+    expect(
+      describeBackgroundWork([{ kind: "subagent", description: "first\u2028second" }]),
+    ).toEqual({ label: 'subagent "first"', count: 1 });
+  });
+
   it("keeps an explicit toggle over a legacy Ultracode effort", () => {
     expect(
       compileClaudeModelSelection(

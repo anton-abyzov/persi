@@ -293,6 +293,12 @@ describe("inline shell code block runs", () => {
     expect(commands.open).toHaveBeenCalledOnce();
   });
 
+  it("names the machine on the Run button", async () => {
+    const renderer = await render("```bash\n" + COMMAND + "\n```", target("full-access"));
+    const run = renderer.root.findByProps({ "data-shell-run-action": "run", type: "button" });
+    expect(run.findByType("span").props.children).toBe("Run on MacBook M4MAX");
+  });
+
   it("warns under Full access when a fleet invite names this machine, and runs only after", async () => {
     const renderer = await render(
       "```bash\nspecweave-studio fleet invite --coordinator env-local\n```",

@@ -26,6 +26,33 @@ afterEach(() => {
 });
 
 describe("openIphoneMirroring", () => {
+  it("is ready to try once Mac apps are allowed", async () => {
+    await view("ready");
+    expect(text()).toContain("Ready to try");
+    expect(text()).not.toContain("Needs Mac apps first");
+  });
+
+  it("open, it shows the button, the three steps, the stop line and the limits", async () => {
+    await view("needs-mac-apps", { open: true });
+    for (const line of [
+      "Open iPhone Mirroring and enter your iPhone's passcode once.",
+      "Allow Mac apps above.",
+      "Ask an agent, and approve the access card for iPhone Mirroring the first time.",
+      "Tell the agent where to stop. These examples do.",
+      "One Mac and one iPhone at a time.",
+      "Not available in the EU.",
+      "Latin text only.",
+      "It pauses when you pick the phone up.",
+    ]) {
+      expect(text()).toContain(line);
+    }
+    const link = renderer.root.find(
+      (node) => node.type === "a" && node.props.href === IPHONE_MIRRORING_SUPPORT_URL,
+    );
+    expect(link.props.target).toBe("_blank");
+    expect(text()).not.toMatch(/asks? (you )?before posting/i);
+  });
+
   it("is false without the bridge or when the call fails", async () => {
     vi.stubGlobal("window", { desktopBridge: undefined });
     await expect(openIphoneMirroring()).resolves.toBe(false);

@@ -274,6 +274,42 @@ describe("extensionVersion.generated.ts", () => {
 });
 
 describe("pairing page and popup words", () => {
+  it("never leaves color as the only signal", async () => {
+    const { badgeFor, titleFor, timingText } = await import("../src/status.js");
+    const texts = [
+      "connected",
+      "disconnected",
+      "rejected",
+      "paused",
+      "connecting",
+      "not_paired",
+    ].map((phase) => badgeFor(phase).text);
+    expect(texts).toEqual(["ON", "OFF", "!", "II", "…", "OFF"]);
+    expect(badgeFor("disconnected").color).not.toBe(badgeFor("not_paired").color);
+    expect(
+      titleFor({ phase: "disconnected", disconnectedAt: Date.UTC(2026, 9, 23, 6, 13) }),
+    ).toMatch(/NOT connected since .+ Agents cannot use this profile/);
+    expect(titleFor({ phase: "paused" })).toMatch(/paused/);
+    const now = Date.UTC(2026, 9, 23, 13, 0);
+    expect(
+      timingText({
+        phase: "disconnected",
+        disconnectedAt: now - 60_000,
+        nextRetryAt: now + 12_400,
+        now,
+      }),
+    ).toMatch(/^Not connected since .+\. Next try in 13 s\.$/);
+    expect(
+      timingText({ phase: "rejected", lastConnectedAt: now - 1, nextRetryAt: now + 300_000, now }),
+    ).toMatch(/^Last connected at .+\. Next try at .+\.$/);
+    expect(timingText({ phase: "connected", lastConnectedAt: now, now })).toBe("");
+    expect(badgeFor("reconnecting").text).toBe("…");
+    expect(titleFor({ phase: "reconnecting" })).toMatch(/reconnecting/i);
+    expect(timingText({ phase: "reconnecting", nextRetryAt: now + 3_000, now })).toBe(
+      "Reconnecting in 3 s.",
+    );
+  });
+
   it("tells an already paired profile what pairing again replaces", async () => {
     const { replacesText } = await import("../src/pair.js");
     expect(replacesText({ phase: "connected", machine: "MacBook Pro" })).toBe(

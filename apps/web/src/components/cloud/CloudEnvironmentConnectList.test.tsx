@@ -442,6 +442,30 @@ describe("a machine waiting to approve this device (1416)", () => {
   const paragraphs = () =>
     renderer!.root.findAllByType("p").flatMap((paragraph) => paragraph.children);
 
+  it("says Connect is another way in that leaves agents alone", async () => {
+    discovery.listEnvironments.mockResolvedValue(linkedMachines);
+    vi.mocked(toastManager.add).mockClear();
+    await mount(true, [
+      {
+        environmentId: newMachineId,
+        connection: { phase: "connected", error: null, traceId: null },
+        relayManaged: false,
+      },
+    ]);
+    const addRoute = renderer!.root
+      .findAllByType("button")
+      .find((button) => button.children.includes("Add route"));
+    await act(async () => {
+      await addRoute!.props.onClick();
+    });
+    expect(toastManager.add).toHaveBeenCalledWith({
+      type: "success",
+      title: "Another way to reach Work laptop",
+      description:
+        "This app can now also open Work laptop through SpecWithCode Connect. It doesn't change what agents can do.",
+    });
+  });
+
   it("shows the code, the machine and this device's ID instead of Reconnecting", async () => {
     discovery.listEnvironments.mockResolvedValue(linkedMachines);
     await mount(true, [

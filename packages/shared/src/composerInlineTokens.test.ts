@@ -114,6 +114,11 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
+  it("leaves a file link past the label cap as plain text", () => {
+    const label = `${"a".repeat(509)}.tsx`;
+    expect(collectComposerInlineTokens(`see [${label}](src/${label}) ok`)).toEqual([]);
+  });
+
   it("leaves a context reference link alone", () => {
     expect(
       collectComposerInlineTokens("see [checkout.png](studio-context://v1/image/ctx_abc) ok"),

@@ -14,6 +14,13 @@ describe("screen viewer window", () => {
     );
   });
 
+  it("names itself after the machine in one bounded plain line", () => {
+    expect(screenViewerWindowTitle("studio-mac")).toBe("Screen of studio-mac");
+    expect(screenViewerWindowTitle("evil‮\nname")).toBe("Screen of evil name");
+    expect(screenViewerWindowTitle("x".repeat(500)).length).toBe("Screen of ".length + 120);
+    expect(screenViewerWindowTitle(undefined)).toBe("Screen of another machine");
+  });
+
   it("follows no other address", () => {
     const own = "studio://app/#/screen/studio-mac";
     expect(isScreenViewerNavigationAllowed(own, own)).toBe(true);

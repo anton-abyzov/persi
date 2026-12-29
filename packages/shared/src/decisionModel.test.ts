@@ -10,6 +10,12 @@ const choice = (picked: string, probabilities: Record<string, number>) => ({
 });
 
 describe("sureChoice", () => {
+  it("cuts a long brief to the state limit", () => {
+    expect(decisionTaskState({ text: "x".repeat(DECISION_STATE_MAX_CHARS + 50) })).toHaveLength(
+      DECISION_STATE_MAX_CHARS,
+    );
+  });
+
   it("acts only on a listed option at the confidence floor or above", () => {
     const allowed = ["complex", "routine"] as const;
     expect(sureChoice(choice("complex", { complex: 0.7, routine: 0.3 }), allowed)).toEqual({

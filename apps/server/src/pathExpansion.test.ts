@@ -19,4 +19,8 @@ describe("expandHomePath", () => {
   it("expands ~/ to a subpath of the home directory", () => {
     expect(expandHomePath("~/.codex-work")).toBe(NodePath.join(NodeOS.homedir(), ".codex-work"));
   });
+
+  it("does not expand ~user paths", () => {
+    expect(expandHomePath("~alice/foo")).toBe("~alice/foo");
+  });
 });

@@ -40,12 +40,22 @@ describe("extractHtmlTitle", () => {
     expect(extractHtmlTitle("<title>   </title>")).toBeNull();
     expect(extractHtmlTitle("<title>unterminated")).toBeNull();
   });
+
+  it("strips control characters", () => {
+    expect(extractHtmlTitle("<title>a\u0007b</title>")).toBe("a b");
+  });
 });
 
 describe("isSpecWithCodeDocument", () => {
   it("recognises the application-name marker under either name", () => {
     expect(isSpecWithCodeDocument('<meta content="Persi" name="application-name">', null)).toBe(
       true,
+    );
+  });
+
+  it("leaves unknown and invalid references alone", () => {
+    expect(decodeHtmlEntities("&bogus; &#0; &#xD800; &lt;ok&gt;")).toBe(
+      "&bogus; &#0; &#xD800; <ok>",
     );
   });
 

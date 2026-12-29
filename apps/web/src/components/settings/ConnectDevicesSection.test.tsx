@@ -124,6 +124,21 @@ describe("Devices that can use this machine", () => {
     expect(html.indexOf("ID ABCD")).toBeGreaterThan(allowed);
   });
 
+  it("lists approved devices with who approved them and a Remove button", () => {
+    const html = renderToStaticMarkup(
+      <ConnectDevicesList
+        snapshot={snapshot({ pending: [] })}
+        actions={actions}
+        allowedOpenAtStart
+      />,
+    );
+    expect(html).toContain("Anton&#x27;s MacBook");
+    // One line per row, with short dates; the tooltip says it in full (1710).
+    expect(html).toMatch(/Approved Nov 13, 2026 by this machine/);
+    expect(html).toContain(">Remove<");
+    expect(html).not.toContain("data-device-code-form");
+  });
+
   it("flags devices the update kept until the owner confirms the list once", () => {
     const kept = snapshot({
       pending: [],

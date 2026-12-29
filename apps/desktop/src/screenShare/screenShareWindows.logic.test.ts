@@ -99,6 +99,36 @@ describe("the banner page", () => {
     expect(name).toBe(`A Mac, calls itself "${"W".repeat(59)}…"`);
     expect(html).toContain('<span id="fixed"> (ID VEE7) is controlling this screen</span>');
   });
+
+  it("says who is viewing and has Stop", () => {
+    const html = bannerHtml({
+      label: "Work <laptop>",
+      shortId: "7F3A",
+      startedAt: 1_795_000_000_000,
+    });
+    expect(html).toContain(
+      'Work &#60;laptop&#62;</span><span id="fixed"> (ID 7F3A) is viewing this screen',
+    );
+    expect(html).toContain('id="stop"');
+    expect(html).toContain('data-started="1795000000000"');
+    expect(html).not.toContain("<script");
+  });
+
+  it("is wide enough for a machine's name, its detail and its ID", () => {
+    expect(SCREEN_SHARE_BANNER_SIZE.width).toBeGreaterThanOrEqual(620);
+    // A longer line ends in an ellipsis; Stop stays on the bar.
+    expect(bannerHtml({ label: "x", shortId: "7F3A", startedAt: 0 })).toContain(
+      "text-overflow: ellipsis",
+    );
+  });
+
+  it("sits at the top centre of the work area", () => {
+    expect(bannerPosition({ x: 0, y: 38, width: 1512 }, { width: 520 })).toEqual({ x: 496, y: 46 });
+    expect(bannerPosition({ x: 1512, y: 0, width: 2560 }, { width: 520 })).toEqual({
+      x: 2532,
+      y: 8,
+    });
+  });
 });
 
 describe("what the windows may send", () => {

@@ -9,6 +9,15 @@ import { BrowserDocumentFrame, isStudioFileLinkId } from "./BrowserDocumentFrame
 
 
 describe("BrowserDocumentFrame", () => {
+  it("opens an HTML report on the shared report page, at the wide measure", () => {
+    const html = renderToStaticMarkup(
+      <BrowserDocumentFrame src="https://x.test/r.html" title="Scorecard" pdf={false} htmlRender />,
+    );
+    expect(html).toContain('class="report-reader-body" data-html-render-page="true"');
+    expect(html).toContain('class="report-document-page" data-measure="wide"');
+    expect(html).toContain("report-html-frame");
+  });
+
   it("leaves an attachment on today's sandboxed frame", () => {
     const html = renderToStaticMarkup(
       <BrowserDocumentFrame src="https://x.test/page.html" title="Page" pdf={false} />,

@@ -63,6 +63,14 @@ describe("CommandLineToolView", () => {
     expect(render({ install: "blocked-managed" })).toContain("command-line install of Persi");
   });
 
+  it("names another specwithcode earlier on PATH", () => {
+    expect(
+      render({ install: "installed", shadowedBy: "/opt/homebrew/bin/specwithcode" }),
+    ).toContain(
+      "A different specwithcode at /opt/homebrew/bin/specwithcode comes first on your PATH",
+    );
+  });
+
   it("refuses from a disk image with the reason and no button", () => {
     const html = render({ unavailable: "temporary-location" });
     expect(html).toContain("Move Persi to Applications");

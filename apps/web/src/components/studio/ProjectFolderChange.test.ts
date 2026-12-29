@@ -38,6 +38,13 @@ describe("folder check summaries", () => {
     });
   });
 
+  it("falls back to a plain reason when a refusal has no detail", () => {
+    expect(refusalSummary({})).toBeNull();
+    expect(refusalSummary({ refusal: { reason: "folder_not_directory", detail: " " } })).toBe(
+      "This path is a file, not a folder.",
+    );
+  });
+
   it("mentions deleted projects only when one overlaps", () => {
     expect(nestedProjectsSummary({})).toBeNull();
     expect(nestedProjectsSummary({ nestedProjects: [] })).toBeNull();

@@ -63,6 +63,17 @@ describe("HarnessDescription", () => {
       "Billing not reported",
     ]);
   });
+
+  it("keeps custom instance identity distinct from its runtime and model vendor", () => {
+    const item = entry({
+      driverKind: ProviderDriverKind.make("opencode"),
+      displayName: "Work account",
+    });
+    expect(describeHarness(item).name).toBe("OpenCode");
+    const text = renderToStaticMarkup(<HarnessDescription entry={item} />);
+    expect(text).toContain("HTTP API and event stream");
+    expect(text).toContain("does not prove subscription access or a free turn");
+  });
   it("preserves an actionable probe failure instead of saying runtime ready", () => {
     const result = describeHarness(
       entry({

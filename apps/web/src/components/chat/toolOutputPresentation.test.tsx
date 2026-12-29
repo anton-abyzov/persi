@@ -86,6 +86,13 @@ describe("execution summaries and structured output", () => {
     expect(toolActivitySummary(code, "Exec")).toBe("Ran script · Read quota · 2 lines");
     expect(toolExecutionInput(code)?.language).toBe("javascript");
   });
+
+  it("formats PowerShell summaries with visible control characters and bounded lines", () => {
+    const command = '  Write-Output "\u001b[31mred\u001b[0m"\r\nGet-Date\r\n';
+    expect(toolActivitySummary(entry({ command }), "Exec")).toBe(
+      'Ran · Write-Output "␛[31mred␛[0m" · 2 lines',
+    );
+  });
   it.each(["Get-Content package.json | Select-String version"])(
     "preserves PowerShell highlighting for native and dynamic commands: %s",
     (command) => {

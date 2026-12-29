@@ -132,6 +132,29 @@ afterEach(() => {
 });
 
 describe("Your phone", () => {
+  it("offers Turn on once signed in", () => {
+    const setup = setupOf({ kind: "off", account }, { kind: "turn-on", canAct: true });
+    const view = show(setup);
+    expect(view.card()).toBe("turn-on");
+    expect(view.buttons()).toEqual(["Turn on"]);
+    expect(view.text()).toContain("Signed in as sam@example.com.");
+    view.press("Turn on");
+    expect(setup.turnOn).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the phone with the store code and no primary button once Connect is on", () => {
+    const view = show(setupOf(on, { kind: "add-phone" }));
+    expect(view.card()).toBe("add-phone");
+    expect(view.text()).toContain("Waiting for your phone…");
+    // Connect being on is done, so it folds away: the summary's facts already say it.
+    expect(view.text()).not.toContain("Sam's MacBook Pro is on SpecWithCode Connect");
+    expect(view.steps().map(([state]) => state)).toEqual(["current", "todo"]);
+    expect(view.text()).toContain("Sign in on the phone as sam@example.com");
+    expect(view.text()).toContain("App Store · Google Play");
+    expect(view.codes()).toEqual([[PHONE_APP_URL, 104]]);
+    expect(view.buttons()).toEqual(["Not now"]);
+  });
+
   it("says where to do it in a window that cannot change this machine's link", () => {
     const view = show(setupOf({ kind: "signed-out" }, { kind: "sign-in", canAct: false }));
     expect(view.text()).toContain("Open Persi on Sam's MacBook Pro to do this.");

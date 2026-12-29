@@ -150,6 +150,22 @@ describe("preview stream downloads", () => {
   beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
   afterEach(() => vi.unstubAllGlobals());
 
+  it("says who is driving the tab", () => {
+    expect(previewStreamControlLabel(null)).toBe("Connecting...");
+    expect(previewStreamControlLabel(control("agent", false))).toBe("View only");
+    expect(previewStreamControlLabel(control("you"))).toBe("You're driving. The agent waits.");
+    expect(previewStreamControlLabel(control("agent"))).toBe("The agent is driving");
+    expect(previewStreamControlLabel(control("another-viewer"))).toBe("Someone else is driving");
+    expect(previewStreamControlLabel(control("unclaimed"))).toBe("Nobody is driving");
+  });
+
+  it("offers take over, or hand back while you drive", () => {
+    expect(previewStreamControlAction(control("you")).label).toBe("Hand back");
+    expect(previewStreamControlAction(control("agent")).label).toBe("Take over");
+    expect(previewStreamControlAction(control("agent")).hint).toMatch(/Pause the agent/);
+    expect(previewStreamControlAction(control("unclaimed")).label).toBe("Take over");
+  });
+
   it("offers a download at a URL carrying the stream's ticket", () => {
     const onDownload = vi.fn();
     createPreviewStreamClient(
