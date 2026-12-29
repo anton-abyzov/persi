@@ -26,8 +26,10 @@ import {
   type AuthPrincipal,
   type OrchestratorMcpMachineRef,
 } from "@specweave-studio/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as RpcTest from "effect/rpc/RpcTest";
@@ -36,6 +38,7 @@ import * as Authorization from "../../auth/RpcAuthorization.ts";
 import * as ServerConfig from "../../config.ts";
 import { rpcInstrumentationLayer } from "../../observability/RpcInstrumentation.ts";
 import * as ProjectLink from "../../project/ProjectLink.ts";
+import * as ServiceUpdateHold from "../../serviceUpdate/ServiceUpdateHold.ts";
 import { TeamRules, teamRulesOf } from "../../teamRules/TeamRules.ts";
 import * as WorkspaceSensitivePaths from "../../workspace/WorkspaceSensitivePaths.ts";
 import { attempt, sourceStatus } from "../FolderCopyHandoff.ts";
@@ -254,6 +257,8 @@ const sourceRpc = (
   link: ReturnType<typeof fleetLink>,
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   principal: AuthPrincipal = connectDevice,
+  /** The update gate; without one nothing is ever held. */
+  hold: Layer.Layer<ServiceUpdateHold.ServiceUpdateHold> | Layer.Layer<never> = Layer.empty,
 ) => {
   const source = Layer.mock(MachineHandoff.MachineHandoff)({
     // The real peer brings its control line for the local network; nothing here uses it.
@@ -264,8 +269,11 @@ const sourceRpc = (
       ),
     copySecrets: (input) =>
       attempt(() => transfers.approveSecrets(input)).pipe(Effect.map(sourceStatus)),
-    copySecretsSealedTo: (input, sealTo) =>
-      attempt(() => transfers.approveSecrets({ ...input, sealTo })).pipe(Effect.map(sourceStatus)),
+    secretsTicket: Effect.sync(() => transfers.secretsTicket()),
+    copySecretsSealedTo: (input, sealTo, ticket) =>
+      attempt(() => transfers.approveSecrets({ ...input, sealTo, ticket })).pipe(
+        Effect.map(sourceStatus),
+      ),
   });
   return RpcTest.makeClient(WsFolderCopyRpcGroup).pipe(
     Effect.provide(
@@ -275,6 +283,7 @@ const sourceRpc = (
       ).pipe(
         Layer.provide(rpcInstrumentationLayer),
         Layer.provide(source),
+        Layer.provide(hold),
         Layer.provide(SealedSecretsPeer.layer.pipe(Layer.provide(link.layer))),
       ),
     ),
@@ -388,6 +397,49 @@ describe("secrets of a copy run from another machine's window", () => {
     ).toEqual([...paths].sort());
     await copy.copies.close();
   }, 180_000);
+
+  it("drops an approval that waited at the update gate while the person withdrew it", async () => {
+    const copy = await begin("gate");
+    const link = fleetLink(copy.copies, { mayCarrySecrets: true });
+    const input = { operationId: copy.operationId, destinationLabel: "M3" };
+    const exit = await run(
+      Effect.gen(function* () {
+        const waiting = yield* Deferred.make<void>();
+        const open = yield* Deferred.make<void>();
+        const hold = Layer.mock(ServiceUpdateHold.ServiceUpdateHold)({
+          withAdmission: (_action, effect) =>
+            Deferred.succeed(waiting, undefined).pipe(
+              Effect.andThen(Deferred.await(open)),
+              Effect.andThen(effect),
+            ),
+        });
+        const window = yield* sourceRpc(link, AuthStandardClientScopes, connectDevice, hold);
+        const late = yield* window[WS_METHODS.machineHandoffCopySealedSecrets]({
+          ...input,
+          paths: Object.keys(ALL_SECRETS),
+        }).pipe(Effect.exit, Effect.forkChild);
+        yield* Deferred.await(waiting);
+        // Taking secrets back is not held at the gate: it answers while the gate is shut.
+        const withdrawn = yield* window[WS_METHODS.machineHandoffCopySealedSecrets]({
+          ...input,
+          paths: [],
+        });
+        expect(withdrawn.secrets ?? null).toBeNull();
+        yield* Deferred.succeed(open, undefined);
+        const answer = yield* Fiber.join(late);
+        expect(Exit.isFailure(answer)).toBe(true);
+        expect(failureText(answer)).toContain("changed while");
+      }).pipe(Effect.scoped),
+    );
+    expect(failureText(exit)).not.toContain("Failure");
+    expect(await stagedOn(copy.operationId)).toBeNull();
+    await copy.copies.approve(copy.operationId, { expectedSecrets: Object.keys(ALL_SECRETS) });
+    const ended = await settle(copy.copies, copy.operationId, ["applied", "failed"]);
+    expect(ended.state).toBe("failed");
+    expect(ended.error?.code).toBe("refused");
+    expect(copy.seen.secrets).toEqual([]);
+    await copy.copies.close();
+  }, 120_000);
 
   it("refuses an agent session, even one holding every scope", async () => {
     const copy = await begin("agent");
