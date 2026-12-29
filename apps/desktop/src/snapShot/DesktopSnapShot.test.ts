@@ -6,6 +6,7 @@ import {
   type ClientSettings,
   type DesktopSnapShotEvent,
 } from "@specweave-studio/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -515,6 +516,15 @@ const layerTest = (
           DesktopWindow.DesktopWindow,
           DesktopWindow.DesktopWindow.of({
             activate: Effect.sync(activateWindowMock),
+            revealSnapShotWindow: () => Effect.sync(activateWindowMock),
+            // The window that asked: the focused one, else the first open one.
+            snapShotOwner: () =>
+              Effect.sync(() =>
+                Option.fromNullishOr(
+                  focusedWindowMock() ??
+                    allWindowsMock().find((window: Electron.BrowserWindow) => !window.isDestroyed()),
+                ),
+              ),
             prepareCaptureReveal: Effect.sync(prepareCaptureRevealMock),
             dispatchMenuAction: () => Effect.void,
             dispatchSnapShotEvent: () => Effect.void,
@@ -689,6 +699,8 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
       DesktopWindow.DesktopWindow,
       DesktopWindow.DesktopWindow.of({
         activate: handoff,
+        revealSnapShotWindow: () => handoff,
+        snapShotOwner: () => Effect.succeedNone,
         prepareCaptureReveal: Effect.sync(() => {
           state.preparations++;
           state.preparedWithoutOverlay &&= flashWindows.every((window) => window.destroyed);
@@ -821,6 +833,236 @@ it.effect("reads and acknowledges queued captures through Effect services", () =
       assert.deepEqual(removed.sort(), [imagePath, metadataPath].sort());
     }),
   ).pipe(Effect.provide(layer));
+});
+
+it.effect("removes both files of a capture even when one of them cannot be deleted", () => {
+  const captureId = "12345678-1234-1234-1234-123456789abc";
+  const attempted: string[] = [];
+  const layer = layerTest("darwin", {
+    remove: (filePath) =>
+      Effect.sync(() => {
+        attempted.push(filePath.slice("/state/snap-shots/".length));
+      }).pipe(
+        Effect.andThen(
+          filePath.endsWith(".json")
+            ? Effect.fail(
+                PlatformError.systemError({
+                  _tag: "PermissionDenied",
+                  module: "FileSystem",
+                  method: "remove",
+                }),
+              )
+            : Effect.void,
+        ),
+      ),
+  });
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const service = yield* DesktopSnapShot.make;
+      const error = yield* service.acknowledge(captureId).pipe(Effect.flip);
+      assert.equal(error.operation, "acknowledge");
+      assert.deepEqual(attempted.sort(), [`${captureId}.json`, `${captureId}.png`]);
+    }),
+  ).pipe(Effect.provide(layer));
+});
+
+it.effect("removes waiting captures after 7 days, image and text together", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const stateDir = yield* fileSystem.makeTempDirectoryScoped();
+      const captureDirectory = `${stateDir}/snap-shots`;
+      yield* fileSystem.makeDirectory(captureDirectory);
+      const now = Date.parse("2026-12-29T12:00:00.000Z");
+      const day = 24 * 60 * 60 * 1_000;
+      yield* TestClock.setTime(now);
+      const id = (digit: number) => `${digit}`.repeat(8) + "-1234-1234-1234-123456789abc";
+      const write = Effect.fnUntraced(function* (name: string, ageDays: number) {
+        const file = `${captureDirectory}/${name}`;
+        const time = new Date(now - ageDays * day);
+        yield* fileSystem.writeFileString(
+          file,
+          name.endsWith(".json")
+            ? JSON.stringify({
+                id: name.slice(0, -".json".length),
+                name: "window.png",
+                mimeType: "image/png",
+                sizeBytes: 3,
+                source: {
+                  kind: "snap-shot",
+                  capturedAt: time.toISOString(),
+                  appName: "Editor",
+                  windowTitle: "main.ts",
+                  accessibleText: "private text",
+                },
+              })
+            : "png",
+        );
+        yield* fileSystem.utimes(file, time, time);
+      });
+      const files = fileSystem
+        .readDirectory(captureDirectory)
+        .pipe(Effect.map((names) => names.sort()));
+
+      yield* write(`${id(1)}.png`, 8);
+      yield* write(`${id(1)}.json`, 8);
+      yield* write(`${id(2)}.png`, 6);
+      yield* write(`${id(2)}.json`, 6);
+      // Left behind by a crash: no window can ever list these.
+      yield* write(`${id(3)}.png`, 8);
+      yield* write(`${id(4)}.tmp.png`, 8);
+      yield* write(`${id(4)}.json.tmp`, 8);
+      // Its text was written only now, so the capture is still being saved.
+      yield* write(`${id(5)}.png`, 8);
+      yield* write(`${id(5)}.json.tmp`, 0);
+      yield* write("notes.txt", 30);
+
+      const service = yield* DesktopSnapShot.make.pipe(
+        Effect.provideService(
+          DesktopEnvironment.DesktopEnvironment,
+          DesktopEnvironment.DesktopEnvironment.of({
+            platform: "darwin",
+            stateDir,
+            linuxDesktopEntryName: "test.desktop",
+            appRoot: "/repo",
+            linuxApplicationsDir: "/test-data/applications",
+          } as DesktopEnvironment.DesktopEnvironment["Service"]),
+        ),
+      );
+      yield* service.initialize;
+      const kept = [
+        `${id(2)}.json`,
+        `${id(2)}.png`,
+        `${id(5)}.json.tmp`,
+        `${id(5)}.png`,
+        "notes.txt",
+      ];
+      assert.deepEqual(yield* files, kept);
+      assert.deepEqual(
+        (yield* service.listPending).map((capture) => capture.id),
+        [id(2)],
+      );
+
+      yield* TestClock.setTime(now + 2 * day);
+      assert.deepEqual(yield* service.listPending, []);
+      assert.deepEqual(yield* files, kept.slice(2));
+    }),
+  ).pipe(Effect.provide(Layer.mergeAll(layerTest("darwin"), NodeServices.layer))),
+);
+
+it.effect("brings forward the window that asked, not the main window, with animations off", () => {
+  const revealed: string[] = [];
+  activeWindowMock.mockReset().mockResolvedValue({
+    platform: "macos",
+    id: 42,
+    title: "Terminal",
+    owner: { name: "Terminal", processId: 123 },
+    bounds: { x: 0, y: 0, width: 800, height: 600 },
+  });
+  macCaptureMock
+    .mockReset()
+    .mockResolvedValue({ source: { name: "Terminal" }, png: Buffer.from([1, 2, 3]) });
+  const requested: string[] = [];
+  const layer = Layer.mergeAll(
+    layerTest("darwin", {
+      makeDirectory: () => Effect.void,
+      rename: () => Effect.void,
+      writeFileString: () => Effect.void,
+    }),
+    Layer.succeed(
+      DesktopWindow.DesktopWindow,
+      DesktopWindow.DesktopWindow.of({
+        activate: Effect.sync(() => {
+          revealed.push("main");
+        }),
+        revealSnapShotWindow: (id: string) =>
+          Effect.sync(() => {
+            revealed.push(id);
+          }),
+        snapShotOwner: () => Effect.succeedNone,
+        prepareCaptureReveal: Effect.void,
+        dispatchSnapShotEvent: (event: DesktopSnapShotEvent) =>
+          Effect.sync(() => {
+            if (event.type === "requested") requested.push(event.id);
+          }),
+      } as unknown as DesktopWindow.DesktopWindow["Service"]),
+    ),
+  );
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const service = yield* DesktopSnapShot.make;
+      yield* service.configure(
+        enabledSettings({
+          snapShotAnimations: false,
+          snapShotFlash: false,
+          snapShotIncludeAccessibility: false,
+        }),
+      );
+      yield* service.capture;
+      assert.lengthOf(requested, 1);
+      assert.deepEqual(revealed, requested);
+    }),
+  ).pipe(Effect.provide(layer));
+});
+
+it.effect("activates the window that asked on Linux, not the first one in the window list", () => {
+  vi.stubEnv("XDG_SESSION_TYPE", "wayland");
+  const makeWindow = (title: string) => ({
+    getBounds: () => ({ x: 0, y: 0, width: 1000, height: 800 }),
+    getTitle: () => title,
+    isDestroyed: () => false,
+    isVisible: () => true,
+    isMinimized: () => false,
+  });
+  const project = makeWindow("Project window");
+  focusedWindowMock.mockReturnValue(undefined);
+  allWindowsMock.mockReturnValue([makeWindow("Main window"), project]);
+  const activated: string[] = [];
+  linuxCaptureMock.mockImplementationOnce(async () => ({
+    png: Buffer.from([1, 2, 3]),
+    feedback: {
+      animationStarted: true,
+      activate: async (title: string) => {
+        activated.push(title);
+      },
+      animateTo: async () => undefined,
+      complete: async () => undefined,
+      close: () => undefined,
+    },
+  }));
+  const layer = Layer.mergeAll(
+    layerTest("linux", {
+      makeDirectory: () => Effect.void,
+      rename: () => Effect.void,
+      writeFile: () => Effect.void,
+      writeFileString: () => Effect.void,
+    }),
+    Layer.succeed(
+      DesktopWindow.DesktopWindow,
+      DesktopWindow.DesktopWindow.of({
+        snapShotOwner: () => Effect.succeedSome(project),
+        prepareCaptureReveal: Effect.void,
+        dispatchSnapShotEvent: () => Effect.void,
+      } as unknown as DesktopWindow.DesktopWindow["Service"]),
+    ),
+  );
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const service = yield* DesktopSnapShot.make;
+      yield* service.configure(enabledSettings());
+      yield* service.capture;
+      assert.deepEqual(activated, ["Project window"]);
+    }),
+  ).pipe(
+    Effect.provide(layer),
+    Effect.ensuring(
+      Effect.sync(() => {
+        focusedWindowMock.mockReset();
+        allWindowsMock.mockReset().mockReturnValue([]);
+        vi.unstubAllEnvs();
+      }),
+    ),
+  );
 });
 
 it.effect("captures the active Windows window without enumerating desktop sources", () => {

@@ -109,6 +109,8 @@ const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
     dispatchSnapShotEvent: () => Effect.void,
     snapShotOwner: () => Effect.succeedNone,
     forgetSnapShotOwner: () => Effect.void,
+    claimSnapShot: () => Effect.succeedNone,
+    revealSnapShotWindow: () => Effect.void,
     zoomMain: (direction) =>
       Deferred.succeed(selectedAction, `zoom-${direction}`).pipe(
         Effect.as({ zoomLevel: 0, zoomPercent: 100 }),

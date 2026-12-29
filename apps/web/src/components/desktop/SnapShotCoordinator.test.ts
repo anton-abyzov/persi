@@ -12,6 +12,7 @@ import { act, createElement } from "react";
 import { create, type ReactTestRenderer } from "react-test-renderer";
 import { getProjectCoordinatorComposer } from "../../studio/projectCoordinatorComposer";
 import type { DesktopSnapShotBridge } from "../../lib/desktopSnapShot";
+import { toastManager } from "../ui/toast";
 import {
   SnapShotCoordinator,
   beginSnapShotAnimationWhenReady,
@@ -38,6 +39,7 @@ const routing = vi.hoisted(() => {
     groups: [] as unknown[],
     projects: [] as unknown[],
     knownThread: false,
+    routeThreadRef: null as unknown,
     scratch: vi.fn(async () => null),
     openThread: vi.fn(async () => null),
     journal: undefined as unknown,
@@ -73,7 +75,7 @@ vi.mock("../../hooks/useHandleNewThread", () => ({
     defaultProjectRef: null,
     handleNewThread: routing.openThread,
     routeDraftId: null,
-    routeThreadRef: null,
+    routeThreadRef: routing.routeThreadRef,
   }),
 }));
 vi.mock("../../hooks/useScratchProject", () => ({
@@ -156,6 +158,7 @@ beforeEach(() => {
   routing.groups = [];
   routing.projects = [];
   routing.knownThread = false;
+  routing.routeThreadRef = null;
   routing.journal = undefined;
   routing.journalFails = false;
   routing.journalDropsSource = false;
@@ -177,6 +180,7 @@ beforeEach(() => {
 afterEach(() => {
   dismissAllSnapShotAnimations();
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -716,4 +720,226 @@ it("does not acknowledge a journal that retained pixels but lost the captured co
   );
   expect(acknowledgeSnapShot).not.toHaveBeenCalled();
   expect(composer.getSnapshot().prompt).toBe("Preserve user words");
+});
+
+/** Mounts the coordinator over a desktop bridge whose waiting captures the test controls. */
+async function mountCoordinator(waiting: Array<DesktopPendingSnapShot & { recovered?: boolean }>) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const readSnapShot = vi.fn(async (id: string) => ({ ...routedCapture, id }));
+  const acknowledgeSnapShot = vi.fn(async (id: string) => {
+    const index = waiting.findIndex((capture) => capture.id === id);
+    if (index >= 0) waiting.splice(index, 1);
+  });
+  const win = Object.assign(new EventTarget(), {
+    localStorage: storage,
+    setTimeout,
+    clearTimeout,
+    matchMedia: () => ({ matches: false }),
+    desktopBridge: {
+      requestSnapShotPermissions: vi.fn(),
+      getSnapShotState: vi.fn(),
+      checkSnapShotShortcut: vi.fn(),
+      setSnapShotShortcutSuppressed: vi.fn(),
+      listPendingSnapShots: async () => [...waiting],
+      readSnapShot,
+      acknowledgeSnapShot,
+      onSnapShotEvent: (fn: (e: { type: string; id: string }) => void) => {
+        routing.listeners.add(fn);
+        return () => routing.listeners.delete(fn);
+      },
+    },
+  });
+  vi.stubGlobal("window", win);
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
+  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => setTimeout(() => fn(0), 0));
+  const addToast = vi.spyOn(toastManager, "add");
+  const closeToast = vi.spyOn(toastManager, "close");
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 25));
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(createElement(SnapShotCoordinator));
+    await settle();
+  });
+  return {
+    readSnapShot,
+    acknowledgeSnapShot,
+    closeToast,
+    offers: () =>
+      addToast.mock.calls.map(([toast]) => toast).filter((toast) => toast.type === "info"),
+    errors: () =>
+      addToast.mock.calls.map(([toast]) => toast).filter((toast) => toast.type === "error"),
+    run: (step: () => void) =>
+      act(async () => {
+        step();
+        await settle();
+      }),
+    render: () => act(() => renderer.update(createElement(SnapShotCoordinator))),
+    unmount: () => act(() => renderer.unmount()),
+  };
+}
+
+const press = (props: unknown) => (props as { onClick: () => void }).onClick();
+
+describe("captures recovered from a closed window", () => {
+  const openThread = scopeThreadRef(environmentId, ThreadId.make("open-thread"));
+  const second = { ...routedCapture, id: "22345678-1234-1234-1234-123456789abc" };
+  const attached = () =>
+    useComposerDraftStore
+      .getState()
+      .getComposerDraft(openThread)
+      ?.images.map((image) => image.id) ?? [];
+
+  beforeEach(() => {
+    routing.knownThread = true;
+    routing.routeThreadRef = openThread;
+    routing.location = { href: "/env/open-thread", pathname: "/env/open-thread" };
+  });
+
+  it("offers the capture and attaches it once, only after the person chooses Attach", async () => {
+    const app = await mountCoordinator([{ ...routedCapture, recovered: true }]);
+    try {
+      expect(app.readSnapShot).not.toHaveBeenCalled();
+      expect(attached()).toEqual([]);
+      expect(app.offers()).toHaveLength(1);
+      expect(app.offers()[0]?.description).toContain("Persi: Settings");
+      await app.run(() => window.dispatchEvent(new Event("focus")));
+      expect(app.offers()).toHaveLength(1);
+      expect(attached()).toEqual([]);
+
+      await app.run(() => press(app.offers()[0]?.actionProps));
+      expect(attached()).toEqual([routedCapture.id]);
+      expect(app.acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(routedCapture.id);
+      await app.run(() => window.dispatchEvent(new Event("focus")));
+      expect(attached()).toEqual([routedCapture.id]);
+      expect(app.offers()).toHaveLength(1);
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it("deletes the capture without reading it", async () => {
+    const app = await mountCoordinator([{ ...routedCapture, recovered: true }]);
+    try {
+      await app.run(() => press(app.offers()[0]?.data?.secondaryActionProps));
+      expect(app.acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(routedCapture.id);
+      expect(app.readSnapShot).not.toHaveBeenCalled();
+      expect(attached()).toEqual([]);
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it("offers one at a time and leaves a closed offer on disk for the next launch", async () => {
+    const app = await mountCoordinator([
+      { ...routedCapture, recovered: true },
+      { ...second, recovered: true },
+    ]);
+    try {
+      expect(app.offers()).toHaveLength(1);
+      await app.run(() => app.offers()[0]?.onClose?.());
+      expect(app.offers()).toHaveLength(2);
+      expect(app.offers()[1]?.id).toContain(second.id);
+      await app.run(() => app.offers()[1]?.onClose?.());
+      await app.run(() => window.dispatchEvent(new Event("focus")));
+      expect(app.offers()).toHaveLength(2);
+      expect(app.acknowledgeSnapShot).not.toHaveBeenCalled();
+      expect(attached()).toEqual([]);
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it("offers the capture again when attaching it fails", async () => {
+    const app = await mountCoordinator([{ ...routedCapture, recovered: true }]);
+    try {
+      app.readSnapShot.mockRejectedValueOnce(new Error("Could not read the snapshot."));
+      await app.run(() => press(app.offers()[0]?.actionProps));
+      expect(app.errors()).toHaveLength(1);
+      expect(app.acknowledgeSnapShot).not.toHaveBeenCalled();
+      expect(app.offers()).toHaveLength(2);
+      await app.run(() => press(app.offers()[1]?.actionProps));
+      expect(attached()).toEqual([routedCapture.id]);
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it("opens the conversation it attached to when another page is showing", async () => {
+    const app = await mountCoordinator([{ ...routedCapture, recovered: true }]);
+    try {
+      routing.routeThreadRef = null;
+      routing.location = { href: "/", pathname: "/" };
+      await app.render();
+      await app.run(() => press(app.offers()[0]?.actionProps));
+      expect(attached()).toEqual([routedCapture.id]);
+      expect(routing.router.navigate).toHaveBeenCalledExactlyOnceWith({ href: "/env/open-thread" });
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it("takes the offer down when its capture is gone or the window goes away", async () => {
+    const waiting = [
+      { ...routedCapture, recovered: true },
+      { ...second, recovered: true },
+    ];
+    const app = await mountCoordinator(waiting);
+    waiting.shift();
+    await app.run(() => window.dispatchEvent(new Event("focus")));
+    expect(app.closeToast).toHaveBeenLastCalledWith(app.offers()[0]?.id);
+    expect(app.offers()[1]?.id).toContain(second.id);
+    await app.unmount();
+    expect(app.closeToast).toHaveBeenLastCalledWith(app.offers()[1]?.id);
+  });
+});
+
+it("forgets the chosen pane after a visit to a chat outside any project", async () => {
+  const worker = scopeThreadRef(environmentId, ThreadId.make("worker"));
+  const checkout = `${environmentId}:${projectRef.projectId}`;
+  const member = { environmentId, id: projectRef.projectId, workspaceSettings: {} };
+  const showProject = () => {
+    routing.projectKey = "repo";
+    routing.search = { thread: worker.threadId, checkout };
+    routing.location = { href: "/projects/repo?thread=worker", pathname: "/projects/repo" };
+    routing.routeThreadRef = null;
+  };
+  routing.knownThread = true;
+  routing.groups = [{ projectKey: "repo", memberProjects: [member] }];
+  routing.projects = [member];
+  const coordinator = getProjectCoordinatorComposer(environmentId, projectRef.projectId);
+  coordinator.setAttachments([]);
+  showProject();
+  const waiting: DesktopPendingSnapShot[] = [];
+  const app = await mountCoordinator(waiting);
+  try {
+    const event = new Event("pointerdown");
+    Object.defineProperty(event, "target", {
+      value: { closest: () => ({ getAttribute: () => "coordinator" }) },
+    });
+    document.dispatchEvent(event);
+    await app.render();
+
+    routing.projectKey = null;
+    routing.search = {};
+    routing.routeThreadRef = scopeThreadRef(environmentId, ThreadId.make("outside"));
+    routing.location = { href: "/env/outside", pathname: "/env/outside" };
+    await app.render();
+    showProject();
+    await app.render();
+
+    await app.run(() => {
+      for (const fn of routing.listeners) fn({ type: "requested", id: routedCapture.id });
+      waiting.push(routedCapture);
+      for (const fn of routing.listeners) fn({ type: "ready", id: routedCapture.id });
+    });
+    expect(
+      useComposerDraftStore
+        .getState()
+        .getComposerDraft(worker)
+        ?.images.map((image) => image.id),
+    ).toEqual([routedCapture.id]);
+    expect(coordinator.getSnapshot().attachments).toEqual([]);
+  } finally {
+    await app.unmount();
+  }
 });

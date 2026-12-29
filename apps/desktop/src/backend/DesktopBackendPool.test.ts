@@ -79,6 +79,8 @@ function layerPool(labelRef: Ref.Ref<string>): Layer.Layer<DesktopBackendPool.De
           dispatchSnapShotEvent: () => Effect.void,
           snapShotOwner: () => Effect.succeedNone,
           forgetSnapShotOwner: () => Effect.void,
+          claimSnapShot: () => Effect.succeedNone,
+          revealSnapShotWindow: () => Effect.void,
           zoomMain: () => Effect.die("unexpected zoom"),
           syncAppearance: Effect.void,
         } satisfies DesktopWindow.DesktopWindow["Service"]),

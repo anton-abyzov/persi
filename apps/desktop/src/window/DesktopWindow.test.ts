@@ -3,7 +3,9 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import { DesktopSnapShotId } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -56,6 +58,13 @@ import {
   TRACKPAD_SCROLL_END_CHANNEL,
   WINDOW_FULLSCREEN_STATE_CHANNEL,
 } from "../ipc/channels.ts";
+import {
+  acknowledgeSnapShot,
+  listPendingSnapShots,
+  readSnapShot,
+} from "../ipc/methods/snapShot.ts";
+import * as MacPermissions from "../permissions/MacPermissions.ts";
+import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import * as WindowPlacement from "./windowPlacement.ts";
@@ -2502,6 +2511,224 @@ describe("DesktopWindow", () => {
           assert(Option.isNone(yield* service.snapShotOwner(captureOne)));
         }).pipe(Effect.provide(layer));
       }),
+  );
+
+  // The real window, capture and IPC code on a temporary folder: one call is one run of the app.
+  const snapShotSession = (stateDir: string, windows: readonly Electron.BrowserWindow[]) =>
+    Effect.gen(function* () {
+      const main = windows[0]!;
+      const mainWindow = yield* Ref.make(Option.some(main));
+      const focusedWindow = yield* Ref.make(Option.some(windows.at(-1)!));
+      const windowLayer = layerTest({
+        window: main,
+        mainWindow,
+        focusedWindow,
+        createCount: yield* Ref.make(0),
+        appWindows: windows,
+      });
+      return DesktopSnapShot.layer.pipe(
+        Layer.provideMerge(windowLayer),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(
+              DesktopEnvironment.DesktopEnvironment,
+              DesktopEnvironment.DesktopEnvironment.of({
+                platform: "darwin",
+                stateDir,
+                linuxDesktopEntryName: "test.desktop",
+                linuxApplicationsDir: "/test-data/applications",
+                appRoot: "/repo",
+              } as DesktopEnvironment.DesktopEnvironment["Service"]),
+            ),
+            Layer.mock(MacPermissions.MacPermissions)({}),
+            layerDesktopClientSettings,
+            Layer.succeed(ElectronWindow.ElectronWindow, {
+              main: Ref.get(mainWindow),
+              appWindows: Effect.sync(() => windows.filter((window) => !window.isDestroyed())),
+            } as unknown as ElectronWindow.ElectronWindow["Service"]),
+            NodeServices.layer,
+          ),
+        ),
+      );
+    });
+  const writeWaitingCapture = Effect.fnUntraced(function* (stateDir: string, id: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const directory = `${stateDir}/snap-shots`;
+    yield* fileSystem.makeDirectory(directory, { recursive: true });
+    const capture = {
+      id: DesktopSnapShotId.make(id),
+      name: "window.png",
+      mimeType: "image/png" as const,
+      sizeBytes: 3,
+      source: {
+        kind: "snap-shot" as const,
+        capturedAt: "2026-12-28T18:05:00.000Z",
+        appName: "Editor",
+        windowTitle: "main.ts",
+        accessibleText: "private text",
+      },
+    };
+    yield* fileSystem.writeFile(`${directory}/${id}.png`, new Uint8Array([1, 2, 3]));
+    yield* fileSystem.writeFileString(`${directory}/${id}.json`, JSON.stringify(capture));
+    return {
+      capture,
+      files: fileSystem.readDirectory(directory).pipe(Effect.map((names) => names.sort())),
+    };
+  });
+  const makeAppWindow = (id: number) => {
+    const fake = makeFakeBrowserWindow();
+    Object.assign(fake.window.webContents, { id });
+    return { ...fake, event: { sender: { id } } };
+  };
+
+  it.effect("offers a capture left on disk by the previous run to the main window only", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne);
+      const main = makeAppWindow(1);
+      const project = makeAppWindow(2);
+      const layer = yield* snapShotSession(stateDir, [main.window, project.window]);
+      yield* Effect.gen(function* () {
+        assert.deepEqual(yield* listPendingSnapShots.handler(undefined, project.event), []);
+        assert(Exit.isFailure(yield* Effect.exit(readSnapShot.handler(captureOne, project.event))));
+        assert(
+          Exit.isFailure(yield* Effect.exit(acknowledgeSnapShot.handler(captureOne, project.event))),
+        );
+
+        const recovered = [{ ...capture, recovered: true }];
+        assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), recovered);
+        // Still an offer when the window asks again, and still nobody else's.
+        assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), recovered);
+        assert.deepEqual(yield* listPendingSnapShots.handler(undefined, project.event), []);
+        assert(Exit.isFailure(yield* Effect.exit(readSnapShot.handler(captureOne, project.event))));
+        assert.deepEqual(yield* files, [`${captureOne}.json`, `${captureOne}.png`]);
+
+        const read = yield* readSnapShot.handler(captureOne, main.event);
+        assert.equal((read as { dataUrl: string }).dataUrl, "data:image/png;base64,AQID");
+        yield* acknowledgeSnapShot.handler(captureOne, main.event);
+        assert.deepEqual(yield* files, []);
+        assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), []);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps a capture's files when its window closes, then offers it to the main window", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const main = makeAppWindow(1);
+      const project = makeAppWindow(2);
+      const layer = yield* snapShotSession(stateDir, [main.window, project.window]);
+      yield* Effect.gen(function* () {
+        const service = yield* DesktopWindow.DesktopWindow;
+        yield* service.dispatchSnapShotEvent({ type: "requested", id: captureOne });
+        const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne);
+        yield* service.dispatchSnapShotEvent({ type: "ready", id: captureOne });
+
+        // While its window is open the capture is that window's alone.
+        assert.deepEqual(yield* listPendingSnapShots.handler(undefined, project.event), [capture]);
+        assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), []);
+        assert(Exit.isFailure(yield* Effect.exit(readSnapShot.handler(captureOne, main.event))));
+        assert(
+          Exit.isFailure(yield* Effect.exit(acknowledgeSnapShot.handler(captureOne, main.event))),
+        );
+
+        project.isDestroyed.mockReturnValue(true);
+        assert.deepEqual(yield* files, [`${captureOne}.json`, `${captureOne}.png`]);
+        // Not even the main window reads it before it has been recovered.
+        assert(Exit.isFailure(yield* Effect.exit(readSnapShot.handler(captureOne, main.event))));
+        assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), [
+          { ...capture, recovered: true },
+        ]);
+        yield* acknowledgeSnapShot.handler(captureOne, main.event);
+        assert.deepEqual(yield* files, []);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reveals only the window that asked for the capture", () =>
+    Effect.gen(function* () {
+      const main = makeFakeBrowserWindow();
+      const project = makeFakeBrowserWindow();
+      const focusedWindow = yield* Ref.make(Option.some(project.window));
+      const createCount = yield* Ref.make(0);
+      const revealed: Electron.BrowserWindow[] = [];
+      const layer = layerTest({
+        window: main.window,
+        mainWindow: yield* Ref.make(Option.some(main.window)),
+        focusedWindow,
+        createCount,
+        appWindows: [main.window, project.window],
+        onReveal: (window) => {
+          revealed.push(window);
+        },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* DesktopWindow.DesktopWindow;
+        yield* service.dispatchSnapShotEvent({ type: "requested", id: captureOne });
+        yield* Ref.set(focusedWindow, Option.some(main.window));
+        yield* service.revealSnapShotWindow(captureOne);
+        assert.deepEqual(revealed, [project.window]);
+        project.isDestroyed.mockReturnValue(true);
+        yield* service.revealSnapShotWindow(captureOne);
+        assert.deepEqual(revealed, [project.window]);
+        assert.equal(yield* Ref.get(createCount), 0);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect.each(["started", "animations off"] as const)(
+    "gives a capture taken with no window open to the window created for it (%s)",
+    (step) =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const createCount = yield* Ref.make(0);
+        const layer = layerTest({ window: fakeWindow.window, mainWindow, createCount });
+        yield* Effect.gen(function* () {
+          const service = yield* DesktopWindow.DesktopWindow;
+          yield* service.handleBackendReady(new URL("http://127.0.0.1:8319"));
+          yield* Ref.set(mainWindow, Option.none());
+          yield* service.dispatchSnapShotEvent({ type: "requested", id: captureOne });
+          assert(Option.isNone(yield* service.snapShotOwner(captureOne)));
+          if (step === "started") {
+            yield* service.dispatchSnapShotEvent({ type: "started", id: captureOne });
+          } else yield* service.revealSnapShotWindow(captureOne);
+          assert.equal(yield* Ref.get(createCount), 2);
+          assert.strictEqual(
+            Option.getOrNull(yield* service.snapShotOwner(captureOne)),
+            fakeWindow.window,
+          );
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect("forgets the owner of a failed capture", () =>
+    Effect.gen(function* () {
+      const main = makeFakeBrowserWindow();
+      const layer = layerTest({
+        window: main.window,
+        mainWindow: yield* Ref.make(Option.some(main.window)),
+        createCount: yield* Ref.make(0),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* DesktopWindow.DesktopWindow;
+        yield* service.dispatchSnapShotEvent({ type: "requested", id: captureOne });
+        yield* service.dispatchSnapShotEvent({ type: "failed", id: captureOne });
+        // One that failed before any window was known.
+        yield* service.dispatchSnapShotEvent({ type: "failed", id: captureTwo });
+        assert.deepEqual(
+          main.send.mock.calls.map((call) => call[1].type),
+          ["requested", "failed", "failed"],
+        );
+        assert(Option.isNone(yield* service.snapShotOwner(captureOne)));
+        assert(Option.isNone(yield* service.snapShotOwner(captureTwo)));
+        // Its window closed first: nothing is sent, and nothing stays behind either.
+        yield* service.dispatchSnapShotEvent({ type: "requested", id: captureOne });
+        main.isDestroyed.mockReturnValue(true);
+        yield* service.dispatchSnapShotEvent({ type: "failed", id: captureOne });
+        assert(Option.isNone(yield* service.snapShotOwner(captureOne)));
+      }).pipe(Effect.provide(layer));
+    }),
   );
 
   it.effect("delivers capture completion and late errors without taking focus back", () =>
