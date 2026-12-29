@@ -22,6 +22,7 @@ type Clip = {
   prompt: string;
   notes: Note[];
   failed: boolean;
+  playbackOnly?: boolean;
 };
 function clip(src: string, name: string): Clip {
   return { src, name, duration: 0, size: "", prompt: "", notes: [], failed: false };
@@ -75,7 +76,7 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
   const preview = useRef<HTMLVideoElement>(null);
   const overlay = useRef<HTMLVideoElement>(null);
   const level = useRef<HTMLMeterElement>(null);
-  const run = useRef<{ cancel: () => void } | null>(null);
+  const run = useRef<{ cancel: (byUser?: boolean) => void } | null>(null);
   const cut = cuts[selected]!;
   // Keep active playback pinned while a signed capability is refreshed.
   useEffect(() => {
@@ -87,7 +88,9 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
     setCuts((list) =>
       list[0]?.src === src
         ? list
-        : list.map((item, i) => (i === 0 ? { ...item, src, failed: false } : item)),
+        : list.map((item, i) =>
+            i === 0 ? { ...item, src, failed: false, playbackOnly: false } : item,
+          ),
     );
   }, [src, playing, exporting, selected]);
   const layer = insert?.owner === selected ? insert : null;
@@ -144,7 +147,7 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
   }
   function play(render = false) {
     const base = videos.current.get(selected);
-    if (!base || !ready || run.current) return;
+    if (!base || !ready || run.current || (render && cut.playbackOnly)) return;
     preview.current?.pause();
     if (render || base.ended || time >= cut.duration) seek(0);
     const over = layer ? overlay.current : null;
@@ -166,13 +169,18 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
       recorder?.stop(success);
       if (!recorder) {
         setExporting(false);
-        if (render) setStatus("Export cancelled");
+        if (render)
+          setStatus(
+            cancelled
+              ? "Export cancelled"
+              : "Export interrupted. Keep this tab visible and the source connected.",
+          );
       }
       run.current = null;
     };
     run.current = {
-      cancel: () => {
-        cancelled = true;
+      cancel: (byUser = false) => {
+        cancelled = byUser;
         stop();
       },
     };
@@ -232,15 +240,21 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
       }
       frame = requestAnimationFrame(tick);
     };
-    const begin = () => {
+    const begin = async () => {
       if (stopped) return;
       try {
+        if (cut.playbackOnly) {
+          await base.play();
+          tick();
+          return;
+        }
         let graph = graphs.current.get(base);
         if (!graph) {
           graph = connectAudio(base);
           graphs.current.set(base, graph);
         }
-        void graph.context.resume();
+        await graph.context.resume();
+        if (stopped) return;
         if (render) {
           recorder = recordCut(base, graph.destination.stream, over, start, end, (file) => {
             if (!active.current) return;
@@ -277,8 +291,13 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
             setStatus("Playback unavailable. Try a local cut.");
           });
       } catch {
+        if (stopped) return;
         stop();
-        setStatus("Export unavailable. Use a local file in Chromium.");
+        setStatus(
+          render
+            ? "Export unavailable. Use a local file in Chromium."
+            : "Playback unavailable. Try a local cut.",
+        );
       }
     };
     if (base.seeking) base.addEventListener("seeked", begin, { once: true });
@@ -372,13 +391,16 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
           </label>
           <button
             className="ve-primary"
-            disabled={!ready || playing || exporting}
+            disabled={!ready || playing || exporting || cut.playbackOnly}
             onClick={() => play(true)}
           >
             <Download /> Export WebM
           </button>
         </header>
         {!src && <div role="alert">Source unavailable. Local cuts and notes are still here.</div>}
+        {cut.playbackOnly && !cut.failed && (
+          <small>This site allows playback only. Add a local copy to meter audio or export.</small>
+        )}
         <div ref={stage} className="ve-stage" data-solo={!compare}>
           {cuts.map((item, i) => (
             <button
@@ -402,7 +424,8 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
                     if (el) videos.current.set(i, el);
                     else videos.current.delete(i);
                   }}
-                  crossOrigin="anonymous"
+                  key={item.playbackOnly ? "playback" : "capture"}
+                  crossOrigin={item.playbackOnly ? undefined : "anonymous"}
                   muted={i !== selected}
                   playsInline
                   preload="auto"
@@ -432,8 +455,24 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
                     patch(i, { duration: v.duration, size: v.videoWidth + " × " + v.videoHeight });
                     v.currentTime = Math.min(time, v.duration);
                   }}
-                  onError={() => {
-                    patch(i, { failed: true });
+                  onError={(event) => {
+                    // A public video can allow normal viewing but deny canvas and Web Audio.
+                    // Retry only the original remote URL, never a selected local file.
+                    const video = event.currentTarget;
+                    if (
+                      i === 0 &&
+                      src &&
+                      !item.playbackOnly &&
+                      /^https?:/i.test(item.src) &&
+                      new URL(video.src).origin !== window.location.origin
+                    ) {
+                      const graph = graphs.current.get(video);
+                      if (graph) {
+                        void graph.context.close();
+                        graphs.current.delete(video);
+                      }
+                      patch(i, { playbackOnly: true, failed: false, duration: 0 });
+                    } else patch(i, { failed: true });
                     if (i === selected) run.current?.cancel();
                   }}
                   onWaiting={() => {
@@ -510,7 +549,7 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
           <button
             className="ve-primary"
             disabled={!ready || (exporting && !playing)}
-            onClick={() => (playing ? run.current?.cancel() : play())}
+            onClick={() => (playing ? run.current?.cancel(true) : play())}
           >
             {playing ? <Pause /> : <Play />}
             {exporting ? "Cancel" : playing ? "Pause" : "Play"}
