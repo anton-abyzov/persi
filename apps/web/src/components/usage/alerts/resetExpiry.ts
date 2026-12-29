@@ -51,7 +51,8 @@ const readTime = (iso: string) => {
 };
 
 /**
- * Each account's expiring resets, from the machine that read its balance last.
+ * Each account's expiring resets, from the machine or usage hub that read its
+ * balance last.
  * A turn's usage update carries the balance over unread, so the newest usage
  * reading can hold an older balance. The weekly use comes from the newest usage
  * reading that has a live weekly window. Equal times go to the lower machine id.
@@ -124,10 +125,17 @@ export function resetExpiryAccounts(presentations: LimitPresentations, now: numb
   return [...latest].map(([key, account]) => {
     const pooled = merged.get(key);
     const weekly = usage.get(key)?.weekly ?? null;
+    const shared = pooled?.limits.resetCredits;
+    const sharedReadAt = pooled
+      ? readTime(pooled.creditsCheckedAt ?? creditsReadAt(pooled.limits))
+      : -Infinity;
+    // A usage hub can hold the newest balance. An older hub host sends only a
+    // count, which cannot say which resets are left unless none are.
     const credits =
-      pooled?.limits.resetCredits?.availableCount === 0 &&
-      readTime(pooled.creditsCheckedAt ?? creditsReadAt(pooled.limits)) >= account.readAt
-        ? pooled.limits.resetCredits
+      shared &&
+      ((shared.availableCount === 0 && sharedReadAt >= account.readAt) ||
+        (shared.fullResetExpiries !== undefined && sharedReadAt > account.readAt))
+        ? shared
         : account.credits;
     const expiring = expiringFullResets(credits, now);
     const first = expiring[0];

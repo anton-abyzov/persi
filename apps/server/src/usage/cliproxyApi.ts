@@ -239,6 +239,13 @@ export const makeCliproxyApi = Effect.gen(function* () {
       // A credits outage must not hide successfully fetched quota windows.
       const available = yield* credits(config, account).pipe(Effect.orElseSucceed(() => undefined));
       const next = available?.[0];
+      // Named one by one, so a client can drop a reset this newer balance no longer has.
+      const fullResetExpiries = (available ?? []).flatMap((credit) => {
+        const id = credit.id.trim();
+        return id
+          ? [{ id, expiresAt: DateTime.formatIso(DateTime.makeUnsafe(credit.expires_at)) }]
+          : [];
+      });
       return {
         ...base,
         plan: codexPlanLabel(usage.plan_type ?? account.id_token?.chatgpt_plan_type),
@@ -272,6 +279,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
                         nextExpiresAt: DateTime.formatIso(DateTime.makeUnsafe(next.expires_at)),
                       }
                     : {}),
+                  ...(fullResetExpiries.length ? { fullResetExpiries } : {}),
                 },
               }
             : {}),

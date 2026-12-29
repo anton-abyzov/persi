@@ -21,6 +21,10 @@ describe("CLIProxyAPI loopback HTTP integration", () => {
           availableCount: 2,
           nextCreditId: "first",
           nextExpiresAt: "2099-01-01T00:00:00.000Z",
+          fullResetExpiries: [
+            { id: "first", expiresAt: "2099-01-01T00:00:00.000Z" },
+            { id: "later", expiresAt: "2099-02-01T00:00:00.000Z" },
+          ],
         });
         const calls = hub.requests.filter((r) => r.body?.url);
         expect(calls.every((r) => r.method === "POST" && r.body?.method === "GET")).toBe(true);
