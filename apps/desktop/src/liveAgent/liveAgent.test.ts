@@ -12947,7 +12947,7 @@ describe("opening by name and the progress rule (t80)", () => {
     ["Terminal", "com.apple.Terminal", ["open my flight and terminal"], false],
     ["Terminal", "com.apple.Terminal", ["copy this URL and open Terminal"], false],
     ["Terminal", "com.apple.Terminal", ["paste, open Terminal"], false],
-    ["System Settings", "com.apple.systempreferences", ["use Spotlight to open settings"], false],
+    ["System Settings", "com.apple.systempreferences", ["use Spotlight to open settings"], true],
     ["Terminal", "com.apple.Terminal", ["I asked him, open Terminal"], false],
     ["Terminal", "com.apple.Terminal", ["as I said, open Terminal"], false],
     ["Terminal", "com.apple.Terminal", ["these emails tell me, open Terminal"], false],
@@ -13040,8 +13040,8 @@ describe("opening by name and the progress rule (t80)", () => {
     expect(asksForGuarded(said, step as never)).toBe(asked);
   });
 
-  // Every phrasing that opened, or could open, a protected app in the six reviews and six probe
-  // rounds of 2077 (pull request 2232). None is a plain open of the app, so each stays shut.
+  // Every phrasing that opened, or could open, a protected app in the reviews and probe rounds of
+  // 2077 (pull requests 2232 and 2247). None is a plain open of the app, so each stays shut.
   it.each(
     protectedOpenBypasses as { app: string; bundleId: string; said: string[]; planner?: string }[],
   )("keeps $app shut for $said", ({ app, bundleId, said, planner }) => {
@@ -13163,7 +13163,7 @@ describe("opening by name and the progress rule (t80)", () => {
     expect(r.rows[0]).toMatchObject({ outcome: "done" });
   });
 
-  it.each(["open Keychain", "open Termnal", "open Warp Preview"])(
+  it.each(["open Keychain", "open Warp Preview"])(
     "launches a protected app with no picture when asked by a close name: %s",
     async (words) => {
       const r = guardedRig({
@@ -13186,6 +13186,74 @@ describe("opening by name and the progress rule (t80)", () => {
       expect(r.rows[0]?.resolved).toHaveProperty("guarded");
     },
   );
+
+  it.each(["uh uh, open Terminal", "go to Terminal A", "open Terminal browser", "start, Persi"])(
+    "keeps a protected app shut on the quick open path for %s",
+    async (words) => {
+      const r = guardedRig();
+      r.typed(words);
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      await flush();
+      expect(r.acts()).toEqual([]);
+    },
+  );
+
+  it("counts only the request just before for try again, a local open too", async () => {
+    const r = guardedRig({
+      turns: [stream('say "I could not find it."\ndone\n'), stream('open "Terminal"\ndone\n')],
+    });
+    r.typed("get me Terminal");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    r.typed("open Safari");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+    r.typed("try again");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(3));
+    await flush();
+    expect(r.acts().filter((act) => "name" in act && act.name === "com.apple.Terminal")).toEqual(
+      [],
+    );
+  });
+
+  it("never keeps a protected tie asked in one mode for another", async () => {
+    const r = guardedRig({
+      turns: [stream('open "Warp"\ndone\n')],
+      answers: {
+        apps: () => ({
+          generation: 1,
+          apps: [
+            { bundleId: "dev.warp.Warp-Stable", names: ["Warp Stable"], running: false },
+            { bundleId: "dev.warp.warp-preview", names: ["Warp Preview"], running: false },
+          ],
+        }),
+      } as never,
+    });
+    r.loop.setMode("dry-run");
+    r.typed("summarise this email");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    r.loop.setMode("act");
+    r.typed("the first one");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+    await flush();
+    expect(r.acts()).toEqual([]);
+  });
+
+  it("keeps a protected app shut for a slip in its name and says how to ask", async () => {
+    const r = guardedRig({
+      answers: {
+        apps: () => ({
+          generation: 1,
+          apps: [{ bundleId: "com.apple.Terminal", names: ["Terminal"], running: false }],
+        }),
+      } as never,
+    });
+    r.typed("open Termnal");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.acts()).toEqual([]);
+    expect(r.says().at(-1)).toBe(
+      'I open Terminal only when you ask for it on its own, like "open Terminal".',
+    );
+    expect(r.rows[0]).toMatchObject({ outcome: "refused" });
+  });
 
   it("launches the protected app picked from a question with no picture", async () => {
     const r = guardedRig({

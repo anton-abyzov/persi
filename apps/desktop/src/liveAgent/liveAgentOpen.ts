@@ -226,8 +226,9 @@ function guardedKind(bundleId: string): NonNullable<OpenResolved["guarded"]> {
  * or, for System Settings, VERB [the] PANE settings and VERB settings for PANE, with PANE from a
  * fixed list. Nothing else may stand in the request: no second step, condition, refusal, report,
  * question tag or other word, and no character but letters, digits, spaces, commas, "-" and "&".
- * A carry-on request ("try again") counts only when it is nothing else and the request before it
- * passes this grammar. The rule leans to "no": a refused open says which app to ask for, and the
+ * "Use Spotlight to open X", "search Spotlight for X and open it" and "open X from Launchpad" are
+ * the same open (AC-03). A carry-on request ("try again") counts only when it is nothing else and
+ * the request just before it, whatever ran it, passes this grammar. The rule leans to "no": a refused open says which app to ask for, and the
  * person asks again in plain words.
  */
 /** Words a request may start with: a greeting or the agent's own name ("hey Jarvis", "Percy"). */
@@ -265,6 +266,8 @@ const COURTESY: readonly string[] = [
   "with spotlight search",
   "with spotlight",
   "using spotlight",
+  "from spotlight",
+  "from launchpad",
   "thank you",
   "right now",
   "for me",
@@ -274,12 +277,12 @@ const COURTESY: readonly string[] = [
   ...LIVE_AGENT_SPOKEN_FIRST,
   ...LIVE_AGENT_SPOKEN_SECOND,
 ];
-/** Words for a kind of protected app, without spaces: "the command line", "my password manager". */
+/** Words for a kind of protected app: "the command line", "my password manager". */
 const KIND_NAMES: Readonly<Record<NonNullable<OpenResolved["guarded"]>, ReadonlySet<string>>> = {
   persi: new Set(),
-  terminal: new Set(["terminal", "commandline"]),
-  settings: new Set(["systemsettings", "systempreferences", "systemprefs", "macsettings"]),
-  passwords: new Set(["passwordmanager", "passwordapp", "passwordvault"]),
+  terminal: new Set(["terminal", "command line"]),
+  settings: new Set(["system settings", "system preferences", "system prefs", "mac settings"]),
+  passwords: new Set(["password manager", "password app", "password vault"]),
 };
 /**
  * Plain words that also name other things ("a shell script", "my passwords"): only after "open"
@@ -292,8 +295,9 @@ function plainNames(guarded: NonNullable<OpenResolved["guarded"]>, bundleId: str
   if (/^com\.apple\.keychainaccess$/i.test(bundleId)) return new Set(["keychain"]);
   return new Set();
 }
-/** System Settings panes, without spaces, "&" written "and": "open Privacy & Security settings". */
+/** System Settings panes as words, "&" written "and": "open Privacy & Security settings". */
 const SETTINGS_PANES: ReadonlySet<string> = new Set([
+  "wi-fi",
   "wifi",
   "bluetooth",
   "network",
@@ -308,35 +312,35 @@ const SETTINGS_PANES: ReadonlySet<string> = new Set([
   "accessibility",
   "notifications",
   "focus",
-  "screentime",
-  "privacyandsecurity",
+  "screen time",
+  "privacy and security",
   "privacy",
   "security",
-  "touchidandpassword",
-  "loginpassword",
-  "usersandgroups",
+  "touch id and password",
+  "login password",
+  "users and groups",
   "passwords",
-  "internetaccounts",
+  "internet accounts",
   "keyboard",
   "trackpad",
   "mouse",
-  "printersandscanners",
-  "desktopanddock",
-  "controlcenter",
-  "lockscreen",
-  "loginitems",
+  "printers and scanners",
+  "desktop and dock",
+  "control center",
+  "lock screen",
+  "login items",
   "siri",
   "spotlight",
-  "siriandspotlight",
-  "appleintelligenceandsiri",
+  "siri and spotlight",
+  "apple intelligence and siri",
   "wallpaper",
-  "screensaver",
-  "softwareupdate",
+  "screen saver",
+  "software update",
   "storage",
   "sharing",
-  "timemachine",
-  "dateandtime",
-  "languageandregion",
+  "time machine",
+  "date and time",
+  "language and region",
   "camera",
   "microphone",
   "extensions",
@@ -394,29 +398,34 @@ export function asksForGuardedApp(
   plannerName?: string,
 ): boolean {
   const guarded = guardedKind(bundleId);
-  const compact = (text: string) => text.toLowerCase().replace(/[\s-]+/g, "");
-  // The app's own names: its label, the label without a version ("iTerm2", "1Password 7"), the
-  // aliases that point at this bundle id, and for Persi how speech writes it ("Percy").
-  const own = new Set<string>([compact(label)]);
-  const unversioned = compact(label.replace(/\s*\d+$/, ""));
+  /** Words as the grammar compares them: lower case, one space apart, never glued together. */
+  const spaced = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
+  // The app's own names, word for word: its label, the label without a version ("1Password 7"),
+  // the one-word aliases that point at this bundle id, and for Persi how speech writes it.
+  const name = spaced(label);
+  const own = new Set<string>([name]);
+  const unversioned = spaced(label.replace(/\s*\d+$/, ""));
   if (unversioned.length >= 3) own.add(unversioned);
   for (const [alias, ids] of Object.entries(APP_ALIASES)) {
     if (ids.some((id) => id.toLowerCase() === bundleId.toLowerCase())) own.add(alias);
   }
-  if (guarded === "persi") for (const name of LIVE_AGENT_SPOKEN_FIRST) own.add(name);
-  // The bundle id's own last part names the app with its version: "iTerm2" for iTerm. Never for
-  // Persi, whose bundle id names something else.
-  const idName = compact(bundleId.split(".").at(-1) ?? "");
-  if (guarded !== "persi" && /^[a-z0-9]{3,}$/.test(idName)) own.add(idName);
-  const short = compact(plannerName ?? "");
-  const shortCounts =
-    short.length >= 3 &&
-    !TOO_PLAIN.test(short) &&
-    !plainNames(guarded, bundleId).has(short) &&
-    compact(label.split(/\s+/)[0] ?? "") === short &&
-    /\s/.test(label.trim());
+  if (guarded === "persi") for (const spoken of LIVE_AGENT_SPOKEN_FIRST) own.add(spoken);
+  // The bundle id's last part may add a version to a one-word name: "iterm2" for iTerm, never
+  // "desktop" for Bitwarden.
+  const idName = (bundleId.split(".").at(-1) ?? "").toLowerCase();
+  if (!/\s/.test(unversioned) && idName !== unversioned && /^[a-z]+\d+$/.test(idName)) {
+    if (idName.replace(/\d+$/, "") === unversioned) own.add(idName);
+  }
+  const short = spaced(plannerName ?? "");
   const kinds = KIND_NAMES[guarded];
   const plains = plainNames(guarded, bundleId);
+  const shortCounts =
+    short.length >= 3 &&
+    !/\s/.test(short) &&
+    !TOO_PLAIN.test(short) &&
+    !plains.has(short) &&
+    name.split(" ")[0] === short &&
+    name.includes(" ");
 
   /** Whether `words` from `at` to the end are only courtesy. */
   const courtesyFrom = (words: readonly string[], at: number) => {
@@ -447,16 +456,19 @@ export function asksForGuardedApp(
     if (article) i++;
     for (const size of [3, 2, 1]) {
       if (i + size > words.length) continue;
-      const name = words
-        .slice(i, i + size)
-        .join("")
-        .replace(/-/g, "");
-      const isOwn = own.has(name) || (kind === "opens" && shortCounts && name === short);
-      const isKind = kinds.has(name);
-      const isPlain = plains.has(name);
+      const said = words.slice(i, i + size).join(" ");
+      if (said.includes(",")) continue;
+      // "Open iTerm 2": the version the bundle id names, spoken apart from the name.
+      const glued = size === 2 && /^\d+$/.test(words[i + 1] ?? "") ? said.replace(" ", "") : "";
+      const isOwn =
+        own.has(said) ||
+        (glued !== "" && glued === idName && own.has(glued)) ||
+        (kind === "opens" && shortCounts && said === short);
+      const isKind = kinds.has(said);
+      const isPlain = plains.has(said);
       if (!isOwn && !isKind && !isPlain) continue;
-      // A kind word needs a verb that opens, and after a place verb a terminal app takes only
-      // its own name: "find the terminal", "take me to Shell".
+      // A kind word needs a verb that opens ("show me command line" asks where it is), and after
+      // a place verb a terminal app takes only its own name ("go to shell").
       if (!isOwn && isKind && (kind === "gets" || kind === "needs")) continue;
       // Persi's names also address Jarvis: "show me, Percy, ..." needs a verb that gets it.
       if (guarded === "persi" && verb === "show me") continue;
@@ -472,10 +484,7 @@ export function asksForGuardedApp(
   /** "Open Wi-Fi settings", "open the Privacy & Security settings", "open settings for Sound". */
   const namesPane = (words: readonly string[], at: number): boolean => {
     const paneAt = (from: number, size: number) =>
-      words
-        .slice(from, from + size)
-        .join("")
-        .replace(/-/g, "");
+      from + size <= words.length ? words.slice(from, from + size).join(" ") : "";
     let i = at;
     if (words[i] === "the") i++;
     for (let size = 1; size <= 5; size++) {
@@ -502,6 +511,16 @@ export function asksForGuardedApp(
     if (plain.question && !polite) return false;
     // "Can you, please, open Terminal?"
     while (words[i] === "please" || (polite && words[i] === ",")) i++;
+    // "Use Spotlight to open Terminal" (AC-03).
+    if (phraseAt(words, i, ["use spotlight to"]) === 3 && words[i + 3] === "open") i += 3;
+    // "Search Spotlight for Terminal and open it" (AC-03): the name, then exactly "and open it".
+    if (phraseAt(words, i, ["search spotlight for"]) === 3) {
+      const tail = words.findIndex(
+        (word, at) => at > i + 3 && phraseAt(words, at, ["and open it"]) === 3,
+      );
+      if (tail < 0) return false;
+      return namesApp([...words.slice(0, tail), ...words.slice(tail + 3)], i + 3, "opens", "open");
+    }
     for (const [verb, kind] of GRAMMAR_VERBS) {
       const size = phraseAt(words, i, [verb]);
       if (size === 0) continue;

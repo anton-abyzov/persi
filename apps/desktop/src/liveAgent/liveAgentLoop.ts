@@ -132,6 +132,7 @@ import {
   notDoneText,
   aloneText,
   alonePairText,
+  plainOpenText,
   EARLIER_UNSURE_TEXT,
   deniedText,
   partialText,
@@ -2452,6 +2453,11 @@ export class LiveAgentLoop {
   #lessonAt = -1;
   /** Requests that ended in this panel session, oldest first; memory only, never written. */
   readonly #recent: LiveAgentRecentRequest[] = [];
+  /**
+   * The person's words of the request just before, whatever ran it (a local open too). A protected
+   * app's "try again" counts only that request, never an older one `#recent` kept.
+   */
+  #lastSaid = "";
   /** When the newest utterance was first heard. */
   #opened: { readonly utterance: number; readonly at: number; warmPending: boolean } | null = null;
   /**
@@ -2585,6 +2591,9 @@ export class LiveAgentLoop {
     // Dry-run plan that became Act mid-turn would post real input its risk check never scored.
     if (this.#task) this.#stopTask();
     this.#expireWindow();
+    // A tie asked in one mode is never answered in another: a protected app it holds was checked
+    // only for the mode it was asked in.
+    this.#choice = null;
     this.#mode = mode;
   }
 
@@ -4169,8 +4178,9 @@ export class LiveAgentLoop {
           withAnswer(choice, answer),
         );
         if (this.#stale(gen) || task.finished) return;
+        // The tie was checked for every protected app in it when it was asked, in this mode.
         if (plan.kind === "run" && plan.steps.some((step) => step.alone))
-          return this.#openPlan(task, plan, null, gen);
+          return this.#openPlan(task, plan, null, gen, true);
       }
       // The file look took no controls: a match that needs them looks again below.
       const light = (indexed && launch) || fileLook !== null;
@@ -4192,7 +4202,8 @@ export class LiveAgentLoop {
           withAnswer(choice, answer),
         );
         if (this.#stale(gen) || task.finished) return;
-        if (plan.kind !== "pass") return this.#openPlan(task, plan, first, gen);
+        // The tie was checked for every protected app in it when it was asked, in this mode.
+        if (plan.kind !== "pass") return this.#openPlan(task, plan, first, gen, true);
         // The answer could not be settled (no app index just now): it is never sent to the
         // planner, which would act on whatever "the second one" is on the screen.
         task.local = true;
@@ -4645,6 +4656,7 @@ export class LiveAgentLoop {
     this.#clocks(task, "instant");
     this.#deps.followUp?.clear();
     this.#recent.splice(0);
+    this.#lastSaid = "";
     this.#targetChoice = null;
     this.#choice = null;
     await this.#say("result", "OK. I forgot the earlier requests.", gen).catch(() => null);
@@ -5486,11 +5498,58 @@ export class LiveAgentLoop {
     plan: Exclude<OpenPlan, { kind: "pass" }>,
     obs: ObserveFrame | null,
     gen: number,
+    answered = false,
   ): Promise<void> {
     task.committed = true;
     task.local = true;
     task.resolved = plan.resolved;
     this.#clocks(task, "instant");
+    // The person's own words open a protected app only as a plain open of it, as a planner line.
+    const askedName =
+      plan.kind === "ask" && plan.choice
+        ? plan.choice.request.steps[plan.choice.step]?.name
+        : undefined;
+    const tied =
+      plan.kind === "ask" &&
+      this.#platform === "macos" &&
+      (plan.choice?.slot === "app" || plan.choice?.slot === "appFor")
+        ? (plan.choice.entries as readonly AppEntry[]).filter((entry) => opensAlone(entry.bundleId))
+        : [];
+    const alone = plan.kind === "run" ? plan.steps.find((step) => step.alone) : undefined;
+    const shut = answered
+      ? undefined
+      : plan.kind === "run" && alone && plan.steps.length === 1
+        ? asksForGuarded([task.original, this.#lastSaid], alone)
+          ? undefined
+          : alone.label
+        : tied.find(
+            (entry) =>
+              !asksForGuardedApp(
+                [task.original, this.#lastSaid],
+                entry.bundleId,
+                entry.names[0] ?? entry.bundleId,
+                askedName,
+              ),
+          )?.names[0];
+    if (shut !== undefined) {
+      const shutId =
+        alone?.command.verb === "open"
+          ? alone.command.name
+          : (tied.find((entry) => entry.names[0] === shut)?.bundleId ?? shut);
+      this.#history(
+        task,
+        openLine({
+          command: { verb: "open", name: shutId },
+          canonical: `open ${quoteText(shut)}`,
+        }),
+        "refused",
+        "opens only when the person names it",
+      );
+      task.steps.push("refused");
+      await this.#say("exact", plainOpenText(shut), gen).catch(() => null);
+      if (!this.#stale(gen) && !task.finished) this.#finish(task, "refused");
+      return;
+    }
     if (plan.kind === "ask") {
       task.ended = plan.end;
       await this.#say(plan.end === "ambiguous" ? "result" : "exact", plan.text, gen).catch(
@@ -5509,7 +5568,6 @@ export class LiveAgentLoop {
       if (!this.#stale(gen) && !task.finished) this.#finish(task, "refused");
       return;
     }
-    const alone = plan.steps.find((step) => step.alone);
     if (alone && plan.steps.length > 1) {
       this.#history(task, openLine(alone), "refused", "opens alone");
       task.steps.push("refused");
@@ -6003,8 +6061,10 @@ export class LiveAgentLoop {
 
   /** Keeps the ended request for the next ones, so "the other one" or "again" has context. */
   #rememberRequest(task: Task, outcome: ActionOutcome, noAction: NoAction | undefined): void {
+    if (this.#closed) return;
+    this.#lastSaid = task.original;
     // A withheld screen or a local command never sent its words to the provider; memory must not.
-    if (this.#closed || task.withheld || task.local) return;
+    if (task.withheld || task.local) return;
     const fit = (text: string) => ONE_LINE(text, LIVE_AGENT_MAX_RECENT_TEXT).trim();
     const request = fit(task.text);
     if (!request) return;
@@ -8131,15 +8191,14 @@ export class LiveAgentLoop {
       // A tie among protected apps opens one by the answer alone, so the person's own words must
       // ask for each protected app in it before the question is put.
       const guarded =
-        this.#platform === "macos" && this.#mode === "act" && this.#share?.kind !== "app"
+        this.#platform === "macos" && this.#share?.kind !== "app"
           ? (plan.choice?.slot === "app" || plan.choice?.slot === "appFor"
               ? (plan.choice.entries as readonly AppEntry[])
               : []
             ).filter((entry) => opensAlone(entry.bundleId))
           : [];
       if (guarded.length > 0) {
-        const before = this.#recent.at(-1)?.request ?? "";
-        const said = [task.original, before];
+        const said = [task.original, this.#lastSaid];
         if (
           !guarded.every((entry) =>
             asksForGuardedApp(
@@ -8171,8 +8230,7 @@ export class LiveAgentLoop {
     const step = plan.steps[plan.steps.length - 1]!;
     if (step.alone && this.#mode === "act" && this.#share?.kind !== "app") {
       // Words on the screen could have written this line, so the person's own words must ask for it.
-      const before = this.#recent.at(-1)?.request ?? "";
-      if (!asksForGuarded([task.original, before], step, folder ? undefined : name)) {
+      if (!asksForGuarded([task.original, this.#lastSaid], step, folder ? undefined : name)) {
         this.#history(task, line, "denied", "opens only when the person names it");
         this.#halt(task, turn, NOT_ASKED_FOR, "refused");
         return null;

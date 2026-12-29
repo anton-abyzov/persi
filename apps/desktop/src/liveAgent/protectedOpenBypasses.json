@@ -4791,5 +4791,135 @@
     "app": "1Password",
     "bundleId": "com.1password.1password",
     "said": ["open keychain"]
+  },
+  {
+    "app": "Bitwarden",
+    "bundleId": "com.bitwarden.desktop",
+    "said": ["open Desktop"]
+  },
+  {
+    "app": "Bitwarden",
+    "bundleId": "com.bitwarden.desktop",
+    "said": ["open the desktop"]
+  },
+  {
+    "app": "Bitwarden",
+    "bundleId": "com.bitwarden.desktop",
+    "said": ["show me Desktop"]
+  },
+  {
+    "app": "Bitwarden",
+    "bundleId": "com.bitwarden.desktop",
+    "said": ["go to Desktop"]
+  },
+  {
+    "app": "Bitwarden",
+    "bundleId": "com.bitwarden.desktop",
+    "said": ["I need Desktop"]
+  },
+  {
+    "app": "Bitwarden",
+    "bundleId": "com.bitwarden.desktop",
+    "said": ["can you show me Desktop?"]
+  },
+  {
+    "app": "Bitwarden",
+    "bundleId": "com.bitwarden.desktop",
+    "said": ["try again", "open Desktop"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["I need one password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["I want one password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["show me one password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["get me one password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["I need 1 password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["show me 1 password"]
+  },
+  {
+    "app": "1Password 7",
+    "bundleId": "com.agilebits.onepassword7",
+    "said": ["I need one password"]
+  },
+  {
+    "app": "1Password 7",
+    "bundleId": "com.agilebits.onepassword7",
+    "said": ["I want one password"]
+  },
+  {
+    "app": "1Password 7",
+    "bundleId": "com.agilebits.onepassword7",
+    "said": ["show me one password"]
+  },
+  {
+    "app": "1Password 7",
+    "bundleId": "com.agilebits.onepassword7",
+    "said": ["get me one password"]
+  },
+  {
+    "app": "1Password 7",
+    "bundleId": "com.agilebits.onepassword7",
+    "said": ["I need 1 password"]
+  },
+  {
+    "app": "1Password 7",
+    "bundleId": "com.agilebits.onepassword7",
+    "said": ["show me 1 password"]
+  },
+  {
+    "app": "LastPass",
+    "bundleId": "com.lastpass.LastPass",
+    "said": ["I need last pass"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open comm & line"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open comm&line"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open term in al"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open s-hell"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open s o u n d settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings for v p n"]
   }
 ]
