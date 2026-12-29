@@ -83,7 +83,8 @@ it("collapses launch plus child records and favors active app-owned work", () =>
   const selected = selectHistory({
     messages: [...anchors, ...candidates],
     coverage: "History",
-    budget: 4096,
+    // Room for the eight priority workers only; more would take spare space.
+    budget: 3_600,
   });
   const refs = selected.messages.filter((m) => m.worker);
   assert.equal(refs.filter((m) => m.worker?.key === "child:1").length, 1);

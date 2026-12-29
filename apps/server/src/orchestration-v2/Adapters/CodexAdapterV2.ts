@@ -20,6 +20,8 @@ import {
   CODEX_BINARY_UPDATED_REASON,
   codexBinaryReplacement,
   readCodexBinaryFingerprint,
+  codexBinaryFingerprintsEqual,
+  type CodexBinaryFingerprint,
 } from "./codexBinaryFingerprint.ts";
 import * as Clock from "effect/Clock";
 import {
@@ -70,6 +72,7 @@ import {
   getModelSelectionStringOptionValue,
   modelSelectionsEqual,
 } from "@specweave-studio/shared/model";
+import { compareSemverVersions } from "@specweave-studio/shared/semver";
 import { readEnvPath, resolveSpawnCommand } from "@specweave-studio/shared/shell";
 import { fullAccessAskRefusal } from "../../mcp/fullAccessAskGuard.ts";
 import type {
@@ -253,6 +256,25 @@ export function canReuseCodexContextUsage(previous: ModelSelection, next: ModelS
     },
     { ...next, options: (next.options ?? []).filter((option) => option.id !== "reasoningEffort") },
   );
+}
+
+/** The first Codex whose compacted history keeps the context this app added to the thread. */
+const CODEX_KEEPS_CONTEXT_VERSION = "0.171.0";
+
+/**
+ * Whether a compaction by this Codex leaves the app's additional context in
+ * the history, so adding it again only duplicates it. The project snapshot is
+ * an ordinary user message and is not kept: the next turn this app starts
+ * sends it again, and a goal's own turns get it injected. `userAgent` is the initialize answer, such as
+ * `Client Name/0.177.3 (Mac OS ...)`. An unreadable version counts as an older
+ * one: a second copy costs tokens, a missing one costs the agent its rules.
+ */
+export function codexCompactionKeepsContext(userAgent: string): boolean {
+  // Only the first slash: a terminal named later in the text has a version too.
+  const version = /^[^/]*\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)(?:\s|$)/.exec(
+    userAgent,
+  )?.[1];
+  return version !== undefined && compareSemverVersions(version, CODEX_KEEPS_CONTEXT_VERSION) >= 0;
 }
 
 export function codexProviderTurnTokenUsage(
@@ -2100,6 +2122,22 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
   const { clientFactory, crypto, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
   const machineLabel = adapterOptions.machineLabel ?? Effect.succeed(undefined);
+  // Codex lists no window with its models and names it only in a turn's usage.
+  // Kept here for the next thread or switch to that model, past this session.
+  // Project config can change a model's window, so a reading belongs to its folder.
+  let reportedModelWindows: ReadonlyArray<{
+    readonly selection: ModelSelection;
+    readonly cwd: string | null;
+    readonly window: number;
+  }> = [];
+  // The subscription and binary the readings above came from.
+  let reportedModelWindowsSource:
+    | {
+        readonly subscription: CodexSubscriptionRead | undefined;
+        readonly binary: CodexBinaryFingerprint | null;
+        readonly openedAtMs: number;
+      }
+    | undefined;
 
   return ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
@@ -2136,6 +2174,28 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           binaryCommand,
           effectiveEnvironment,
         );
+        // Another subscription or binary can give a model another window. One
+        // that cannot be told apart from the last counts as another.
+        const windowsFrom = reportedModelWindowsSource;
+        if (
+          windowsFrom === undefined ||
+          windowsFrom.subscription === undefined ||
+          openedSubscription === undefined ||
+          codexSubscriptionReplacement(
+            windowsFrom.subscription,
+            windowsFrom.openedAtMs,
+            openedSubscription,
+          ) !== null ||
+          windowsFrom.binary === null ||
+          openedBinaryFingerprint === null ||
+          !codexBinaryFingerprintsEqual(windowsFrom.binary, openedBinaryFingerprint)
+        )
+          reportedModelWindows = [];
+        reportedModelWindowsSource = {
+          subscription: openedSubscription,
+          binary: openedBinaryFingerprint,
+          openedAtMs,
+        };
         const client = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
@@ -2154,6 +2214,9 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           string,
           ProviderAdapterV2TurnInput["projectContext"]
         >();
+        // Set from the initialize answer. Until then, and when another caller
+        // initialized this process, compactions restore the context.
+        let compactionKeepsContext = false;
         const restoredProjectCompactions = new Set<string>();
         // Dedupe key of a thread's compaction. The thread id's length leads it,
         // so no two pairs of ids share a key.
@@ -2200,9 +2263,10 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
         // schedule no restore.
         const unloadedThreads = new Set<string>();
         const restoreFibers = new Map<string, Set<Fiber.Fiber<void>>>();
-        // Codex drops client developer messages during compaction but only
-        // resends additionalContext when it changes. Restore the current entries
-        // after turn/completed: items injected mid-turn make the turn sample again.
+        // Older Codex versions (see codexCompactionKeepsContext) drop client
+        // developer messages during compaction but only resend
+        // additionalContext when it changes. Restore the current entries after
+        // turn/completed: items injected mid-turn make the turn sample again.
         const restoreAdditionalContext = (
           threadId: string,
           compactionId: string,
@@ -2228,7 +2292,8 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                 ? yield* project.restore
                 : "";
             if (unloaded()) return;
-            const entries = Object.entries(context ?? {})
+            // A Codex that keeps these entries gets only the project snapshot.
+            const entries = (compactionKeepsContext ? [] : Object.entries(context ?? {}))
               .filter(([key]) => key !== "studio_project_context")
               .map(([key, entry]) => `<${key}>${entry.value}</${key}>`);
             if (entries.length === 0 && !projectText) return;
@@ -2289,6 +2354,14 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
             });
             if (taken === undefined) return;
             const { awaiting, epoch } = taken;
+            // A Codex that keeps the app's context needs nothing back, unless a
+            // goal runs: Codex starts its next turn itself, so no turn of this
+            // app sends the project snapshot again. Decided here, at the end of
+            // the turn, because a goal can start after the compaction.
+            if (compactionKeepsContext && !goalRunsOn(threadId)) {
+              yield* discardSnapshot(awaiting.snapshot);
+              return;
+            }
             const done = yield* Deferred.make<void>();
             const pending = restoresInFlight.get(threadId) ?? new Set();
             pending.add(done);
@@ -2366,6 +2439,11 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                 capabilities: CODEX_CLIENT_CAPABILITIES,
               })
               .pipe(
+                Effect.tap((answer) =>
+                  Effect.sync(() => {
+                    compactionKeepsContext = codexCompactionKeepsContext(answer.userAgent);
+                  }),
+                ),
                 Effect.catchTags({
                   // A caller interrupted after its `initialize` reached Codex
                   // leaves the app-server initialized but the flag unset.
@@ -2545,6 +2623,9 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
         const goalRuns = new Map<ProviderTurnId, Array<ActiveCodexTurnContext>>();
         // `/goal` runs whose goal turns active after the first turn starts.
         const goalActivations = new Map<string, { stopped: boolean }>();
+        /** A goal is running on the thread, or one is being started. */
+        const goalRunsOn = (threadId: string) =>
+          goalsByNativeThread.get(threadId)?.status === "active" || goalActivations.has(threadId);
         // Stops in progress by native thread. Until a Stop resolves its target,
         // a held run must not settle as completed.
         const goalStops = new Map<string, number>();
@@ -5137,6 +5218,25 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
             if (context === undefined) {
               return;
             }
+            const contextWindow = payload.tokenUsage.modelContextWindow;
+            const servedModel = subagentModels.get(payload.threadId);
+            const selection = context.input.modelSelection;
+            // A subagent or a rerouted turn reports another model's window.
+            if (
+              contextWindow != null &&
+              contextWindow > 0 &&
+              context.subagent === null &&
+              (servedModel === undefined || servedModel === selection.model)
+            ) {
+              const cwd = context.input.runtimePolicy.cwd ?? null;
+              reportedModelWindows = [
+                ...reportedModelWindows.filter(
+                  (known) =>
+                    known.cwd !== cwd || !canReuseCodexContextUsage(known.selection, selection),
+                ),
+                { selection, cwd, window: contextWindow },
+              ];
+            }
             const now = yield* DateTime.now;
             // Live context usage rides on the provider turn (#8144): the turn
             // is the natural owner and re-emitting it never disturbs items.
@@ -5360,12 +5460,17 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           Effect.gen(function* () {
             const accountChanged =
               !payload.willRetry && isCodexAuthChangedMessage(payload.error.message);
-            if (accountChanged) authChanged = true;
+            if (accountChanged) {
+              authChanged = true;
+              // Another account can have other limits.
+              reportedModelWindows = [];
+            }
             const tokenRejected =
               isCodexSignInExpiredMessage(payload.error.message) ||
               isCodexSignInExpiredMessage(payload.error.additionalDetails);
             if (tokenRejected && !signInRejected) {
               signInRejected = true;
+              reportedModelWindows = [];
               if (adapterOptions.onSignInRejected) yield* adapterOptions.onSignInRejected;
             }
             const context = yield* awaitActiveTurn(payload.turnId);
@@ -5665,8 +5770,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               // project context now, so turn/completed only sends the injection.
               const snapshot = duplicate
                 ? undefined
-                : project !== undefined &&
-                    goalsByNativeThread.get(payload.threadId)?.status === "active"
+                : project !== undefined && goalRunsOn(payload.threadId)
                   ? yield* project.restore.pipe(
                       // Its own deadline: no restore may ever join it.
                       Effect.timeout("10 seconds"),
@@ -6637,7 +6741,11 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               const accountChanged =
                 isCodexAuthChangedMessage(input.failureMessage) ||
                 previousFailure?.failure.code === CODEX_AUTH_CHANGED_FAILURE_CODE;
-              if (accountChanged) authChanged = true;
+              if (accountChanged) {
+                authChanged = true;
+                // Another account can have other limits.
+                reportedModelWindows = [];
+              }
               const tokenRejected =
                 !accountChanged &&
                 (isCodexSignInExpiredMessage(input.failureMessage) ||
@@ -6645,6 +6753,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                   previousFailure?.failure.code === PROVIDER_SIGN_IN_EXPIRED_FAILURE_CODE);
               if (tokenRejected && !signInRejected) {
                 signInRejected = true;
+                reportedModelWindows = [];
                 if (adapterOptions.onSignInRejected) yield* adapterOptions.onSignInRejected;
               }
               const failure = accountChanged
@@ -7725,6 +7834,12 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               ),
             ),
           canReuseContextUsage: canReuseCodexContextUsage,
+          getModelContextWindow: (selection, cwd) =>
+            reportedModelWindows.find(
+              (known) =>
+                known.cwd === (cwd ?? null) &&
+                canReuseCodexContextUsage(known.selection, selection),
+            )?.window,
           restartRequired: Effect.sync(() =>
             authChanged
               ? CODEX_AUTH_CHANGED_RESTART_REASON

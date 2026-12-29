@@ -23,6 +23,7 @@ import {
   historyCost,
   historyResponseItems,
   latestNativeContextUsage,
+  renderHistory,
   selectHistory,
   historicalMessage,
 } from "./ContextHandoffBudget.ts";
@@ -179,6 +180,64 @@ describe("handoff budget", () => {
     assert.deepEqual(selected.messages, messages);
     assert.equal(selected.omittedItems, 2);
     assert.isAtMost(historyCost(selected.messages, selected.context), 3_000);
+  });
+
+  // App ids are far longer than this file's short fixtures.
+  const appId = (kind: string, index: number, length: number) =>
+    `${kind}:${index}:`.padEnd(length, "0123456789abcdef");
+  const appMessage = (index: number, thread: string): OrchestrationV2HistoricalMessage => ({
+    ...message(appId("turn-item", index, 127), index % 2 ? "assistant" : "user", "x".repeat(600)),
+    threadId: ThreadId.make(thread),
+    runId: RunId.make(appId("run", index, 132)),
+    providerThreadId: ProviderThreadId.make(appId("provider-thread", 1, 187)),
+    status: "completed",
+    runStatus: "completed",
+  });
+
+  it("spends less than a third of the cap on entry headers", () => {
+    const thread = appId("thread", 1, 102);
+    const selected = selectHistory({
+      messages: Array.from({ length: 100 }, (_, index) => appMessage(index, thread)),
+      coverage: `Thread: ${thread}`,
+      budget: 16_000,
+    });
+    const entries = historyResponseItems(selected.messages, selected.context).slice(1);
+    const headers = entries.reduce(
+      (sum, entry) => sum + Buffer.byteLength(entry.content[0]!.text.split("\n")[0]!),
+      0,
+    );
+    assert.isAtLeast(entries.length, 16);
+    assert.isBelow(headers, 16_000 / 3);
+    assert.isAtMost(historyCost(selected.messages, selected.context), 16_000);
+    // What recovery needs stays: every item id, and the thread once.
+    const text = renderHistory(selected.messages, "");
+    for (const entry of selected.messages) assert.include(text, `item=${entry.itemId}`);
+    assert.equal(text.split(`thread=${thread}`).length - 1, 1);
+  });
+
+  it("names the thread on every entry when a handoff mixes threads", () => {
+    const threads = [appId("thread", 1, 102), appId("thread", 2, 102)];
+    const candidates = Array.from({ length: 100 }, (_, index) =>
+      appMessage(index, threads[index % 2]!),
+    );
+    for (const budget of [2_000, 4_000, 16_000]) {
+      const selected = selectHistory({ messages: candidates, coverage: "History", budget });
+      assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+    }
+    const mixed = renderHistory(candidates.slice(0, 4), "");
+    for (const thread of threads) assert.equal(mixed.split(`thread=${thread}`).length - 1, 2);
+  });
+
+  it("keeps an unfinished outcome and an imported entry visible in the header", () => {
+    const text = renderHistory(
+      [
+        { ...messages[0]!, runStatus: "interrupted" },
+        { ...messages[1]!, runId: null, status: "completed" },
+      ],
+      "",
+    );
+    assert.include(text, "item=item:one; status=interrupted; run-status=interrupted]");
+    assert.include(text, "run=imported; item=item:two]");
   });
 
   it("counts JSON escaping and UTF-8 bytes across many messages", () => {

@@ -74,6 +74,14 @@ describe("Recorded usage", () => {
     expect(result.buckets.map((b) => b.unpricedRecords)).toEqual([0, 1]);
     expect(result.buckets[0]?.costUsd).toBe(40);
   });
+  it("leaves Cursor turns to the account history that already counts them", () => {
+    const result = read([turn("cursor", "1"), { ...turn("cursor_2", "2"), driver: "cursor" }]);
+    expect(result.sources).toEqual([]);
+    expect(result.buckets).toEqual([]);
+    // A removed second instance keeps only its id.
+    expect(recordedKind({}, "cursor_2", "cursor_2")).toBeNull();
+    expect(recordedKind({}, "cursor_2", null)).toBeNull();
+  });
   it("reserves DeepSeek sessions for recorded usage and keeps cache and reasoning inside totals", () => {
     const result = read([turn("claudeAgent_deepseek", "1")]);
     expect(result.deepSeekSessions.has("n")).toBe(true);
