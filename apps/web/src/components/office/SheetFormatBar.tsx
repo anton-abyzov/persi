@@ -24,6 +24,7 @@ import type { ReactNode } from "react";
 
 import { useTx } from "../../i18n";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { useMenuFocusReturn } from "./useMenuFocusReturn";
 
 export type SheetFillChoice = "none" | "band" | SheetTone;
 export type SheetNumberChoice = "general" | "number" | "currency" | "percent" | "text";
@@ -121,13 +122,23 @@ export function SheetFormatBar(props: {
   readonly onDecimals: (delta: 1 | -1) => void;
   readonly onBorders: (preset: SheetBorderPreset) => void;
   readonly onShortcuts: () => void;
+  /** A fill, border or number format was picked and its menu has closed. */
+  readonly onMenuPicked: (popup: HTMLElement | null) => void;
 }): ReactNode {
   const tx = useTx();
   const { style, disabled } = props;
   const choice = numberChoiceOf(props.format);
+  const fillMenu = useMenuFocusReturn(props.onMenuPicked);
+  const bordersMenu = useMenuFocusReturn(props.onMenuPicked);
+  const numberMenu = useMenuFocusReturn(props.onMenuPicked);
   const align = (value: SheetAlign) => props.onAlign(style?.align === value ? undefined : value);
   return (
-    <div className="office-format-bar" role="toolbar" aria-label={tx("Formatting")} data-sheet-format-bar>
+    <div
+      className="office-format-bar"
+      role="toolbar"
+      aria-label={tx("Formatting")}
+      data-sheet-format-bar
+    >
       <ToolButton label={tx("Undo")} disabled={!props.canUndo} onClick={props.onUndo} data="undo">
         <Undo2Icon aria-hidden />
       </ToolButton>
@@ -135,27 +146,66 @@ export function SheetFormatBar(props: {
         <Redo2Icon aria-hidden />
       </ToolButton>
       <span className="office-tool-gap" />
-      <ToolButton label={tx("Bold")} pressed={style?.bold === true} disabled={disabled} onClick={() => props.onToggle("bold")} data="bold">
+      <ToolButton
+        label={tx("Bold")}
+        pressed={style?.bold === true}
+        disabled={disabled}
+        onClick={() => props.onToggle("bold")}
+        data="bold"
+      >
         <BoldIcon aria-hidden />
       </ToolButton>
-      <ToolButton label={tx("Italic")} pressed={style?.italic === true} disabled={disabled} onClick={() => props.onToggle("italic")} data="italic">
+      <ToolButton
+        label={tx("Italic")}
+        pressed={style?.italic === true}
+        disabled={disabled}
+        onClick={() => props.onToggle("italic")}
+        data="italic"
+      >
         <ItalicIcon aria-hidden />
       </ToolButton>
-      <ToolButton label={tx("Underline")} pressed={style?.underline === true} disabled={disabled} onClick={() => props.onToggle("underline")} data="underline">
+      <ToolButton
+        label={tx("Underline")}
+        pressed={style?.underline === true}
+        disabled={disabled}
+        onClick={() => props.onToggle("underline")}
+        data="underline"
+      >
         <UnderlineIcon aria-hidden />
       </ToolButton>
       <span className="office-tool-gap" />
-      <ToolButton label={tx("Align left")} pressed={style?.align === "left"} disabled={disabled} onClick={() => align("left")} data="align-left">
+      <ToolButton
+        label={tx("Align left")}
+        pressed={style?.align === "left"}
+        disabled={disabled}
+        onClick={() => align("left")}
+        data="align-left"
+      >
         <TextAlignStartIcon aria-hidden />
       </ToolButton>
-      <ToolButton label={tx("Align center")} pressed={style?.align === "center"} disabled={disabled} onClick={() => align("center")} data="align-center">
+      <ToolButton
+        label={tx("Align center")}
+        pressed={style?.align === "center"}
+        disabled={disabled}
+        onClick={() => align("center")}
+        data="align-center"
+      >
         <TextAlignCenterIcon aria-hidden />
       </ToolButton>
-      <ToolButton label={tx("Align right")} pressed={style?.align === "right"} disabled={disabled} onClick={() => align("right")} data="align-right">
+      <ToolButton
+        label={tx("Align right")}
+        pressed={style?.align === "right"}
+        disabled={disabled}
+        onClick={() => align("right")}
+        data="align-right"
+      >
         <TextAlignEndIcon aria-hidden />
       </ToolButton>
       <span className="office-tool-gap" />
-      <Menu>
+      <Menu
+        onOpenChange={fillMenu.onOpenChange}
+        onOpenChangeComplete={fillMenu.onOpenChangeComplete}
+      >
         <MenuTrigger
           disabled={disabled}
           render={<button type="button" className="office-tool" onMouseDown={keepFocus} />}
@@ -165,16 +215,23 @@ export function SheetFormatBar(props: {
         >
           <PaintBucketIcon aria-hidden />
         </MenuTrigger>
-        <MenuPopup align="start" width="sm">
+        <MenuPopup ref={fillMenu.popupRef} align="start" width="sm">
           {FILLS.map((entry) => (
-            <MenuItem key={entry.id} onClick={() => props.onFill(entry.id)} data-sheet-fill={entry.id}>
+            <MenuItem
+              key={entry.id}
+              onClick={() => props.onFill(entry.id)}
+              data-sheet-fill={entry.id}
+            >
               <span className="office-fill-swatch" data-fill-swatch={entry.id} aria-hidden />
               {tx(entry.label)}
             </MenuItem>
           ))}
         </MenuPopup>
       </Menu>
-      <Menu>
+      <Menu
+        onOpenChange={bordersMenu.onOpenChange}
+        onOpenChangeComplete={bordersMenu.onOpenChangeComplete}
+      >
         <MenuTrigger
           disabled={disabled}
           render={<button type="button" className="office-tool" onMouseDown={keepFocus} />}
@@ -184,7 +241,7 @@ export function SheetFormatBar(props: {
         >
           <Grid3x3Icon aria-hidden />
         </MenuTrigger>
-        <MenuPopup align="start" width="sm">
+        <MenuPopup ref={bordersMenu.popupRef} align="start" width="sm">
           {BORDERS.map((entry, index) => (
             <span key={entry.id} className="contents">
               {index === BORDERS.length - 1 ? <MenuSeparator /> : null}
@@ -196,32 +253,59 @@ export function SheetFormatBar(props: {
         </MenuPopup>
       </Menu>
       <span className="office-tool-gap" />
-      <Menu>
+      <Menu
+        onOpenChange={numberMenu.onOpenChange}
+        onOpenChangeComplete={numberMenu.onOpenChangeComplete}
+      >
         <MenuTrigger
           disabled={disabled}
-          render={<button type="button" className="office-tool office-tool-text" onMouseDown={keepFocus} />}
+          render={
+            <button
+              type="button"
+              className="office-tool office-tool-text"
+              onMouseDown={keepFocus}
+            />
+          }
           aria-label={tx("Number format")}
           title={tx("Number format")}
           data-sheet-tool="number"
         >
           {tx(NUMBERS.find((entry) => entry.id === choice)?.label ?? "General")}
         </MenuTrigger>
-        <MenuPopup align="start" width="sm">
+        <MenuPopup ref={numberMenu.popupRef} align="start" width="sm">
           {NUMBERS.map((entry) => (
-            <MenuItem key={entry.id} onClick={() => props.onNumber(entry.id)} data-sheet-number={entry.id}>
+            <MenuItem
+              key={entry.id}
+              onClick={() => props.onNumber(entry.id)}
+              data-sheet-number={entry.id}
+            >
               {tx(entry.label)}
             </MenuItem>
           ))}
         </MenuPopup>
       </Menu>
-      <ToolButton label={tx("Fewer decimals")} disabled={disabled} onClick={() => props.onDecimals(-1)} data="decimals-less">
+      <ToolButton
+        label={tx("Fewer decimals")}
+        disabled={disabled}
+        onClick={() => props.onDecimals(-1)}
+        data="decimals-less"
+      >
         <DecimalsArrowLeftIcon aria-hidden />
       </ToolButton>
-      <ToolButton label={tx("More decimals")} disabled={disabled} onClick={() => props.onDecimals(1)} data="decimals-more">
+      <ToolButton
+        label={tx("More decimals")}
+        disabled={disabled}
+        onClick={() => props.onDecimals(1)}
+        data="decimals-more"
+      >
         <DecimalsArrowRightIcon aria-hidden />
       </ToolButton>
       <span className="office-tool-spacer" />
-      <ToolButton label={`${tx("Keyboard shortcuts")} (${props.shortcutHint})`} onClick={props.onShortcuts} data="shortcuts">
+      <ToolButton
+        label={`${tx("Keyboard shortcuts")} (${props.shortcutHint})`}
+        onClick={props.onShortcuts}
+        data="shortcuts"
+      >
         <KeyboardIcon aria-hidden />
       </ToolButton>
     </div>
