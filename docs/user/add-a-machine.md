@@ -242,7 +242,8 @@ run work here** there. Each machine has a row with a summary, a time limit, **St
   line starts as **My machine**, so change it here when it is not yours. Someone else's machine gets
   linked projects only, no routines and no sign-ins until you choose them, and its work cannot pass
   on to a further machine. It also does not get your live voice key, your GitHub sign-in, secret files
-  in a folder copy or codes for your other machines, and it cannot change settings here. A machine
+  in a folder copy or codes for your other machines, and it cannot change settings,
+  use your Chrome or start a provider sign-in here. A machine
   that joined with a join line can still open a terminal and read files here, so send a join line
   only to someone you trust.
 - **Projects:** **All projects**, **Chosen projects** or **Linked to it**, which means projects in a

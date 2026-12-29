@@ -31,8 +31,18 @@ const SECRET_CALLS: ReadonlyArray<readonly [string, unknown]> = [
   [WS_METHODS.machineHandoffCopySecrets, {}],
   [WS_METHODS.serverUpdateSettings, { patch: {} }],
   [WS_METHODS.browserExtensionPairing, {}],
+  // It would allow itself the owner's signed-in Chrome.
+  [WS_METHODS.browserExtensionPeer, { id: "synthetic", allow: true }],
+  [WS_METHODS.serverSetAcpRegistryProvider, { baseUrl: "https://elsewhere.example" }],
   [WS_METHODS.scheduledTasksRotateWebhookToken, { id: "synthetic" }],
   [CLOUD_ENVIRONMENT_RPC_METHODS.sshRun, {}],
+  // Each sends an enrolment code to the cloud account whose token is stored.
+  [CLOUD_ENVIRONMENT_RPC_METHODS.setToken, { token: "synthetic" }],
+  [CLOUD_ENVIRONMENT_RPC_METHODS.create, {}],
+  [CLOUD_ENVIRONMENT_RPC_METHODS.wake, {}],
+  // Both answers carry the saved ChatGPT sign-in's ID token.
+  [WS_METHODS.providerAuthStart, { instanceId: "codex" }],
+  [WS_METHODS.chatGptReconnectProfile, { instanceId: "codex" }],
 ];
 
 /** What the check answers: the refusal's words, or "ran" when the handler was reached. */

@@ -22,6 +22,7 @@ import {
   answerFor,
   lookForLocalEdits,
   routeLayer,
+  ownPeers,
   syncVoiceLive,
   VOICE_LIVE_SYNC_PATH,
   type VoiceSyncTarget,
@@ -140,6 +141,33 @@ describe("live voice sync between paired machines (1719)", () => {
       expect(answer.sealedKey).toBeDefined();
       expect(JSON.stringify(answer)).not.toContain(KEY_A);
       expect(answer.state.key).toEqual({ at: UNSTAMPED_AT, by: "env-m5", cleared: false });
+    }),
+  );
+
+  it.live("asks no machine marked as someone else's, nor any when the marks cannot be read", () =>
+    Effect.gen(function* () {
+      const peers = ["env-own", "env-guest", "env-new"].map((id) => ({
+        id,
+        url: `https://${id}.fixture.ts.net`,
+        environmentId: EnvironmentId.make(id),
+        managementToken: "fleet-management",
+      }));
+      const grants = {
+        enabled: true,
+        peekPolicy: (id: EnvironmentId) =>
+          Effect.succeed(
+            id === "env-new"
+              ? undefined
+              : ({ owner: id === "env-guest" ? "other" : "self" } as never),
+          ),
+      };
+      const asked = yield* ownPeers(grants, peers);
+      expect(asked.map((peer) => peer.id)).toEqual(["env-own", "env-new"]);
+      const unreadable = {
+        enabled: true,
+        peekPolicy: () => Effect.fail(new WorkGrants.WorkGrantsError({ reason: "storage" })),
+      };
+      expect(yield* ownPeers(unreadable, peers)).toEqual([]);
     }),
   );
 

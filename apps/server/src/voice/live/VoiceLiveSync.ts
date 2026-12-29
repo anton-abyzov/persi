@@ -111,6 +111,20 @@ export const voicePeersFrom = (
       : [],
   );
 
+/**
+ * The peers whose key and preferences this machine takes: the owner's own. One marked
+ * as someone else's could put its own key here and see what live voice sends (1296).
+ */
+export const ownPeers = (
+  grants: Parameters<typeof machineMayReceiveSecrets>[0],
+  peers: ReadonlyArray<VoiceSyncPeer>,
+): Effect.Effect<ReadonlyArray<VoiceSyncPeer>> =>
+  Effect.filter(peers, (peer) =>
+    machineMayReceiveSecrets(grants, {
+      principal: { kind: "coordinator", environmentId: peer.environmentId },
+    }),
+  );
+
 export const voiceLiveSyncPath = (stateDir: string) =>
   NodePath.join(stateDir, VOICE_LIVE_SYNC_FILE);
 
@@ -370,6 +384,7 @@ export const layer = Layer.effectDiscard(
     const budget = yield* VoiceLiveBudget;
     const bridge = yield* VoiceBridge;
     const targets = yield* FleetTargets.FleetTargets;
+    const grants = yield* WorkGrants.WorkGrants;
     const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
     const self = Option.isSome(environment)
       ? Effect.map(environment.value.getEnvironmentId, String)
@@ -399,11 +414,9 @@ export const layer = Layer.effectDiscard(
     };
     const round = targets.load.pipe(
       Effect.flatMap((fleet) =>
-        syncVoiceLive({
-          ask: askOverFleet(FleetTargets.linkOf(targets)),
-          peers: voicePeersFrom(fleet?.machines),
-          target,
-        }),
+        Effect.flatMap(ownPeers(grants, voicePeersFrom(fleet?.machines)), (peers) =>
+          syncVoiceLive({ ask: askOverFleet(FleetTargets.linkOf(targets)), peers, target }),
+        ),
       ),
       Effect.catchCause(() => Effect.void),
     );

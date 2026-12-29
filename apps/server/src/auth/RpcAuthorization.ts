@@ -653,11 +653,22 @@ const OWNER_SECRET_RPC_METHODS: ReadonlySet<string> = new Set([
   WS_METHODS.machineHandoffCopySecrets,
   // A saved provider key stays beside the address, command or folder a patch changes.
   WS_METHODS.serverUpdateSettings,
+  // Its agent keeps the key and is given the address.
+  WS_METHODS.serverSetAcpRegistryProvider,
+  // Allows a machine, itself too, to read pages in the owner's signed-in Chrome.
+  WS_METHODS.browserExtensionPeer,
   // Return a token: the Chrome relay's, and a routine's webhook address.
   WS_METHODS.browserExtensionPairing,
   WS_METHODS.scheduledTasksRotateWebhookToken,
   // Enrols a host the caller names in the owner's Persi account.
   CLOUD_ENVIRONMENT_RPC_METHODS.sshRun,
+  // Send an enrolment code to the cloud account whose token is stored, which the caller can set.
+  CLOUD_ENVIRONMENT_RPC_METHODS.setToken,
+  CLOUD_ENVIRONMENT_RPC_METHODS.create,
+  CLOUD_ENVIRONMENT_RPC_METHODS.wake,
+  // Answer with the saved ChatGPT sign-in's ID token, the first inside its sign-in address.
+  WS_METHODS.providerAuthStart,
+  WS_METHODS.chatGptReconnectProfile,
 ]);
 
 /** Whether `method` gives away one of the owner's secrets with this input. */
