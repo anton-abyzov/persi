@@ -31,6 +31,7 @@ import { randomUuidV4 } from "../orchestration-v2/RandomUuid.ts";
 import { PERSONAL_SEAT_LEFT_MESSAGE, PERSONAL_SEAT_REMOVED_MESSAGE } from "./LinkedPeerRoute.ts";
 import { rememberRemoval, removalStands } from "./linkMembership.ts";
 import type * as ProjectService from "./ProjectService.ts";
+import { removalStands as removalKeepsOut } from "./personalShareDecision.ts";
 
 const isIconOverride = Schema.is(ProjectIconOverride);
 
@@ -162,6 +163,34 @@ export function computePersonalRemovalPatch(
       removedMembers: [...(current.removedMembers ?? []), ...byKey.values()],
     },
   };
+}
+
+/**
+ * Whether this seat takes `peer`'s word that it was removed from the link (1448 AC-07).
+ * Only a seat it lists on that link may say so, and only while the removal still keeps this
+ * seat out by the rule every seat lets one back in with (`removalStands`): its owner has
+ * not turned Persi on here since. A member that slept while this seat left and came back
+ * still remembers the old removal. When this seat joined does not count: a removed seat
+ * may join again by itself through a member that has not heard of its removal yet.
+ */
+export function removedByPeer(
+  project: Project,
+  selfEnvironmentId: EnvironmentId,
+  peer: MemberRef,
+  removedAt: string | undefined,
+  switchedOnAt: string | undefined,
+): boolean {
+  const listed = new Set((project.workspaceSettings?.logicalProject?.members ?? []).map(keyOf));
+  return (
+    peer.environmentId !== selfEnvironmentId &&
+    listed.has(keyOf(peer)) &&
+    listed.has(keyOf({ environmentId: selfEnvironmentId, projectId: project.id })) &&
+    removalKeepsOut(
+      [{ environmentId: selfEnvironmentId, removedAt }],
+      selfEnvironmentId,
+      switchedOnAt,
+    )
+  );
 }
 
 /**
@@ -348,6 +377,8 @@ export const personalPeerSyncDeps = (
   projects: Pick<ProjectService.ProjectService["Service"], "update">,
   environment: Pick<ServerEnvironment.ServerEnvironment["Service"], "getEnvironmentId">,
   grants?: WorkGrants.WorkGrantsShape,
+  /** When the owner last turned Persi on here; undefined while it is off, null when unreadable. */
+  switchedOnAt: Effect.Effect<string | undefined | null> = Effect.succeed(undefined),
 ) => {
   const unlinkSelf = (project: Project, reason: string) =>
     Effect.gen(function* () {
@@ -449,19 +480,30 @@ export const personalPeerSyncDeps = (
         return { unlinkedSelf, changed: true };
       }),
     /**
-     * A peer refused this seat's call as fenced (1448 AC-07, C1): it no longer lists
-     * this seat (`PERSONAL_SEAT_REMOVED_MESSAGE`), so this seat unlinks itself, or
+     * A peer refused this seat's call as fenced (1448 AC-07, C1): it removed this seat
+     * (`PERSONAL_SEAT_REMOVED_MESSAGE`), so this seat unlinks itself unless its owner
+     * turned Persi on here after `removedAt` (`removedByPeer`), or
      * it left the link (`PERSONAL_SEAT_LEFT_MESSAGE`), so only that peer is dropped.
      * "unlinked" or "dropped" when this seat changed; null when it did nothing.
      */
-    personalPeerFenced: (project: Project, peer: LogicalProjectMember, message: string) =>
+    personalPeerFenced: (
+      project: Project,
+      peer: LogicalProjectMember,
+      message: string,
+      removedAt?: string,
+    ) =>
       Effect.gen(function* () {
-        if (message === PERSONAL_SEAT_REMOVED_MESSAGE)
-          return (yield* unlinkSelf(project, "a peer no longer lists this seat"))
+        const selfEnvironmentId = yield* environment.getEnvironmentId;
+        if (message === PERSONAL_SEAT_REMOVED_MESSAGE) {
+          const on = yield* switchedOnAt;
+          // A lapse pauses: this seat judges the removal once its own setting can be read.
+          if (on === null) return null;
+          if (!removedByPeer(project, selfEnvironmentId, peer, removedAt, on)) return null;
+          return (yield* unlinkSelf(project, "a peer removed this seat"))
             ? ("unlinked" as const)
             : null;
+        }
         if (message !== PERSONAL_SEAT_LEFT_MESSAGE) return null;
-        const selfEnvironmentId = yield* environment.getEnvironmentId;
         const patch = computeLeftPeerPatch(
           project,
           selfEnvironmentId,

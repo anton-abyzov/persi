@@ -12,10 +12,12 @@ import { renamedMemoryName } from "@specweave-studio/shared/personalAssistantMig
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 
 import { unlinkedPersonalIdentity } from "./PersonalPeerSync.ts";
 import { personalLinkIdForAccount } from "./personalLinkId.ts";
 import {
+  linkedTick,
   makeShareSeat,
   type Network,
   pairUp,
@@ -492,6 +494,78 @@ describe("PersonalShare: a machine the owner removed (1448 AC-07)", () => {
       yield* serverRounds(all, 6);
       assert.deepStrictEqual(desktop.members(), ["env-desktop", "env-laptop"]);
       assert.deepStrictEqual(laptop.members(), ["env-desktop", "env-laptop"]);
+    }),
+  );
+});
+
+describe("PersonalShare: a machine that returns to a link of three (1448 AC-07)", () => {
+  const linkedTrio = Effect.gen(function* () {
+    const seats = yield* trio;
+    yield* serverRounds(seats.all, 6);
+    for (const seat of seats.all) assert.lengthOf(seat.members(), 3, seat.label);
+    return seats;
+  });
+
+  it.effect("stays on the link though the third machine still remembers it as removed", () =>
+    Effect.gen(function* () {
+      const { desktop, laptop, tower, all } = yield* linkedTrio;
+      tower.switchOff();
+      yield* tower.unlink;
+      yield* serverRounds(all, 3);
+      assert.notInclude(desktop.members(), "env-tower");
+      assert.notInclude(laptop.members(), "env-tower");
+      // It joins again through Desktop while Laptop sleeps, and calls Laptop as it wakes.
+      laptop.setOnline(false);
+      tower.switchOn([desktop.environmentId], { enabledAt: yield* laterThanNow });
+      yield* TestClock.adjust("1 minute");
+      yield* serverRounds([desktop, tower], 2);
+      assert.lengthOf(tower.members(), 3);
+      assert.notInclude(laptop.members(), "env-tower");
+      laptop.setOnline(true);
+      yield* linkedTick(tower, all);
+      assert.lengthOf(tower.members(), 3, "Laptop's old removal unlinked Tower");
+      yield* serverRounds(all, 6);
+      for (const seat of all) assert.lengthOf(seat.members(), 3, seat.label);
+    }),
+  );
+
+  it.effect("still unlinks itself for good when the third machine really removed it", () =>
+    Effect.gen(function* () {
+      const { desktop, laptop, tower, all } = yield* linkedTrio;
+      // Tower's owner turned Persi on before the removal, as every real switch says when.
+      tower.switchOn([desktop.environmentId, laptop.environmentId], {
+        enabledAt: DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis)),
+      });
+      yield* TestClock.adjust("1 minute");
+      // What `PersonalLinkService.leave` writes on Laptop when its owner removes Tower.
+      const settings = laptop.current().workspaceSettings!;
+      const removedAt = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
+      yield* laptop.projects.update({
+        projectId: laptop.projectId,
+        ownership: {
+          mode: "remove-member",
+          expectedRevision: settings.revision,
+          logicalProject: {
+            ...settings.logicalProject!,
+            members: settings.logicalProject!.members.filter(
+              (member) => member.environmentId !== tower.environmentId,
+            ),
+          },
+          coordinatorBinding: {
+            ...settings.coordinatorBinding!,
+            removedMembers: [
+              { environmentId: tower.environmentId, projectId: tower.projectId, removedAt },
+            ],
+          },
+        },
+      } as never);
+      assert.notInclude(laptop.members(), "env-tower");
+      yield* linkedTick(tower, all);
+      assert.deepStrictEqual(tower.members(), ["env-tower"]);
+      // It may join again through Desktop until Desktop hears of the removal, never for good.
+      yield* serverRounds(all, 4);
+      assert.deepStrictEqual(desktop.members(), ["env-desktop", "env-laptop"]);
+      assert.deepStrictEqual(tower.members(), ["env-tower"]);
     }),
   );
 });

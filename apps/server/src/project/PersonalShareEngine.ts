@@ -140,6 +140,8 @@ export class PersonalShareEngine extends Context.Service<
     readonly candidates: Effect.Effect<ReadonlyArray<EnvironmentId>>;
     /** Whether the owner's switch is on here now; a failed read counts as off. */
     readonly switchOn: Effect.Effect<boolean>;
+    /** When the owner last turned it on here; undefined while it is off, null when unreadable. */
+    readonly switchedOnAt: Effect.Effect<string | undefined | null>;
   }
 >()("specweave-studio/project/PersonalShareEngine") {}
 
@@ -210,6 +212,10 @@ export const makePersonalShareEngine = (deps: PersonalShareEngineDeps) =>
     const switchOn: Effect.Effect<boolean> = deps.settings.pipe(
       Effect.map((current) => current.shared.enabled),
       Effect.orElseSucceed(() => false),
+    );
+    const switchedOnAt: Effect.Effect<string | undefined | null> = deps.settings.pipe(
+      Effect.map((current) => (current.shared.enabled ? current.shared.enabledAt : undefined)),
+      Effect.orElseSucceed(() => null),
     );
     const peerSync = personalPeerSyncDeps(deps.projects, {
       getEnvironmentId: Effect.succeed(self),
@@ -733,7 +739,14 @@ export const makePersonalShareEngine = (deps: PersonalShareEngineDeps) =>
       return [...ids].map((id) => id as EnvironmentId);
     });
 
-    return PersonalShareEngine.of({ answer, exchange, reach, candidates, switchOn });
+    return PersonalShareEngine.of({
+      answer,
+      exchange,
+      reach,
+      candidates,
+      switchOn,
+      switchedOnAt,
+    });
   });
 
 /** The grant this machine issued to `peer`, as the share rule reads it; unreadable is none. */

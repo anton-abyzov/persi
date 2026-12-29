@@ -58,6 +58,7 @@ import { LinkedPeerSyncState } from "./LinkedPeerSyncState.ts";
 import { coordinatorContentDigest, ProjectLink } from "./ProjectLink.ts";
 import { CoordinatorReleaseGuard } from "./ProjectLinkStandby.ts";
 import { ProjectPlanService } from "./ProjectPlanService.ts";
+import { type RemovedMember, removalStands, removalTime } from "./linkMembership.ts";
 import { personalLinkIdForAccount } from "./personalLinkId.ts";
 import {
   noPersonalRemovalNotes,
@@ -201,10 +202,14 @@ export const linkedCopyFor = (
       const access = personalSyncAccess(personalCaller, local, project);
       if (!access.allowed) {
         // A seat removed elsewhere still lists this machine: tell it, so it unlinks itself
-        // (1448 AC-07). Only an own, same-account machine learns this.
+        // (1448 AC-07). Only an own, same-account machine learns this. The time goes with it:
+        // the seat may be back on the link through another member since.
+        const removal =
+          access.reason === "not_member"
+            ? personalSeatRemoval(project, caller.sourceEnvironmentId, forProjectId)
+            : undefined;
         if (
-          access.reason === "not_member" &&
-          personalSeatRemoved(project, caller.sourceEnvironmentId, forProjectId) &&
+          removal !== undefined &&
           personalSyncAccess(
             personalCaller,
             local,
@@ -216,6 +221,7 @@ export const linkedCopyFor = (
             code: "fenced",
             message: PERSONAL_SEAT_REMOVED_MESSAGE,
             check: "project-link",
+            ...(removal.removedAt === undefined ? {} : { removedAt: removal.removedAt }),
           });
         return yield* refuse(
           403,
@@ -317,31 +323,31 @@ const withIdentity = (
   };
 };
 
-const personalSeatRemoved = (
+/**
+ * The removal of the caller's seat this copy remembers that keeps it out longest: one
+ * without a readable time, which no later switch ends (`removalStands` of the share
+ * rule), else the newest. Undefined when there is none, or when this copy linked the
+ * seat again after it (1448 D-08).
+ */
+const personalSeatRemoval = (
   project: Project,
   environmentId: EnvironmentId,
   forProjectId: ProjectId | undefined,
 ) => {
   const binding = project.workspaceSettings?.coordinatorBinding;
-  // A seat linked again after its removal is no longer removed (1448 D-08).
-  const relinkedAfter = (entry: {
-    readonly environmentId: EnvironmentId;
-    readonly projectId: ProjectId;
-    readonly removedAt?: string | undefined;
-  }) =>
-    (binding?.relinkedMembers ?? []).some(
-      (relinked) =>
-        relinked.environmentId === entry.environmentId &&
-        relinked.projectId === entry.projectId &&
-        (entry.removedAt === undefined ||
-          Date.parse(relinked.linkedAt) > Date.parse(entry.removedAt)),
+  const until = (entry: Parameters<typeof removalTime>[0]) => removalTime(entry) || Infinity;
+  return (binding?.removedMembers ?? [])
+    .filter(
+      (entry) =>
+        entry.environmentId === environmentId &&
+        (forProjectId === undefined || entry.projectId === forProjectId) &&
+        removalStands(entry, binding?.relinkedMembers ?? []),
+    )
+    .reduce<RemovedMember | undefined>(
+      (longest, entry) =>
+        longest === undefined || until(entry) > until(longest) ? entry : longest,
+      undefined,
     );
-  return (binding?.removedMembers ?? []).some(
-    (entry) =>
-      entry.environmentId === environmentId &&
-      (forProjectId === undefined || entry.projectId === forProjectId) &&
-      !relinkedAfter(entry),
-  );
 };
 
 /** `project` as if it still listed `environmentId`, to check the rest of the access rule. */

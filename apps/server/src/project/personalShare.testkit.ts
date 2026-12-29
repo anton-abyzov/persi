@@ -313,6 +313,7 @@ export const makeShareSeat = (
             code: error.code,
             message: error.message,
             check: error.check,
+            ...(error.removedAt === undefined ? {} : { removedAt: error.removedAt }),
             uncertain: false,
           })
         : new HandoffPeerError({ code: "failed", message: String(error), uncertain: false });
@@ -609,6 +610,7 @@ export const linkedTick = (seat: ShareSeat, all: ReadonlyArray<ShareSeat>) =>
             code: error.code,
             message: error.message,
             check: error.check,
+            ...(error.removedAt === undefined ? {} : { removedAt: error.removedAt }),
             uncertain: false,
           })
         : new HandoffPeerError({ code: "failed", message: String(error), uncertain: false });
@@ -675,7 +677,7 @@ export const linkedTick = (seat: ShareSeat, all: ReadonlyArray<ShareSeat>) =>
       giveWay: () => Effect.die("no give way for a personal seat"),
       adoptMembers: () => Effect.die("no member lists for a personal seat"),
       addPredecessorMembers: () => Effect.die("no member lists for a personal seat"),
-      ...personalPeerSyncDeps(seat.projects, seat.environment),
+      ...personalPeerSyncDeps(seat.projects, seat.environment, undefined, seat.engine.switchedOnAt),
       personalReach: seat.engine.reach,
       memory: seat.memory,
       plans: {

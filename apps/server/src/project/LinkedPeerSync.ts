@@ -168,6 +168,8 @@ export interface LinkedPeerSyncDeps {
     project: Project,
     peer: LogicalProjectMember,
     message: string,
+    /** When that peer removed this seat, as it says; undefined when it names no time. */
+    removedAt?: string,
   ) => Effect.Effect<"unlinked" | "dropped" | null, unknown>;
   /** Personal seats: whether this machine lets that one sync with it (an own grant here). */
   readonly personalPeerAllowed?: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
@@ -887,7 +889,7 @@ export const makeLinkedPeerSync = (deps: LinkedPeerSyncDeps) =>
         ) {
           // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- the personal hooks fail with whatever ProjectService fails with; each is logged and never rethrown.
           const reaction = yield* deps
-            .personalPeerFenced(project, member, theirs.failure.message)
+            .personalPeerFenced(project, member, theirs.failure.message, theirs.failure.removedAt)
             .pipe(Effect.orElseSucceed(() => null));
           if (reaction !== null) {
             changedThisPass.add(project.id);
@@ -1378,7 +1380,12 @@ export const make = Effect.gen(function* () {
       }).pipe(Effect.andThen(link.supersede(input))),
     adoptMembers: link.adoptMembers,
     addPredecessorMembers: link.addPredecessorMembers,
-    ...personalPeerSyncDeps(projects, environment, yield* WorkGrants.WorkGrants),
+    ...personalPeerSyncDeps(
+      projects,
+      environment,
+      yield* WorkGrants.WorkGrants,
+      share.switchedOnAt,
+    ),
     personalReach: RemovalNotes.reachUnlessRemoved(removals, share.reach),
     personalRemoving: removals.pending,
     personalSwitchOn: share.switchOn,
