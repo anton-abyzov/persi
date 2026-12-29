@@ -10,6 +10,7 @@ import { stepOutOfViewerOverlay } from "../../lib/openInFront";
 import { protectActiveVideo } from "../media/protectVideoSession";
 import { useMediaPreviews } from "./useMediaPreviews";
 
+vi.mock("@tanstack/react-router", () => ({ useParams: () => ({}) }));
 const discard = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
 vi.mock("../../confirmDialog", () => ({ requestConfirmDialog: discard }));
 vi.mock("../ChatView.logic", () => ({ revokeBlobPreviewUrl: vi.fn() }));

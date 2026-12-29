@@ -2649,7 +2649,7 @@ function useChatViewState(props: ChatViewProps) {
     [draftThread, fallbackDraftProject, settings, threadId],
   );
   const isServerThread = serverThread !== null;
-  const { expandedImage, setExpandedImage, closeExpandedImage, dialogs } = useMediaPreviews(
+  const { setExpandedImage, dialogs: mediaDialogs } = useMediaPreviews(
     isServerThread ? routeThreadTarget : null,
   );
   const activeThread = isServerThread ? serverThread : localDraftThread;
@@ -5589,7 +5589,7 @@ function useChatViewState(props: ChatViewProps) {
     environmentId,
     environmentUnavailableSendToastSlotRef,
     environments,
-    expandedImage,
+    mediaDialogs,
     explicitDiffOpenRef,
     feedbackSubmissions,
     feedbackUploading,
@@ -10124,7 +10124,6 @@ function useChatViewActions(
     cancelPositionRestoreRef,
     cancelTimelineLiveFollowForUserNavigation,
     closeAllRightPanelSurfaces,
-    closeExpandedImage,
     closeOtherRightPanelSurfaces,
     closePanelTerminal,
     closePreviewPanel,
@@ -10375,7 +10374,7 @@ export default function ChatView(props: ChatViewProps) {
     environmentById,
     environmentId,
     environmentUnavailableSendToastSlotRef,
-    expandedImage,
+    mediaDialogs,
     explicitDiffOpenRef,
     feedbackUploading,
     feedbackUploadsInFlightRef,
@@ -10736,7 +10735,6 @@ export default function ChatView(props: ChatViewProps) {
     cancelPositionRestoreRef,
     cancelTimelineLiveFollowForUserNavigation,
     closeAllRightPanelSurfaces,
-    closeExpandedImage,
     closeOtherRightPanelSurfaces,
     closePanelTerminal,
     closePreviewPanel,
@@ -17762,7 +17760,7 @@ export default function ChatView(props: ChatViewProps) {
       <LinkPullRequestDialogHost />
       <LinkIncrementDialogHost />
       {claudeShip.dialog}
-      {dialogs}
+      {mediaDialogs}
     </div>
   );
 }

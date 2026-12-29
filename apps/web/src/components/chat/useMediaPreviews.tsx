@@ -49,5 +49,5 @@ export function useMediaPreviews(threadRef: ScopedThreadRef | null) {
       )}
     </>
   );
-  return { expandedImage, setExpandedImage, closeExpandedImage, dialogs };
+  return { setExpandedImage, dialogs };
 }
