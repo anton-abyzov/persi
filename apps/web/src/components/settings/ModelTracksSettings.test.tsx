@@ -78,6 +78,9 @@ vi.mock("../ui/button", () => ({
 }));
 
 import { getLocalePreference, setLocalePreference } from "../../i18n";
+import { Switch } from "../ui/switch";
+import { TooltipPopup } from "../ui/tooltip";
+import { AUTO_REVIEW_COVERAGE_NOTE } from "./slowerWorkNotes";
 import {
   providerBillsPerToken,
   providerUsageReading,
@@ -191,6 +194,18 @@ describe("ModelTracksSettings Review card", () => {
     const rule = renderer!.root.find((node) => node.props["data-review-rule"] !== undefined);
     expect(textOf(rule)).toContain("Work by gpt-6.1-sol");
     expect(textOf(rule)).not.toContain("Work by claude-opus-5-5");
+  });
+
+  it("explains the automatic review switch in a tooltip and to a screen reader", () => {
+    act(() => {
+      renderer = create(<ModelTracksSettings tracks={["review"]} />);
+    });
+    const label = renderer!.root.findByType("label");
+    const note = label.findByType(TooltipPopup).props.children;
+    expect(note).toContain("a model from another family reviews the work in a new thread");
+    expect(note).toContain(AUTO_REVIEW_COVERAGE_NOTE);
+    expect(label.findByType(Switch).props["aria-description"]).toBe(note);
+    expect(label.props.title).toBeUndefined();
   });
 
   it("says why Claude's usage is unknown and checks it again", () => {
