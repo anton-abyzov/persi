@@ -162,24 +162,34 @@ import SWCWire
     var onFinish: (() -> Void)?
     var onStop: (() -> Void)?
     var words: [String] = []
-    func speak(_ text: String) { words.append(text) }
+    var onSpeak: (() -> Void)?
+    func speak(_ text: String) { words.append(text); onSpeak?() }
     func stop() {}
   }
 
-  /// The answer and the timeout come due together: the timer has already woken
-  /// and waits for the main actor when the answer settles the request.
-  @Test func answerThatBeatsAnAlreadyWokenTimerSpeaksOnce() async throws {
+  /// A sleep that has already ended returns normally when cancelled: the timer
+  /// resumes only after the answer has settled the request.
+  @Test func answerThatBeatsAnAlreadyWokenTimerSpeaksOnce() async {
     let local = Speaking()
-    let speaker = ComputerVoiceSpeaker(timeout: .milliseconds(200), makeFallback: { local }) { _ in
-      // Lets the timer start its sleep, then holds the main actor until past the deadline.
-      try? await Task.sleep(for: .milliseconds(20))
-      Self.holdMainActor(for: 0.4)
-      return nil
+    var answer: CheckedContinuation<Data?, Never>?
+    var wake: CheckedContinuation<Void, Never>?
+    var timerEnded = false
+    let speaker = ComputerVoiceSpeaker(makeFallback: { local }) { _ in
+      await withCheckedContinuation { answer = $0 }
+    }
+    speaker.sleepUntil = { _ in
+      await withCheckedContinuation { wake = $0 }
+      timerEnded = true
     }
     speaker.speak("reply")
-    try await Task.sleep(for: .milliseconds(700))
+    while answer == nil || wake == nil { await Task.yield() }
+    await withCheckedContinuation { spoken in
+      local.onSpeak = { local.onSpeak = nil; spoken.resume() }
+      answer?.resume(returning: nil)
+    }
+    wake?.resume()
+    while !timerEnded { await Task.yield() }
+    await Task.yield()
     #expect(local.words == ["reply"])
   }
-
-  private static func holdMainActor(for seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
 }

@@ -14,6 +14,7 @@ public final class ComputerVoiceSpeaker: NSObject, VoiceSpeaking, AVAudioPlayerD
   private var request: UUID?
   private var lookup: Task<Void, Never>?
   private var timer: Task<Void, Never>?
+  var sleepUntil: @MainActor (ContinuousClock.Instant) async throws -> Void = { try await Task.sleep(until: $0, clock: .continuous) }
   var startPlayback: @MainActor (AVAudioPlayer) -> Bool = { $0.play() }
   private var player: AVAudioPlayer?
   private var playingText: String?
@@ -52,8 +53,8 @@ public final class ComputerVoiceSpeaker: NSObject, VoiceSpeaking, AVAudioPlayerD
       }
       speakLocally(text, id: id)
     }
-    timer = Task { [weak self] in
-      do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+    timer = Task { [weak self, sleepUntil] in
+      do { try await sleepUntil(deadline) } catch { return }
       // A sleep that already ended does not throw when cancelled: the answer may have settled this request.
       guard let self, request == id, !Task.isCancelled else { return }
       lookup?.cancel()
