@@ -69,7 +69,7 @@ describe("redactArgv", () => {
     ]);
   });
 
-  it("hides the argument after a secret flag, but not a following flag", () => {
+  it("hides the argument after a secret flag, whatever it looks like", () => {
     assert.deepStrictEqual(
       redactArgv(["gh", "--token", "abc", "--password", "pw", "--api-key", "k", "run"]),
       ["gh", "--token", REDACTED, "--password", REDACTED, "--api-key", REDACTED, "run"],
@@ -77,7 +77,7 @@ describe("redactArgv", () => {
     assert.deepStrictEqual(redactArgv(["tool", "--auth", "--verbose"]), [
       "tool",
       "--auth",
-      "--verbose",
+      REDACTED,
     ]);
     assert.deepStrictEqual(redactArgv(["vitest", "--passWithNoTests", "src/auth"]), [
       "vitest",
@@ -290,6 +290,15 @@ describe("redactArgv", () => {
     [["tool", "--token", "-s3plain"], REDACTED],
     [["tool", "--password", "--aB3plain"], REDACTED],
     [["tool", "--password", "-my plain"], REDACTED],
+    [["tool", "--token", "-p"], REDACTED],
+    [["tool", "--token", "--plain=x"], REDACTED],
+    [["-c", "tool --token --plain run"], `tool --token ${REDACTED} run`],
+    [
+      ["-c", "tool --password -p --token --api-key plain"],
+      `tool --password ${REDACTED} --token ${REDACTED} ${REDACTED}`,
+    ],
+    [["tool", "--token", "--password", "plain"], REDACTED],
+    [["-c", "tool --token && pnpm test"], "tool --token && pnpm test"],
     [["-c", "tool --token -s3plain run"], `tool --token ${REDACTED} run`],
     [["-c", "tool --password '-my plain' run"], `tool --password ${REDACTED} run`],
     [["-c", "tool --token \\\n  plain run"], `tool --token \\\n  ${REDACTED} run`],
@@ -338,10 +347,6 @@ describe("redactArgv", () => {
       ["tool", "--no-auth-check", "pnpm", "test"],
       ["tool", "--skip-auth-tests", "pnpm"],
       ["tool", "--authProvider", "github"],
-      ["tool", "--auth", "-v"],
-      ["tool", "--auth", "--", "pnpm"],
-      ["tool", "--auth", "--maxWorkers=2"],
-      ["tool", "--auth", "--no-file-parallelism"],
       ["docker", "run", "-u", "1000:1000", "img"],
       ["git", "push", "-u", "origin", "HEAD:main"],
       ["vitest", "run", "-t", "auth: rejects expired"],
@@ -349,12 +354,7 @@ describe("redactArgv", () => {
       ["--label", "keyboard: tests"],
     ])
       assert.deepStrictEqual(redactArgv(argv), argv);
-    for (const plain of [
-      "tool --auth -v",
-      "tool --auth -- pnpm",
-      "tool --auth --maxWorkers=2 --no-file-parallelism",
-      "docker run -u 1000:1000 img && git push -u origin HEAD:main",
-    ])
+    for (const plain of ["docker run -u 1000:1000 img && git push -u origin HEAD:main"])
       assert.strictEqual(redactCommandText(plain), plain);
     assert.strictEqual(
       redactCommandText("curl -H Authorization: Bearer plain https://x.dev && pnpm test"),

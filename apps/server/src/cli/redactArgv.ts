@@ -8,7 +8,8 @@
  *   one (`bash -c "GITHUB_TOKEN=... pnpm test"`) or in a URL query;
  * - the argument after a flag such as `--token`, `--password` or `--api-key`,
  *   camelCase ones (`--accessToken`, `--apiKey`) included, and ones with the
- *   word in the middle (`--token-value`), but not `--no-auth`;
+ *   word in the middle (`--token-value`), but not `--no-auth`. It is hidden
+ *   also when it looks like a flag, since many tools take `--token --x` as is;
  * - the value of a header (`-H "X-Api-Key: value"`, `Cookie` too) or JSON field
  *   (`{"token":"value"}`) with such a name, and of a bare `password: value`;
  * - any token that starts with a known secret prefix (`ghp_`, `gho_`, `ghs_`,
@@ -47,14 +48,6 @@ function isSecretFlag(flag: string): boolean {
   if (parts[0] === "no" || parts[0] === "skip") return false;
   return LAST_WORDS.has(parts.at(-1)!) || parts.some((part) => STRONG_WORDS.has(part));
 }
-
-/**
- * What reads as the next flag after a secret one, so the secret flag took no
- * value: `-v`, `--`, `--verbose`, `--maxWorkers=2`. Any other text with a `-`
- * in front, such as `-s3cret`, is the value.
- */
-const NEXT_FLAG = String.raw`(?:-[A-Za-z-]?|--[a-z]+(?:[A-Z][a-z]+)*(?:-[a-z]+)*(?:=\S*)?)(?![^\s"'])`;
-const IS_NEXT_FLAG = new RegExp(`^${NEXT_FLAG}`);
 
 /** `X-Api-Key`, `password`, but not `auth: rejects expired`, a test title. */
 const isSecretLabel = (name: string) => {
@@ -351,10 +344,7 @@ const BARE_FIELD = new RegExp(
   "gi",
 );
 /** `--flag ` before its value, on the next line after a `\` or not; group 1 is the flag. */
-const FLAG = new RegExp(
-  String.raw`(?<![^\s"'])(-{1,2}[A-Za-z][A-Za-z0-9_-]*)(?:\s|\\\r?\n)+(?!${NEXT_FLAG})`,
-  "g",
-);
+const FLAG = new RegExp(String.raw`(?<![^\s"'])(-{1,2}[A-Za-z][A-Za-z0-9_-]*)(?:\s|\\\r?\n)+`, "g");
 /** `-u name:` or `--user=name:` before its password; not `-u 1000:1000`, a user and group. */
 const USER_FLAG =
   /(?<=(?<![^\s"'])(?:-u|--user)[ \t=]{0,8}\\?["']?)(?!\d+:\d+(?![^\s"']))[^\s:"'/\\]*:(?![\s/])/g;
@@ -445,7 +435,7 @@ const SHELL_TEXT_FLAG = /^-[A-Za-z]*c$/;
 export function redactArgv(argv: ReadonlyArray<string>): Array<string> {
   return argv.map((arg, index) => {
     const previous = index > 0 ? argv[index - 1]! : "";
-    if (isSecretFlag(previous) && !IS_NEXT_FLAG.test(arg)) return REDACTED;
+    if (isSecretFlag(previous)) return REDACTED;
     const user = /^(?:-u|--user)$/.test(previous) ? /^([^\s:/]*:)(?!\d+$)./.exec(arg) : null;
     if (user !== null) return `${user[1]}${REDACTED}`;
     const header = WHOLE_HEADER.exec(arg);
