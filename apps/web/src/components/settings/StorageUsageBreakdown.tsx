@@ -1,10 +1,19 @@
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
-import { formatStorageFreeSpace, type StorageHomeUsage } from "@specweave-studio/contracts";
+import {
+  formatStorageFreeSpace,
+  type EnvironmentId,
+  type StorageHomeUsage,
+} from "@specweave-studio/contracts";
 import { Link } from "@tanstack/react-router";
 
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { useCleanOldAppVersions } from "../../lib/oldAppVersions";
+import {
+  describeStorageCleanupFreed,
+  pickStorageCleanupFreed,
+  useStorageCleanupRunFreed,
+} from "../../lib/storageCleanupPlan";
 import { storageReclaimLink, storageReclaimShown } from "../../lib/storageReclaim";
 import { homeUsagePartLabel, oldAppVersionsBytesOf } from "../LowDiskSpaceBanner.logic";
 import { Button } from "../ui/button";
@@ -154,10 +163,32 @@ export function AppFolderUsage() {
               },
             )}
           </span>
+          <StorageCleanupFreedLine environmentId={environmentId} usage={usage} />
         </>
       }
     />
   ));
+}
+
+/**
+ * What cleanup removed in the last 30 days, under the folder size; nothing when
+ * the server sent nothing. A "Clean up now" since this measurement shows its own total.
+ */
+function StorageCleanupFreedLine({
+  environmentId,
+  usage,
+}: {
+  environmentId: EnvironmentId;
+  usage: StorageHomeUsage;
+}) {
+  const tx = useTx();
+  const run = useStorageCleanupRunFreed(environmentId);
+  const line = describeStorageCleanupFreed(pickStorageCleanupFreed(usage, run), tx);
+  return line === null ? null : (
+    <span className="block text-muted-foreground" data-storage-cleanup-freed="">
+      {line}
+    </span>
+  );
 }
 
 /** Shell steps that move the app folder to a roomier volume and leave a link behind. */

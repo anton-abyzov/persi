@@ -324,6 +324,32 @@ it("switches machine-wide removal of resolved chats' worktrees, on by default", 
   });
 });
 
+it("says what each worktree switch removes, without the two rows overlapping", () => {
+  oneMachine();
+  act(() => {
+    renderer = create(<StorageSettingsPanel />);
+  });
+  const description = (title: string) => {
+    const row = renderer.root.find(
+      (node) => typeof node.props.title === "string" && node.props.title === title,
+    );
+    return String(row.props.description);
+  };
+  // The 3-day node_modules removal in chat worktrees stays with the worktree rules.
+  expect(description("Delete worktrees of resolved chats")).toContain(
+    "Dependency installs (node_modules) in worktrees idle for 3 days are removed, even when the chat is still open.",
+  );
+  const idle = description("Remove dependencies and build output of idle worktrees");
+  expect(idle).toBe(
+    "After 3 days without use, removes build output from chat worktrees; dependencies and build output from worktrees no chat records and from worktrees in scratch folders; and dependencies from old chat folders without a worktree and, with Delete merged scratch clones on, from clones in each machine's scratch folder. An install or a build brings them back. Changed, new and tracked files are never touched. Turned off, the worktree rules still remove dependencies from chat worktrees after 3 days, and from finished worktrees no chat records.",
+  );
+  expect(idle).not.toContain("node_modules");
+  // Old folders in a machine's own scratch folder are listed, never deleted automatically.
+  expect(description("Delete old scratch folders")).toContain(
+    "Old folders in a machine's own scratch folder are never deleted automatically either",
+  );
+});
+
 it("leaves the resolved-chats switch out of a project's settings", () => {
   oneMachine();
   state.member = {

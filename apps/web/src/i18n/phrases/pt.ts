@@ -490,8 +490,8 @@ export const pt: PhraseCatalog = {
   "Creates this project's worktrees from the latest matching branch on origin instead of the local branch.":
     "Cria as worktrees deste projeto a partir da branch correspondente mais recente no origin, em vez da branch local.",
   "Current version of the application.": "Versão atual do aplicativo.",
-  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Deleted folders are not copied anywhere.":
-    'Excluir as pastas da pasta temporária que não mudaram por esta quantidade de dias, 14 por padrão. Pastas usadas por uma thread, projeto, sessão de agente, terminal ou processo em execução são sempre mantidas. Uma pasta com mídia, arquivos grandes ou trabalho do Git não salvo nunca é excluída automaticamente. Ela aparece em "Liberar espaço" para você decidir. As pastas excluídas não são copiadas para lugar nenhum.',
+  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
+    'Excluir as pastas da pasta temporária que não mudaram por esta quantidade de dias, 14 por padrão. Pastas usadas por uma thread, projeto, sessão de agente, terminal ou processo em execução são sempre mantidas. Uma pasta com mídia, arquivos grandes ou trabalho do Git não salvo nunca é excluída automaticamente. Ela aparece em "Liberar espaço" para você decidir. As pastas antigas na pasta temporária da própria máquina também nunca são excluídas automaticamente: elas também aparecem ali. As pastas excluídas não são copiadas para lugar nenhum.',
   "Delete inactive rotated log files after this many days. Current logs are kept.":
     "Excluir arquivos de log rotacionados inativos após esta quantidade de dias. Os logs atuais são mantidos.",
   "Delete saved browser captures after this many days. Older capture links will no longer open.":
@@ -6341,4 +6341,25 @@ export const pt: PhraseCatalog = {
   "That machine could not be reached.": "Não foi possível acessar essa máquina.",
   "A different Persi answers at that machine's address.":
     "Outro Persi responde no endereço dessa máquina.",
+  "Remove dependencies and build output of idle worktrees":
+    "Remover dependências e saídas de build de worktrees inativos",
+  "After 3 days without use, removes build output from chat worktrees; dependencies and build output from worktrees no chat records and from worktrees in scratch folders; and dependencies from old chat folders without a worktree and, with Delete merged scratch clones on, from clones in each machine's scratch folder. An install or a build brings them back. Changed, new and tracked files are never touched. Turned off, the worktree rules still remove dependencies from chat worktrees after 3 days, and from finished worktrees no chat records.":
+    "Após 3 dias sem uso, remove as saídas de build dos worktrees de chats; as dependências e saídas de build dos worktrees que nenhum chat registra e dos worktrees em pastas temporárias; e as dependências das pastas antigas de chats sem worktree e, com “Delete merged scratch clones” ativado, dos clones na pasta temporária de cada máquina. Uma instalação ou um build os traz de volta. Arquivos alterados, novos e versionados nunca são tocados. Desativado, as regras de worktrees continuam removendo as dependências dos worktrees de chats após 3 dias, e dos worktrees concluídos que nenhum chat registra.",
+  "Remove idle checks copies and old downloads":
+    "Remover cópias de verificação inativas e downloads antigos",
+  "Checks copies after 14 idle days; old tool versions, update downloads and leftover review folders after 7 days.":
+    "Cópias de verificação após 14 dias inativas; versões antigas de ferramentas, downloads de atualização e pastas de revisão restantes após 7 dias.",
+  "Cleanup removed nothing in the last 30 days.": "A limpeza não removeu nada nos últimos 30 dias.",
+  "Cleanup removed 1 item in the last 30 days. Its size could not be measured.":
+    "A limpeza removeu 1 item nos últimos 30 dias. Não foi possível medir seu tamanho.",
+  "Cleanup removed {count} items in the last 30 days. Their sizes could not be measured.":
+    "A limpeza removeu {count} itens nos últimos 30 dias. Não foi possível medir seus tamanhos.",
+  "Cleanup removed at least {size} in the last 30 days, {count} items. Some sizes could not be measured.":
+    "A limpeza removeu pelo menos {size} nos últimos 30 dias, {count} itens. Alguns tamanhos não puderam ser medidos.",
+  "Cleanup removed {size} in the last 30 days, 1 item.":
+    "A limpeza removeu {size} nos últimos 30 dias, 1 item.",
+  "Cleanup removed {size} in the last 30 days, {count} items.":
+    "A limpeza removeu {size} nos últimos 30 dias, {count} itens.",
+  "This is the apparent size: copies that share disk space count in full, so the disk gained less.":
+    "Este é o tamanho aparente: cópias que compartilham espaço em disco contam integralmente, então o disco ganhou menos.",
 };

@@ -487,8 +487,8 @@ export const ko: PhraseCatalog = {
   "Creates this project's worktrees from the latest matching branch on origin instead of the local branch.":
     "이 프로젝트의 워크트리를 로컬 브랜치 대신 origin의 일치하는 최신 브랜치에서 만듭니다.",
   "Current version of the application.": "애플리케이션의 현재 버전입니다.",
-  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Deleted folders are not copied anywhere.":
-    "임시 폴더에서 이 일수 동안 아무것도 바뀌지 않은 폴더를 삭제합니다. 기본값은 14일입니다. 스레드, 프로젝트, 에이전트 세션, 터미널 또는 실행 중인 프로세스가 사용하는 폴더는 항상 유지됩니다. 미디어, 큰 파일 또는 저장되지 않은 Git 작업이 있는 폴더는 자동으로 삭제되지 않습니다. 'ê³µê° íë³´'에 표시되며 직접 결정할 수 있습니다. 삭제한 폴더는 어디에도 복사되지 않습니다.",
+  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
+    "임시 폴더에서 이 일수 동안 아무것도 바뀌지 않은 폴더를 삭제합니다. 기본값은 14일입니다. 스레드, 프로젝트, 에이전트 세션, 터미널 또는 실행 중인 프로세스가 사용하는 폴더는 항상 유지됩니다. 미디어, 큰 파일 또는 저장되지 않은 Git 작업이 있는 폴더는 자동으로 삭제되지 않습니다. '공간 확보'에 표시되며 직접 결정할 수 있습니다. 기기 자체 임시 폴더의 오래된 폴더도 자동으로 삭제되지 않으며, 마찬가지로 그곳에 표시됩니다. 삭제한 폴더는 어디에도 복사되지 않습니다.",
   "Delete inactive rotated log files after this many days. Current logs are kept.":
     "비활성 순환 로그 파일을 이 일수가 지나면 삭제합니다. 현재 로그는 유지됩니다.",
   "Delete saved browser captures after this many days. Older capture links will no longer open.":
@@ -6274,4 +6274,25 @@ export const ko: PhraseCatalog = {
   "That machine could not be reached.": "그 머신에 연결할 수 없습니다.",
   "A different Persi answers at that machine's address.":
     "그 머신의 주소에서 다른 Persi가 응답합니다.",
+  "Remove dependencies and build output of idle worktrees":
+    "사용하지 않는 worktree의 의존성과 빌드 결과물 제거",
+  "After 3 days without use, removes build output from chat worktrees; dependencies and build output from worktrees no chat records and from worktrees in scratch folders; and dependencies from old chat folders without a worktree and, with Delete merged scratch clones on, from clones in each machine's scratch folder. An install or a build brings them back. Changed, new and tracked files are never touched. Turned off, the worktree rules still remove dependencies from chat worktrees after 3 days, and from finished worktrees no chat records.":
+    '3일 동안 사용하지 않으면 채팅 worktree의 빌드 결과물, 어떤 채팅도 기록하지 않은 worktree와 임시 폴더 안 worktree의 의존성과 빌드 결과물, worktree가 없는 오래된 채팅 폴더의 의존성, 그리고 "Delete merged scratch clones"가 켜져 있으면 각 기기 임시 폴더 안 클론의 의존성을 제거합니다. 설치나 빌드를 하면 다시 생깁니다. 변경된 파일, 새 파일, 추적 중인 파일은 건드리지 않습니다. 꺼도 worktree 규칙에 따라 채팅 worktree의 의존성은 3일 후에 제거되고, 어떤 채팅도 기록하지 않은 완료된 worktree의 의존성도 제거됩니다.',
+  "Remove idle checks copies and old downloads":
+    "사용하지 않는 검사용 복사본과 오래된 다운로드 제거",
+  "Checks copies after 14 idle days; old tool versions, update downloads and leftover review folders after 7 days.":
+    "검사용 복사본은 14일 동안 사용하지 않으면, 오래된 도구 버전, 업데이트 다운로드, 남은 리뷰 폴더는 7일 후에 제거합니다.",
+  "Cleanup removed nothing in the last 30 days.": "지난 30일 동안 정리로 제거된 항목이 없습니다.",
+  "Cleanup removed 1 item in the last 30 days. Its size could not be measured.":
+    "지난 30일 동안 정리로 1개 항목을 제거했습니다. 크기는 측정하지 못했습니다.",
+  "Cleanup removed {count} items in the last 30 days. Their sizes could not be measured.":
+    "지난 30일 동안 정리로 {count}개 항목을 제거했습니다. 크기는 측정하지 못했습니다.",
+  "Cleanup removed at least {size} in the last 30 days, {count} items. Some sizes could not be measured.":
+    "지난 30일 동안 정리로 최소 {size}, {count}개 항목을 제거했습니다. 일부 크기는 측정하지 못했습니다.",
+  "Cleanup removed {size} in the last 30 days, 1 item.":
+    "지난 30일 동안 정리로 {size}, 1개 항목을 제거했습니다.",
+  "Cleanup removed {size} in the last 30 days, {count} items.":
+    "지난 30일 동안 정리로 {size}, {count}개 항목을 제거했습니다.",
+  "This is the apparent size: copies that share disk space count in full, so the disk gained less.":
+    "이는 겉보기 크기입니다. 디스크 공간을 공유하는 복사본은 전체 크기로 계산되므로 실제로 확보된 공간은 더 적습니다.",
 };

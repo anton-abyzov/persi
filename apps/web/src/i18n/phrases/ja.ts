@@ -491,8 +491,8 @@ export const ja: PhraseCatalog = {
   "Creates this project's worktrees from the latest matching branch on origin instead of the local branch.":
     "このプロジェクトのワークツリーを、ローカルブランチではなく origin 上の一致する最新ブランチから作成します。",
   "Current version of the application.": "アプリケーションの現在のバージョンです。",
-  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Deleted folders are not copied anywhere.":
-    "作業用フォルダー内で、この日数のあいだ変更がないフォルダーを削除します。既定は 14 日です。スレッド、プロジェクト、エージェントセッション、ターミナル、実行中のプロセスが使っているフォルダーは常に残ります。メディア、大きなファイル、保存されていない Git の作業を含むフォルダーは自動では削除しません。「空き容量を増やす」に表示されるので、あなたが判断します。削除したフォルダーはどこにもコピーされません。",
+  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
+    "作業用フォルダー内で、この日数のあいだ変更がないフォルダーを削除します。既定は 14 日です。スレッド、プロジェクト、エージェントセッション、ターミナル、実行中のプロセスが使っているフォルダーは常に残ります。メディア、大きなファイル、保存されていない Git の作業を含むフォルダーは自動では削除しません。「空き容量を増やす」に表示されるので、あなたが判断します。各マシン自身の作業用フォルダー内の古いフォルダーも自動では削除せず、同じくそこに表示されます。削除したフォルダーはどこにもコピーされません。",
   "Delete inactive rotated log files after this many days. Current logs are kept.":
     "非アクティブなローテーション済みログを、この日数が過ぎたら削除します。現在のログは残ります。",
   "Delete saved browser captures after this many days. Older capture links will no longer open.":
@@ -6350,4 +6350,26 @@ export const ja: PhraseCatalog = {
   "That machine could not be reached.": "そのマシンに接続できませんでした。",
   "A different Persi answers at that machine's address.":
     "そのマシンのアドレスで別の Persi が応答しています。",
+  "Remove dependencies and build output of idle worktrees":
+    "使われていない worktree の依存関係とビルド出力を削除",
+  "After 3 days without use, removes build output from chat worktrees; dependencies and build output from worktrees no chat records and from worktrees in scratch folders; and dependencies from old chat folders without a worktree and, with Delete merged scratch clones on, from clones in each machine's scratch folder. An install or a build brings them back. Changed, new and tracked files are never touched. Turned off, the worktree rules still remove dependencies from chat worktrees after 3 days, and from finished worktrees no chat records.":
+    "3 日間使われなかった後、チャットの worktree からビルド出力を、どのチャットも記録していない worktree と作業用フォルダー内の worktree から依存関係とビルド出力を、worktree のない古いチャットフォルダーと、「Delete merged scratch clones」がオンのときは各マシンの作業用フォルダー内のクローンから依存関係を削除します。インストールまたはビルドで元に戻ります。変更されたファイル、新しいファイル、追跡中のファイルには触れません。オフにしても、worktree のルールによりチャットの worktree の依存関係は 3 日後に削除され、どのチャットも記録していない完了済みの worktree からも削除されます。",
+  "Remove idle checks copies and old downloads":
+    "使われていないチェック用コピーと古いダウンロードを削除",
+  "Checks copies after 14 idle days; old tool versions, update downloads and leftover review folders after 7 days.":
+    "チェック用コピーは 14 日間使われなかった後、古いツールのバージョン、アップデートのダウンロード、残ったレビュー用フォルダーは 7 日後。",
+  "Cleanup removed nothing in the last 30 days.":
+    "過去 30 日間、クリーンアップで削除されたものはありません。",
+  "Cleanup removed 1 item in the last 30 days. Its size could not be measured.":
+    "過去 30 日間にクリーンアップで 1 件を削除しました。サイズは測定できませんでした。",
+  "Cleanup removed {count} items in the last 30 days. Their sizes could not be measured.":
+    "過去 30 日間にクリーンアップで {count} 件を削除しました。サイズは測定できませんでした。",
+  "Cleanup removed at least {size} in the last 30 days, {count} items. Some sizes could not be measured.":
+    "過去 30 日間にクリーンアップで少なくとも {size}（{count} 件）を削除しました。一部のサイズは測定できませんでした。",
+  "Cleanup removed {size} in the last 30 days, 1 item.":
+    "過去 30 日間にクリーンアップで {size}（1 件）を削除しました。",
+  "Cleanup removed {size} in the last 30 days, {count} items.":
+    "過去 30 日間にクリーンアップで {size}（{count} 件）を削除しました。",
+  "This is the apparent size: copies that share disk space count in full, so the disk gained less.":
+    "これは見かけのサイズです。ディスク領域を共有するコピーは全量で数えられるため、実際に空いた容量はもっと少なくなります。",
 };

@@ -6,12 +6,15 @@ import {
   WS_METHODS,
   WsStorageCleanupRpcGroup,
   type AuthEnvironmentScope,
+  type StorageCleanupFreed,
   type StorageCleanupPlan,
   type StorageReclaim,
+  StorageCleanupRunResult,
 } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as RpcTest from "effect/rpc/RpcTest";
+import * as Schema from "effect/Schema";
 
 import * as Authorization from "./auth/RpcAuthorization.ts";
 import { rpcInstrumentationLayer } from "./observability/RpcInstrumentation.ts";
@@ -74,7 +77,17 @@ const RECLAIM: StorageReclaim = {
   ],
 };
 
+const FREED: StorageCleanupFreed = {
+  days: 30,
+  apparentBytes: 2_400_000_000,
+  removed: 5,
+  unmeasured: 1,
+  rules: [{ rule: "idle-dependencies", apparentBytes: 2_400_000_000, removed: 5, unmeasured: 1 }],
+};
+
 /** A cleanup service that records each call instead of touching any folder. */
+const decodeRunResult = Schema.decodeUnknownSync(StorageCleanupRunResult);
+
 const fakeCleanup = () => {
   const calls: Array<string> = [];
   const layer = Layer.succeed(StorageCleanupService, {
@@ -91,6 +104,7 @@ const fakeCleanup = () => {
         removed: [PLAN.items[0]!.path, PLAN.items[2]!.path],
         removedBytes: 1_312_000_000,
         plan: { ...PLAN, items: [PLAN.items[1]!], removableBytes: 0 },
+        freed: FREED,
       };
     }),
     reclaim: Effect.sync(() => {
@@ -169,3 +183,15 @@ it.effect("answers the Reclaim view and passes a run's category and offer to the
     ]);
   }).pipe(Effect.scoped),
 );
+
+it("drops a freed total this build cannot read, never the run result", () => {
+  const unreadable = { ...FREED, apparentBytes: "lots" };
+  const run = decodeRunResult({
+    removed: ["/data/a"],
+    removedBytes: 1,
+    plan: PLAN,
+    freed: unreadable,
+  });
+  expect(run.removed).toEqual(["/data/a"]);
+  expect(run.freed).toBeUndefined();
+});

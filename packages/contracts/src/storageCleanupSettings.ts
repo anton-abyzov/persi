@@ -66,6 +66,28 @@ export const StorageCleanupSettings = Schema.Struct({
    */
   removeResolvedWorktrees: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /**
+   * After three days without use, remove what an install or a build writes
+   * again: generated output (`dist`, `.next`, `.turbo` and the like) from chat
+   * worktrees; dependency installs (`node_modules`) and generated output from
+   * worktrees no chat records and from worktrees in scratch folders; and
+   * dependency installs from clones in each machine's scratch folder (also
+   * under `removeMergedClones`) and from old chat folders without a worktree.
+   * Without use means no run, question, approval, background task or queued
+   * turn, no process or open file, no change to the Git index, HEAD or a
+   * changed file, and no install or build in those folders. Tracked files,
+   * untracked files and `build/` or `out/` folders are never touched. Off, none
+   * of these run; the `node_modules` of chat worktrees idle for three days
+   * still go under the worktree rules. On by default (`specweave-studio
+   * storage idle` shows the plan).
+   */
+  removeIdleRebuildable: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /**
+   * Remove data the app can make again once nothing uses it: checks copies
+   * idle for 14 days, and tool versions, update downloads and leftover review
+   * folders older than 7 days. On by default.
+   */
+  removeIdleAppData: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /**
    * Warn when the app's home folder passes this many gigabytes. Null turns the
    * warning off; the size is still measured and shown in Storage settings.
    */
@@ -108,6 +130,8 @@ export const StorageCleanupSettingsPatch = Schema.Struct({
   scratchAfterDays: Schema.optionalKey(ScratchRetentionDays),
   removeMergedClones: Schema.optionalKey(Schema.Boolean),
   removeResolvedWorktrees: Schema.optionalKey(Schema.Boolean),
+  removeIdleRebuildable: Schema.optionalKey(Schema.Boolean),
+  removeIdleAppData: Schema.optionalKey(Schema.Boolean),
   homeSizeWarningGb: Schema.optionalKey(HomeSizeWarningGb),
   deletedThreadHistoryAfterDays: Schema.optionalKey(StorageRetentionDays),
   archivedThreadHistoryAfterDays: Schema.optionalKey(StorageRetentionDays),

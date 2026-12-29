@@ -480,8 +480,8 @@ export const zh: PhraseCatalog = {
   "Creates this project's worktrees from the latest matching branch on origin instead of the local branch.":
     "从 origin 上最新的匹配分支创建此项目的工作树，而不是从本地分支创建。",
   "Current version of the application.": "应用的当前版本。",
-  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Deleted folders are not copied anywhere.":
-    "删除临时文件夹中这么多天未变动的文件夹，默认 14 天。会话、项目、智能体会话、终端或运行中的进程正在使用的文件夹始终保留。包含媒体、大文件或未保存 Git 工作的文件夹永远不会被自动删除，而是列在“释放空间”下由你决定。删除的文件夹不会被复制到任何地方。",
+  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
+    "删除临时文件夹中这么多天未变动的文件夹，默认 14 天。会话、项目、智能体会话、终端或运行中的进程正在使用的文件夹始终保留。包含媒体、大文件或未保存 Git 工作的文件夹永远不会被自动删除，而是列在“释放空间”下由你决定。机器自己的临时文件夹中的旧文件夹同样永远不会被自动删除，也会列在那里。删除的文件夹不会被复制到任何地方。",
   "Delete inactive rotated log files after this many days. Current logs are kept.":
     "这么多天后删除不活跃的轮转日志文件。当前日志会保留。",
   "Delete saved browser captures after this many days. Older capture links will no longer open.":
@@ -6078,4 +6078,22 @@ export const zh: PhraseCatalog = {
   "That machine could not be reached.": "无法连接到那台机器。",
   "A different Persi answers at that machine's address.":
     "在那台机器的地址上响应的是另一个 Persi。",
+  "Remove dependencies and build output of idle worktrees": "删除闲置 worktree 的依赖和构建输出",
+  "After 3 days without use, removes build output from chat worktrees; dependencies and build output from worktrees no chat records and from worktrees in scratch folders; and dependencies from old chat folders without a worktree and, with Delete merged scratch clones on, from clones in each machine's scratch folder. An install or a build brings them back. Changed, new and tracked files are never touched. Turned off, the worktree rules still remove dependencies from chat worktrees after 3 days, and from finished worktrees no chat records.":
+    "闲置 3 天后，删除聊天 worktree 中的构建输出；没有聊天记录的 worktree 和临时文件夹中 worktree 的依赖和构建输出；以及没有 worktree 的旧聊天文件夹中的依赖，并在开启“Delete merged scratch clones”时删除每台机器临时文件夹中克隆的依赖。安装或构建会让它们回来。已修改、新建和已跟踪的文件绝不会被触碰。关闭后，worktree 规则仍会在 3 天后删除聊天 worktree 中的依赖，以及没有聊天记录的已完成 worktree 中的依赖。",
+  "Remove idle checks copies and old downloads": "删除闲置的检查副本和旧下载",
+  "Checks copies after 14 idle days; old tool versions, update downloads and leftover review folders after 7 days.":
+    "检查副本闲置 14 天后删除；旧工具版本、更新下载和遗留的审查文件夹 7 天后删除。",
+  "Cleanup removed nothing in the last 30 days.": "过去 30 天内清理没有删除任何内容。",
+  "Cleanup removed 1 item in the last 30 days. Its size could not be measured.":
+    "过去 30 天内清理删除了 1 项。其大小无法测量。",
+  "Cleanup removed {count} items in the last 30 days. Their sizes could not be measured.":
+    "过去 30 天内清理删除了 {count} 项。其大小无法测量。",
+  "Cleanup removed at least {size} in the last 30 days, {count} items. Some sizes could not be measured.":
+    "过去 30 天内清理删除了至少 {size}，共 {count} 项。部分大小无法测量。",
+  "Cleanup removed {size} in the last 30 days, 1 item.": "过去 30 天内清理删除了 {size}，共 1 项。",
+  "Cleanup removed {size} in the last 30 days, {count} items.":
+    "过去 30 天内清理删除了 {size}，共 {count} 项。",
+  "This is the apparent size: copies that share disk space count in full, so the disk gained less.":
+    "这是表观大小：共享磁盘空间的副本按完整大小计算，因此磁盘实际腾出的空间更少。",
 };

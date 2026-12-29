@@ -490,8 +490,8 @@ export const fr: PhraseCatalog = {
   "Creates this project's worktrees from the latest matching branch on origin instead of the local branch.":
     "Crée les worktrees de ce projet à partir de la dernière branche correspondante sur origin plutôt que de la branche locale.",
   "Current version of the application.": "Version actuelle de l’application.",
-  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Deleted folders are not copied anywhere.":
-    "Supprimer les dossiers du dossier temporaire dans lesquels rien n’a changé depuis ce nombre de jours, 14 par défaut. Les dossiers utilisés par un fil, un projet, une session d’agent, un terminal ou un processus en cours sont toujours conservés. Un dossier contenant des médias, de gros fichiers ou du travail Git non sauvegardé n’est jamais supprimé automatiquement. Il apparaît sous « Libérer de l’espace » pour que vous décidiez. Les dossiers supprimés ne sont copiés nulle part.",
+  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
+    "Supprimer les dossiers du dossier temporaire dans lesquels rien n’a changé depuis ce nombre de jours, 14 par défaut. Les dossiers utilisés par un fil, un projet, une session d’agent, un terminal ou un processus en cours sont toujours conservés. Un dossier contenant des médias, de gros fichiers ou du travail Git non sauvegardé n’est jamais supprimé automatiquement. Il apparaît sous « Libérer de l’espace » pour que vous décidiez. Les anciens dossiers du dossier temporaire propre à une machine ne sont jamais supprimés automatiquement non plus : ils y apparaissent aussi. Les dossiers supprimés ne sont copiés nulle part.",
   "Delete inactive rotated log files after this many days. Current logs are kept.":
     "Supprimer les journaux archivés inactifs après ce nombre de jours. Les journaux actuels sont conservés.",
   "Delete saved browser captures after this many days. Older capture links will no longer open.":
@@ -6399,4 +6399,26 @@ export const fr: PhraseCatalog = {
   "That machine could not be reached.": "Impossible de joindre l’autre machine.",
   "A different Persi answers at that machine's address.":
     "Un autre Persi répond à l’adresse de l’autre machine.",
+  "Remove dependencies and build output of idle worktrees":
+    "Supprimer les dépendances et les sorties de build des worktrees inactifs",
+  "After 3 days without use, removes build output from chat worktrees; dependencies and build output from worktrees no chat records and from worktrees in scratch folders; and dependencies from old chat folders without a worktree and, with Delete merged scratch clones on, from clones in each machine's scratch folder. An install or a build brings them back. Changed, new and tracked files are never touched. Turned off, the worktree rules still remove dependencies from chat worktrees after 3 days, and from finished worktrees no chat records.":
+    "Après 3 jours sans utilisation, supprime les sorties de build des worktrees de discussions ; les dépendances et les sorties de build des worktrees qu’aucune discussion n’enregistre et des worktrees dans les dossiers temporaires ; et les dépendances des anciens dossiers de discussion sans worktree et, avec « Delete merged scratch clones » activé, des clones dans le dossier temporaire de chaque machine. Une installation ou un build les recrée. Les fichiers modifiés, nouveaux et suivis ne sont jamais touchés. Désactivé, les règles des worktrees suppriment toujours les dépendances des worktrees de discussions après 3 jours, et des worktrees terminés qu’aucune discussion n’enregistre.",
+  "Remove idle checks copies and old downloads":
+    "Supprimer les copies de vérification inactives et les anciens téléchargements",
+  "Checks copies after 14 idle days; old tool versions, update downloads and leftover review folders after 7 days.":
+    "Copies de vérification après 14 jours inactives ; anciennes versions d’outils, téléchargements de mises à jour et dossiers de revue restants après 7 jours.",
+  "Cleanup removed nothing in the last 30 days.":
+    "Le nettoyage n’a rien supprimé ces 30 derniers jours.",
+  "Cleanup removed 1 item in the last 30 days. Its size could not be measured.":
+    "Le nettoyage a supprimé 1 élément ces 30 derniers jours. Sa taille n’a pas pu être mesurée.",
+  "Cleanup removed {count} items in the last 30 days. Their sizes could not be measured.":
+    "Le nettoyage a supprimé {count} éléments ces 30 derniers jours. Leurs tailles n’ont pas pu être mesurées.",
+  "Cleanup removed at least {size} in the last 30 days, {count} items. Some sizes could not be measured.":
+    "Le nettoyage a supprimé au moins {size} ces 30 derniers jours, {count} éléments. Certaines tailles n’ont pas pu être mesurées.",
+  "Cleanup removed {size} in the last 30 days, 1 item.":
+    "Le nettoyage a supprimé {size} ces 30 derniers jours, 1 élément.",
+  "Cleanup removed {size} in the last 30 days, {count} items.":
+    "Le nettoyage a supprimé {size} ces 30 derniers jours, {count} éléments.",
+  "This is the apparent size: copies that share disk space count in full, so the disk gained less.":
+    "C’est la taille apparente : les copies qui partagent l’espace disque comptent en entier, le disque a donc gagné moins.",
 };
