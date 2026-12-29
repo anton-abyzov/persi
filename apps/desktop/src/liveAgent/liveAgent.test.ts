@@ -8642,7 +8642,11 @@ describe("a session on this Mac", () => {
       expect(spawn).not.toHaveBeenCalled();
       expect(notify).not.toHaveBeenCalled();
     };
-    const named = { controls: "live_control_on", display: "project_call_on", jarvis2: "jarvis2_on" };
+    const named = {
+      controls: "live_control_on",
+      display: "project_call_on",
+      jarvis2: "jarvis2_on",
+    };
     for (const kind of ["controls", "display", "jarvis2"] as const) {
       expect(liveControlGate.begin(kind)).toBe(true);
       try {
@@ -12842,6 +12846,53 @@ describe("opening by name and the progress rule (t80)", () => {
     ["Passwords", "com.apple.Passwords", ["reset my password on this site"], false],
     ["1Password", "com.1password.1password", ["bring me 1Password"], true],
     ["1Password", "com.1password.1password", ["show my password manager"], true],
+    // The wake name addresses Jarvis; it never asks for Persi (2077 closing review).
+    ["Persi", "com.specweave.studio", ["Hey Persi, summarize this email"], false],
+    ["Persi", "com.specweave.studio", ["Persi, click the reply button"], false],
+    ["Persi", "com.specweave.studio", ["Persi Jarvis, what is the total?"], false],
+    ["Persi", "com.specweave.studio", ["Hey Percy, read this page"], false],
+    ["Persi", "com.specweave.studio", ["Hey Persi, open Persi"], true],
+    // Plain words that also name things in pages and apps.
+    [
+      "System Settings",
+      "com.apple.systempreferences",
+      ["click the settings icon on this page"],
+      false,
+    ],
+    [
+      "System Settings",
+      "com.apple.systempreferences",
+      ["change my notification preferences in Gmail"],
+      false,
+    ],
+    ["System Settings", "com.apple.systempreferences", ["open settings"], true],
+    ["System Settings", "com.apple.systempreferences", ["open System Settings"], true],
+    ["Terminal", "com.apple.Terminal", ["read the shell script on this page"], false],
+    ["Terminal", "com.apple.Terminal", ["find pictures of a sea shell"], false],
+    ["Passwords", "com.apple.Passwords", ["click the Passwords tab in Chrome"], false],
+    ["Passwords", "com.apple.Passwords", ["open Passwords"], true],
+    [
+      "System Settings",
+      "com.apple.systempreferences",
+      ["open that link", "go to account settings in Chrome"],
+      false,
+    ],
+    [
+      "1Password",
+      "com.1password.1password",
+      ["open that link", "find the article about 1Password"],
+      false,
+    ],
+    // Refusals across a list, with a hyphenated word, or after the name.
+    ["Terminal", "com.apple.Terminal", ["don't open Safari and Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["don't open Persi and Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["don't open the built-in Terminal"], false],
+    ["1Password", "com.1password.1password", ["don't open a third-party password manager"], false],
+    ["Terminal", "com.apple.Terminal", ["use Safari instead of Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["check everything except Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["use Safari rather than Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["keep Terminal closed"], false],
+    ["Terminal", "com.apple.Terminal", ["don't open Safari, then open Terminal"], true],
   ] as const)("asks for %s (%s) in %j: %s", (label, name, said, asked) => {
     const step = {
       command: { verb: "open", name },
@@ -12851,6 +12902,31 @@ describe("opening by name and the progress rule (t80)", () => {
       label,
     };
     expect(asksForGuarded(said, step as never)).toBe(asked);
+  });
+
+  it.each([
+    ["the screen could have asked for it", "summarise this email"],
+    ["the person refused it", "list my files, don't open Warp"],
+  ])("never asks which protected app to open from a planner tie: %s", async (_why, words) => {
+    const r = guardedRig({
+      turns: [stream('open "Warp"\n'), stream('say "Here it is."\ndone\n')],
+      answers: {
+        apps: () => ({
+          generation: 1,
+          apps: [
+            ...INDEX,
+            { bundleId: "dev.warp.Warp-Stable", names: ["Warp Stable"], running: false },
+            { bundleId: "dev.warp.Warp-Preview", names: ["Warp Preview"], running: false },
+          ],
+        }),
+      },
+    });
+    r.typed(words);
+    r.advance(400);
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.acts()).toEqual([]);
+    expect(r.says().join(" ")).not.toContain("Which one");
+    expect(r.turnRequests[1]?.feedback).toContain("opens only when the person names it");
   });
 
   it("opens the protected app a slip of speech names, through the planner", async () => {

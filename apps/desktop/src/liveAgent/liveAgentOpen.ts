@@ -215,15 +215,29 @@ function guardedKind(bundleId: string): NonNullable<OpenResolved["guarded"]> {
 const GUARDED_WORDS: Readonly<Record<NonNullable<OpenResolved["guarded"]>, RegExp>> = {
   persi: /^persi$/i,
   terminal: /^(?:terminal|command line|shell)$/i,
-  settings: /^(?:settings|preferences)$/i,
+  settings: /^(?:settings|preferences|system settings|system preferences|mac settings)$/i,
   passwords: /^(?:passwords|password (?:manager|app|vault)|keychain)$/i,
 };
+/**
+ * Plain words that also name things inside apps and pages ("the settings icon", "a shell script",
+ * "the Passwords tab"). They ask for the app only as the whole object of an open: "open settings".
+ */
+const GENERIC_WORDS = /^(?:settings|preferences|shell|passwords)$/i;
+const OPENS_RIGHT_BEFORE =
+  /(?:^|\s)(?:open|launch|start|find|bring up|pull up|switch to|go to|get me|take me|bring me|show me|need|want)(?: to)?(?: (?:the|my|a|your))?$/i;
+const ARTICLE = /^(?:the|my|a|your)$/i;
+const NOTHING_AFTER = /^(?:(?:app|application|please|now|again|for me)\s*)*$/i;
 /** "Don't open Terminal", "not Terminal": the words right before the name refuse it. */
 const REFUSES_NEXT =
-  /\b(?:(?:don['’]?t|do not|not to|never|without|avoid|skip)(?: [\p{L}\p{N}'’]+){0,5}|(?:no|not)(?: [\p{L}\p{N}'’]+)?) ?$/iu;
+  /\b(?:(?:don['’]?t|do not|not to|never|without|avoid|skip|except|instead of|rather than|other than|but not)(?: [\p{L}\p{N}'’-]+){0,5}|(?:no|not)(?: [\p{L}\p{N}'’-]+)?) ?$/iu;
+/** "Keep Terminal closed", "leave the password manager alone": the words after refuse it. */
+const REFUSES_AFTER = /^(?:closed|shut|alone|out of (?:it|this))\b/i;
+/** A refusal word anywhere in a clause, carried to the next clause of a list: "don't open Safari and Terminal". */
+const REFUSAL_WORD =
+  /\b(?:don['’]?t|do not|not|never|without|avoid|skip|except|instead of|rather than|other than)\b/i;
 /** Words that carry on an open that did not work: "it's there, use Spotlight", "try again". */
 const CARRIES_ON_OPEN =
-  /\b(?:spotlight|launchpad|try again|it['’]?s (?:there|installed)|it is (?:there|installed)|(?:open|launch|find|start) (?:it|that|this|(?:the|that|this) app))\b/i;
+  /\b(?:spotlight|launchpad|try again|it['’]?s (?:there|installed)|it is (?:there|installed)|(?:open|launch|find|start) (?:it|that|this|(?:the|that|this) app)(?=\s*(?:$|[,.;:!?]|please\b|again\b|now\b)))/i;
 const ASKS_TO_OPEN = /\b(?:open|launch|start|find|bring up|pull up|switch to|go to|get me)\b/i;
 
 /**
@@ -231,12 +245,20 @@ const ASKS_TO_OPEN = /\b(?:open|launch|start|find|bring up|pull up|switch to|go 
  * kind, never by a word that only sounds like it ("item" is not iTerm). A planner line alone never
  * opens one, because text on the screen could have written it. `said` is this request and then the
  * ones before it, newest first. The one before counts only when it asked to open the app and this
- * one carries that on.
+ * one carries that on. The wake name ("Hey Persi,") is an address, never a request for Persi.
  */
 export function asksForGuarded(said: readonly string[], step: OpenStepPlan): boolean {
   if (step.command.verb !== "open") return false;
-  const bundleId = step.command.name;
-  const entry: AppEntry = { bundleId, names: [step.label], running: false };
+  return asksForGuardedApp(said, step.command.name, step.label);
+}
+
+/** {@link asksForGuarded} for one app by its bundle id and name, as in a tie question. */
+export function asksForGuardedApp(
+  said: readonly string[],
+  bundleId: string,
+  label: string,
+): boolean {
+  const entry: AppEntry = { bundleId, names: [label], running: false };
   const kind = GUARDED_WORDS[guardedKind(bundleId)];
   const names = (words: string) => {
     if (kind.test(words)) return true;
@@ -246,16 +268,50 @@ export function asksForGuarded(said: readonly string[], step: OpenStepPlan): boo
   /** Null when the words do not name the app; false as soon as they refuse it. */
   const asked = (text: string): boolean | null => {
     let found: boolean | null = null;
-    for (const clause of text.split(/[,.;:!?\r\n]+|\b(?:and|but|so|then)\b/i)) {
+    let refusing = false;
+    // Separators are kept so a refusal carries across "and", "or" and commas, never across "but".
+    const parts = withoutFillers(text).text.split(
+      /([,;:\r\n]+|[.!?]+|\b(?:and|or|nor|but|so|then)\b)/i,
+    );
+    for (let i = 0; i < parts.length; i += 2) {
+      const clause = parts[i] ?? "";
+      const joint = (parts[i - 1] ?? "").trim().toLowerCase();
+      if (i > 0 && !/^(?:,+|and|or|nor)$/.test(joint)) refusing = false;
       const words = clause.trim().split(/\s+/).filter(Boolean).slice(0, 60);
+      const ownVerb = ASKS_TO_OPEN.test(clause) || REFUSAL_WORD.test(clause);
       for (let at = 0; at < words.length; at++) {
-        const named = [1, 2, 3].some(
-          (size) => at + size <= words.length && names(words.slice(at, at + size).join(" ")),
+        const size = [3, 2, 1].find(
+          (n) => at + n <= words.length && names(words.slice(at, at + n).join(" ")),
         );
-        if (!named) continue;
-        if (REFUSES_NEXT.test(words.slice(0, at).join(" "))) return false;
+        if (size === undefined) continue;
+        const prefix = words.slice(0, at).join(" ");
+        const rest = words.slice(at + size).join(" ");
+        if (REFUSES_NEXT.test(prefix) || REFUSES_AFTER.test(rest)) return false;
+        if (refusing && !ownVerb) return false;
+        // A plain word ("settings", "Passwords") counts only as the whole object of an open.
+        const phrase = words.slice(at, at + size);
+        const specific = phrase.filter((word) => !ARTICLE.test(word));
+        const plain = specific.findIndex((word) =>
+          GENERIC_WORDS.test(word.replace(/[^\p{L}]/gu, "")),
+        );
+        if (
+          plain >= 0 &&
+          !(
+            specific.length > 1 &&
+            kind.test(specific.join(" ")) &&
+            !GENERIC_WORDS.test(specific.join(" "))
+          )
+        ) {
+          const g = at + phrase.indexOf(specific[plain]!);
+          const opens =
+            OPENS_RIGHT_BEFORE.test(words.slice(0, g).join(" ")) &&
+            NOTHING_AFTER.test(words.slice(g + 1).join(" "));
+          if (!opens) continue;
+        }
         found = true;
       }
+      if (REFUSAL_WORD.test(clause)) refusing = true;
+      else if (ASKS_TO_OPEN.test(clause)) refusing = false;
     }
     return found;
   };
