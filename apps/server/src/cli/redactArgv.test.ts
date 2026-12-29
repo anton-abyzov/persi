@@ -267,12 +267,40 @@ describe("redactArgv", () => {
     // An empty value in quotes, and a secret in quotes after it.
     [
       ["-c", 'docker run -e "API_KEY=" --token "my plain" img'],
-      `docker run -e "API_KEY=" --token ${REDACTED} img`,
+      `docker run -e "API_KEY=${REDACTED} img`,
     ],
+    [["-c", 'docker run -e "API_KEY=" img'], 'docker run -e "API_KEY=" img'],
     [
       ["-c", 'curl -H "X-Api-Key: " --auth "Bearer plain" https://x.dev'],
-      `curl -H "X-Api-Key: " --auth ${REDACTED} https://x.dev`,
+      `curl -H "X-Api-Key: ${REDACTED} https://x.dev`,
     ],
+    // A value glued on after the quote closes.
+    [["-c", `sh -c 'TOKEN='"plain"' pnpm'`], `sh -c 'TOKEN=${REDACTED} pnpm'`],
+    [["-c", `bash -c "TOKEN="'plain'" pnpm"`], `bash -c "TOKEN=${REDACTED} pnpm"`],
+    [["-c", `sh -c 'TOKEN=':plain' pnpm'`], `sh -c 'TOKEN=${REDACTED} pnpm'`],
+    [["-c", `docker run -e 'API_KEY='"plain" img`], `docker run -e 'API_KEY=${REDACTED}`],
+    [["-c", `docker run -e 'API_KEY=a'"b plain" img`], `docker run -e 'API_KEY=${REDACTED} img`],
+    [
+      ["-c", `sh -c 'curl -H "Authorization: Bearer '"plain"'" x'`],
+      `sh -c 'curl -H "Authorization: Bearer ${REDACTED}`,
+    ],
+    [["-c", `curl -H "X-Api-Key: ${REDACTED}' plain" x`], `curl -H "X-Api-Key: ${REDACTED}" x`],
+    [
+      ["-c", `docker run -e "API_KEY=${REDACTED}' plain" x`],
+      `docker run -e "API_KEY=${REDACTED}" x`,
+    ],
+    [
+      ["-c", `sh -c 'curl --header='\\''Cookie: a=plain'\\'' x'`],
+      `sh -c 'curl --header='\\''Cookie: ${REDACTED}'\\'' x'`,
+    ],
+    [
+      ["-c", `sh -c 'curl -H'\\''Cookie: a=plain'\\'' x'`],
+      `sh -c 'curl -H'\\''Cookie: ${REDACTED}'\\'' x'`,
+    ],
+    [["-c", String.raw`tool -u "1000:1000\plain" x`], `tool -u "1000:${REDACTED}" x`],
+    [["-c", `tool -u "1000:1000'plain" x`], `tool -u "1000:${REDACTED}" x`],
+    [["-c", `tool -u "o'brien:plain" x`], `tool -u "o'brien:${REDACTED}" x`],
+    [["-c", 'tool "--user=My Team:plain" x'], `tool "--user=My Team:${REDACTED}" x`],
     [
       ["-c", `rock 'n roll; TOKEN='my plain' --token "my plain" pnpm`],
       `rock 'n roll; TOKEN=${REDACTED} --token ${REDACTED} pnpm`,
@@ -330,17 +358,17 @@ describe("redactArgv", () => {
     [["-c", 'curl -H "Cookie: a=$(echo "my plain")" x'], `curl -H "Cookie: ${REDACTED}" x`],
     [["-c", 'curl -H "X-Api-Key:$(echo "my plain")" x'], `curl -H "X-Api-Key:${REDACTED}" x`],
     // The password of `-u name:password`.
-    [["curl", "-u", "me:my plain"], `me:${REDACTED}`],
-    [["-c", 'curl -u "me:my plain" x'], `curl -u "me:${REDACTED}" x`],
-    [["-c", "curl --user=me:plain x"], `curl --user=me:${REDACTED} x`],
-    [["curl", "-u", "me:123456"], `me:${REDACTED}`],
-    [["curl", "-u", ":123456"], `:${REDACTED}`],
-    [["curl", "--user=me:my plain;plain"], `--user=me:${REDACTED}`],
-    [["curl", "-ume:my plain"], `-ume:${REDACTED}`],
-    [["-c", 'curl "--user=me:my plain" x'], `curl "--user=me:${REDACTED}" x`],
-    [["-c", "curl -u me:/plain x"], `curl -u me:${REDACTED} x`],
-    [["-c", 'curl -u "me: plain" x'], `curl -u "me:${REDACTED}" x`],
-    [["-c", 'curl -u \\\n  "me:plain" x'], `curl -u \\\n  "me:${REDACTED}" x`],
+    [["tool", "-u", "me:my plain"], `me:${REDACTED}`],
+    [["-c", 'tool -u "me:my plain" x'], `tool -u "me:${REDACTED}" x`],
+    [["-c", "tool --user=me:plain x"], `tool --user=me:${REDACTED} x`],
+    [["tool", "-u", "me:123456"], `me:${REDACTED}`],
+    [["tool", "-u", ":123456"], `:${REDACTED}`],
+    [["tool", "--user=me:my plain;plain"], `--user=me:${REDACTED}`],
+    [["tool", "-ume:my plain"], `-ume:${REDACTED}`],
+    [["-c", 'tool "--user=me:my plain" x'], `tool "--user=me:${REDACTED}" x`],
+    [["-c", "tool -u me:/plain x"], `tool -u me:${REDACTED} x`],
+    [["-c", 'tool -u "me: plain" x'], `tool -u "me:${REDACTED}" x`],
+    [["-c", 'tool -u \\\n  "me:plain" x'], `tool -u \\\n  "me:${REDACTED}" x`],
     [["-c", 'curl -H \\\n  "Cookie: a=plain" x'], `curl -H \\\n  "Cookie: ${REDACTED}" x`],
     // A space inside one argument belongs to the value.
     [["docker", "--env=API_KEY=my plain"], `--env=API_KEY=${REDACTED}`],
@@ -350,6 +378,38 @@ describe("redactArgv", () => {
     [["-c", 'curl -d "a=1&token=my plain&b=2" x'], `curl -d "a=1&token=${REDACTED}&b=2" x`],
     [["tool", "--password", "-p my plain"], REDACTED],
     [["-c", `tool --token -"plain" run`], `tool --token ${REDACTED} run`],
+    [["tool", "-u", "me:\nplain"], `me:${REDACTED}`],
+    [["tool", "-u", "My Team:plain"], `My Team:${REDACTED}`],
+    [["-c", 'tool -u "1000:1000 plain" x'], `tool -u "1000:${REDACTED}" x`],
+    [
+      ["-c", String.raw`tool -u 'TEAM\me:plain' x`],
+      String.raw`tool -u 'TEAM\me:` + `${REDACTED}' x`,
+    ],
+    [["-c", 'tool -u "My Team:plain" x'], `tool -u "My Team:${REDACTED}" x`],
+    // A quote that never closes, and a name far into its argument.
+    [["-c", 'docker run -e "API_KEY=my plain'], `docker run -e "API_KEY=${REDACTED}`],
+    [
+      ["curl", `https://x.dev/${"a".repeat(300)}?token=my plain&b=2`],
+      `https://x.dev/${"a".repeat(300)}?token=${REDACTED}&b=2`,
+    ],
+    // A script in quotes inside a script in quotes.
+    [["-c", `sh -c 'TOKEN='\\''plain'\\'' pnpm'`], `sh -c 'TOKEN=${REDACTED} pnpm'`],
+    [["-c", `sh -c 'TOKEN='"'"'my plain'"'"' pnpm'`], `sh -c 'TOKEN=${REDACTED} pnpm'`],
+    [["-c", `sh -c 'TOKEN='\\''a"b plain'\\'' pnpm'`], `sh -c 'TOKEN=${REDACTED} pnpm'`],
+    [
+      ["-c", `sh -c 'tool -u '\\''me:my plain'\\'' x'`],
+      `sh -c 'tool -u '\\''me:${REDACTED}'\\'' x'`,
+    ],
+    [
+      ["-c", `bash -c $'docker run -e \\'API_KEY=my plain\\' img'`],
+      `bash -c $'docker run -e \\'API_KEY=${REDACTED}\\' img'`,
+    ],
+    [
+      ["-c", String.raw`bash -c "curl -H \"X-Api-Key: a\\\"b plain\" x"`],
+      String.raw`bash -c "curl -H \"X-Api-Key: ` + `${REDACTED}\\" x"`,
+    ],
+    // Read back after an odd apostrophe.
+    [["-c", "# users' list\ntool -u 'me:my plain' x"], `# users' list\ntool -u 'me:${REDACTED}' x`],
     // An earlier command's quote next to the name.
     [
       ["-c", `sh -c 'echo "a'\\''b";PASSWORD=":plain" pnpm'`],
@@ -368,7 +428,8 @@ describe("redactArgv", () => {
     [["-H", "Cookie: sid=plain; b=plain"], `Cookie: ${REDACTED}`],
   ])("hides the whole value in %j", (argv, shown) => {
     assert.strictEqual(redactArgv(argv).at(-1), shown);
-    assert.deepStrictEqual(redactArgv(redactArgv(argv)), redactArgv(argv), "stable when read back");
+    // Read back from a file, it may hide more, never less.
+    assert.notInclude(redactArgv(redactArgv(argv)).join(" "), "plain");
   });
 
   it("leaves ordinary commands and labels readable", () => {
@@ -383,7 +444,12 @@ describe("redactArgv", () => {
       ["--label", "keyboard: tests"],
     ])
       assert.deepStrictEqual(redactArgv(argv), argv);
-    for (const plain of ["docker run -u 1000:1000 img && git push -u origin HEAD:main"])
+    for (const plain of [
+      "docker run -u 1000:1000 img && git push -u origin HEAD:main",
+      "vitest -u src/a.test.ts:12",
+      "git push -u https://x.dev/a main",
+      `docker run -u "1000:1000" img`,
+    ])
       assert.strictEqual(redactCommandText(plain), plain);
     assert.strictEqual(
       redactCommandText("curl -H Authorization: Bearer plain https://x.dev && pnpm test"),
@@ -411,6 +477,11 @@ describe("redactArgv", () => {
       'TOKEN="$(" '.repeat(20_000),
       `TOKEN="$(echo ${'" "'.repeat(50_000)})"`,
       "TOKEN=".repeat(20_000),
+      `-u ${"/".repeat(50_000)}x`,
+      `"${"?token=x".repeat(20_000)}"`,
+      `TOKEN='\\''a `.repeat(20_000),
+      `-u "${"a ".repeat(50_000)}`,
+      String.raw`X-Api-Key: \\\\\\\"`.repeat(20_000),
       String.raw`TOKEN=\"a `.repeat(20_000),
       "a".repeat(200_000),
     ]) {

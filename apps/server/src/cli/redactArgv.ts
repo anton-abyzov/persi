@@ -65,14 +65,34 @@ function quoteEnd(text: string, open: number, limit: number, from = open + 1): n
   return null;
 }
 
-/** The end of the `\"...\"` that opens at `open`, or null when it does not close before `limit`. */
+/** The first of the rising `places` that is `from` or later. */
+function firstFrom(places: ReadonlyArray<number>, from: number): number | undefined {
+  let low = 0;
+  for (let high = places.length; low < high;) {
+    const middle = (low + high) >> 1;
+    if (places[middle]! >= from) high = middle;
+    else low = middle + 1;
+  }
+  return places[low];
+}
+
+/** Where `\"` can close in the last text asked for: found once, since a text is asked often. */
+let escapedCloses: { text: string; ends: Array<number> } = { text: "", ends: [] };
+
+/**
+ * The end of the `\"...\"` that opens at `open`, or null when it does not close
+ * before `limit`. In `\"a\\\"b\"` the middle quote is escaped once more.
+ */
 function escapedQuoteEnd(text: string, open: number, limit: number): number | null {
-  for (let at = open + 2; at + 1 < limit; at += 1)
-    if (text[at] === "\\") {
-      if (text[at + 1] === '"') return at + 2;
-      at += 1;
-    }
-  return null;
+  if (escapedCloses.text !== text) {
+    const ends = [...text.matchAll(/(?<!\\)(\\+)"/g)]
+      .filter((run) => run[1]!.length % 4 === 1)
+      .map((run) => run.index + run[0].length);
+    escapedCloses = { text, ends };
+  }
+  const { ends } = escapedCloses;
+  const end = firstFrom(ends, open + 3);
+  return end !== undefined && end <= limit ? end : null;
 }
 
 /** The end of the quoted part that opens at `at`, null for one that never closes, else undefined. */
@@ -143,29 +163,32 @@ function innerQuoteCloses(text: string, from = 0, to = text.length, depth = 0) {
  * In `"$(echo "a b")"` the quotes inside `$(...)` do not close the one around it.
  */
 function partEnds(text: string, parenEnd: (open: number) => number) {
-  const closeAfterParens = (close: '"' | '\\"') => {
+  /** `slashes`: how many stand before the closing quote, 0 or 1. */
+  const closeAfterParens = (slashes: number) => {
     /** Where the outer quote closes after a `$(...)` that ends at the key. */
     const closes = new Map<number, number>();
     return (open: number): number => {
       const passed: Array<number> = [];
       let end: number | undefined;
-      for (let at = open + close.length; end === undefined; at += 1) {
+      let run = 0;
+      for (let at = open + slashes + 1; end === undefined; at += 1) {
         if (at >= text.length) end = text.length;
-        else if (text.startsWith(close, at)) end = at + close.length;
-        else if (text[at] === "\\") at += 1;
+        else if (text[at] === "\\") run += 1;
+        else if (text[at] === '"' && run % (2 * slashes + 2) === slashes) end = at + 1;
         else if (text[at] === "$" && text[at + 1] === "(") {
           const after = parenEnd(at + 1);
           end = closes.get(after);
           passed.push(after);
           at = after - 1;
-        }
+          run = 0;
+        } else run = 0;
       }
       for (const after of passed) closes.set(after, end);
       return end;
     };
   };
-  const doubleQuoteEnd = closeAfterParens('"');
-  const escapedDoubleQuoteEnd = closeAfterParens('\\"');
+  const doubleQuoteEnd = closeAfterParens(0);
+  const escapedDoubleQuoteEnd = closeAfterParens(1);
   return (at: number, last: number): number | null | undefined => {
     const char = text[at];
     const end = char === "`" ? quoteEnd(text, at, last) : quotedPartEnd(text, at, last);
@@ -174,19 +197,16 @@ function partEnds(text: string, parenEnd: (open: number) => number) {
   };
 }
 
-/** After the quote that closes an argument comes a space, an operator or another close. */
-const AFTER_CLOSE = /^\\?["'](?:$|[\s;&|)\]},:"'\\])/;
-
-/** `"API_KEY="`: the quote at `at` closes the one before the name, so the value is empty. */
-function closesEmptyValue(text: string, name: number, at: number): boolean {
-  if (!AFTER_CLOSE.test(text.slice(at, at + 3))) return false;
-  const quote = text[at] === "\\" ? text[at + 1] : text[at];
-  for (let before = name - 1; before >= Math.max(0, name - 200); before -= 1) {
-    if (text[before] === quote) return true;
-    if (/[\s;&|()]/.test(text[before]!)) return false;
-  }
-  return false;
+/**
+ * Whether the quote at `at` ends its argument: only other closing quotes stand
+ * between it and a space, an operator or a bracket. Else more text is glued on,
+ * as in `'TOKEN=a'"b c"`.
+ */
+function endsArgument(text: string, at: number): boolean {
+  ARGUMENT_CLOSE.lastIndex = at;
+  return ARGUMENT_CLOSE.test(text);
 }
+const ARGUMENT_CLOSE = /(?:\\?["'\u0001])+(?:$|[\s;&|)\]},])/y;
 
 /**
  * Where the shell word that starts at each place ends, asked in rising order:
@@ -197,33 +217,33 @@ function closesEmptyValue(text: string, name: number, at: number): boolean {
  * place. So a value that opens a quote runs at least to where that one closes,
  * and text glued to the close still belongs to the value.
  */
-function wordEnds(text: string): (start: number, name: number) => number {
+function wordEnds(text: string) {
   const quoteClose = innerQuoteCloses(text);
   const parenEnd = parenEnds(text);
   const partEnd = partEnds(text, parenEnd);
-  const knownToEnd = new Map<number, { last: number; end: number }>();
-  const knownInQuotes = new Map<number, { last: number; end: number }>();
-  return (start, name) => {
-    let last = quoteClose(start);
-    if (last === start && start < text.length) {
-      if (closesEmptyValue(text, name, start)) return start;
-      last = text.length;
-    } else if (last < text.length && (quotedPartEnd(text, start, text.length) ?? 0) > last)
-      last = text.length;
-    const passed: Array<{ at: number; last: number }> = [];
+  /** Per place, one more than the end found before, with no limit and up to `limits`. */
+  const endsToEnd = new Uint32Array(text.length + 1);
+  const endsInQuotes = new Uint32Array(text.length + 1);
+  const limits = new Uint32Array(text.length + 1);
+  const walk = (start: number, limit: number): number => {
+    let last = limit;
+    const passed: Array<number> = [];
+    /** How many of those were passed before the limit went away. */
+    let limited = 0;
     let end: number | null = null;
     for (let at = start; end === null;) {
-      const before = (last === text.length ? knownToEnd : knownInQuotes).get(at);
+      const before =
+        last === text.length ? endsToEnd[at]! : limits[at] === last ? endsInQuotes[at]! : 0;
       const char = text[at]!;
-      if (before?.last === last) end = before.end;
-      else if (at === last && last < text.length && !AFTER_CLOSE.test(text.slice(at, at + 3))) {
+      if (before > 0) end = before - 1;
+      else if (at === last && last < text.length && !endsArgument(text, at))
+        // More text is glued on; this quote may as well open the next part.
         last = text.length;
-        at += char === "\\" ? 2 : 1;
-      }
       // Quotes inside `$(...)` start anew, so it may have run past `last`.
       else if (at >= last || /[\s;&|]/.test(char)) end = at;
       else {
-        passed.push({ at, last });
+        limited += last === text.length ? 0 : 1;
+        passed.push(at);
         const quoted = partEnd(at, last);
         if (quoted) at = quoted;
         else if (quoted === null && char !== "\\" && at === start && last === text.length)
@@ -232,12 +252,29 @@ function wordEnds(text: string): (start: number, name: number) => number {
         else at += char === "\\" ? 2 : 1;
       }
     }
-    for (const step of passed)
-      (step.last === text.length ? knownToEnd : knownInQuotes).set(step.at, {
-        last: step.last,
-        end,
-      });
+    for (const [index, at] of passed.entries())
+      if (index >= limited) endsToEnd[at] = end + 1;
+      else {
+        endsInQuotes[at] = end + 1;
+        limits[at] = limit;
+      }
     return end;
+  };
+  return {
+    from: (start: number): number => {
+      const last = quoteClose(start);
+      // `'\''` before a value: `quoteViews` reads it as the quote it stands for.
+      if (/^(?:'\\''|'"'"')/.test(text.slice(start, start + 5))) return start;
+      // An empty value, unless a quote opens here after an odd one before.
+      if (last === start && start < text.length)
+        return quotedPartEnd(text, start, text.length) || !endsArgument(text, start)
+          ? walk(start, text.length)
+          : start;
+      const runsPast = (quotedPartEnd(text, start, text.length) ?? 0) > last;
+      return walk(start, runsPast ? text.length : last);
+    },
+    /** The end of a word already begun before `start`, where a quote may open. */
+    rest: (start: number): number => walk(start, text.length),
   };
 }
 
@@ -341,7 +378,7 @@ const JSON_FIELD = /"([A-Za-z_][A-Za-z0-9_.-]*)\\*"\s*:\s*/g;
 const SCHEME = String.raw`(?:(?:Bearer|Basic|Digest|Token)[ \t]+)?`;
 /** `-H "Name: `, `-HName:` or `--header=Name:`; group 1 is the quote, group 2 the name. */
 const HEADER = new RegExp(
-  String.raw`(?<![^\s"'])(?:-H|--header)(?:[ \t=]|\\\r?\n)*(\\?["']|)([A-Za-z_][A-Za-z0-9_.-]*):[ \t]*${SCHEME}`,
+  String.raw`(?<![^\s"'])(?:-H|--header)(?:[ \t=]|\\\r?\n)*(\\?["']|)\u0001*([A-Za-z_][A-Za-z0-9_.-]*):[ \t]*${SCHEME}`,
   "gi",
 );
 /** A bare `Name: `; group 1 is the name. */
@@ -351,9 +388,32 @@ const BARE_FIELD = new RegExp(
 );
 /** `--flag ` before its value, on the next line after a `\` or not; group 1 is the flag. */
 const FLAG = new RegExp(String.raw`(?<![^\s"'])(-{1,2}[A-Za-z][A-Za-z0-9_-]*)(?:\s|\\\r?\n)+`, "g");
-/** `-u name:` or `--user=name:` before its password; not `-u 1000:1000`, a user and group. */
-const USER_FLAG =
-  /(?<=(?<![^\s"'])(?:-u|--user)(?:[ \t=]|\\\r?\n){0,40}\\?["']?)(?!\d+:\d+(?![^\s"']))[^\s:"'/\\=]*:/g;
+/** `-u ` or `--user=` before a name; group 1 or 2 is the quote around the name. */
+const USER_FLAG = /(?<![^\s"'])(?:(?<=(["']))|)(?:-u|--user)(?:[ \t=]|\\\r?\n)*(\\?["']|)/g;
+/** The name up to its colon, with spaces in it when quoted. */
+const USER_NAMES = {
+  "": /(?:[^\s:"'\\]|\\(?!["'\r\n]))*:/y,
+  '"': /[^:"\r\n]*:/y,
+  "'": /[^:'\r\n]*:/y,
+};
+/** `1000:1000` (user and group), `src/a.ts:12` or a URL. */
+const NOT_A_LOGIN =
+  /(?:\d+:\d+|[^\s:"'/]*\/[^\s:"']*\.\w+:\d+)(?=$|[\s"'])|(?:https?|ssh|git|file):\/\//y;
+
+/** Where the password starts after `-u name:`, or null when none follows. */
+function userPasswordStart(text: string, match: RegExpExecArray): number | null {
+  const from = match.index + match[0].length;
+  const quote = (match[2] || match[1] || "").slice(-1) as keyof typeof USER_NAMES;
+  const name = USER_NAMES[quote];
+  NOT_A_LOGIN.lastIndex = from;
+  name.lastIndex = from;
+  if (NOT_A_LOGIN.test(text)) {
+    // `"1000:1000 x"` is a login: in quotes the number has to end the argument.
+    const at = NOT_A_LOGIN.lastIndex;
+    if (quote === "" || text[at - 1] === "/" || text.startsWith(match[2] || quote, at)) return null;
+  }
+  return name.test(text) ? name.lastIndex : null;
+}
 
 /** The script in `bash -c "TOKEN=x pnpm test"`, whose first word ends at a space. */
 const SCRIPT_BEFORE = /(?:^|\s)-[A-Za-z]{0,8}c\s+$/;
@@ -366,30 +426,66 @@ const SCRIPT_BEFORE = /(?:^|\s)-[A-Za-z]{0,8}c\s+$/;
  */
 function argumentEnds(text: string, isOneArgument: boolean) {
   const partEnd = partEnds(text, parenEnds(text));
-  return (name: number, start: number): number => {
-    let close = 0;
-    for (let at = name - 1; at >= name - 200; at -= 1) {
-      const char = text[at];
-      if (char === undefined) {
-        close = isOneArgument ? text.length : 0;
-        break;
-      }
-      if (char === '"' || char === "'") {
-        // Two backslashes are a letter; an odd one belongs to the quote.
-        let slashes = 0;
-        while (text[at - 1 - slashes] === "\\") slashes += 1;
-        const width = slashes % 2 === 0 ? 1 : 2;
-        const open = at + 1 - width;
-        if (SCRIPT_BEFORE.test(text.slice(Math.max(0, open - 16), open))) return 0;
-        close = (partEnd(open, text.length) ?? width) - width;
-        break;
-      }
-      if (/[\s;|{]/.test(char) || (char === "&" && text[at - 1] === "&")) return 0;
-    }
-    if (close <= start || !/[?&]/.test(text[name - 1] ?? "")) return close;
-    const next = text.slice(start, close).indexOf("&");
-    return next === -1 ? close : start + next;
+  const closeOf = (at: number): number => {
+    if (at < 0) return isOneArgument ? text.length : 0;
+    if (text[at] !== '"' && text[at] !== "'") return 0;
+    // Two backslashes are a letter; an odd one belongs to the quote.
+    let slashes = 0;
+    while (text[at - 1 - slashes] === "\\") slashes += 1;
+    const width = slashes % 2 === 0 ? 1 : 2;
+    // `\'` opens a part only in `$'...'`, which `quoteViews` reads.
+    if (width === 2 && text[at] === "'") return 0;
+    const open = at + 1 - width;
+    if (SCRIPT_BEFORE.test(text.slice(Math.max(0, open - 16), open))) return 0;
+    const end = partEnd(open, text.length);
+    return end ? end - width : text.length;
   };
+  /** The last name asked for, and the close found for its word. */
+  let last = { name: 0, close: closeOf(-1) };
+  let ampersand = -1;
+  return (name: number, start: number): number => {
+    let at = name - 1;
+    while (
+      at >= last.name &&
+      !/[\s;|{"']/.test(text[at]!) &&
+      !(text[at] === "&" && text[at - 1] === "&")
+    )
+      at -= 1;
+    const close = at < last.name ? last.close : closeOf(at);
+    last = { name, close };
+    if (close <= start || !/[?&]/.test(text[name - 1] ?? "")) return close;
+    if (ampersand < start) {
+      const next = text.indexOf("&", start);
+      ampersand = next === -1 ? text.length : next;
+    }
+    return Math.min(close, ampersand);
+  };
+}
+
+/**
+ * Where a value ends, asked in rising order: the furthest that its word, its
+ * argument and its own quotes say. The last is the rule this file began with, so
+ * no value is shown that it hid, whatever quotes stand around it.
+ */
+function valueEnds(text: string, isOneArgument: boolean) {
+  const word = wordEnds(text);
+  const argumentEnd = argumentEnds(text, isOneArgument);
+  /** Past the quote at `close` when more text is glued to it. */
+  const withGlued = (close: number): number => {
+    const quote = text[close] === "\\" ? text[close + 1] : text[close];
+    return (quote === '"' || quote === "'") && !endsArgument(text, close)
+      ? word.rest(close)
+      : close;
+  };
+  const valueEnd = (start: number, name: number): number => {
+    const close = argumentEnd(name, start);
+    // Hidden before, up to the close of its quote: `'API_KEY=[redacted]'`.
+    if (close === start + REDACTED.length && text.startsWith(REDACTED, start))
+      return withGlued(close);
+    const quoted = /["']/.test(text[start] ?? "") ? quoteEnd(text, start, text.length) : null;
+    return Math.max(word.from(start), close > start ? withGlued(close) : 0, quoted ?? 0);
+  };
+  return { valueEnd, withGlued };
 }
 
 /** Redacts the secrets inside a command text. */
@@ -398,17 +494,58 @@ export const redactCommandText = (text: string): string => redactText(text, fals
 /** `isOneArgument`: spaces and operators in the text belong to its values. */
 function redactText(text: string, isOneArgument: boolean): string {
   const shown = text.replace(URL_CREDENTIALS, `$1${REDACTED}@`);
+  const hidden = quoteViews(shown).flatMap(({ view, holds }) =>
+    hiddenParts(view, isOneArgument).filter(holds),
+  );
+  // Keep no command text once it is done.
+  escapedCloses = { text: "", ends: [] };
+  return hide(shown, hidden).replace(SECRET_PREFIX, REDACTED);
+}
+
+/** A letter that no rule knows. */
+const FILLER = "\u0001";
+/** A `'` inside a `'...'` script: `'\''`, `'"'"'`, or `\'` in `$'...'`. */
+const INNER_APOSTROPHE = /'\\''|'"'"'|\\'/g;
+
+/**
+ * The text, and when a script in single quotes has its own single quotes, the
+ * text as that script reads: `'\''` becomes a `"` of the same length, so every
+ * place stays where it is. Once more without the other `"`, which may be
+ * letters of a value between two of those; `holds` says for which parts.
+ */
+function quoteViews(text: string): Array<{ view: string; holds: (part: Hidden) => boolean }> {
+  const all = { view: text, holds: () => true };
+  const inner = [...text.matchAll(INNER_APOSTROPHE)].map(({ index }) => index);
+  if (inner.length === 0) return [all];
+  const read = (rest: string) =>
+    rest.replace(INNER_APOSTROPHE, (found, at: number) =>
+      /\s/.test(rest[at - 1] ?? " ")
+        ? `${" ".repeat(found.length - 1)}"`
+        : `"${FILLER.repeat(found.length - 1)}`,
+    );
+  const lettersOnly = text.replace(/'"'"'|"/g, (found) => (found === '"' ? FILLER : found));
+  const holdsInner = ({ start, stop }: Hidden) => (firstFrom(inner, start) ?? Infinity) <= stop;
+  return [all, { ...all, view: read(text) }, { view: read(lettersOnly), holds: holdsInner }];
+}
+
+/** What to hide in one reading of the text. */
+function hiddenParts(shown: string, isOneArgument: boolean): Array<Hidden> {
   const wordsAfter = (head: RegExp, isSecret: (name: string) => boolean) => {
-    const wordEnd = wordEnds(shown);
-    const argumentEnd = argumentEnds(shown, isOneArgument);
+    const { valueEnd } = valueEnds(shown, isOneArgument);
     return valuesAfter(shown, head, (match, start) =>
-      isSecret(match[1]!)
-        ? Math.max(wordEnd(start, match.index), argumentEnd(match.index, start))
-        : null,
+      isSecret(match[1]!) ? valueEnd(start, match.index) : null,
     );
   };
-  const headerWordEnd = wordEnds(shown);
-  const headerArgumentEnd = argumentEnds(shown, isOneArgument);
+  const userPasswords = () => {
+    const { valueEnd } = valueEnds(shown, isOneArgument);
+    return [...shown.matchAll(USER_FLAG)].flatMap((match): Array<Hidden> => {
+      const start = userPasswordStart(shown, match);
+      if (start === null) return [];
+      const stop = valueEnd(start, match.index + (match[2] ? match[0].length : 0));
+      return stop > start ? [{ start, stop }] : [];
+    });
+  };
+  const header = valueEnds(shown, isOneArgument);
   const headerPartEnd = partEnds(shown, parenEnds(shown));
   const headers = valuesAfter(
     shown,
@@ -416,17 +553,16 @@ function redactText(text: string, isOneArgument: boolean): string {
     outermost((match, start) => {
       if (!isSecretHeader(match[2]!)) return null;
       const quote = match[1]!;
-      if (quote === "")
-        return Math.max(headerWordEnd(start, match.index), headerArgumentEnd(match.index, start));
+      if (quote === "") return header.valueEnd(start, match.index);
       // The quote is already open: the value runs to its close, which stays.
       const open = match.index + match[0].indexOf(quote);
       const end = headerPartEnd(open, shown.length) ?? null;
-      return end === null ? shown.length : end - quote.length;
+      return end === null ? shown.length : header.withGlued(end - quote.length);
     }),
   );
   // The header's own quotes say best where it ends, so a name in it adds nothing.
   const inHeader = hiddenPlaces(headers);
-  const hidden = [
+  return [
     ...valuesAfter(
       shown,
       JSON_FIELD,
@@ -438,9 +574,8 @@ function redactText(text: string, isOneArgument: boolean): string {
     ...wordsAfter(BARE_FIELD, isSecretLabel).filter(({ start }) => !inHeader(start)),
     ...wordsAfter(ASSIGNMENT, (name) => SECRET_NAME.test(name)),
     ...wordsAfter(FLAG, isSecretFlag),
-    ...wordsAfter(USER_FLAG, () => true),
+    ...userPasswords(),
   ];
-  return hide(shown, hidden).replace(SECRET_PREFIX, REDACTED);
 }
 
 /** A whole argument that is `NAME=value`; group 1 is NAME. */
@@ -467,7 +602,9 @@ export function redactArgv(argv: ReadonlyArray<string>): Array<string> {
   return argv.map((arg, index) => {
     const previous = index > 0 ? argv[index - 1]! : "";
     if (isSecretFlag(previous)) return REDACTED;
-    const user = /^(?:-u|--user)$/.test(previous) ? /^(?!\d+:\d+$)([^\s:/]*:)./.exec(arg) : null;
+    const user = /^(?:-u|--user)$/.test(previous)
+      ? /^(?!\d+:\d+$|[^:/]*\/[^:]*\.\w+:\d+$|(?:https?|ssh|git|file):\/\/)([^:]*:)[^]/.exec(arg)
+      : null;
     if (user !== null) return `${user[1]}${REDACTED}`;
     const header = WHOLE_HEADER.exec(arg);
     if (
