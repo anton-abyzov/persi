@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import type { EnvironmentId, ThreadId } from "@specweave-studio/contracts";
-import { act, useState, type ReactNode } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
-import { useViewerOverlay, useViewerOverlayStore } from "~/viewerOverlayStore";
+import { ReportArtifactCard } from "./ReportArtifact";
+import { useViewerOverlayStore } from "~/viewerOverlayStore";
 import { ViewerOverlayHost } from "../ViewerOverlayHost";
 import { ToastProvider } from "../ui/toast";
 import { stepOutOfViewerOverlay } from "../../lib/openInFront";
@@ -28,14 +29,8 @@ vi.mock("./ThreadArtifacts", () => ({
   ThreadArtifactStrip: () => null,
   useThreadViewables: () => [],
 }));
-vi.mock("./ViewerFileActions", () => ({
-  ViewerFileActions: ({ menuItems }: { menuItems: ReactNode }) => <>{menuItems}</>,
-}));
-vi.mock("../ui/menu", () => ({
-  MenuItem: ({ children, onClick }: { children: ReactNode; onClick: () => void }) => (
-    <button onClick={onClick}>{children}</button>
-  ),
-}));
+vi.mock("~/fileContextMenu", () => ({ useFileContextMenu: () => ({ capabilities: { editorIds: [] }, activate: vi.fn() }) }));
+vi.mock("~/editorPreferences", () => ({ usePreferredEditor: () => [null] }));
 vi.mock("../media/MediaVideoPlayer", () => ({ MediaVideoPlayer: () => null }));
 vi.mock("../media/MediaActions", () => ({
   MediaActions: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -49,12 +44,10 @@ vi.mock("../../assets/assetUrls", () => ({
 const threadRef = { environmentId: "env" as EnvironmentId, threadId: "thread" as ThreadId };
 const openFile = vi.fn();
 function Conversation({ names }: { names: string[] }) {
-  const [report, setReport] = useState(false);
-  useViewerOverlay({ open: report, kind: "Report", title: "Review", threadRef, onClose: () => setReport(false) });
   const { dialogs, setExpandedImage } = useMediaPreviews(threadRef);
   return (
     <>
-      {names.length > 1 && <button onClick={() => setReport(true)}>Review report</button>}
+      {names.length > 1 && <ReportArtifactCard text={"# Cut review\n\nLong reply"} fallbackTitle="Report" save={null} threadRef={threadRef}><p>body</p></ReportArtifactCard>}
       {names.map((name) => (
         <button
           key={name}
@@ -78,7 +71,7 @@ function Conversation({ names }: { names: string[] }) {
   );
 }
 
-it.each(["reply", "hide thread", "open file", "report", "Close", "Close editor", "Escape"])("protects a side editor during %s", async (action) => {
+it.each(["reply", "hide thread", "open file", "report", "card", "Close", "Close editor", "Escape"])("protects the video editor during %s", async (action) => {
   discard.mockReset();
   openFile.mockReset();
   useViewerOverlayStore.getState().setThreadCollapsed(false);
@@ -107,7 +100,7 @@ it.each(["reply", "hide thread", "open file", "report", "Close", "Close editor",
       ),
     );
     await click("first.mp4");
-    await click("second.mp4");
+    if (!["report", "card", "open file"].includes(action)) await click("second.mp4");
     await click("Edit video");
     const note = () => document.querySelector<HTMLInputElement>('[aria-label="Timed comment"]');
     await act(async () => {
@@ -122,9 +115,10 @@ it.each(["reply", "hide thread", "open file", "report", "Close", "Close editor",
       );
       draft.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    if (["report", "Close", "Close editor", "Escape"].includes(action)) {
+    if (["report", "card", "Close", "Close editor", "Escape"].includes(action)) {
       const leave = async () => {
-        if (action === "report") return click("Review report");
+        if (action === "report") return click("Open report");
+        if (action === "card") return act(async () => { document.querySelector<HTMLButtonElement>("[data-report-artifact] button")!.click(); });
         if (action === "Close editor") return click(action);
         await act(async () => {
           if (action === "Close") document.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();
@@ -139,7 +133,7 @@ it.each(["reply", "hide thread", "open file", "report", "Close", "Close editor",
       await leave();
       expect(discard).toHaveBeenCalledTimes(2);
       expect(draft.isConnected).toBe(false);
-      if (action === "report") expect(useViewerOverlayStore.getState().active?.title).toBe("Review");
+      if (action === "report" || action === "card") expect(useViewerOverlayStore.getState().active?.kind).toBe("Report");
       return;
     }
     if (action === "hide thread") {
@@ -158,9 +152,20 @@ it.each(["reply", "hide thread", "open file", "report", "Close", "Close editor",
       return;
     }
     if (action === "open file") {
+      const chooseFile = async () => {
+        const more = document.querySelector<HTMLElement>('[aria-label="More actions"]')!;
+        await act(async () => {
+          more.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+          more.click();
+        });
+        await vi.waitFor(() => expect(document.querySelector('[role="menuitem"]')).not.toBeNull());
+        const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((x) => x.textContent?.includes("Open in file viewer"));
+        expect(item).toBeDefined();
+        await act(async () => item!.click());
+      };
       let answer!: (value: boolean) => void;
       discard.mockImplementationOnce(() => new Promise<boolean>((resolve) => { answer = resolve; }));
-      await click("Open in file viewer");
+      await chooseFile();
       expect(discard).toHaveBeenCalledTimes(1);
       expect(openFile).not.toHaveBeenCalled();
       expect(note()).toBe(draft);
@@ -169,7 +174,7 @@ it.each(["reply", "hide thread", "open file", "report", "Close", "Close editor",
       expect(note()).toBe(draft);
       expect(draft.value).toBe("Keep this shot");
       discard.mockResolvedValueOnce(true);
-      await click("Open in file viewer");
+      await chooseFile();
       expect(openFile).toHaveBeenCalledTimes(1);
       expect(draft.isConnected).toBe(false);
       return;
