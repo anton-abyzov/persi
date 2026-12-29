@@ -128,6 +128,28 @@ it("arms and cancels explicitly, renders fresh permission without claiming a ret
   await act(async () => autoContinue().props.onCheckedChange(false));
   expect(change).toHaveBeenLastCalledWith({ runId, resetAt: future, autoResume: false });
 });
+it("says recovery is blocked when the account changed, not that usage is unverified", async () => {
+  const changed: OrchestrationV2LimitRecovery = {
+    ...recovery,
+    autoResume: true,
+    availability: {
+      checkedAt: "2026-10-08T01:00:00.000Z",
+      retryAt: "2026-10-08T01:05:00.000Z",
+      threadUpdatedAt: "2026-10-08T01:00:00.000Z",
+      status: "changed",
+    },
+  };
+  await act(() => {
+    renderer = create(
+      <>
+        {usageLimitRecoveryBannerItem({ ...props, recovery: changed, onChange: vi.fn() }).actions}
+      </>,
+    );
+  });
+  expect(renderer!.root.findByProps({ role: "status" }).children.join("")).toContain(
+    "account or profile changed",
+  );
+});
 it("shows denial and request errors while disabling duplicate checks", async () => {
   const change = vi
     .fn()

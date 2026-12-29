@@ -781,6 +781,41 @@ describe("DesignSystemService", () => {
     expect(ids).toContain(agentIds.at(-1));
   });
 
+  it("discards a proposal only for a caller who can see it, and writes nothing", async () => {
+    const { checkout, files, run, runEither } = await setup();
+    const proposal = await run((service) =>
+      service.propose(userCaller, {
+        owner: project,
+        from: { kind: "code", paths: ["design/weave/weave.css"] },
+      }),
+    );
+    const openIds = async () =>
+      (await run((service) => service.proposals(userCaller, { kind: "all" }))).proposals.map(
+        (open) => open.id,
+      );
+
+    const outsider = agent({ kind: "project", projectId: OTHER });
+    expect(await run((service) => service.discard(outsider, proposal.id))).toEqual({
+      discarded: false,
+    });
+    expect(await openIds()).toEqual([proposal.id]);
+
+    expect(await run((service) => service.discard(userCaller, proposal.id))).toEqual({
+      discarded: true,
+    });
+    expect(await openIds()).toEqual([]);
+    const late = await runEither((service) =>
+      service.confirm(userCaller, {
+        proposalId: proposal.id,
+        excludeTokens: [],
+        excludeComponents: [],
+      }),
+    );
+    expect(late.code).toBe("not_found");
+    expect(files.writes).toEqual([]);
+    expect(NodeFS.existsSync(NodePath.join(checkout, ".specweave"))).toBe(false);
+  });
+
   it("replaces an open proposal for the same files instead of adding another", async () => {
     const { run } = await setup();
     const both = {
