@@ -79,7 +79,9 @@ import { appendReceipt, isKeptReceipt } from "../../screenShare/screenShareRecei
 import { screenShareUpdateQuitGuard } from "../../screenShare/screenShareUpdateQuit.ts";
 import { ScreenShareWindows } from "../../screenShare/ScreenShareWindows.ts";
 import { ScreenViewerWindows } from "../../screenShare/ScreenViewerWindows.ts";
+import { screenShareHostAccess } from "../../screenShare/screenShareTakeBack.logic.ts";
 import { screenViewing } from "../../screenShare/screenViewing.logic.ts";
+import { ViewerPersonCheck } from "../../screenShare/viewerPersonCheck.ts";
 import { viewerMenuShortcuts } from "../../screenShare/screenViewerKeys.logic.ts";
 import { liveControlGate } from "../../window/liveControlGate.ts";
 import {
@@ -141,6 +143,13 @@ const dialogReason = (reason: string) =>
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 160);
+
+/** Touch ID, Apple Watch or the account password, in the system's own dialog. */
+const askPerson = (reason: string): Promise<boolean> =>
+  Electron.systemPreferences.promptTouchID(dialogReason(reason)).then(
+    () => true,
+    () => false,
+  );
 
 const openSocket = (url: string): HostSocket => {
   const ws = new WebSocket(url);
@@ -291,20 +300,30 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
       screenViewing.release(id);
     });
   };
+  // 2101: every open of another machine's screen asks for the person first. Only a Mac can.
+  const personCheck =
+    environment.platform === "darwin"
+      ? new ViewerPersonCheck({
+          ask: askPerson,
+          holds: (owner, token) => screenViewing.holds(owner, token),
+        })
+      : null;
   yield* ipc.handle(
     DesktopIpc.makeIpcMethod({
       channel: SCREEN_SHARE_BEGIN_VIEW_CHANNEL,
       payload: ScreenShareViewStart,
       result: ScreenShareViewStartResult,
       handler: (input, event) =>
-        Effect.sync(() => {
+        Effect.promise(async () => {
           const contents =
             event === undefined ? undefined : Electron.webContents.fromId(event.sender.id);
           if (contents === undefined) return "invalid" as const;
+          const owner = contents.id;
+          const held = screenViewing.holds(owner, input.token);
           // 1884: Ask Persi captures this screen; another machine's picture stays off it.
           if (
             (liveControlGate.voiceAgentRunning || screenViewing.closing) &&
-            !screenViewing.holds(contents.id, input.token)
+            !held
           )
             return "busy" as const;
           watch(contents);
@@ -324,14 +343,22 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
                   keysBlocked: {},
                 };
           const begun = screenViewing.begin(
-            contents.id,
+            owner,
             input.token,
             input.environmentId,
             seed !== undefined && isKeptReceipt(seed) ? seed : undefined,
           );
-          if (begun.kind !== "elsewhere") return begun.kind;
-          viewerWindows.revealOwner(begun.owner);
-          return "elsewhere" as const;
+          if (begun.kind === "elsewhere") {
+            viewerWindows.revealOwner(begun.owner);
+            return "elsewhere" as const;
+          }
+          if (begun.kind !== "ok" || personCheck === null) return begun.kind;
+          // The view is counted while the dialog is up: no second window opens the same machine.
+          const machine = input.name?.trim() || "another machine";
+          if (await personCheck.passes(owner, input.token, machine, held)) return "ok" as const;
+          // Nothing was opened, so nothing is kept of it.
+          if (!personCheck.waits(owner, input.token)) screenViewing.end(owner, input.token);
+          return "not_confirmed" as const;
         }),
     }),
   );
@@ -671,12 +698,7 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
     after,
     send: (sid, payload) => host.send(sid, payload),
     close: (sid, reason) => host.close(sid, reason),
-    // Touch ID, Apple Watch or the account password, in the system's own dialog.
-    authenticate: (reason) =>
-      Electron.systemPreferences.promptTouchID(dialogReason(reason)).then(
-        () => true,
-        () => false,
-      ),
+    authenticate: askPerson,
     prompt: { show: (view) => windows.showPrompt(view), hide: () => windows.hidePrompt() },
     banner: {
       show: (view) => windows.showBanner(view),
@@ -823,6 +845,7 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
     onLink: recordLink,
     readiness: () => readiness.current(),
     onSetupRequest: askedToSetUp,
+    access: screenShareHostAccess(store, (thumbprint, by) => sessions.removeGrant(thumbprint, by)),
     onAttached: () => asks.attached(),
   });
 

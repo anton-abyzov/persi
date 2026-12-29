@@ -13,6 +13,7 @@ import {
   type ScreenShareSessionState,
   type ScreenShareAuditLockEvent,
   type ScreenShareGrant,
+  type ScreenShareTakenBackBy,
 } from "@specweave-studio/contracts";
 import { deviceShortIdOfThumbprint } from "@specweave-studio/shared/deviceShortId";
 import {
@@ -178,19 +179,23 @@ export class ScreenShareConsent {
     return saved;
   }
 
-  removeGrant(thumbprint: string): void {
+  removeGrant(thumbprint: string, by?: ScreenShareTakenBackBy): boolean {
     this.version++;
     const { store } = this.deps;
     const grant = this.unlockOwner(thumbprint);
     const had = store.hasUnlockGrant(thumbprint);
     const hadLogin = store.hasLoginGrant(thumbprint);
-    if (store.removeGrant(thumbprint) && grant && had) {
+    const allowed = grant ?? store.grants.find((held) => held.thumbprint === thumbprint);
+    const saved = store.removeGrant(thumbprint);
+    if (saved && by !== undefined && allowed !== undefined) this.auditTakenBack(allowed, by);
+    if (saved && grant && had) {
       this.auditGrant(grant, false);
       if (hadLogin) this.auditGrant(grant, false, true);
     }
     const current = this.owner.current();
     if (current?.device.thumbprint === thumbprint) this.owner.end(current, "grant_removed");
     this.deps.changed();
+    return saved;
   }
 
   hello(session: Session, body: Uint8Array): void {
@@ -387,6 +392,20 @@ export class ScreenShareConsent {
 
   private unlockOwner(thumbprint: string) {
     return this.deps.store.controlGrants.find((grant) => grant.thumbprint === thumbprint);
+  }
+
+  /** 2101: the list says which device took this one's access back; nobody here pressed Remove. */
+  private auditTakenBack(grant: ScreenShareGrant, by: ScreenShareTakenBackBy) {
+    const at = new Date(this.deps.now()).toISOString();
+    this.deps.store.recordAudit({
+      id: `taken-back-${at}-${grant.shortId}`,
+      at,
+      ...who(grant),
+      mode: "view",
+      outcome: "refused",
+      reason: "grant_removed",
+      takenBackBy: by,
+    });
   }
 
   private auditGrant(grant: ScreenShareGrant, on: boolean, login = false) {

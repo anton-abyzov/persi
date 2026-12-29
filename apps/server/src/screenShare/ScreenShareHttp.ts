@@ -40,6 +40,11 @@ import {
   SCREEN_SHARE_ASK_SETUP_PATH,
   SCREEN_SHARE_READINESS_PATH,
   SCREEN_SHARE_WIRE,
+  SCREEN_SHARE_ACCESS_PATH,
+  SCREEN_SHARE_TAKE_BACK_PATH,
+  ScreenShareTakeBackRequest,
+  type ScreenShareAccess,
+  type ScreenShareAccessDevice,
   type ScreenShareAskSetupResult,
   type ScreenShareHostInbound,
   type ScreenShareMachineReadiness,
@@ -56,8 +61,12 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as ByteSize from "effect/ByteSize";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as Socket from "effect/socket/Socket";
 
 import { DESKTOP_OWNER_VERIFIER_SECRET } from "../auth/deviceApprover.ts";
@@ -81,6 +90,11 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ConnectDeviceTrust from "../fleet/ConnectDeviceTrust.ts";
 import { makeLinkedMachineResolver, type LinkedMachine } from "../fleet/linkedMachineNames.ts";
 import { ScreenShareRelay, type ScreenSharePeer } from "./ScreenShareRelay.ts";
+import {
+  SCREEN_SHARE_TAKE_BACKS_FILE,
+  ScreenShareTakeBacks,
+  takeBacksFile,
+} from "./ScreenShareTakeBacks.ts";
 import {
   SYSTEM_HOST_CHALLENGE_MS,
   SystemHostChallenge,
@@ -591,6 +605,7 @@ const makeHandler = ({
               yield* dropStaleHost;
               // The socket may have closed while the app's standing was read: then nothing opens.
               if (stageNow() !== "checking") return;
+              const sessionLeftMs = Math.max(0, expiresAtMs - (yield* Clock.currentTimeMillis));
               const { claimedLabel } = viewer;
               const opened = relay.openViewer(
                 peer,
@@ -607,6 +622,7 @@ const makeHandler = ({
                   ...(linked?.trim() && viewer.kind === "connect" ? { linked: true as const } : {}),
                 },
                 environmentId,
+                sessionLeftMs,
               );
               // A refused upgrade reads as a failed sign-in to ticket clients, so say it in the close.
               if ("refused" in opened) return refuse(opened.refused);
@@ -709,17 +725,64 @@ const makeHandler = ({
 
 const NO_STORE = { "cache-control": "no-store" } as const;
 
+const decodeTakeBack = Schema.decodeUnknownOption(ScreenShareTakeBackRequest);
+/** A take-back names one device and nothing else. */
+const MAX_TAKE_BACK_BYTES = 1024;
+
+/** What a request asks for, or null when its body is too large or is anything else. */
+const readTakeBack = Effect.gen(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const text = yield* request.text.pipe(
+    Effect.provideService(
+      HttpIncomingMessage.MaxBodySize,
+      ByteSize.bytes(MAX_TAKE_BACK_BYTES),
+    ),
+    Effect.option,
+  );
+  if (Option.isNone(text) || text.value.length > MAX_TAKE_BACK_BYTES) return null;
+  try {
+    return Option.getOrNull(decodeTakeBack(JSON.parse(text.value)));
+  } catch {
+    return null;
+  }
+});
+
+/** 2101: the approved devices that could hold a permission here, when the host does not say which do. */
+const approvedDevices = (trust: ConnectDeviceTrust.ConnectDeviceTrustShape) =>
+  trust.snapshot.pipe(
+    Effect.map((snapshot) =>
+      snapshot.devices.flatMap(({ key, label }): ReadonlyArray<ScreenShareAccessDevice> =>
+        key.startsWith("jkt:")
+          ? [
+              {
+                thumbprint: key.slice("jkt:".length),
+                label: label.slice(0, 512),
+                shortId: ConnectDeviceTrust.deviceShortIdOfKey(key),
+              },
+            ]
+          : [],
+      ),
+    ),
+    Effect.orElseSucceed((): ReadonlyArray<ScreenShareAccessDevice> => []),
+  );
+
 /**
  * 1519: readiness and the setup ask, for a person's approved device only
  * (`personDeviceOf`), as the view socket: agents, worker grants, management
  * keys and the local command line are refused. Neither opens anything or
  * reaches the screen; the ask only puts a notice up at the machine.
+ *
+ * 2101: so are the list of devices with access and taking one's access back. They only show and
+ * narrow what a person at the machine allowed.
  */
 const makeSetupHandler = (
   /** The registered route, for refusal lines: never anything taken from the request. */
   route: string,
   services: Pick<Services, "relay" | "trust" | "secrets" | "systemKey">,
-  act: (device: ScreenShareViewerDevice) => Effect.Effect<unknown>,
+  /** What to answer. Null: the request does not read. */
+  act: (
+    device: ScreenShareViewerDevice,
+  ) => Effect.Effect<unknown, never, HttpServerRequest.HttpServerRequest>,
 ) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
@@ -751,6 +814,7 @@ const makeSetupHandler = (
       shortId: device.shortId,
       kind: device.kind,
     });
+    if (body === null) return HttpServerResponse.text("Bad Request", { status: 400 });
     return HttpServerResponse.jsonUnsafe(body, { headers: NO_STORE });
   }).pipe(
     Effect.catchCause(() =>
@@ -769,7 +833,15 @@ export const routeLayer = HttpRouter.use((router) =>
     const config = yield* ServerConfig.ServerConfig;
     const platform = yield* HostProcessPlatform;
     const systemKey = yield* makeSystemHostKeyReader;
-    const relay = new ScreenShareRelay<HostStanding>();
+    const path = yield* Path.Path;
+    const takeBacks = new ScreenShareTakeBacks(
+      takeBacksFile(path.join(config.stateDir, SCREEN_SHARE_TAKE_BACKS_FILE)),
+    );
+    if (!takeBacks.healthy)
+      yield* Effect.logWarning(
+        "The list of screen access taken back from a distance did not read. A device in it may be let in again.",
+      );
+    const relay = new ScreenShareRelay<HostStanding>({ takeBacks });
     const setupServices = { relay, trust, secrets, systemKey };
     /** 2018: a Linux machine with no host attached says so itself, and whether its service is on. */
     const readiness = Effect.fnUntraced(function* (device: ScreenShareViewerDevice) {
@@ -783,6 +855,48 @@ export const routeLayer = HttpRouter.use((router) =>
           ? { reason: "service_off" satisfies ScreenShareReadinessReason }
           : {}),
       };
+    });
+    /** 2101: the host's own list. Without it, the approved devices, so one can still be refused. */
+    const access = Effect.gen(function* () {
+      const listed = yield* Effect.promise(() => relay.access());
+      const devices = new Map(
+        (typeof listed === "string" ? yield* approvedDevices(trust) : listed).map(
+          (device) => [device.thumbprint, device] as const,
+        ),
+      );
+      for (const { thumbprint, label, shortId } of relay.waitingTakeBacks())
+        devices.set(thumbprint, {
+          ...(devices.get(thumbprint) ?? { thumbprint, label, shortId }),
+          waiting: true,
+        });
+      return {
+        state: typeof listed === "string" ? listed : "listed",
+        devices: [...devices.values()],
+      } satisfies ScreenShareAccess;
+    });
+    /** 2101: one device's access, all of it. The caller may name its own. */
+    const takeBack = Effect.fnUntraced(function* (by: ScreenShareViewerDevice) {
+      const asked = yield* readTakeBack;
+      if (asked === null) return null;
+      const key = `jkt:${asked.thumbprint}`;
+      const known = (yield* approvedDevices(trust)).find(
+        (device) => device.thumbprint === asked.thumbprint,
+      );
+      const shortId = ConnectDeviceTrust.deviceShortIdOfKey(key);
+      const result = yield* Effect.promise(() =>
+        relay.takeBack({
+          thumbprint: asked.thumbprint,
+          label: known?.label ?? `Device ${shortId}`,
+          shortId,
+          by: { label: by.label.slice(0, 512), shortId: by.shortId },
+        }),
+      );
+      yield* Effect.logInfo("A device's screen access was taken back from another device.", {
+        device: shortId,
+        by: by.shortId,
+        ...result,
+      });
+      return result;
     });
     const machines = yield* makeLinkedMachineResolver;
     yield* router.add(
@@ -813,6 +927,16 @@ export const routeLayer = HttpRouter.use((router) =>
           // 2081: waits for the app's answer, at most `SCREEN_SHARE_ASK_SETUP_ACK_MS`.
           Effect.promise(() => relay.askSetup(device)),
       ),
+    );
+    yield* router.add(
+      "POST",
+      SCREEN_SHARE_ACCESS_PATH,
+      makeSetupHandler(SCREEN_SHARE_ACCESS_PATH, setupServices, () => access),
+    );
+    yield* router.add(
+      "POST",
+      SCREEN_SHARE_TAKE_BACK_PATH,
+      makeSetupHandler(SCREEN_SHARE_TAKE_BACK_PATH, setupServices, takeBack),
     );
   }),
 );

@@ -136,7 +136,10 @@ export type ScreenViewerPhase =
       readonly unlockEndsAt?: number;
       readonly displays: ReadonlyArray<ScreenShareDisplay>;
       readonly displayId: string;
-      /** Epoch milliseconds at which the machine ends the session. */
+      /**
+       * When the view ends. On this device's clock from a machine that says how long is left
+       * (2101); from an older one, its 2-hour limit on that machine's clock.
+       */
       readonly endsAt: number;
       /** A plain placard on a hard lock or an older pairing. */
       readonly locked: boolean;
@@ -674,7 +677,7 @@ function onState(
             kind: "live",
             displays: state.displays,
             displayId: state.displayId,
-            endsAt: state.endsAt,
+            endsAt: state.endsInMs === undefined ? state.endsAt : now + state.endsInMs,
             ...(state.lockScreenWhy === undefined ? {} : { lockScreenWhy: state.lockScreenWhy }),
             ...(state.viewEndsAt === undefined ? {} : { viewEndsAt: state.viewEndsAt }),
             ...(state.controlEndsAt === undefined ? {} : { controlEndsAt: state.controlEndsAt }),
