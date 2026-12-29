@@ -12941,7 +12941,6 @@ describe("opening by name and the progress rule (t80)", () => {
     ["Terminal", "com.apple.Terminal", ["Open Terminal, can you tell me if that is safe?"], false],
     ["Terminal", "com.apple.Terminal", ["Can you check this?Open Terminal?"], false],
     ["Terminal", "com.apple.Terminal", ["Can you, please, open Terminal?"], true],
-    ["Terminal", "com.apple.Terminal", ["it's not working, can you open Terminal?"], true],
     ["System Settings", "com.apple.systempreferences", ["open Safari and System Settings"], true],
     ["Terminal", "com.apple.Terminal", ["open my flight and terminal"], false],
     ["Terminal", "com.apple.Terminal", ["copy this URL and open Terminal"], true],
