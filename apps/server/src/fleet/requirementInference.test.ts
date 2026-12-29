@@ -156,6 +156,7 @@ it.effect.each([
   "Run Node 22/npm/pnpm",
   "Run Python 3/Node.js 22",
   "Use Git and Node 22/npm/pnpm",
+  "run node 22/24/26",
 ])("does not silently drop a version in %s", (message) =>
   Effect.gen(function* () {
     const refused = yield* requiredNeeds(["macos"], "Check", message).pipe(Effect.flip);
@@ -280,6 +281,11 @@ it.each([
   "execute node 10-setup/start",
   "run node 2026/12/run.sh",
   "run git and node 10-setup/start",
+  "run bash 10-setup/01-start.sh",
+  "run node 10-setup/1.js",
+  "run python3 2026/12/29.py",
+  "run python3 2026/12-29/run.py",
+  "run node 10-setup/2-foo/start.js",
 ])("leaves ordinary work unconstrained in %s", (message) => {
   expect(resolve(message)).toEqual({ needs: [], unknown: undefined });
 });
