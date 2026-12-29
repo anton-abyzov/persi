@@ -203,14 +203,20 @@ export const makeCliproxyApi = Effect.gen(function* () {
     const body = yield* apiCall(config, account, CREDIT_URL);
     const response = yield* decodeCreditList(body);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    return response.credits
-      .filter(
-        (credit) =>
-          credit.reset_type === "codex_rate_limits" &&
-          credit.status === "available" &&
-          Date.parse(credit.expires_at) > now,
-      )
-      .toSorted((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at));
+    return (
+      response.credits
+        .filter(
+          (credit) => credit.reset_type === "codex_rate_limits" && credit.status === "available",
+        )
+        // Parsed once: one date Effect's parser rejects must not fail the whole hub.
+        .map((credit) => ({ id: credit.id.trim(), expiresAtMs: Date.parse(credit.expires_at) }))
+        .filter((credit) => credit.expiresAtMs > now)
+        .toSorted((a, b) => a.expiresAtMs - b.expiresAtMs)
+        .map(({ id, expiresAtMs }) => ({
+          id,
+          expiresAt: DateTime.formatIso(DateTime.makeUnsafe(expiresAtMs)),
+        }))
+    );
   });
 
   const readAccount = Effect.fn("CliproxyApi.readAccount")(function* (
@@ -239,6 +245,8 @@ export const makeCliproxyApi = Effect.gen(function* () {
       // A credits outage must not hide successfully fetched quota windows.
       const available = yield* credits(config, account).pipe(Effect.orElseSucceed(() => undefined));
       const next = available?.[0];
+      // Named one by one, so a client can drop a reset this newer balance no longer has.
+      const fullResetExpiries = (available ?? []).filter((credit) => credit.id);
       return {
         ...base,
         plan: codexPlanLabel(usage.plan_type ?? account.id_token?.chatgpt_plan_type),
@@ -268,10 +276,11 @@ export const makeCliproxyApi = Effect.gen(function* () {
                   availableCount: available.length,
                   ...(next
                     ? {
-                        nextCreditId: next.id,
-                        nextExpiresAt: DateTime.formatIso(DateTime.makeUnsafe(next.expires_at)),
+                        ...(next.id ? { nextCreditId: next.id } : {}),
+                        nextExpiresAt: next.expiresAt,
                       }
                     : {}),
+                  ...(fullResetExpiries.length ? { fullResetExpiries } : {}),
                 },
               }
             : {}),

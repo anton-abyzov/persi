@@ -3,8 +3,10 @@ import {
   EnvironmentId,
   ProviderInstanceId,
   ProviderDriverKind,
+  UsageLimitSourceId,
   type ServerProvider,
 } from "@specweave-studio/contracts";
+import type { LimitPresentations } from "@specweave-studio/shared/usageLimits";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -351,5 +353,86 @@ describe("two machines on one account", () => {
         [first, a],
       ]),
     ]).toEqual([30, 30]);
+  });
+
+  describe("with a usage hub", () => {
+    const withHub = (
+      native: ReturnType<typeof machine>,
+      hub: { checkedAt: string; left: ReadonlyArray<ReturnType<typeof credit>>; lists?: boolean },
+    ) => {
+      const next = hub.left[0];
+      const presentations = new Map<
+        EnvironmentId,
+        NonNullable<ReturnType<LimitPresentations["get"]>>
+      >([
+        [first, native],
+        [
+          second,
+          {
+            entry: { target: { label: "hub-host" } },
+            serverConfig: {
+              providers: [],
+              usageLimitSources: [
+                {
+                  id: UsageLimitSourceId.make("cliproxy-hub"),
+                  kind: "cliproxy" as const,
+                  label: "Hub",
+                  checkedAt: hub.checkedAt,
+                  accounts: [
+                    {
+                      id: "account.json",
+                      driver: ProviderDriverKind.make("codex"),
+                      email: "user@example.com",
+                      usageLimits: {
+                        ...native.serverConfig.providers[0]!.usageLimits!,
+                        checkedAt: hub.checkedAt,
+                        resetCreditsObservedAt: undefined,
+                        resetCredits: {
+                          availableCount: hub.left.length,
+                          ...(next ? { nextCreditId: next.id, nextExpiresAt: next.expiresAt } : {}),
+                          ...(hub.lists === false ? {} : { fullResetExpiries: [...hub.left] }),
+                        },
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      ]);
+      const accounts = resetExpiryAccounts(presentations, now);
+      expect(accounts).toHaveLength(1);
+      return accounts[0]!;
+    };
+
+    it("drops a reset the hub's newer balance no longer has, and redeems the one it shows", () => {
+      const account = withHub(staleBalance, { checkedAt: at(-2 * hour), left: [kept] });
+      expect(account.expiring.map(({ id }) => id)).toEqual(["kept"]);
+      expect(account.due.map(({ creditId }) => creditId)).toEqual(["kept"]);
+      expect(account.credits.availableCount).toBe(1);
+      expect(account.redeem).toEqual({
+        environmentId: second,
+        input: { sourceId: "cliproxy-hub", accountId: "account.json", creditId: "kept" },
+      });
+      expect(account.exact).toBe(true);
+    });
+
+    it("keeps the machine's balance when it is the newer one", () => {
+      const account = withHub(machine({ checkedAt: at(-1 * hour), left: [kept] }), {
+        checkedAt: at(-2 * hour),
+        left: [used, kept],
+      });
+      expect(account.expiring.map(({ id }) => id)).toEqual(["kept"]);
+    });
+
+    it("keeps the machine's list when an older hub host sends only a count", () => {
+      const account = withHub(staleBalance, {
+        checkedAt: at(-2 * hour),
+        left: [kept],
+        lists: false,
+      });
+      expect(account.expiring.map(({ id }) => id)).toEqual(["used", "kept"]);
+    });
   });
 });
