@@ -273,7 +273,6 @@ export function scanHandoffEvents(
   const rows = db
     .prepare(
       `SELECT rowid AS rid,
-        length(CAST(payload_json AS BLOB)) AS bytes,
         CASE WHEN json_valid(payload_json) THEN json(payload_json) = payload_json ELSE 0 END AS compact,
         CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$._storedParts') END AS marker,
         CASE WHEN json_valid(payload_json) AND json_type(payload_json, '$.history.omittedItemIds') = 'array'
@@ -284,7 +283,6 @@ export function scanHandoffEvents(
     )
     .iterate(CONTEXT_HANDOFF_EVENT_TYPE) as Iterable<{
     rid: number;
-    bytes: number;
     compact: number;
     marker: string | null;
     history: string | null;

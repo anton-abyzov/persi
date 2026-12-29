@@ -519,29 +519,25 @@ const makeEventStore = Effect.gen(function* () {
     Effect.forEach(
       input.events,
       (event) =>
-        // A handoff event's payload parts and its row commit or roll back together.
-        // Every other event is appended as before, with no transaction of its own.
-        (event.type === CONTEXT_HANDOFF_EVENT_TYPE
-          ? sql.withTransaction
-          : <A, E, R>(effect: Effect.Effect<A, E, R>) => effect)(
-          Effect.gen(function* () {
-            const encoded = yield* encodeV2EventJson(event);
-            const subagent =
-              encoded.type === "subagent.updated"
+        Effect.gen(function* () {
+          const encoded = yield* encodeV2EventJson(event);
+          const subagent =
+            encoded.type === "subagent.updated"
+              ? encoded.payload
+              : encoded.type === "turn-item.updated" && encoded.payload.type === "subagent"
                 ? encoded.payload
-                : encoded.type === "turn-item.updated" && encoded.payload.type === "subagent"
-                  ? encoded.payload
-                  : undefined;
-            const promptKey =
-              subagent === undefined
-                ? undefined
-                : promptAnchorKey([event.threadId, event.type, subagent.id]);
-            const anchor = promptKey === undefined ? undefined : promptAnchors.get(promptKey);
-            const payloadJson = yield* encodeJson(encoded.payload);
-            const handoff =
-              encoded.type === CONTEXT_HANDOFF_EVENT_TYPE
-                ? splitHandoffPayload(encoded.payload)
                 : undefined;
+          const promptKey =
+            subagent === undefined
+              ? undefined
+              : promptAnchorKey([event.threadId, event.type, subagent.id]);
+          const anchor = promptKey === undefined ? undefined : promptAnchors.get(promptKey);
+          const payloadJson = yield* encodeJson(encoded.payload);
+          const handoff =
+            encoded.type === CONTEXT_HANDOFF_EVENT_TYPE
+              ? splitHandoffPayload(encoded.payload)
+              : undefined;
+          const write = Effect.gen(function* () {
             for (const part of handoff?.parts ?? []) {
               yield* sql`
               INSERT INTO context_handoff_payload_parts (hash, body, byte_length)
@@ -623,8 +619,12 @@ const makeEventStore = Effect.gen(function* () {
               commandId: input.commandId ?? null,
               event,
             });
-          }),
-        ),
+          });
+          // A handoff event's payload parts and its row commit or roll back together.
+          // Every other event, and a handoff with no list to move, is appended as
+          // before, with no transaction of its own.
+          return handoff === undefined ? yield* write : yield* write.pipe(sql.withTransaction);
+        }),
       { concurrency: 1 },
     ).pipe(
       Effect.mapError(
