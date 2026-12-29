@@ -136,6 +136,9 @@ const UNAVAILABLE = {
     `${source} reaches that machine only through Persi, and a GitHub sign-in is copied over the tailnet only. Use a code instead.`,
 } as const;
 
+const notYours = (source: string) =>
+  `That machine is not known to be yours, so ${source}'s sign-in is not copied to it. Check it on ${source} under Settings > Machines > Who can run work here.`;
+
 export async function previewCopy(
   deps: CopySourceDeps,
   targetEnvironmentId: string,
@@ -155,6 +158,9 @@ export async function previewCopy(
     message: UNAVAILABLE[reason](deps.sourceLabel),
   });
   if (!deps.hostEnabled) return unavailable("host-off");
+  // An older window knows no reason of its own for this; the message says why.
+  if (!deps.targetMayReceive)
+    return { ...unavailable("no-link"), message: notYours(deps.sourceLabel) };
   const target = await findTarget(deps, targetEnvironmentId);
   if (typeof target === "string") return unavailable(target);
   const found = await sourceToken(deps);
@@ -181,10 +187,7 @@ export async function copyCredential(
 ): Promise<GitHubCredentialCopyResult> {
   if (!deps.hostEnabled)
     throw new GitHubCredentialCopyFailure(UNAVAILABLE["host-off"](deps.sourceLabel));
-  if (!deps.targetMayReceive)
-    throw new GitHubCredentialCopyFailure(
-      `That machine is not known to be yours, so ${deps.sourceLabel}'s sign-in is not copied to it. Check it on ${deps.sourceLabel} under Settings > Machines > Who can run work here.`,
-    );
+  if (!deps.targetMayReceive) throw new GitHubCredentialCopyFailure(notYours(deps.sourceLabel));
   const target = await findTarget(deps, targetEnvironmentId);
   if (typeof target === "string")
     throw new GitHubCredentialCopyFailure(UNAVAILABLE[target](deps.sourceLabel));
