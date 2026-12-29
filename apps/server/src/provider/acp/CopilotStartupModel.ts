@@ -1,8 +1,17 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Hash the account in an in-memory cache key.
+import { createHash } from "node:crypto";
+import * as NodePath from "node:path";
 import type { AcpRegistrySettings } from "@specweave-studio/contracts";
 import { AcpRequestError, AcpSpawnError } from "@specweave-studio/effect-acp/errors";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import { ChildProcess, type ChildProcessSpawner } from "effect/process";
 import { collectUint8StreamText } from "../../stream/collectUint8StreamText.ts";
+import { environmentTokenOf, readCopilotConfigUser } from "../copilotUsageLimits.ts";
+import { copilotHome } from "./CopilotMcpSignInGuard.ts";
 import { collectSessionConfigOptionValues } from "./AcpRuntimeModel.ts";
 import type { ResolvedAcpRegistryAgent } from "./AcpRegistrySupport.ts";
 import type {
@@ -17,6 +26,84 @@ const isExplicitModel = (model: string | undefined): model is string =>
   model !== undefined && model !== "" && model !== "default" && model !== "auto";
 const seededRuntimes = new WeakSet<AcpSessionRuntime["Service"]>();
 const negotiatedRuntimes = new WeakSet<AcpSessionRuntime["Service"]>();
+
+/** How long one reading of the CLI's model support is reused. */
+export const COPILOT_STARTUP_PROBE_TTL_MS = 15 * 60 * 1_000;
+/** Only completed readings are kept: whether the CLI takes the model at launch. */
+const startupProbes = new Map<string, { readonly supported: boolean; readonly readAt: number }>();
+
+export interface CopilotStartupProbeReuse {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly instanceId: string;
+  /** The environment the CLI inherits when its spawn extends the server's. */
+  readonly environment: NodeJS.ProcessEnv;
+}
+
+/**
+ * Names the binary and the account a reading belongs to. Undefined when either
+ * cannot be told for certain; the CLI is then asked again.
+ */
+const copilotStartupProbeKey = Effect.fn("copilotStartupProbeKey")(
+  function* (
+    reuse: CopilotStartupProbeReuse,
+    resolved: ResolvedAcpRegistryAgent,
+    args: ReadonlyArray<string>,
+  ) {
+    const { spawn } = resolved;
+    if (!NodePath.isAbsolute(spawn.command)) return undefined;
+    // The managed command is a link npm keeps in place, so read what it points to.
+    const binary = yield* reuse.fileSystem.realPath(spawn.command);
+    const info = yield* reuse.fileSystem.stat(binary);
+    const modifiedAt = Option.getOrUndefined(info.mtime)?.getTime();
+    if (modifiedAt === undefined) return undefined;
+    const environment: NodeJS.ProcessEnv = {
+      ...(spawn.extendEnv === false ? {} : reuse.environment),
+      ...spawn.env,
+    };
+    const home = copilotHome(environment, spawn.cwd ?? process.cwd());
+    const usageInput = {
+      instanceEnvironment: {},
+      processEnvironment: { ...environment, COPILOT_HOME: home },
+    };
+    const login = (yield* readCopilotConfigUser(usageInput))?.login;
+    // Hashed, so an account token never sits in the cache.
+    return createHash("sha256")
+      .update(
+        JSON.stringify([
+          spawn.command,
+          binary,
+          String(info.size),
+          modifiedAt,
+          // On Windows the command is a script that stays the same across versions.
+          resolved.agent?.distribution.npx?.package,
+          args,
+          reuse.instanceId,
+          home,
+          login,
+          environmentTokenOf(usageInput),
+        ]),
+      )
+      .digest("hex");
+  },
+  (effect, reuse) =>
+    effect.pipe(
+      Effect.provideService(FileSystem.FileSystem, reuse.fileSystem),
+      Effect.provide(Path.layer),
+      Effect.orElseSucceed(() => undefined),
+    ),
+);
+
+const readStartupProbe = (key: string, now: number) => {
+  const probe = startupProbes.get(key);
+  const age = probe === undefined ? -1 : now - probe.readAt;
+  return age >= 0 && age < COPILOT_STARTUP_PROBE_TTL_MS ? probe : undefined;
+};
+
+const rememberStartupProbe = (key: string, supported: boolean, now: number) => {
+  for (const known of startupProbes.keys())
+    if (readStartupProbe(known, now) === undefined) startupProbes.delete(known);
+  startupProbes.set(key, { supported, readAt: now });
+};
 
 /** Explicit user default selection, never an error fallback. */
 export const resetCopilotStartupModel = Effect.fn("resetCopilotStartupModel")(function* (
@@ -162,6 +249,7 @@ export const negotiateCopilotStartupModel = Effect.fn("negotiateCopilotStartupMo
 export function acknowledgeCopilotStartupModel(
   runtime: AcpSessionRuntime["Service"],
   model: string,
+  onStartFailure: () => void = () => {},
 ): AcpSessionRuntime["Service"] {
   let inspected = false;
   let pending = false;
@@ -196,6 +284,7 @@ export function acknowledgeCopilotStartupModel(
             inspected = true;
           }),
         ),
+        Effect.tapError(() => Effect.sync(onStartFailure)),
       ),
     setModel: (requested) =>
       consume(requested).pipe(
@@ -232,6 +321,8 @@ export const prepareCopilotStartupModel = Effect.fn("prepareCopilotStartupModel"
     readonly model: string | undefined;
     readonly resumeSessionId?: string;
     readonly spawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
+    /** Without it every call asks the CLI again. */
+    readonly probeReuse?: CopilotStartupProbeReuse;
   }) {
     const { settings, resolved, model } = input;
     // Existing sessions keep their native model/switching contract. This option
@@ -286,15 +377,28 @@ export const prepareCopilotStartupModel = Effect.fn("prepareCopilotStartupModel"
         Effect.timeout("10 seconds"),
         Effect.mapError((cause) => new AcpSpawnError({ command: spawn.command, cause })),
       );
-    const version = yield* probe("--version");
-    // Unverified versions retain their existing native selection path.
-    if (!isAuditedCopilotVersion(version)) return undefined;
-    const help = yield* probe("--help");
-    if (!supportsCopilotStartupModel(version, help)) {
-      return yield* fail(
-        "This Copilot executable does not advertise --model. No ACP session was started.",
-      );
+    // Read before the probes, so a binary replaced meanwhile is asked again.
+    const key =
+      input.probeReuse === undefined
+        ? undefined
+        : yield* copilotStartupProbeKey(input.probeReuse, resolved, args);
+    const known =
+      key === undefined ? undefined : readStartupProbe(key, yield* Clock.currentTimeMillis);
+    let supported = known?.supported;
+    if (supported === undefined) {
+      const version = yield* probe("--version");
+      supported = isAuditedCopilotVersion(version);
+      if (supported && !supportsCopilotStartupModel(version, yield* probe("--help"))) {
+        return yield* fail(
+          "This Copilot executable does not advertise --model. No ACP session was started.",
+        );
+      }
+      // Output without a version is not an answer, so it is not kept.
+      if (key !== undefined && /\d+\.\d+\.\d+/u.test(version))
+        rememberStartupProbe(key, supported, yield* Clock.currentTimeMillis);
     }
+    // Unverified versions retain their existing native selection path.
+    if (!supported) return undefined;
     return {
       spawn: {
         ...spawn,
@@ -302,7 +406,10 @@ export const prepareCopilotStartupModel = Effect.fn("prepareCopilotStartupModel"
         args: [...args, `--model=${model}`, "--acp", "--stdio"],
       } satisfies AcpSpawnInput,
       acknowledge: (runtime: AcpSessionRuntime["Service"]) =>
-        acknowledgeCopilotStartupModel(runtime, model),
+        acknowledgeCopilotStartupModel(runtime, model, () => {
+          // The CLI may have changed behind the same file, so ask it again.
+          if (key !== undefined) startupProbes.delete(key);
+        }),
     };
   },
 );
