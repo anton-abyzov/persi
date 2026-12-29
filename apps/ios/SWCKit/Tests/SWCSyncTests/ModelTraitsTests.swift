@@ -54,6 +54,18 @@ import SWCWire
     #expect(merged.instanceId == "claudeAgent" && merged.model == "claude-opus-5-5")
   }
 
+  /// A second message sent before the first one's run starts repeats the model, not its Ultrathink.
+  @Test func ultrathinkIsNotRepeatedByTheNextMessage() {
+    let fast = ModelOption(id: "fastMode", value: .bool(true))
+    let sent = ModelSelection(instanceId: "claudeAgent", model: "claude-opus-5-5", options: [ModelOption(id: "effort", value: .string("ultrathink")), fast])
+    let plain = ModelSelection(instanceId: "claudeAgent", model: "claude-opus-5-5")
+    #expect(ModelTraits.repeating(sent, pickedOn: plain).options == [fast])
+    #expect(ModelTraits.repeating(sent, pickedOn: sent).options == [fast])
+    let low = ModelSelection(instanceId: "claudeAgent", model: "claude-opus-5-5", options: [ModelOption(id: "effort", value: .string("low"))])
+    #expect(ModelTraits.repeating(sent, pickedOn: low).options == [ModelOption(id: "effort", value: .string("low")), fast])
+    #expect(ModelTraits.repeating(low, pickedOn: plain) == low)
+  }
+
   /// A pick keeps the values that come from the machine, such as Thinking on.
   @Test func choosingOneOptionKeepsTheMachinesValuesForTheRest() throws {
     let base = ModelSelection(instanceId: "claudeAgent", model: "claude-opus-5-5")
