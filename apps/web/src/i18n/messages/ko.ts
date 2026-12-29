@@ -67,6 +67,28 @@ export const ko: Messages = {
   "Ready while away": "외출 전 확인",
   "Remote unlock from {device} works until {date}":
     "{device}에서 원격 잠금 해제 가능 기한은 {date}입니다",
+  "Restart before you leave if the system is waiting to restart.":
+    "시스템이 재시동을 기다리고 있으면 떠나기 전에 재시동하세요.",
+  "Connect a display and keep it connected.": "디스플레이를 연결하고 연결된 상태로 두세요.",
+  "Turn on Can sign in at the login screen for {device}.":
+    "{device}의 ‘Can sign in at the login screen’ 권한을 켜세요.",
+  "Lock this computer and test unlocking from {device}.":
+    "이 컴퓨터를 잠그고 {device}에서 잠금 해제를 테스트하세요.",
+  "Make Persi’s services start before anyone signs in.":
+    "아무도 로그인하지 않아도 Persi 서비스가 시작되게 하세요.",
+  "Make the network connect before anyone signs in.":
+    "아무도 로그인하지 않아도 네트워크가 연결되게 하세요.",
+  "Keep this computer plugged in.": "이 컴퓨터를 전원에 연결해 두세요.",
+  "Turn off automatic suspend on AC power in your session.":
+    "내 세션에서 전원 연결 시 자동 절전을 끄세요.",
+  "Turn off automatic suspend on AC power at the login screen.":
+    "로그인 화면에서 전원 연결 시 자동 절전을 끄세요.",
+  "Keep the lid open if this computer has one.": "덮개가 있는 컴퓨터라면 열어 두세요.",
+  "Plan for someone to type the disk passphrase after a restart.":
+    "재시동 후 누군가 디스크 암호를 입력할 수 있게 준비하세요.",
+  "On {machine}: {step}": "{machine}에서: {step}",
+  "On this computer: {step}": "이 컴퓨터에서: {step}",
+  "Version {version}": "버전 {version}",
   "On this Mac: {step}": "이 Mac에서: {step}",
   "Since {date}": "{date}부터",
   "Last unlocked {date}": "마지막 잠금 해제: {date}",

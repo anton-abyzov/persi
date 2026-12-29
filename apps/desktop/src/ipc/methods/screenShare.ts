@@ -9,7 +9,11 @@
  * system to authenticate a person, and no call starts a session or returns a
  * picture: sessions start only from an approved device through the server.
  */
-import { getAwayReadiness } from "../../screenShare/screenShareAwayProbes.ts";
+import {
+  awayAppUpdate,
+  awayLinuxServiceUpdate,
+  getAwayReadiness,
+} from "../../screenShare/screenShareAwayProbes.ts";
 import * as DesktopUpdates from "../../updates/DesktopUpdates.ts";
 import { postKeptNotification } from "../../updates/updateNotices.ts";
 import { controllerForAttachedService } from "./serviceUpdates.ts";
@@ -179,6 +183,9 @@ const openSocket = (url: string): HostSocket => {
 const installLinuxSettings = Effect.fn("desktop.ipc.installLinuxScreenShareSettings")(function* (
   ipc: DesktopIpc.DesktopIpc["Service"],
 ) {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const updates = yield* DesktopUpdates.DesktopUpdates;
+  const localService = yield* DesktopLocalService.DesktopLocalService;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const client = yield* Effect.acquireRelease(
     Effect.sync(
@@ -199,7 +206,32 @@ const installLinuxSettings = Effect.fn("desktop.ipc.installLinuxScreenShareSetti
       channel: SCREEN_SHARE_GET_STATE_CHANNEL,
       payload: Schema.Undefined,
       result: ScreenShareLocalState,
-      handler: () => Effect.promise(() => client.getState()),
+      // 2101: with a device that may control, also whether this computer is ready to be left alone.
+      handler: () =>
+        Effect.gen(function* () {
+          const current = yield* Effect.promise(() => client.getState());
+          if (!current.controlGrants?.length) return current;
+          const attached = Option.getOrUndefined(yield* localService.attached);
+          const update = yield* updates.getState;
+          const away = yield* Effect.promise(() =>
+            getAwayReadiness(current, {
+              platform: environment.platform,
+              stateDir: attached
+                ? (attached.stateDir ?? environment.path.join(attached.baseDir, "userdata"))
+                : environment.stateDir,
+              app: update,
+            }),
+          );
+          const app = { ...awayAppUpdate(update), version: environment.appVersion };
+          const service = awayLinuxServiceUpdate(
+            app,
+            environment.appVersion,
+            attached !== undefined && DesktopLocalService.isInstalledService(attached)
+              ? attached.descriptor.serverVersion
+              : undefined,
+          );
+          return { ...current, away: { ...away, app, service } };
+        }),
     }),
   );
   yield* ipc.handle(
@@ -878,6 +910,7 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
           const app = yield* updates.getState;
           const away = yield* Effect.promise(() =>
             getAwayReadiness(current, {
+              platform: environment.platform,
               stateDir: attached
                 ? (attached.stateDir ?? environment.path.join(attached.baseDir, "userdata"))
                 : environment.stateDir,
