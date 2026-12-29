@@ -11,6 +11,7 @@ import * as Result from "effect/Result";
 
 import type { EffectiveWorkGrant } from "../fleet/workGrantPolicy.ts";
 import type { HandoffRefusal, ReceiverCaller } from "../handoff/HandoffReceiver.ts";
+import { personalLinkIdForAccount } from "./personalLinkId.ts";
 import {
   linkedCopyFor,
   PERSONAL_SEAT_LEFT_MESSAGE,
@@ -345,6 +346,44 @@ describe("linkedCopyFor: linked personal assistant", () => {
           message: PERSONAL_SEAT_LEFT_MESSAGE,
         });
         expect(PERSONAL_SEAT_LEFT_MESSAGE).not.toBe(PERSONAL_SEAT_REMOVED_MESSAGE);
+      }),
+    );
+
+    it.effect("tells every own machine that it left the account's link, and no one else", () =>
+      Effect.gen(function* () {
+        const link = personalLinkIdForAccount(USER);
+        const project = leftCopy();
+        const settings = project.workspaceSettings!;
+        const left = {
+          ...project,
+          workspaceSettings: {
+            ...settings,
+            coordinatorBinding: {
+              ...settings.coordinatorBinding!,
+              formerLinks: settings.coordinatorBinding!.formerLinks!.map((entry) => ({
+                ...entry,
+                logicalProjectId: link,
+                members: entry.members.filter((member) => member.environmentId === SELF),
+              })),
+            },
+          },
+        } as Project;
+        expect((yield* askOld(left, ownCaller(), PEER_SEAT, link)).message).toBe(
+          PERSONAL_SEAT_LEFT_MESSAGE,
+        );
+        for (const refusal of [
+          yield* askOld(
+            left,
+            ownCaller({ grant: grant({ kind: "team", owner: "member" }) }),
+            PEER_SEAT,
+            link,
+          ),
+          yield* askOld(left, ownCaller({ grant: grant({ legacy: true }) }), PEER_SEAT, link),
+          yield* askOld(left, ownCaller({ grant: null }), PEER_SEAT, link),
+          yield* askOld(left, ownCaller({ cloudUserId: "user_someone_else" }), PEER_SEAT, link),
+          yield* askOld(left, ownCaller(), null, link),
+        ])
+          expect(refusal.message).not.toBe(PERSONAL_SEAT_LEFT_MESSAGE);
       }),
     );
 

@@ -58,6 +58,7 @@ import { LinkedPeerSyncState } from "./LinkedPeerSyncState.ts";
 import { coordinatorContentDigest, ProjectLink } from "./ProjectLink.ts";
 import { CoordinatorReleaseGuard } from "./ProjectLinkStandby.ts";
 import { ProjectPlanService } from "./ProjectPlanService.ts";
+import { personalLinkIdForAccount } from "./personalLinkId.ts";
 import {
   noPersonalRemovalNotes,
   type PersonalRemovalNotes,
@@ -159,23 +160,35 @@ export const linkedCopyFor = (
       const local = { environmentId: selfEnvironmentId, cloudUserId: localCloudUserId };
       if (logicalProjectId !== undefined && identity.id !== logicalProjectId) {
         // A seat still on a link this one left: tell it, so it drops only this seat
-        // (1448 C1). Only an own, same-account seat listed on that link learns this.
+        // (1448 C1). Only an own, same-account seat learns this: one listed on that link, or
+        // any seat when it is the account's own link, since a seat need not list there every
+        // machine the others do (a machine its owner removed here, `personalRemovalNotes`).
         const left = project.workspaceSettings?.coordinatorBinding?.formerLinks?.find(
           (entry) => entry.logicalProjectId === logicalProjectId,
         );
+        const listed = left?.members.some(
+          (member) =>
+            member.environmentId === caller.sourceEnvironmentId &&
+            member.projectId === forProjectId,
+        );
+        const accountLink =
+          typeof localCloudUserId === "string" &&
+          logicalProjectId === personalLinkIdForAccount(localCloudUserId);
         if (
           left !== undefined &&
           forProjectId !== undefined &&
-          left.members.some(
-            (member) =>
-              member.environmentId === caller.sourceEnvironmentId &&
-              member.projectId === forProjectId,
-          ) &&
+          (listed || accountLink) &&
           left.members.some(
             (member) =>
               member.environmentId === selfEnvironmentId && member.projectId === project.id,
           ) &&
-          personalSyncAccess(personalCaller, local, withIdentity(project, left)).allowed
+          personalSyncAccess(
+            personalCaller,
+            local,
+            listed
+              ? withIdentity(project, left)
+              : withCallerListed(withIdentity(project, left), caller.sourceEnvironmentId),
+          ).allowed
         )
           return yield* new HandoffRefusal({
             status: 409,

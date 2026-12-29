@@ -438,6 +438,25 @@ describe("PersonalShare: a machine the owner removed (1448 AC-07)", () => {
     }),
   );
 
+  it.effect("is not left behind on the link when the machine between the two leaves", () =>
+    Effect.gen(function* () {
+      const { desktop, laptop, tower, all } = yield* three;
+      tower.switchOn([desktop.environmentId, laptop.environmentId], { start: true });
+      laptop.switchOn([tower.environmentId], { enabledAt: BEFORE });
+      yield* serverRounds([tower, laptop], 4);
+      desktop.setRemoved(laptop.environmentId, REMOVED_AT);
+      desktop.switchOn([tower.environmentId]);
+      yield* serverRounds(all, 8);
+      assert.include(laptop.members(), "env-desktop");
+      assert.notInclude(desktop.members(), "env-laptop");
+      tower.switchOff();
+      yield* tower.unlink;
+      yield* serverRounds(all, 6);
+      assert.deepStrictEqual(desktop.members(), ["env-desktop"]);
+      assert.deepStrictEqual(laptop.members(), ["env-laptop"]);
+    }),
+  );
+
   it.effect("stays out of a two-machine link until its own switch is turned on again", () =>
     Effect.gen(function* () {
       const { desktop, laptop, all } = yield* two;

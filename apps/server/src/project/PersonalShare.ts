@@ -404,12 +404,10 @@ const make = Effect.gen(function* () {
           yield* ensureAssistant;
           yield* store(stored, next);
           // Confirming a removed machine again is the owner's newer word: its removal ends,
-          // but only once that word is stored, and never one made meanwhile.
+          // but only once that word is stored, and never one made meanwhile. A done removal
+          // took the machine off the stored list, so one listed there was confirmed since.
           for (const note of removed)
-            if (
-              machines.includes(note.environmentId) &&
-              !stored.machines.includes(note.environmentId)
-            )
+            if (!note.waiting && machines.includes(note.environmentId))
               yield* removals.drop(note).pipe(Effect.mapError(notesFailed));
         } else {
           // Off first, so nothing links this seat again while it leaves.

@@ -12,7 +12,8 @@
  * Persi on there again after the removal (`removalStands`) or confirms it here again.
  *
  * Small files per machine, so two removals never overwrite each other: the removal's
- * time, and the time of the removal that is done.
+ * time, and the time of the removal that is done. A note is ended by its own time, never
+ * deleted, so ending one cannot take away a later removal written at the same moment.
  *
  * @module personalRemovalNotes
  */
@@ -31,6 +32,8 @@ import * as ServerConfig from "../config.ts";
 const FOLDER = "personal-removals";
 const NOTED = "machine-";
 const DONE = "done-";
+/** After the time in a done file: the owner's newer word ended that removal. */
+const ENDED = " ended";
 
 /** One removal: which machine, when, and whether it is still to be carried out here. */
 export interface PersonalRemovalNote {
@@ -55,14 +58,19 @@ const fileOf = (stateDir: string, prefix: string, environmentId: string) =>
 async function writeWhole(stateDir: string, target: string, text: string): Promise<void> {
   await NodeFSP.mkdir(NodePath.join(stateDir, FOLDER), { recursive: true, mode: 0o700 });
   const draft = NodePath.join(stateDir, FOLDER, `writing-${NodeCrypto.randomUUID()}`);
-  const file = await NodeFSP.open(draft, "wx", 0o600);
   try {
-    await file.writeFile(text);
-    await file.sync();
-  } finally {
-    await file.close();
+    const file = await NodeFSP.open(draft, "wx", 0o600);
+    try {
+      await file.writeFile(text);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    await NodeFSP.rename(draft, target);
+  } catch (error) {
+    await NodeFSP.rm(draft, { force: true });
+    throw error;
   }
-  await NodeFSP.rename(draft, target);
 }
 
 /** Null when there is no such file. */
@@ -94,6 +102,7 @@ export async function readPersonalRemovals(
     const removedAt = await readOf(fileOf(stateDir, NOTED, environmentId));
     if (removedAt === null) continue;
     const done = await readOf(fileOf(stateDir, DONE, environmentId));
+    if (done === `${removedAt}${ENDED}`) continue;
     notes.push({ environmentId, removedAt, waiting: done !== removedAt });
   }
   return notes;
@@ -105,14 +114,6 @@ const waitingOf = (notes: ReadonlyArray<PersonalRemovalNote>): ReadonlySet<Envir
 /** The machines whose removal is not carried out here yet. */
 export const pendingPersonalRemovals = (stateDir: string): Promise<ReadonlySet<EnvironmentId>> =>
   readPersonalRemovals(stateDir).then(waitingOf);
-
-/** Forgets `note`, unless the machine was removed again since it was read. */
-async function dropPersonalRemoval(stateDir: string, note: PersonalRemovalNote): Promise<void> {
-  const noted = fileOf(stateDir, NOTED, note.environmentId);
-  if ((await readOf(noted)) !== note.removedAt) return;
-  await NodeFSP.rm(noted, { force: true });
-  await NodeFSP.rm(fileOf(stateDir, DONE, note.environmentId), { force: true });
-}
 
 /** The notes of one server, as effects. */
 export interface PersonalRemovalNotes {
@@ -131,15 +132,14 @@ export const makePersonalRemovalNotes = (stateDir: string): PersonalRemovalNotes
       try: run,
       catch: (cause) => new PersonalRemovalNotesError({ cause }),
     });
+  const mark = (note: PersonalRemovalNote, text: string) =>
+    attempt(() => writeWhole(stateDir, fileOf(stateDir, DONE, note.environmentId), text));
   const all = attempt(() => readPersonalRemovals(stateDir));
   return {
     all,
     pending: all.pipe(Effect.map(waitingOf)),
-    settle: (note) =>
-      attempt(() =>
-        writeWhole(stateDir, fileOf(stateDir, DONE, note.environmentId), note.removedAt),
-      ),
-    drop: (note) => attempt(() => dropPersonalRemoval(stateDir, note)),
+    settle: (note) => mark(note, note.removedAt),
+    drop: (note) => mark(note, `${note.removedAt}${ENDED}`),
   };
 };
 

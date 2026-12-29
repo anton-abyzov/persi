@@ -893,11 +893,31 @@ describe("PersonalShare.forgetRemoved: a machine removed from this one's list (1
       assert.deepStrictEqual(yield* waiting(stateDir), [desktop]);
       // The owner's switch call read the first removal; the second came while it ran.
       yield* notes.drop(first!);
-      yield* notes.settle(first!);
       assert.deepStrictEqual(yield* waiting(stateDir), [desktop]);
       const [second] = yield* notes.all;
       yield* notes.drop(second!);
       assert.deepStrictEqual(yield* notes.all, []);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a machine confirmed while Persi is off is let in once Persi is on", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* folder;
+      const harness = makeHarness({
+        projects: [personalProject(percyLaptop)],
+        shared: { enabled: true, machines: [desktop] },
+        stateDir,
+      });
+      yield* note(stateDir, desktop);
+      yield* Effect.gen(function* () {
+        const share = yield* PersonalShare.PersonalShare;
+        yield* share.forgetRemoved;
+        // Also the state a server leaves that stops between storing the word and the note.
+        yield* share.setShared({ enabled: false, machines: [desktop] });
+        yield* share.setShared({ enabled: true });
+        assert.deepStrictEqual((yield* storedSwitch).machines, [desktop]);
+        assert.deepStrictEqual(yield* remembered(stateDir), []);
+      }).pipe(Effect.provide(harness.layer));
     }).pipe(Effect.scoped),
   );
 
