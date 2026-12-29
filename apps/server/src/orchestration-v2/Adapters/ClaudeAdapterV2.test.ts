@@ -3721,6 +3721,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             event.type === "turn.terminal",
         );
       return {
+        adapter,
         runtime,
         providerThread,
         threadId,
@@ -4700,6 +4701,104 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.strictEqual(harness.getOpenedOptions(), originalOptions);
         assert.lengthOf(harness.offeredMessages, 3);
         assert.isTrue(yield* harness.hasPendingBackgroundWork);
+      }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    ),
+  );
+
+  it.effect("gives a background worker's process the reply style of each prompt", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const now = yield* DateTime.now;
+        const start = (
+          ordinal: number,
+          responseStyle: "concise" | "detailed",
+          runtime = harness.runtime,
+        ) =>
+          runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now,
+              attemptId: RunAttemptId.make(`attempt-reply-style:${ordinal}`),
+              text: `Request ${ordinal}`,
+              attachments: [],
+              providerTurnOrdinal: ordinal,
+              runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, responseStyle },
+            }),
+          );
+        // What Claude Code asks its host when a prompt arrives.
+        const promptContext = (options: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined) =>
+          Effect.promise(async () => {
+            const input = {
+              session_id: WAKE_NATIVE_SESSION,
+              transcript_path: "",
+              cwd: "/workspace",
+              hook_event_name: "UserPromptSubmit" as const,
+              prompt: "",
+            };
+            const contexts: Array<string> = [];
+            for (const matcher of options?.hooks?.UserPromptSubmit ?? []) {
+              for (const hook of matcher.hooks) {
+                const output = await hook(input, undefined, {
+                  signal: new AbortController().signal,
+                });
+                const specific = "hookSpecificOutput" in output ? output.hookSpecificOutput : null;
+                if (specific?.hookEventName === "UserPromptSubmit")
+                  contexts.push(specific.additionalContext ?? "");
+              }
+            }
+            return contexts.join("\n");
+          });
+
+        yield* start(1, "concise");
+        const original = harness.getOpenedOptions();
+        assert.equal(yield* promptContext(original), "");
+        yield* harness.offerAndWait(wakeTaskStarted);
+        yield* harness.offerAndWait(turnOneResult);
+        yield* Queue.take(harness.terminalReceipts);
+
+        // The process keeps its work and its system prompt, so each prompt says it.
+        for (const ordinal of [2, 3]) {
+          yield* start(ordinal, "detailed");
+          assert.strictEqual(harness.getOpenedOptions(), original);
+          const context = yield* promptContext(original);
+          assert.include(context, '<response_style mode="detailed">');
+          assert.notInclude(context, '<response_style mode="concise">');
+          yield* harness.offerAndWait(turnOneResult);
+          yield* Queue.take(harness.terminalReceipts);
+        }
+
+        // Back to the opened style: the earlier prompts still say the other one.
+        yield* start(4, "concise");
+        assert.strictEqual(harness.getOpenedOptions(), original);
+        const back = yield* promptContext(original);
+        assert.include(back, '<response_style mode="concise">');
+        assert.notInclude(back, '<response_style mode="detailed">');
+        yield* harness.offerAndWait(turnOneResult);
+        yield* Queue.take(harness.terminalReceipts);
+
+        // With no background work left, the next process opens with the new style.
+        yield* harness.offerAndWait(wakeNotification);
+        yield* start(5, "detailed");
+        const reopened = harness.getOpenedOptions();
+        assert.notStrictEqual(reopened, original);
+        assert.include(JSON.stringify(reopened?.systemPrompt), 'mode=\\"detailed\\"');
+        assert.include(yield* promptContext(reopened), '<response_style mode="detailed">');
+
+        // An idle thread's session is released; the next one resumes the same conversation.
+        const resumed = yield* harness.adapter.openSession({
+          threadId: harness.threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-claude-resumed"),
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        });
+        yield* start(6, "concise", resumed);
+        assert.notStrictEqual(harness.getOpenedOptions(), reopened);
+        assert.include(
+          yield* promptContext(harness.getOpenedOptions()),
+          '<response_style mode="concise">',
+        );
       }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
     ),
   );
