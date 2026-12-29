@@ -58,6 +58,26 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 
 type CaptureTarget = SnapShotTarget;
 
+/** The desktop app marks a capture whose own window is gone (ipc/methods/snapShot.ts). */
+type WaitingSnapShot = DesktopPendingSnapShot & { readonly recovered?: boolean };
+
+const OFFER_WINDOW_TITLE_MAX_LENGTH = 80;
+const recoveredSnapShotToastId = (id: string) => `snap-shot-recovered-${id}`;
+
+function describeRecoveredSnapShot({ source }: DesktopPendingSnapShot): string {
+  const title =
+    source.windowTitle.length > OFFER_WINDOW_TITLE_MAX_LENGTH
+      ? `${source.windowTitle.slice(0, OFFER_WINDOW_TITLE_MAX_LENGTH)}…`
+      : source.windowTitle;
+  const taken = new Date(source.capturedAt).toLocaleString(undefined, {
+    month: "long",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  return `${title ? `${source.appName}: ${title}` : source.appName}. Taken ${taken}. Attach it to the open chat, or delete it.`;
+}
+
 export function resolveExistingSnapShotTarget(
   target: CaptureTarget,
   routeThreadRef: ScopedThreadRef | null,
@@ -384,7 +404,11 @@ export function SnapShotCoordinator() {
     routeDraftId,
   ]);
   const focusedTargetRef = useRef<{ key: string; target: CaptureTarget } | null>(null);
-  if (projectKey && focusedTargetRef.current?.key !== conversationKey) {
+  // A chat outside any project is another conversation too; Settings is not one.
+  if (
+    (projectKey || routeThreadRef || routeDraftId) &&
+    focusedTargetRef.current?.key !== conversationKey
+  ) {
     focusedTargetRef.current = null;
   }
   const focusedTarget =
@@ -499,6 +523,87 @@ export function SnapShotCoordinator() {
     [captureSound],
   );
 
+  // A recovered capture waits for the person: one offer at a time, and a closed offer
+  // stays closed until the next launch.
+  const offeredIdRef = useRef<string | null>(null);
+  const declinedIdsRef = useRef(new Set<string>());
+  const acceptedIdsRef = useRef(new Set<string>());
+  const resolveCaptureTargetRef = useRef(resolveCaptureTarget);
+  resolveCaptureTargetRef.current = resolveCaptureTarget;
+  const drainRef = useRef<() => Promise<void>>(async () => undefined);
+
+  const withdrawOffer = useCallback(() => {
+    const id = offeredIdRef.current;
+    if (!id) return;
+    offeredIdRef.current = null;
+    toastManager.close(recoveredSnapShotToastId(id));
+  }, []);
+
+  const offerRecoveredSnapShot = useCallback(
+    (bridge: DesktopSnapShotBridge, item: DesktopPendingSnapShot) => {
+      const { id } = item;
+      offeredIdRef.current = id;
+      toastManager.add({
+        ...stackedThreadToast({
+          type: "info",
+          title: "A snapshot was never attached",
+          description: describeRecoveredSnapShot(item),
+          timeout: 0,
+          actionProps: {
+            children: "Attach",
+            onClick: () => {
+              if (offeredIdRef.current !== id) return;
+              withdrawOffer();
+              acceptedIdsRef.current.add(id);
+              captureLocationsRef.current.set(id, {
+                requestedHref: locationRef.current.href,
+                returnHref: lastTargetHrefRef.current,
+              });
+              // Pin the conversation on screen now; delivery may wait for another capture.
+              void resolveSnapShotDeliveryTarget(
+                captureTargetsRef.current,
+                id,
+                resolveCaptureTargetRef.current,
+              );
+              void drainRef.current();
+            },
+          },
+          data: {
+            secondaryActionProps: {
+              children: "Delete",
+              onClick: () => {
+                if (offeredIdRef.current !== id) return;
+                withdrawOffer();
+                void bridge
+                  .acknowledgeSnapShot(id)
+                  .catch((error: unknown) => {
+                    toastManager.add(
+                      stackedThreadToast({
+                        type: "error",
+                        title: "Snapshot could not be deleted",
+                        description: error instanceof Error ? error.message : "Try again.",
+                      }),
+                    );
+                  })
+                  .finally(() => void drainRef.current());
+              },
+            },
+          },
+        }),
+        id: recoveredSnapShotToastId(id),
+        onClose: () => {
+          if (offeredIdRef.current !== id) return;
+          offeredIdRef.current = null;
+          declinedIdsRef.current.add(id);
+          void drainRef.current();
+        },
+      });
+    },
+    [withdrawOffer],
+  );
+
+  useEffect(() => withdrawOffer, [withdrawOffer]);
+
   const drain = useCallback(async () => {
     const bridge = getDesktopSnapShotBridge();
     if (!bridge) return;
@@ -510,9 +615,24 @@ export function SnapShotCoordinator() {
     const operation = (async () => {
       do {
         rerunRequestedRef.current = false;
-        const pending = await bridge.listPendingSnapShots();
+        const pending: ReadonlyArray<WaitingSnapShot> = await bridge.listPendingSnapShots();
+        if (!pending.some((item) => item.id === offeredIdRef.current)) withdrawOffer();
         for (const item of pending) {
-          playCaptureSound(item.id);
+          if (item.recovered && !acceptedIdsRef.current.has(item.id)) {
+            if (!offeredIdRef.current && !declinedIdsRef.current.has(item.id)) {
+              offerRecoveredSnapShot(bridge, item);
+            }
+            continue;
+          }
+          // Attaching failed: forget the choice, so the capture is offered again.
+          const offerAgain = () => {
+            if (!item.recovered) return;
+            acceptedIdsRef.current.delete(item.id);
+            captureTargetsRef.current.delete(item.id);
+            captureLocationsRef.current.delete(item.id);
+            rerunRequestedRef.current = true;
+          };
+          if (!item.recovered) playCaptureSound(item.id);
           const capturedTarget = await resolveSnapShotDeliveryTarget(
             captureTargetsRef.current,
             item.id,
@@ -524,11 +644,14 @@ export function SnapShotCoordinator() {
           if (!target) {
             await dismissSnapShotAnimation(item.id);
             soundedCaptureIdsRef.current.delete(item.id);
+            offerAgain();
             toastManager.add(
               stackedThreadToast({
                 type: "error",
                 title: "Snapshot taken, but no project is available",
-                description: "Add a project, then capture the window again.",
+                description: item.recovered
+                  ? "Add a project, then attach the snapshot."
+                  : "Add a project, then capture the window again.",
               }),
             );
             continue;
@@ -537,13 +660,20 @@ export function SnapShotCoordinator() {
           try {
             const captureLocation = captureLocationsRef.current.get(item.id);
             await deliverSnapShot(bridge, item, target, false);
-            const href = captureLocation
-              ? snapShotReturnHref(
-                  captureLocation.requestedHref,
-                  router.state.location.href,
-                  captureLocation.returnHref,
-                )
-              : null;
+            // A recovered capture never lands out of sight: open the conversation it went to.
+            const outOfSight =
+              item.recovered &&
+              captureLocation?.requestedHref === router.state.location.href &&
+              !sameSnapShotTarget(currentTargetRef.current, target);
+            const href = !captureLocation
+              ? null
+              : outOfSight
+                ? captureLocation.returnHref
+                : snapShotReturnHref(
+                    captureLocation.requestedHref,
+                    router.state.location.href,
+                    captureLocation.returnHref,
+                  );
             if (href) await router.navigate({ href });
             await afterNextPaint();
             if (
@@ -553,10 +683,12 @@ export function SnapShotCoordinator() {
               dispatchSnapShotComposerFocus();
             captureLocationsRef.current.delete(item.id);
             captureTargetsRef.current.delete(item.id);
+            acceptedIdsRef.current.delete(item.id);
             soundedCaptureIdsRef.current.delete(item.id);
           } catch (error) {
             await dismissSnapShotAnimation(item.id);
             soundedCaptureIdsRef.current.delete(item.id);
+            offerAgain();
             toastManager.add(
               stackedThreadToast({
                 type: "error",
@@ -585,7 +717,15 @@ export function SnapShotCoordinator() {
       });
     drainingRef.current = operation;
     return operation;
-  }, [playCaptureSound, resolveCaptureTarget, routeThreadRef, router]);
+  }, [
+    offerRecoveredSnapShot,
+    playCaptureSound,
+    resolveCaptureTarget,
+    routeThreadRef,
+    router,
+    withdrawOffer,
+  ]);
+  drainRef.current = drain;
 
   useEffect(() => {
     const bridge = getDesktopSnapShotBridge();

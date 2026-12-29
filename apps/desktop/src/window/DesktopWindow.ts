@@ -198,6 +198,21 @@ export class DesktopWindow extends Context.Service<
     ) => Effect.Effect<void, DesktopWindowError>;
     readonly snapShotOwner: (id: string) => Effect.Effect<Option.Option<Electron.BrowserWindow>>;
     readonly forgetSnapShotOwner: (id: string) => Effect.Effect<void>;
+    /**
+     * Whether `window` may use this waiting capture. A capture belongs to the window that
+     * asked for it while that window is open. With `recover`, one whose window is gone (it
+     * closed, or the app restarted) passes to `window` and stays marked as recovered.
+     */
+    readonly claimSnapShot: (
+      id: string,
+      window: Electron.BrowserWindow,
+      options: { readonly recover: boolean },
+    ) => Effect.Effect<Option.Option<{ readonly recovered: boolean }>>;
+    /**
+     * Brings forward the window that asked for the capture, and no other while one asked.
+     * With no app window open, opens the main window and gives it the capture.
+     */
+    readonly revealSnapShotWindow: (id: string) => Effect.Effect<void, DesktopWindowError>;
     // Zooms the main window's own webContents. The Electron `zoomIn`/`zoomOut`
     // menu roles act on whichever webContents has keyboard focus, so with an
     // embedded preview WebContentsView (or DevTools) focused they zoom the
@@ -1694,6 +1709,8 @@ export const make = Effect.gen(function* () {
   });
 
   const snapShotWindows = new Map<string, Electron.BrowserWindow>();
+  // Captures handed to a window other than the one that asked for them.
+  const recoveredSnapShots = new Set<string>();
 
   const dispatchRendererEvent = Effect.fn("desktop.window.dispatchRendererEvent")(function* (
     channel: string,
@@ -1737,6 +1754,28 @@ export const make = Effect.gen(function* () {
     yield* dispatch;
   });
 
+  const activate = Effect.gen(function* () {
+    const existingWindow = yield* currentMainWindow;
+    if (Option.isSome(existingWindow)) {
+      yield* electronWindow.reveal(existingWindow.value);
+      return;
+    }
+    // No real main window yet. While the backend is still cold-booting,
+    // re-reveal the connecting splash so taskbar/dock activation brings it
+    // back instead of doing nothing. Once the backend is ready we fall
+    // through to (re)create the real main -- including retrying a previously
+    // failed open the pool swallowed -- rather than latching onto the splash.
+    const backendReady = yield* Ref.get(backendReadyRef);
+    if (!backendReady) {
+      const splash = yield* Ref.get(splashWindowRef);
+      if (Option.isSome(splash)) {
+        yield* electronWindow.reveal(splash.value);
+        return;
+      }
+    }
+    yield* createMainIfBackendReady;
+  }).pipe(Effect.withSpan("desktop.window.activate"));
+
   return DesktopWindow.of({
     createMain,
     ensureMain,
@@ -1747,27 +1786,7 @@ export const make = Effect.gen(function* () {
         yield* electronWindow.prepareReveal(existingWindow.value);
       }
     }),
-    activate: Effect.gen(function* () {
-      const existingWindow = yield* currentMainWindow;
-      if (Option.isSome(existingWindow)) {
-        yield* electronWindow.reveal(existingWindow.value);
-        return;
-      }
-      // No real main window yet. While the backend is still cold-booting,
-      // re-reveal the connecting splash so taskbar/dock activation brings it
-      // back instead of doing nothing. Once the backend is ready we fall
-      // through to (re)create the real main -- including retrying a previously
-      // failed open the pool swallowed -- rather than latching onto the splash.
-      const backendReady = yield* Ref.get(backendReadyRef);
-      if (!backendReady) {
-        const splash = yield* Ref.get(splashWindowRef);
-        if (Option.isSome(splash)) {
-          yield* electronWindow.reveal(splash.value);
-          return;
-        }
-      }
-      yield* createMainIfBackendReady;
-    }).pipe(Effect.withSpan("desktop.window.activate")),
+    activate,
     createMainIfBackendReady,
     openProjectWindow,
     showConnectingSplash,
@@ -1814,11 +1833,18 @@ export const make = Effect.gen(function* () {
         captureId: "id" in event ? (event.id ?? null) : null,
       });
       const id = "id" in event ? event.id : undefined;
-      if (id && (event.type === "requested" || !snapShotWindows.has(id))) {
-        const owner = yield* captureAppWindow;
-        if (Option.isSome(owner)) snapShotWindows.set(id, owner.value);
+      let owner = id ? snapShotWindows.get(id) : undefined;
+      if (id && (event.type === "requested" || !owner)) {
+        owner = Option.getOrUndefined(yield* captureAppWindow);
+        // `started` opens a window when none is open. Record it before it hears of the
+        // capture, or its first animation call is refused.
+        if (!owner && event.type === "started" && !(yield* waitingForBackend)) {
+          owner = yield* ensureMain;
+        }
+        if (owner) snapShotWindows.set(id, owner);
       }
-      const owner = id ? snapShotWindows.get(id) : undefined;
+      // Nothing of a failed capture stays on disk, so nobody owns it either.
+      if (id && event.type === "failed") snapShotWindows.delete(id);
       // A destroyed originating window must never fall back to another conversation.
       if (owner?.isDestroyed()) return;
       yield* dispatchRendererEvent(SNAP_SHOT_EVENT_CHANNEL, event, {
@@ -1831,7 +1857,32 @@ export const make = Effect.gen(function* () {
     forgetSnapShotOwner: (id) =>
       Effect.sync(() => {
         snapShotWindows.delete(id);
+        recoveredSnapShots.delete(id);
       }),
+    claimSnapShot: (id, window, { recover }) =>
+      Effect.sync(() => {
+        const owner = snapShotWindows.get(id);
+        if (owner && !owner.isDestroyed()) {
+          return owner === window
+            ? Option.some({ recovered: recoveredSnapShots.has(id) })
+            : Option.none();
+        }
+        if (!recover || window.isDestroyed()) return Option.none();
+        snapShotWindows.set(id, window);
+        recoveredSnapShots.add(id);
+        return Option.some({ recovered: true });
+      }),
+    revealSnapShotWindow: Effect.fn("desktop.window.revealSnapShotWindow")(function* (id) {
+      const owner = snapShotWindows.get(id);
+      if (owner) {
+        if (!owner.isDestroyed()) yield* electronWindow.reveal(owner);
+        return;
+      }
+      yield* activate;
+      // None while only the splash is up: the capture waits and is offered later.
+      const opened = yield* currentMainWindow;
+      if (Option.isSome(opened)) snapShotWindows.set(id, opened.value);
+    }),
     zoomMain: Effect.fn("desktop.window.zoomMain")(function* (direction) {
       yield* Effect.annotateCurrentSpan({ direction });
       const window = yield* focusedMainWindow;

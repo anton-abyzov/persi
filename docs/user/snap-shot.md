@@ -30,9 +30,14 @@ chat.
 
 Pressing the shortcut while Persi is in front captures Persi itself.
 
-Pending captures are kept on disk until the attachment is saved to the draft, so a capture survives
-closing the app mid-way and is attached on the next launch. Captures rejected because the image is
-too large are discarded.
+A capture waits on disk until its attachment is saved to the draft. If Persi closes before that, or
+the Persi window the capture was meant for does, the main window offers it to you: on the next
+launch, or when you return to that window. The offer names the captured app and window and the time.
+Choose **Attach** to add it to the open chat, or **Delete** to remove it. If you close the offer, it
+comes back on the next launch.
+
+A capture that is still waiting after 7 days is deleted, its image and app text together. Persi
+checks when it starts and each time you return to its main window.
 
 ## Changing the shortcut
 

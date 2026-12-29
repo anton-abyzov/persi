@@ -116,6 +116,11 @@ const MAC_PERMISSION_MESSAGES = new Set([
   MAC_BOTH_PERMISSIONS_MESSAGE,
 ]);
 
+// Stated in docs/user/snap-shot.md.
+const WAITING_CAPTURE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
+const CAPTURE_FILE_SUFFIXES = [".png", ".tmp.png", ".json", ".json.tmp"] as const;
+const CAPTURE_FILE_PATTERN = /^([a-f0-9-]+)(?:\.png|\.tmp\.png|\.json|\.json\.tmp)$/i;
+
 const decodePendingCapture = Schema.decodeUnknownEffect(DesktopPendingSnapShot);
 
 const PendingCaptureJson = Schema.fromJsonString(DesktopPendingSnapShot);
@@ -416,6 +421,7 @@ async function captureSource({
   hyprlandCapturePaths,
   accessibilityProcessPool,
   regionSnapShotPool,
+  destinationWindow,
   prepareReveal,
   onLinuxFeedback,
 }: {
@@ -431,6 +437,8 @@ async function captureSource({
   hyprlandCapturePaths: HyprlandCapturePaths;
   accessibilityProcessPool: AccessibilityProcessPool;
   regionSnapShotPool: RegionSnapShotPool;
+  /** The window that asked for the capture; none when no app window is open. */
+  destinationWindow: Electron.BrowserWindow | undefined;
   prepareReveal: () => Promise<void>;
   onLinuxFeedback: (feedback: LinuxCaptureFeedback) => void;
 }) {
@@ -438,9 +446,6 @@ async function captureSource({
   let linuxWindow: LinuxWindowMetadata | undefined;
   let linuxFeedback: LinuxCaptureFeedback | undefined;
   let linuxActivationFailure: { readonly cause: unknown } | undefined;
-  const destinationWindow =
-    Electron.BrowserWindow.getFocusedWindow() ??
-    Electron.BrowserWindow.getAllWindows().find((window) => !window.isDestroyed());
   const destinationWindowBounds = destinationWindow?.getBounds();
   {
     const revealPreparation =
@@ -852,14 +857,62 @@ export const make = Effect.gen(function* () {
       Effect.andThen(emit({ type: "failed" })),
     );
 
+  /** Image and text go together: one that cannot be deleted never keeps the other. */
+  const removeCaptureFiles = Effect.fn("desktop.snapShot.removeCaptureFiles")(function* (
+    id: string,
+    suffixes: ReadonlyArray<string>,
+  ) {
+    const results = yield* Effect.forEach(
+      suffixes,
+      (suffix) =>
+        Effect.exit(fileSystem.remove(path.join(captureDirectory, id + suffix), { force: true })),
+      { concurrency: "unbounded" },
+    );
+    for (const result of results) yield* result;
+  });
+
+  const captureFileNames = fileSystem.readDirectory(captureDirectory).pipe(
+    Effect.catchTags({
+      PlatformError: (cause) =>
+        cause.reason._tag === "NotFound" ? Effect.succeed([]) : Effect.fail(cause),
+    }),
+  );
+
+  /**
+   * Deletes captures that waited longer than the limit, including the leftovers of an
+   * interrupted save that no window can list. Returns the names that remain.
+   */
+  const removeExpiredCaptures = Effect.fn("desktop.snapShot.removeExpiredCaptures")(function* (
+    names: ReadonlyArray<string>,
+  ) {
+    const cutoff = (yield* Clock.currentTimeMillis) - WAITING_CAPTURE_MAX_AGE_MS;
+    const captures = new Map<string, string[]>();
+    for (const name of names) {
+      const id = CAPTURE_FILE_PATTERN.exec(name)?.[1];
+      if (id) captures.set(id, [...(captures.get(id) ?? []), name]);
+    }
+    const expired = new Set<string>();
+    for (const [id, files] of captures) {
+      // Every file must be old: a fresh one means the capture is still being saved.
+      const old = yield* Effect.forEach(files, (name) =>
+        fileSystem.stat(path.join(captureDirectory, name)).pipe(
+          Effect.map((info) => Option.exists(info.mtime, (time) => time.getTime() < cutoff)),
+          Effect.orElseSucceed(() => false),
+        ),
+      );
+      if (!old.every(Boolean)) continue;
+      for (const name of files) expired.add(name);
+      yield* removeCaptureFiles(id, CAPTURE_FILE_SUFFIXES).pipe(
+        Effect.catch((cause) => Effect.logWarning("Could not remove an expired snapshot", cause)),
+      );
+    }
+    return names.filter((name) => !expired.has(name));
+  });
+
   const discardCapture = Effect.fn("desktop.snapShot.discardCapture")(function* (id: string) {
     closeLinuxFeedback(id);
     transition.dismiss(id);
-    yield* Effect.forEach(
-      [`${id}.png`, `${id}.tmp.png`, `${id}.json`, `${id}.json.tmp`],
-      (name) => fileSystem.remove(path.join(captureDirectory, name), { force: true }),
-      { concurrency: "unbounded", discard: true },
-    ).pipe(Effect.ignore);
+    yield* removeCaptureFiles(id, CAPTURE_FILE_SUFFIXES).pipe(Effect.ignore);
   });
 
   const prepareCapture = Effect.fn("desktop.snapShot.prepareCapture")(function* (
@@ -880,6 +933,7 @@ export const make = Effect.gen(function* () {
       transition.dispose();
       yield* fileSystem.makeDirectory(captureDirectory, { recursive: true });
       yield* emit({ type: "requested", id: id as DesktopSnapShotId });
+      const owner = Option.getOrUndefined(yield* desktopWindow.snapShotOwner(id));
       const snapshot = yield* Effect.tryPromise({
         try: () =>
           captureSource({
@@ -895,6 +949,7 @@ export const make = Effect.gen(function* () {
             hyprlandCapturePaths,
             accessibilityProcessPool,
             regionSnapShotPool,
+            destinationWindow: owner?.isDestroyed() ? undefined : owner,
             prepareReveal: () => runPromise(desktopWindow.prepareCaptureReveal),
             onLinuxFeedback: (feedback) => {
               linuxFeedback = { id, feedback };
@@ -912,7 +967,7 @@ export const make = Effect.gen(function* () {
       if (snapshot.animationStarted) {
         yield* emit({ type: "started", id: id as DesktopSnapShotId });
       } else if (!snapshot.capturedOwnWindow) {
-        yield* desktopWindow.activate.pipe(Effect.ignoreCause);
+        yield* desktopWindow.revealSnapShotWindow(id).pipe(Effect.ignoreCause);
       }
       return { id, capturedAt, ...snapshot };
     }).pipe(Effect.mapError((cause) => captureFailure(cause, id)));
@@ -1542,6 +1597,10 @@ export const make = Effect.gen(function* () {
           ),
         ),
         Effect.ignore,
+        // Here as well as on every listing, so captures expire even if no window asks for them.
+        Effect.andThen(
+          captureFileNames.pipe(Effect.flatMap(removeExpiredCaptures), Effect.ignore),
+        ),
       ),
     ),
     configure,
@@ -1657,11 +1716,8 @@ export const make = Effect.gen(function* () {
     checkShortcut,
     setShortcutSuppressed,
     capture,
-    listPending: fileSystem.readDirectory(captureDirectory).pipe(
-      Effect.catchTags({
-        PlatformError: (cause) =>
-          cause.reason._tag === "NotFound" ? Effect.succeed([]) : Effect.fail(cause),
-      }),
+    listPending: captureFileNames.pipe(
+      Effect.flatMap(removeExpiredCaptures),
       Effect.flatMap((names) =>
         Effect.forEach(
           names.filter((name) => name.endsWith(".json") && !name.endsWith(".json.tmp")),
@@ -1716,15 +1772,7 @@ export const make = Effect.gen(function* () {
         await completeLinuxFeedback(id);
         await transition.complete(id);
       }).pipe(
-        Effect.andThen(
-          Effect.all(
-            [
-              fileSystem.remove(path.join(captureDirectory, `${id}.json`), { force: true }),
-              fileSystem.remove(path.join(captureDirectory, `${id}.png`), { force: true }),
-            ],
-            { concurrency: "unbounded", discard: true },
-          ),
-        ),
+        Effect.andThen(removeCaptureFiles(id, [".json", ".png"])),
         Effect.mapError(
           (cause) => new DesktopSnapShotError({ operation: "acknowledge", captureId: id, cause }),
         ),
