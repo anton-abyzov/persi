@@ -973,9 +973,8 @@ const slowCopy = Effect.fn(function* () {
     /** Four of five pieces arrived and the last one is stuck. */
     held: Deferred.await(held),
     release: Deferred.succeed(release, undefined),
-    /** The job has let go of both machines, so nothing is left to happen but the read. */
+    /** The job is letting go of the machine. Its outcome follows, so read it with `settle`. */
     ended: Deferred.await(closed),
-    call: (args: Record<string, unknown>) => transfer("studio_file_transfer", args),
     settle: (args: Record<string, unknown>) =>
       Effect.gen(function* () {
         for (;;) {
@@ -1010,7 +1009,7 @@ it.effect("a read reports the failed files of a copy that outlasted its first an
     yield* copy.ended;
     // Read twice: a finished copy keeps its result and never starts over.
     for (let read = 0; read < 2; read += 1) {
-      const answer = yield* copy.call({ transferId });
+      const answer = yield* copy.settle({ transferId });
       expect(answer).toMatchObject({ status: "done", copied: 1, alreadyThere: 0, failed: 1 });
       expect(answer.issues).toEqual([expect.stringContaining("conflict: ")]);
       expect(copy.link.scans).toBe(1);
@@ -1023,7 +1022,10 @@ it.effect("a dropped link is reported, then the same id continues the copy", () 
   Effect.gen(function* () {
     const copy = yield* slowCopy();
     const transferId = yield* copy.dropAfterFourPieces;
-    expect(yield* copy.call({ transferId })).toMatchObject({ status: "interrupted", failed: 1 });
+    expect(yield* copy.settle({ transferId })).toMatchObject({
+      status: "interrupted",
+      failed: 1,
+    });
     expect(copy.partials()).toHaveLength(2);
     copy.link.state = "up";
     copy.link.writes.length = 0;
@@ -1041,7 +1043,7 @@ it.effect("a link that comes back within minutes does not interrupt the copy", (
     copy.link.backAfter = 3;
     const { transferId } = yield* copy.start;
     yield* copy.ended;
-    expect(yield* copy.call({ transferId })).toMatchObject({ status: "done", copied: 1 });
+    expect(yield* copy.settle({ transferId })).toMatchObject({ status: "done", copied: 1 });
     expect(copy.link.refused).toBe(3);
     expect(copy.link.writes.toSorted()).toEqual([0, 1, 2, 3, 4]);
     expect(copy.link.scans).toBe(1);

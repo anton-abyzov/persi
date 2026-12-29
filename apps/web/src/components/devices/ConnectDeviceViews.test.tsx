@@ -193,6 +193,18 @@ describe("the approval pop-up with several devices (1406)", () => {
     expect(document.querySelector("[data-device-approval-allowed]")).toBeNull();
   });
 
+  it("keeps the one-device pop-up as it was, plus the ID", async () => {
+    await open([first]);
+    expect(prompt()!.textContent).toContain("A new device wants to use m4");
+    expect(prompt()!.querySelector("[data-device-approval-line]")!.textContent).toBe(
+      "iPhone is asking. It signed in to Persi as owner@example.com.",
+    );
+    expect(rows()[0]!.text).toContain("ID TSKR");
+    expect(prompt()!.querySelector("[data-device-approval-count]")!.textContent).toBe(
+      "Deny turns it away for a day.",
+    );
+  });
+
   it("renders a machine that sends no ID yet without one", async () => {
     await open([phone("request-old", undefined, first.askedAt)]);
     expect(rows()[0]!.text).not.toContain("ID");

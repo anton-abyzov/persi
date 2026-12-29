@@ -9,6 +9,7 @@ import {
   themeColorToHex,
   type ThemeColors,
 } from "../../themePalette";
+import { clerkAppearance, desktopClerkAppearance } from "./clerkAppearance";
 
 function contrastRatio(first: string, second: string): number {
   const toRgb = (value: string) => {
@@ -59,5 +60,11 @@ describe("clerkAppearance", () => {
     expect(contrastRatio(colors.updateForeground, colors.surface)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(colors.errorForeground, colors.surface)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(colors.warningForeground, colors.surface)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("hides only the sign-up step's link to the hosted sign-in page", () => {
+    expect(desktopClerkAppearance.elements.footerAction__signUp).toEqual({ display: "none" });
+    expect(desktopClerkAppearance.variables).toBe(clerkAppearance.variables);
+    expect(desktopClerkAppearance.elements).toMatchObject(clerkAppearance.elements);
   });
 });

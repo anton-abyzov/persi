@@ -230,6 +230,16 @@ describe("the selected agent's status row", () => {
     });
   });
 
+  it("gives the machine's words and Check again where the app has no sign-in to start", async () => {
+    await show(
+      agent("some-new-agent", { ...signedOut, message: "Sign in from the agent's own app." }),
+      { name: "New agent" },
+    );
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("Not signed in");
+    expect(text()).toContain("Sign in from the agent's own app.");
+    expect(buttons().map((element) => element.textContent)).toEqual(["Check again"]);
+  });
+
   it("lets a connection that cannot change agents read an agent again", async () => {
     await show(agent("grok", { status: "error", message: "The probe failed." }), {
       readOnly: true,
@@ -297,6 +307,25 @@ describe("the selected agent's status row", () => {
     expect(button("Sign in with Grok")!.disabled).toBe(true);
   });
 
+  it("shows the panel a sign-in runs in", async () => {
+    mocks.panel.session = { agentName: "Grok" };
+    await show(agent("grok", signedOut));
+    expect(container.querySelector('[data-testid="setup-panel"]')?.textContent).toBe("Grok");
+    expect(button("Sign in with Grok")!.disabled).toBe(true);
+  });
+
+  it("says so when the sign-in ended and the agent is still signed out", async () => {
+    mocks.panel.endedInstance = "grok";
+    await show(agent("grok", signedOut));
+    expect(text()).toContain("The sign-in ended before Grok was signed in. Try again.");
+    mocks.panel.endedInstance = "grok";
+    mocks.panel.checkingInstance = "grok";
+    await show(agent("grok", { ...signedOut, checkedAt: "2026-11-12T00:00:01.000Z" }));
+    expect(text()).not.toContain("The sign-in ended before");
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("Checking…");
+    expect(buttons()).toEqual([]);
+  });
+
   it("signs Claude in with Claude's own sign-in, not a terminal", async () => {
     await show(agent("claudeAgent", signedOut), { name: "Claude" });
     expect(container.querySelector('[data-testid="claude-sign-in"]')).not.toBeNull();
@@ -311,6 +340,16 @@ describe("the selected agent's status row", () => {
       }),
     );
     expect(buttons().map((element) => element.textContent)).toEqual(["Sign in with Claude"]);
+  });
+
+  it("keeps Claude's sign-in on screen while the machine reads Claude again", async () => {
+    await show(agent("claudeAgent", signedOut), { name: "Claude" });
+    await show(agent("claudeAgent", { status: "warning", auth: { status: "unknown" } }), {
+      name: "Claude",
+    });
+    expect(container.querySelector('[data-testid="claude-sign-in"]')).not.toBeNull();
+    await show(agent("claudeAgent"), { name: "Claude" });
+    expect(container.querySelector('[data-testid="claude-sign-in"]')).toBeNull();
   });
 
   it("offers nothing to press to a connection that cannot change agents", async () => {

@@ -151,6 +151,50 @@ describe("AccessGrantsList", () => {
     expect(text(tree)).toContain("Finder");
   });
 
+  it("shows four entries until asked for all of them", async () => {
+    const apps = ["Notes", "Finder", "Dock", "Music", "Maps", "Mail"].map((label) => ({
+      kind: "app" as const,
+      key: `app:${label.toLowerCase()}`,
+      label,
+      grantedAt: hourAgo,
+    }));
+    commands.list.mockResolvedValue({ _tag: "Success", value: { grants: apps } });
+    let tree = await mount("app");
+    expect(text(tree)).toContain("Music");
+    expect(text(tree)).not.toContain("Maps");
+    const toggle = () =>
+      visitElements(
+        tree,
+        (element) => element.props["data-testid"] === "access-grants-app-toggle",
+      )!;
+    expect(text(toggle())).toBe("Show all 6");
+    expect(toggle().props["aria-expanded"]).toBe(false);
+    // The button names the list it opens.
+    const list = visitElements(tree, (element) => element.type === "ul")!;
+    expect(toggle().props["aria-controls"]).toBe(list.props.id);
+    (toggle().props.onClick as () => void)();
+    tree = render("app");
+    expect(text(tree)).toContain("Mail");
+    expect(text(toggle())).toBe("Show fewer");
+    expect(toggle().props["aria-expanded"]).toBe(true);
+  });
+
+  it("shows every entry, with no toggle, to a sign-in that may only look", async () => {
+    const apps = ["Notes", "Finder", "Dock", "Music", "Maps", "Mail"].map((label) => ({
+      kind: "app" as const,
+      key: `app:${label.toLowerCase()}`,
+      label,
+      grantedAt: hourAgo,
+    }));
+    commands.list.mockResolvedValue({ _tag: "Success", value: { grants: apps } });
+    rows.locked = true;
+    const tree = await mount("app");
+    expect(text(tree)).toContain("Mail");
+    expect(
+      visitElements(tree, (element) => element.props["data-testid"] === "access-grants-app-toggle"),
+    ).toBeNull();
+  });
+
   it("reports a failed lookup instead of saying no apps have access", async () => {
     commands.list.mockResolvedValue({
       _tag: "Failure",

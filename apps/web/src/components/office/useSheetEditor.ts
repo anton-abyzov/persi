@@ -156,6 +156,17 @@ export function useSheetEditor(input: {
     const element = scrollRef.current;
     if (element && typeof element.focus === "function") element.focus({ preventScroll: true });
   };
+  /**
+   * After a row of a menu was picked: Base UI leaves the focus on the page body when the pointer
+   * rests on that row, and then no key reaches the sheet. Focus that went elsewhere stays there,
+   * such as in another menu opened while this one fades out.
+   */
+  const reclaimFocus = (popup: HTMLElement | null) => {
+    const page = scrollRef.current?.ownerDocument;
+    if (!page) return;
+    const active = page.activeElement;
+    if (!active || active === page.body || popup?.contains(active)) focusGrid();
+  };
 
   // The focused cell stays on screen.
   const focusName = selection ? cellName(selection.focus) : null;
@@ -478,6 +489,7 @@ export function useSheetEditor(input: {
     ) {
       input.selectTab(added);
     }
+    focusGrid();
   };
   const renameTabAt = (index: number, name: string): string | null => {
     let problem: string | null = null;
@@ -813,5 +825,6 @@ export function useSheetEditor(input: {
     reset,
     clearHistory: () => setHistory(EMPTY_SHEET_HISTORY),
     focusGrid,
+    reclaimFocus,
   };
 }

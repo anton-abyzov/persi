@@ -88,6 +88,13 @@ const rows: ReadonlyArray<ServerListRow> = [
 
 createRoot(document.getElementById("root")!).render(
   <div style={{ maxWidth: 1320, padding: "24px 28px" }}>
-    <ServerList rows={rows} machine="Anton M5MAX PROLED" busy={false} canAdd onAct={() => {}} />
+    <ServerList
+      rows={rows}
+      visible
+      machine="Anton M5MAX PROLED"
+      busy={false}
+      canAdd
+      onAct={() => {}}
+    />
   </div>,
 );
