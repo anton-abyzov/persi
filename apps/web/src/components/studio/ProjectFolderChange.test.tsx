@@ -600,6 +600,40 @@ describe("ProjectFolderChange", () => {
     expect(container.querySelector("[data-folder-blocked]")).toBeNull();
   });
 
+  it("holds the change until the person accepts that plan cards read other increments", async () => {
+    state.folderCheck.mockResolvedValue({
+      _tag: "Success",
+      value: check({
+        sameRepository: true,
+        planning: {
+          currentRoot: stub,
+          currentIncrements: 40,
+          targetRoot: null,
+          targetIncrements: 0,
+          brokenLinks: ["0007-auth"],
+          changes: true,
+        },
+      }),
+    });
+    state.changeFolder.mockResolvedValue({ _tag: "Success", value: {} });
+    render();
+    await typeFolder(parent);
+    await click("Check");
+    expect(container.querySelector("[data-folder-planning]")?.textContent).toContain("0007-auth");
+    expect(button("Change folder").disabled).toBe(true);
+
+    const confirm = [...container.querySelectorAll("label")]
+      .find((label) => label.textContent === "Plan cards should read the new folder's increments")!
+      .querySelector("input")!;
+    await act(async () => confirm.click());
+    expect(button("Change folder").disabled).toBe(false);
+    await click("Change folder");
+    expect(state.changeFolder).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "host",
+      input: { projectId: "sample-project", workspaceRoot: parent, confirmPlanningImpact: true },
+    });
+  });
+
   it("reports kept threads after moving up to the umbrella, not that every thread moved", async () => {
     const repository = "/Users/me/Projects/sw-sample-project/repositories/sample-project/api";
     state.folderCheck.mockResolvedValue({

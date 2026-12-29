@@ -502,6 +502,15 @@ it.effect("a coordinator's launch follows the project's Use worktrees switch", (
     yield* handle({ ...base, increment: "0007" });
     expect(launched.at(-1)?.workspaceStrategy).toEqual({ type: "root" });
 
+    // Without SpecWeave, "new" starts no thread: the user gets the setup card instead (1396).
+    const withSpecweave = workspaceRoot;
+    workspaceRoot = makeFolder({});
+    const launches = launched.length;
+    const needed = yield* handle({ ...base, increment: "new" });
+    expect(needed.at(-1)?.result).toMatchObject({ launched: false, needs: "specweave" });
+    expect(launched).toHaveLength(launches);
+    workspaceRoot = withSpecweave;
+
     // A worker inherits its own model as the baseline, but Daily sets the new effort.
     projectCoordinatorId = ThreadId.make("other-coordinator");
     settings = {

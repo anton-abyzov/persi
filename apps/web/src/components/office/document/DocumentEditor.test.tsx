@@ -43,6 +43,13 @@ function typeInto(text: string) {
   page.editor!.commands.insertContent(text);
 }
 
+function pressSave() {
+  const page = container.querySelector(".office-doc-page") as HTMLElement & {
+    editor?: { commands: { keyboardShortcut: (name: string) => boolean } };
+  };
+  page.editor!.commands.keyboardShortcut("Mod-s");
+}
+
 describe("DocumentEditor saves", () => {
   it("saves what was typed when it closes before autosave runs", async () => {
     const onSave = vi.fn(async (): Promise<DocumentSaveOutcome> => "saved");
@@ -255,6 +262,49 @@ describe("DocumentEditor saves", () => {
     await act(async () => reload.click());
     expect(window.localStorage.getItem("specwithcode:document-draft:v1:host%3Ag")).toBeNull();
     expect(unsavedDraft("host:g")).toBeUndefined();
+  });
+});
+
+describe("DocumentEditor on a file a save would strip", () => {
+  it("writes nothing, not even on Save, until the person accepts the loss", async () => {
+    const onSave = vi.fn(async (): Promise<DocumentSaveOutcome> => "saved");
+    await act(async () => {
+      root.render(
+        <DocumentEditor name="a.docx" document={DOC} lossOnSave={["Comments"]} onSave={onSave} autosaveMs={10} />,
+      );
+    });
+    await act(async () => typeInto(" world"));
+    await act(async () => new Promise((done) => setTimeout(done, 40)));
+    await act(async () => pressSave());
+    expect(onSave).not.toHaveBeenCalled();
+    expect(container.querySelector("[data-document-loss]")?.textContent).toContain("Comments");
+
+    const accept = container.querySelector("[data-document-loss-accept]") as HTMLButtonElement;
+    await act(async () => accept.click());
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(onSave.mock.calls[0])).toContain("world");
+    expect(container.querySelector("[data-document-loss]")).toBeNull();
+  });
+
+  it("keeps the edits as a draft instead of writing them when it closes unaccepted", async () => {
+    const onSave = vi.fn(async (): Promise<DocumentSaveOutcome> => "saved");
+    await act(async () => {
+      root.render(
+        <DocumentEditor
+          name="a.docx"
+          document={DOC}
+          lossOnSave={["Comments"]}
+          onSave={onSave}
+          autosaveMs={60_000}
+          draftKey="host:h"
+        />,
+      );
+    });
+    await act(async () => typeInto(" unaccepted"));
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    expect(onSave).not.toHaveBeenCalled();
+    expect(JSON.stringify(unsavedDraft("host:h"))).toContain("unaccepted");
   });
 });
 

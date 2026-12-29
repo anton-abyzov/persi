@@ -138,6 +138,17 @@ describe("judgeMachineCandidate", () => {
     });
   });
 
+  it("never accepts a shared account or one at the threshold as unknown usage", () => {
+    expect(judge(machine({}, { accountFingerprint: poolA }), true)).toMatchObject({
+      eligible: false,
+      reason: "same_account",
+    });
+    expect(judge(machine({}, { usedPercent: 97 }), true)).toMatchObject({
+      eligible: false,
+      reason: "at_threshold",
+    });
+  });
+
   it("skips offline machines, missing grants and projects outside the grant", () => {
     expect(judge(machine({ status: "unreachable" })).text).toBe("Minis: offline");
     expect(judge(machine({ status: "needs_grant" })).text).toBe("Minis: no work grant");

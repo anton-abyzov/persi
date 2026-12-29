@@ -2,7 +2,11 @@ import type {
   AuthPairingCredentialResult,
   ServerDirectEndpoint,
 } from "@specweave-studio/contracts";
-import { AuthStandardClientScopes } from "@specweave-studio/contracts";
+import {
+  AuthAccessWriteScope,
+  AuthOrchestrationReadScope,
+  AuthStandardClientScopes,
+} from "@specweave-studio/contracts";
 import * as DateTime from "effect/DateTime";
 import { act, StrictMode, type ReactNode } from "react";
 import { create, type ReactTestRenderer } from "react-test-renderer";
@@ -139,6 +143,40 @@ it("makes no code in a window without the access to", async () => {
   await press();
   expect(dialog()).toMatchObject({ open: true, canPair: false });
   expect(mint).not.toHaveBeenCalled();
+});
+
+it("gives the phone only standard access that this window holds itself", async () => {
+  await show({ delegatableScopes: [AuthOrchestrationReadScope, AuthAccessWriteScope] });
+  await press();
+  expect(mint.mock.calls).toEqual([[{ label: "Phone", scopes: [AuthOrchestrationReadScope] }]]);
+});
+
+it("makes no code when this window holds no access to pass on", async () => {
+  await show({ delegatableScopes: [] });
+  await press();
+  expect(dialog()).toMatchObject({ open: true, canPair: false, code: null });
+  expect(mint).not.toHaveBeenCalled();
+});
+
+it("drops a code that arrives after the dialog closed", async () => {
+  let arrive = () => {};
+  const code = await mint();
+  mint.mockReset();
+  mint.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        arrive = () => resolve(code);
+      }),
+  );
+  const onPairingLinkCreated = vi.fn();
+  await show({ onPairingLinkCreated });
+  await press();
+  expect(dialog()).toMatchObject({ open: true, isCreating: true, code: null });
+  await act(async () => (dialog().onOpenChange as (open: boolean) => void)(false));
+  await act(async () => arrive());
+  // The link exists, so it is still reported, where it can be revoked.
+  expect(onPairingLinkCreated).toHaveBeenCalledTimes(1);
+  expect(dialog()).toMatchObject({ open: false, isCreating: false, code: null });
 });
 
 it("lets a press nobody answered lapse", async () => {

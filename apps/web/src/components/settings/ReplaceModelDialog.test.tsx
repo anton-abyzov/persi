@@ -87,7 +87,10 @@ vi.mock("../ui/select", () => ({
   SelectTrigger: state.Pass,
   SelectValue: state.Pass,
 }));
-vi.mock("../ui/radio-group", () => ({ RadioGroup: state.Pass, Radio: () => null }));
+vi.mock("../ui/radio-group", () => ({
+  RadioGroup: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  Radio: ({ value }: { value: string }) => <input type="radio" value={value} readOnly />,
+}));
 vi.mock("../ui/badge", () => ({
   Badge: ({ children }: { children?: ReactNode }) => <span data-badge>{children}</span>,
 }));
@@ -107,6 +110,7 @@ vi.mock("../ui/button", () => ({
   ),
 }));
 
+import { RadioGroup } from "../ui/radio-group";
 import { queueWaiting, replaceChoices, ReplaceModelDialog } from "./ReplaceModelDialog";
 import { MODEL_REPLACE_LOCK } from "./modelReplaceWrites";
 
@@ -216,6 +220,41 @@ describe("ReplaceModelDialog", () => {
     expect(patch.pendingModelReplacements[0]?.waiting).toEqual([
       { environmentId: "win", label: "win" },
     ]);
+  });
+
+  it("leaves every other machine alone when only this machine is chosen", async () => {
+    state.environments = [connected("M5"), connected("m4"), ...state.environments.slice(1)];
+    state.writable = new Set(["M5", "m4"]);
+    const root = render(
+      <ReplaceModelDialog
+        open
+        onOpenChange={() => undefined}
+        environmentId={"M5" as EnvironmentId}
+        initial={{ from: SOL_61, to: SOL_62 }}
+      />,
+    );
+    const previewed = () =>
+      root
+        .findAll((node) => node.type === "li" && node.props["data-machine"] !== undefined)
+        .map((node) => node.props["data-machine"]);
+    expect(previewed()).toEqual(["M5", "m4", "win"]);
+
+    const only = root.findAll((node) => node.type === "label" && text(node) === "Only M5")[0]!;
+    act(() => {
+      root.findByType(RadioGroup).props.onValueChange(only.findByType("input").props.value);
+    });
+    expect(previewed()).toEqual(["M5"]);
+    await act(async () => {
+      root
+        .findAll((node) => node.type === "button" && text(node) === "Replace")[0]!
+        .props.onClick();
+    });
+    expect(state.run).toHaveBeenCalledTimes(1);
+    const [plan] = state.run.mock.calls[0]!;
+    expect(
+      plan.serverWrites.map((write: { environmentId: string }) => write.environmentId),
+    ).toEqual(["M5"]);
+    expect(state.pending).toEqual([]);
   });
 
   it("reads, plans and writes under the lock the reconnect sync takes", async () => {

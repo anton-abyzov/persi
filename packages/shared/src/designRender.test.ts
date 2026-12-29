@@ -4,10 +4,12 @@ import { applyDesignOperations } from "./designOps.ts";
 
 import {
   DESIGN_FRAME_CSP,
+  DESIGN_PREVIEW_CSP,
   designComponentSrcdoc,
   designHtmlSrcdoc,
   designNodeStyle,
   designPageBounds,
+  designPreviewSrcdoc,
   designRenderMode,
   designTokenAlias,
   designTokensCss,
@@ -289,6 +291,23 @@ describe("design frame srcdoc", () => {
       { system: null, mode: "light", assetUrl: () => "" },
     );
     expect(doc.indexOf("Content-Security-Policy")).toBeLessThan(doc.indexOf("<style>"));
+  });
+
+  it("bars scripts and the network from a built preview, ahead of the kit's own markup", () => {
+    // These frames are same-origin, so a script allowed here would run as the app.
+    expect(DESIGN_PREVIEW_CSP).toContain("default-src 'none'");
+    expect(DESIGN_PREVIEW_CSP).not.toMatch(/script-src|connect-src/);
+    const doc = designPreviewSrcdoc({
+      html: "<script>steal()</script>",
+      css: ".kit{color:teal}",
+      theme: "light",
+    });
+    const policy = doc.indexOf(
+      `<meta http-equiv="Content-Security-Policy" content="${DESIGN_PREVIEW_CSP}">`,
+    );
+    expect(policy).toBeGreaterThan(-1);
+    expect(policy).toBeLessThan(doc.indexOf(".kit{color:teal}"));
+    expect(policy).toBeLessThan(doc.indexOf("steal()"));
   });
 
   const componentNode = (componentId: string, name?: string) =>
