@@ -97,7 +97,10 @@ export function resetExpiryAccounts(presentations: LimitPresentations, now: numb
     string,
     { environmentId: EnvironmentId; checkedAt: number; weekly: FullResetWeekly }
   >();
-  const hubs = new Map<string, Array<BalanceReading & { readonly redeem: LimitAccount["redeem"] }>>();
+  const hubs = new Map<
+    string,
+    Array<BalanceReading & { readonly redeem: LimitAccount["redeem"] }>
+  >();
   for (const [environmentId, host] of presentations) {
     if (host.connection && host.connection.phase !== "connected") continue;
     for (const source of host.serverConfig?.usageLimitSources ?? []) {

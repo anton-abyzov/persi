@@ -331,7 +331,10 @@ export function collectLimitAccounts(
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
       redeem:
         hubRedeems.get(key)?.redeem ??
-        (creditSource ? creditSource.redeem : (winner.redeem ?? previous.redeem ?? next.redeem)),
+        (creditSource
+          ? // A balance-only hub that names no credit leaves the known way to redeem.
+            (creditSource.redeem ?? (balanceOnly ? previous.redeem : null))
+          : (winner.redeem ?? previous.redeem ?? next.redeem)),
       creditsCheckedAt: creditSource ? creditsReadAt(creditSource.limits) : undefined,
       limits: {
         ...winner.limits,
