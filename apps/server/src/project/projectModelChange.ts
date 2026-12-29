@@ -16,6 +16,7 @@ import type {
   ServerProvider,
   ServerSettings,
 } from "@specweave-studio/contracts";
+import { effortLabel, isLongRunningEffortSelection } from "@specweave-studio/shared/effortLevel";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import * as Schema from "effect/Schema";
 
@@ -133,6 +134,8 @@ export function modelSelectionProblem(
     if (descriptor.type === "boolean") {
       if (typeof option.value !== "boolean")
         return `The option ${descriptor.id} of ${model.name ?? selection.model} is on or off: pass true or false.`;
+    } else if (isLongRunningEffortSelection(option)) {
+      return `${effortLabel(String(option.value))} stays with the thread that chose it and cannot be saved as a default. Name another effort, or leave it out.`;
     } else if (!descriptor.options.some((choice) => choice.id === option.value)) {
       return `The option ${descriptor.id} of ${model.name ?? selection.model} takes one of: ${descriptor.options.map((choice) => choice.id).join(", ")}.`;
     }

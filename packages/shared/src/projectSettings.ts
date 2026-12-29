@@ -15,6 +15,7 @@ import {
   type ThreadEnvMode,
   type WorktreeCleanupRules,
 } from "@specweave-studio/contracts";
+import { withoutLongRunningEffort } from "./effortLevel.ts";
 import {
   applyProjectSettingsOverrideChange,
   isModelSelectionProviderEnabled,
@@ -322,9 +323,14 @@ export function projectThreadModel(
   const resolved = resolveProjectSettings(settings, projectId, project);
   // On Tracks no single model is the project's: the track for the task decides.
   if (resolved.settings.threadModelMode === "tracks") return null;
+  // A saved default never carries a long-running effort to the threads it starts.
   if (resolved.sources.defaultModelSelection === "project")
-    return resolved.settings.defaultModelSelection;
+    return resolved.settings.defaultModelSelection === null
+      ? null
+      : withoutLongRunningEffort(resolved.settings.defaultModelSelection);
   // Like an override, a saved model on a disabled provider does not count.
   const saved = project?.defaultModelSelection ?? null;
-  return saved !== null && isModelSelectionProviderEnabled(settings, saved) ? saved : null;
+  return saved !== null && isModelSelectionProviderEnabled(settings, saved)
+    ? withoutLongRunningEffort(saved)
+    : null;
 }

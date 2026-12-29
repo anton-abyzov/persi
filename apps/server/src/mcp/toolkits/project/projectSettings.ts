@@ -19,6 +19,7 @@ import {
   learnedPreferenceBillingBlock,
   withLearnedPreference,
 } from "@specweave-studio/shared/modelLanes";
+import { isLongRunningEffortSelection } from "@specweave-studio/shared/effortLevel";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
@@ -229,6 +230,12 @@ export const updateProject = (input: { readonly projectId: ProjectId } & Project
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message: `Name each model option once; ${repeated.join(", ")} is repeated.`,
+          });
+        if ((next.options ?? []).some(isLongRunningEffortSelection))
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "Persistent stays with the thread that chose it and cannot be saved as a default. Name another effort, or leave it out.",
           });
       }
     }

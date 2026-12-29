@@ -302,6 +302,29 @@ describe("quota boost", () => {
   });
 });
 
+it("keeps a saved long-running effort out of the model a limited thread falls back to", () => {
+  const id = ProjectId.make("project-persistent-home");
+  const codex = ProviderInstanceId.make("codex");
+  const saved = {
+    instanceId: codex,
+    model: "gpt-5",
+    options: [
+      { id: "reasoningEffort", value: "persistent" },
+      { id: "fastMode", value: true },
+    ],
+  };
+  const kept = { instanceId: codex, model: "gpt-5", options: [{ id: "fastMode", value: true }] };
+  const settings = { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: true };
+  const project = { id, defaultModelSelection: saved };
+  expect(projectWorkerModel(settings, project)).toEqual(kept);
+  expect(projectLimitRule(settings, project).defaultModelSelection).toEqual(kept);
+  // A machine default saved before the rule existed is home for a project without its own.
+  const machine = { ...settings, defaultModelSelection: saved };
+  expect(
+    projectLimitRule(machine, { id, defaultModelSelection: null }).defaultModelSelection,
+  ).toEqual(kept);
+});
+
 it("does not hand a default's long-running effort to a worker", () => {
   const coordinator = ThreadId.make("coordinator");
   const project = {

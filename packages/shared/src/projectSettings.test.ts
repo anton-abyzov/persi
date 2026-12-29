@@ -485,6 +485,29 @@ describe("projectThreadModel", () => {
     expect(projectThreadModel(folded, projectId, { defaultModelSelection: saved })).toEqual(saved);
   });
 
+  it("leaves a saved long-running effort out of the model new threads start on", () => {
+    const folded = { ...enabled, projectSettingsFolded: true, threadModelMode: "model" as const };
+    const persistent = {
+      ...saved,
+      options: [
+        { id: "reasoningEffort", value: "persistent" },
+        { id: "fastMode", value: true },
+      ],
+    };
+    const kept = { ...saved, options: [{ id: "fastMode", value: true }] };
+    expect(projectThreadModel(folded, projectId, { defaultModelSelection: persistent })).toEqual(
+      kept,
+    );
+    const overridden = {
+      ...enabled,
+      threadModelMode: "model" as const,
+      projectSettingsOverrides: { [projectId]: { defaultModelSelection: persistent } },
+    };
+    expect(projectThreadModel(overridden, projectId, { defaultModelSelection: null })).toEqual(
+      kept,
+    );
+  });
+
   it("prefers a Project settings override over the saved field", () => {
     const override = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4");
     const settings = {

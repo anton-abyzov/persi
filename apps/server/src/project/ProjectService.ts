@@ -46,6 +46,7 @@ import {
   type ThreadId,
 } from "@specweave-studio/contracts";
 import { defaultProjectModelSelection } from "@specweave-studio/shared/coordinatorDefault";
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import * as KeyedLock from "@specweave-studio/shared/KeyedLock";
 import * as Clock from "effect/Clock";
@@ -1033,7 +1034,13 @@ export const make = Effect.gen(function* () {
         ...(workspaceRoot === previousRoot ? {} : { workspaceRoot }),
         ...(input.defaultModelSelection === undefined
           ? {}
-          : { defaultModelSelection: input.defaultModelSelection }),
+          : {
+              // A default starts every new thread, so it never keeps a long-running effort.
+              defaultModelSelection:
+                input.defaultModelSelection === null
+                  ? null
+                  : withoutLongRunningEffort(input.defaultModelSelection),
+            }),
         ...(input.onlyIfDefaultModelUnset === undefined
           ? {}
           : { onlyIfDefaultModelUnset: input.onlyIfDefaultModelUnset }),
