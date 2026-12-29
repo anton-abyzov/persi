@@ -30,12 +30,12 @@ const DAY = 86_400_000;
 const settings = (homeSizeWarningGb: number | null, scratchAfterDays: number | null = 14) =>
   ({ storageCleanup: { homeSizeWarningGb, scratchAfterDays } }) as unknown as ServerSettings;
 
-/** `<tmp>/.specwithcode/m4` with a scratch folder holding an old probe and a fresh one. */
+/** `<tmp>/.specwithcode/desk` with a scratch folder holding an old probe and a fresh one. */
 function appFolder() {
   const user = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "guard-")));
   temps.push(user);
   const home = NodePath.join(user, ".specwithcode");
-  const baseDir = NodePath.join(home, "m4");
+  const baseDir = NodePath.join(home, "desk");
   const stateDir = NodePath.join(baseDir, "userdata");
   const scratch = NodePath.join(baseDir, "scratch");
   for (const dir of [stateDir, NodePath.join(baseDir, "worktrees", "repo"), scratch])

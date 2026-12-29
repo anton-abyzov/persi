@@ -54,13 +54,13 @@ const git = (cwd: string, ...args: ReadonlyArray<string>) =>
   );
 
 /**
- * `<tmp>/.specwithcode/m4/scratch` holding one old folder per case, and a
+ * `<tmp>/.specwithcode/desk/scratch` holding one old folder per case, and a
  * seed repository outside it that the clones treat as their remote.
  */
 function scratchFolder() {
   const user = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "offers-")));
   temps.push(user);
-  const baseDir = NodePath.join(user, ".specwithcode", "m4");
+  const baseDir = NodePath.join(user, ".specwithcode", "desk");
   const stateDir = NodePath.join(baseDir, "userdata");
   const scratch = NodePath.join(baseDir, "scratch");
   NodeFS.mkdirSync(stateDir, { recursive: true });

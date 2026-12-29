@@ -203,7 +203,8 @@ export const makeStorageReclaim = <E1, E2, E3>(
         const read = yield* deps.homeUsage.scratchOffers;
         return category("scratch", {
           heldBytes: held,
-          // Plain old folders go with the automatic pass; only offers wait for a person.
+          // Plain old folders of the primary scratch folder go with the automatic pass. Offers,
+          // and every old folder of a machine scratch folder, wait for a person.
           offered: read.offers.map((offer) => ({
             path: offer.path,
             label: offer.path.split(/[\\/]/).findLast((part) => part !== "") ?? offer.path,

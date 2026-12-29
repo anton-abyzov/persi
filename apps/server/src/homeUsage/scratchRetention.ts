@@ -1,18 +1,23 @@
 /**
- * Retention for `<identity>/scratch`: the service deletes folders there that
+ * Retention for one scratch root (`<identity>/scratch`, or a machine scratch
+ * root from `scratchRoots.ts`; the guard runs it once per root): the service deletes folders there that
  * nothing uses and nothing changed in for `scratchAfterDays`, copying
  * nothing. The decision is `decideScratchPrune`, the same one
  * `specweave-studio scratch prune` makes; ages come from the home folder walk
  * (off the event loop), live paths from the running processes' working
  * folders, and every candidate must also pass the orphan-worktree sweep's
  * ownership check (any thread, deleted ones included, session, terminal or
- * project). Right before removal the folder is measured once more, then,
+ * project) and the keep rules in `keepReason` (a checks copy reading Git
+ * objects from it). Right before removal the folder is measured once more, then,
  * under the workspace lease a turn start takes, its real path, age, the
  * process folders and its owners are read again; any change keeps it. The
  * walk stays outside the lease, so a turn start there never waits on it. A
  * folder that would go but
  * holds media, a lot of data or unsaved Git work is offered instead
- * (`scratchOffers.ts`): kept and listed for a person to remove. Every old
+ * (`scratchOffers.ts`): kept and listed for a person to remove. With
+ * `offerOnly` (the guard sets it for machine scratch roots) every such
+ * folder is offered and none is removed: a folder of scripts, prompts or
+ * notes there gives `inspect` no reason, yet may be the only copy. Every old
  * folder kept or offered is logged with its reason.
  *
  * @module homeUsage/scratchRetention
@@ -26,12 +31,13 @@ import {
   type ScratchEntry,
   type ScratchLivePath,
 } from "../scratchPrune.ts";
-import type { ScratchInspection, ScratchOffer } from "./scratchOffers.ts";
+import type { ScratchInspection, ScratchOffer, ScratchOfferReason } from "./scratchOffers.ts";
 import type { WalkChild } from "./walkTree.ts";
 
 export interface ScratchRemoval {
   readonly name: string;
   readonly path: string;
+  /** Its size by the last walk before the removal (allocated, as `du` reports it). */
   readonly bytes: number;
 }
 
@@ -118,6 +124,20 @@ export const runScratchRetention = Effect.fn("ScratchRetention.run")(function* <
   readonly realPath: (path: string) => Effect.Effect<string | null>;
   /** Media, size and Git checks; never fails. */
   readonly inspect: (path: string) => Effect.Effect<ScratchInspection>;
+  /**
+   * Why `path` must stay besides age, use and ownership (a checks copy reads
+   * Git objects from it), or null. Read at the first pass and again under the
+   * lease; required so no caller can remove without it.
+   */
+  readonly keepReason: (path: string) => Effect.Effect<string | null>;
+  /**
+   * Null: an old folder that passes every check and holds nothing `inspect`
+   * names is removed. A sentence: no folder is removed; every old folder
+   * that passes the checks is offered instead, with the reason
+   * `machine-scratch` and this sentence first in its detail. Required so no
+   * caller removes whole folders without choosing to.
+   */
+  readonly offerOnly: string | null;
   readonly report?: ScratchPassReport;
 }) {
   const removed: Array<ScratchRemoval> = [];
@@ -158,6 +178,8 @@ export const runScratchRetention = Effect.fn("ScratchRetention.run")(function* <
       const [decision] = decide([late], lateCwds, yield* input.now);
       if (decision === undefined || decision.action !== "remove")
         return kept(decision?.reason ?? "it is gone");
+      const keep = yield* input.keepReason(folder);
+      if (keep !== null) return kept(keep);
       // Owners last, right before removal.
       if (yield* input.isOwned(folder))
         return kept("a thread, session, terminal or project uses it");
@@ -181,6 +203,11 @@ export const runScratchRetention = Effect.fn("ScratchRetention.run")(function* <
       const old = decision.newestMs !== null && firstNow - decision.newestMs >= afterDays * DAY_MS;
       if (old || decision.reason.startsWith("age unknown"))
         yield* keptOld(decision.path, decision.reason);
+      continue;
+    }
+    const keep = yield* input.keepReason(decision.path);
+    if (keep !== null) {
+      yield* keptOld(decision.path, keep);
       continue;
     }
     if (yield* input.isOwned(decision.path)) {
@@ -213,19 +240,26 @@ export const runScratchRetention = Effect.fn("ScratchRetention.run")(function* <
       continue;
     }
     const inspection = yield* input.inspect(recheck.path);
-    if (inspection.reasons.length > 0) {
+    if (inspection.reasons.length > 0 || input.offerOnly !== null) {
+      const reasons: ReadonlyArray<ScratchOfferReason> =
+        input.offerOnly === null
+          ? inspection.reasons
+          : [...new Set<ScratchOfferReason>(["machine-scratch", ...inspection.reasons])];
+      const detail = [input.offerOnly ?? "", inspection.detail]
+        .filter((sentence) => sentence !== "")
+        .join(" ");
       input.report?.offers.push({
         path: recheck.path,
         bytes: child.bytes,
         newestMs: child.newestMs,
-        reasons: inspection.reasons,
-        detail: inspection.detail,
+        reasons,
+        detail,
       });
       yield* Effect.logInfo("scratch retention offered an old folder instead of removing it", {
         path: recheck.path,
         bytes: child.bytes,
-        reasons: inspection.reasons,
-        detail: inspection.detail,
+        reasons,
+        detail,
       });
       continue;
     }
@@ -266,10 +300,10 @@ export const runScratchRetention = Effect.fn("ScratchRetention.run")(function* <
       });
       continue;
     }
-    removed.push({ name: child.name, path: recheck.path, bytes: child.bytes });
+    removed.push({ name: child.name, path: recheck.path, bytes: late.bytes });
     yield* Effect.logInfo("storage cleanup removed an old scratch folder", {
       path: recheck.path,
-      bytes: child.bytes,
+      bytes: late.bytes,
       reason: recheck.reason,
     });
   }

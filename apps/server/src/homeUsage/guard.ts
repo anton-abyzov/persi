@@ -4,8 +4,13 @@
  * home folder in a worker thread, keeps the result in `home-usage.json` beside
  * the database (never in it), attaches it to the storage status clients get,
  * logs a warning when the folder passes the size in settings or a part grows
- * abnormally, and runs the scratch folder retention from the same walk. Old
- * scratch folders it keeps for a person to decide on are recorded in
+ * abnormally, and runs the scratch folder retention from the same walk, once
+ * per scratch root of the home (`<home>/scratch` and each machine's
+ * `<home>/<machine>/scratch`, see `scratchRoots.ts`), each root its own walk
+ * part. In a machine root it removes no folder: every old folder there is
+ * offered, as it may be the only copy of scripts or notes (the CLI's
+ * `--delete` keeps them too). Old scratch folders it keeps for a person to
+ * decide on, from every root, are recorded in
  * `scratch-offers.json` beside the usage file; `removeOffered` removes one of
  * them on request. With another instance of the app in the same folder (its
  * chats are in its own database), it measures but removes and offers nothing.
@@ -39,12 +44,24 @@ import { oldRuntimeVersionDirsSync } from "../cloud/runtimeVersionRetention.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import {
   inspectScratchFolder,
+  machineScratchOfferDetail,
   readScratchOffers,
   removeOfferedScratch,
   type ScratchOffersRead,
   writeScratchOffers,
 } from "./scratchOffers.ts";
+import type { CleanupRemoval } from "../storageCleanupState.ts";
 import { runScratchRetention, type ScratchPassReport } from "./scratchRetention.ts";
+import {
+  borrowerHomes,
+  SCRATCH_PART_KEY,
+  scratchBorrowCheck,
+  scratchRootCheck,
+  scratchRootMachine,
+  scratchRootsOf,
+  type ScratchRoot,
+  withScratchRoots,
+} from "./scratchRoots.ts";
 import type { WalkChild } from "./walkTree.ts";
 
 /** `home-usage.json` in the state folder: the last measurement. */
@@ -53,12 +70,20 @@ export const HOME_USAGE_STATE_FILE = "home-usage.json";
 const HomeUsageState = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   usage: StorageHomeUsage,
+  /**
+   * The walk parts the `scratch` part was summed from. Absent in files from
+   * before machine roots joined it, which read as the primary root alone.
+   */
+  scratchRoots: Schema.optional(Schema.Array(Schema.String)),
 });
 const decodeHomeUsageState = Schema.decodeUnknownOption(Schema.fromJsonString(HomeUsageState));
 const encodeHomeUsageState = Schema.encodeSync(Schema.fromJsonString(HomeUsageState));
 
 /** Why an offered folder stays while another instance shares the folder. */
 const OTHER_INSTANCE_REFUSAL = "another copy of the app keeps its chats in this folder";
+
+const sameKeys = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
+  left.length === right.length && [...right].toSorted().every((key, index) => key === left[index]);
 
 /** One line for logs: "172 GB: worktrees 102 GB, database 23 GB, ...". */
 export function describeHomeUsage(usage: StorageHomeUsage): string {
@@ -105,6 +130,11 @@ export const makeHomeUsageGuard = <E>(input: {
   ) => Effect.Effect<A, E2>;
   /** Overrides the user's home folder the layout must stay inside (tests). */
   readonly userHome?: string;
+  /** Receives every folder the automatic retention removed (rule "scratch"), after each pass. */
+  readonly recordRemovals?: (
+    removals: ReadonlyArray<CleanupRemoval>,
+    now: number,
+  ) => Effect.Effect<void>;
 }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -113,27 +143,29 @@ export const makeHomeUsageGuard = <E>(input: {
     const statePath = path.join(input.stateDir, HOME_USAGE_STATE_FILE);
     const layout = homeUsageLayout(input);
     let last: StorageHomeUsage | null | undefined;
+    /** The scratch roots `last` was measured over, as walk part keys. */
+    let lastScratchKeys: ReadonlyArray<string> = [SCRATCH_PART_KEY];
     // One writer of the offers file at a time: the pass or a removal on request.
     const offersLock = yield* Semaphore.make(1);
 
     const readLast = Effect.gen(function* () {
       if (last !== undefined) return last;
-      last = yield* fs.readFileString(statePath).pipe(
-        Effect.map((text) =>
-          Option.match(decodeHomeUsageState(text), {
-            onNone: () => null,
-            onSome: (state) => state.usage,
-          }),
-        ),
+      const state = yield* fs.readFileString(statePath).pipe(
+        Effect.map((text) => Option.getOrNull(decodeHomeUsageState(text))),
         Effect.orElseSucceed(() => null),
       );
+      last = state?.usage ?? null;
+      lastScratchKeys = state?.scratchRoots ?? [SCRATCH_PART_KEY];
       return last;
     });
 
     const write = (usage: StorageHomeUsage) =>
       Effect.gen(function* () {
         const temporary = `${statePath}.tmp`;
-        yield* fs.writeFileString(temporary, encodeHomeUsageState({ schemaVersion: 1, usage }));
+        yield* fs.writeFileString(
+          temporary,
+          encodeHomeUsageState({ schemaVersion: 1, usage, scratchRoots: lastScratchKeys }),
+        );
         yield* fs.rename(temporary, statePath);
       }).pipe(
         // Unrecorded, the next start measures again sooner: slower, never unsafe.
@@ -162,20 +194,30 @@ export const makeHomeUsageGuard = <E>(input: {
         }
         return;
       }
+      const { roots, skipped } = yield* scratchRootsOf(input.baseDir);
+      for (const entry of skipped)
+        yield* Effect.logInfo("scratch retention skipped a scratch folder", entry);
       const walk = yield* measureTree({
         root: layout.root,
-        parts: withOldAppVersions(layout.parts, oldRuntimeVersionDirsSync(input.baseDir)),
+        parts: withOldAppVersions(
+          withScratchRoots(layout.parts, roots),
+          oldRuntimeVersionDirsSync(input.baseDir),
+        ),
         maxEntries: HOME_USAGE_MAX_ENTRIES,
         deadlineMs: HOME_USAGE_DEADLINE_MS,
       });
+      const scratchKeys = roots.map((root) => root.key).toSorted();
       const usage = homeUsageReport({
         root: layout.root,
         walk,
         warnAboveGb: settings.storageCleanup.homeSizeWarningGb,
         previous,
+        // A root that joined or left the part is no growth: compare it next time.
+        noGrowthParts: sameKeys(scratchKeys, lastScratchKeys) ? [] : [SCRATCH_PART_KEY],
         checkedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
       });
       last = usage;
+      lastScratchKeys = scratchKeys;
       yield* write(usage);
       yield* input.publish(usage);
       const annotations = {
@@ -202,16 +244,21 @@ export const makeHomeUsageGuard = <E>(input: {
         });
         return;
       }
-      yield* offersLock.withPermits(1)(scratchPass(walk.parts, settings, now));
+      yield* offersLock.withPermits(1)(scratchPass(walk.parts, roots, settings, now));
     });
 
-    /** The scratch folder's real path first, then the configured spelling. */
-    const scratchRoots = Effect.gen(function* () {
-      if (layout === null) return null;
-      const real = yield* fs.realPath(layout.scratchDir).pipe(Effect.orElseSucceed(() => null));
-      if (real === null) return null;
-      return [real, layout.scratchDir].filter((value, index, all) => all.indexOf(value) === index);
-    });
+    const homes = borrowerHomes(input.baseDir);
+    /**
+     * The keep rules for a folder in `root`: a checks copy reading Git objects
+     * from it, and, in a machine root, the root still being one (no install,
+     * link or volume change since discovery).
+     */
+    const keepReason = (root: ScratchRoot) => (folder: string) =>
+      Effect.gen(function* () {
+        const borrowed = yield* scratchBorrowCheck(homes, input.foldCase, folder);
+        if (borrowed !== null || root.primary) return borrowed;
+        return yield* scratchRootCheck(input.baseDir, root.path);
+      });
 
     const measureChildren = (scratchReal: string, names: ReadonlyArray<string>) =>
       measureTree({
@@ -235,18 +282,28 @@ export const makeHomeUsageGuard = <E>(input: {
           .toSorted()
           .reduceRight((inner, key) => input.guardRemoval(key, inner), effect);
 
+    /**
+     * The retention once per scratch root, each with the children of its own
+     * walk part and its own spellings (`spellings()` treats a root's
+     * spellings as one folder), and the offers of every root in one file.
+     */
     const scratchPass = (
       parts: ReadonlyArray<{ readonly key: string; readonly children?: ReadonlyArray<WalkChild> }>,
+      roots: ReadonlyArray<ScratchRoot>,
       settings: ServerSettings,
       now: number,
     ) =>
       Effect.gen(function* () {
-        const children = parts.find((part) => part.key === "scratch")?.children ?? [];
-        const roots = children.length === 0 ? null : yield* scratchRoots;
-        const report: ScratchPassReport = { evaluated: roots === null, offers: [] };
-        if (roots !== null) {
+        const offers: Array<ScratchOffersRead["offers"][number]> = [];
+        const removals: Array<CleanupRemoval> = [];
+        let evaluated = true;
+        for (const root of roots) {
+          const children = parts.find((part) => part.key === root.key)?.children ?? [];
+          // An empty root has nothing to decide: evaluated, with no offers.
+          if (children.length === 0) continue;
+          const report: ScratchPassReport = { evaluated: false, offers: [] };
           const removed = yield* runScratchRetention({
-            scratchRoots: roots,
+            scratchRoots: root.spellings,
             children,
             afterDays: settings.storageCleanup.scratchAfterDays,
             // The sweep's time: later changes read as "in the future" and keep the folder.
@@ -254,25 +311,39 @@ export const makeHomeUsageGuard = <E>(input: {
             foldCase: input.foldCase,
             join: path.join,
             processCwds: input.processCwds,
-            measureChildren: (names) => measureChildren(roots[0]!, names),
+            measureChildren: (names) => measureChildren(root.path, names),
             isOwned: input.isOwned,
             remove: removeFolder,
-            lease: leaseScratch(roots),
+            lease: leaseScratch(root.spellings),
             realPath: (folder) => fs.realPath(folder).pipe(Effect.orElseSucceed(() => null)),
             inspect: (folder) => inspectScratchFolder(git, folder),
+            keepReason: keepReason(root),
+            // Only a primary root outside any machine folder loses whole
+            // folders. Every other root's are offered, the primary one too
+            // when it really sits in a machine folder (`<home>/m5/scratch`).
+            offerOnly:
+              root.primary && scratchRootMachine(root) === null
+                ? null
+                : machineScratchOfferDetail(scratchRootMachine(root)),
             report,
           });
-          if (removed.length > 0)
-            yield* Effect.logInfo("storage cleanup removed old scratch folders", {
-              folders: removed.length,
-              bytes: removed.reduce((sum, entry) => sum + entry.bytes, 0),
-            });
+          evaluated &&= report.evaluated;
+          offers.push(...report.offers);
+          for (const entry of removed)
+            removals.push({ rule: "scratch", path: entry.path, apparentBytes: entry.bytes });
+        }
+        if (removals.length > 0) {
+          yield* Effect.logInfo("storage cleanup removed old scratch folders", {
+            folders: removals.length,
+            bytes: removals.reduce((sum, entry) => sum + (entry.apparentBytes ?? 0), 0),
+          });
+          if (input.recordRemovals !== undefined) yield* input.recordRemovals(removals, now);
         }
         // A pass that stopped early leaves the last offers; each is checked again on removal.
-        if (!report.evaluated) return;
+        if (!evaluated) return;
         yield* writeScratchOffers(input.stateDir, {
           checkedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
-          offers: report.offers,
+          offers,
         }).pipe(
           // Unrecorded, the offers show after the next pass: nothing is removed meanwhile.
           Effect.catch((error) => Effect.logWarning("scratch offers write failed", { error })),
@@ -294,23 +365,35 @@ export const makeHomeUsageGuard = <E>(input: {
         Effect.gen(function* () {
           if ((yield* input.anotherInstance) !== null)
             return { removed: false, bytes: 0, reason: OTHER_INSTANCE_REFUSAL };
-          const roots = yield* scratchRoots;
-          if (roots === null)
+          if (layout === null)
             return { removed: false, bytes: 0, reason: "the scratch folder is unknown" };
+          // Found again: an offer is removed only from a root that is still one now.
+          const { roots } = yield* scratchRootsOf(input.baseDir);
+          const primary = roots.find((root) => root.primary);
+          const rootOf = (folder: string) =>
+            roots.find((root) => root.path === path.dirname(folder));
+          const spellingsOf = (folder: string) => rootOf(folder)?.spellings ?? [];
           return yield* removeOfferedScratch({
             stateDir: input.stateDir,
             requested,
-            scratchRoots: roots,
+            scratchRoots: primary?.spellings ?? [],
+            otherScratchRoots: roots.filter((root) => !root.primary).map((root) => root.spellings),
             foldCase: input.foldCase,
             now: DateTime.now.pipe(Effect.map(DateTime.toEpochMillis)),
             processCwds: input.processCwds,
-            measureChild: (name) =>
-              measureChildren(roots[0]!, [name]).pipe(
+            measureChild: (name, root) =>
+              measureChildren(root, [name]).pipe(
                 Effect.map((found) => found.find((child) => child.name === name) ?? null),
               ),
             isOwned: input.isOwned,
             remove: removeFolder,
-            lease: leaseScratch(roots),
+            lease: (folder, effect) => leaseScratch(spellingsOf(folder))(folder, effect),
+            keepReason: (folder) => {
+              const root = rootOf(folder);
+              return root === undefined
+                ? Effect.succeed("it is not directly in a scratch folder")
+                : keepReason(root)(folder);
+            },
           });
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
