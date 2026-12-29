@@ -27,6 +27,12 @@ import serverPackageJson from "../apps/server/package.json" with { type: "json" 
 
 import { applyWebBrandAssets } from "./apply-web-brand-assets.ts";
 import {
+  artifactSizeMode,
+  artifactSizeReport,
+  desktopArtifactSizes,
+  printArtifactSizeReport,
+} from "./artifact-size.ts";
+import {
   DESKTOP_APP_DESCRIPTION,
   DESKTOP_APP_TAGLINE,
   DESKTOP_ARTIFACT_NAME_TEMPLATE,
@@ -5029,6 +5035,13 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       arch: options.arch,
     });
   }
+
+  const sizeReport = artifactSizeReport(
+    desktopArtifactSizes({ artifactPaths: copiedArtifacts, stageDistDir, version: appVersion }),
+    { mode: artifactSizeMode(process.env) },
+  );
+  printArtifactSizeReport(sizeReport);
+  if (sizeReport.failed) return yield* Effect.die(new Error(sizeReport.message));
 
   yield* Effect.log("[desktop-artifact] Done. Artifacts:").pipe(
     Effect.annotateLogs({ artifacts: copiedArtifacts }),

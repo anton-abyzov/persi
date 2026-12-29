@@ -28,6 +28,12 @@ import { generateThirdPartyLicenseManifest } from "../lib/third-party-licenses.t
 import { runtimePackage } from "./runtime-package.mjs";
 import { MAC_SERVICE_UPDATER_FILES } from "../lib/studio-service-updater.ts";
 import { BACKUP_PRUNE_FILES } from "../lib/studio-backup-prune.ts";
+import {
+  artifactSizeMode,
+  artifactSizeReport,
+  printArtifactSizeReport,
+  serverBundleSizes,
+} from "../artifact-size.ts";
 import { DISK_ROOM_FILES } from "../lib/studio-disk-room.ts";
 import { assertHelperFor, resourceMonitorBundlePath } from "./resource-monitor-helper.mjs";
 
@@ -319,6 +325,13 @@ execFileSync("/usr/bin/tar", ["-czf", archive, "--exclude", FINDER_FILE, "-C", o
   env: { COPYFILE_DISABLE: "1", PATH: "/usr/bin:/bin", HOME: process.env.HOME },
   stdio: "ignore",
 });
+// stdout carries the receipt alone, so the sizes go to stderr.
+const sizeReport = artifactSizeReport(
+  serverBundleSizes({ archivePath: archive, outputDir: output, platform, arch }),
+  { mode: artifactSizeMode(process.env) },
+);
+printArtifactSizeReport(sizeReport, (line) => process.stderr.write(line + "\n"));
+assert.ok(!sizeReport.failed, sizeReport.message);
 const receipt = {
   version,
   archive,

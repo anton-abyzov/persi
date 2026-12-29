@@ -47,6 +47,7 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { viewerMenuShortcuts } from "../screenShare/screenViewerKeys.logic.ts";
+import { noteBackendReady } from "../updates/updateTimingRecord.ts";
 
 const TITLEBAR_HEIGHT = 40;
 // Matches --workspace-topbar-height in apps/web/src/styles/base.css. Native macOS
@@ -1774,6 +1775,7 @@ export const make = Effect.gen(function* () {
     showServiceStartSplash,
     handleBackendReady: Effect.fn("desktop.window.handleBackendReady")(function* (httpBaseUrl) {
       yield* Ref.set(backendReadyRef, true);
+      yield* Effect.sync(() => noteBackendReady());
       yield* logWindowInfo("backend ready", { source: "http", url: httpBaseUrl.href });
       const windows = yield* electronWindow.appWindows;
       // A window that lost the restarted backend would otherwise wait out its
