@@ -297,7 +297,9 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
     return Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
       const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({ stdio });
-      const pending = yield* transport.request("config/read", { cwd: "/w" }).pipe(Effect.forkScoped);
+      const pending = yield* transport
+        .request("config/read", { cwd: "/w" })
+        .pipe(Effect.forkScoped);
       yield* Queue.take(output);
       const open = spans.filter((span) => span.name === "codex-app-server.request");
       assert.equal(open.length, 1);

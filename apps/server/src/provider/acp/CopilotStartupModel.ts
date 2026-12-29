@@ -67,23 +67,23 @@ const copilotStartupProbeKey = Effect.fn("copilotStartupProbeKey")(
     };
     const login = (yield* readCopilotConfigUser(usageInput))?.login;
     // Hashed, so an account token never sits in the cache.
-    return createHash("sha256")
-      .update(
-        JSON.stringify([
-          spawn.command,
-          binary,
-          String(info.size),
-          modifiedAt,
-          // On Windows the command is a script that stays the same across versions.
-          resolved.agent?.distribution.npx?.package,
-          args,
-          reuse.instanceId,
-          home,
-          login,
-          environmentTokenOf(usageInput),
-        ]),
-      )
-      .digest("hex");
+    const parts: ReadonlyArray<unknown> = [
+      spawn.command,
+      binary,
+      String(info.size),
+      modifiedAt,
+      // On Windows the command is a script that stays the same across versions.
+      resolved.agent?.distribution.npx?.package,
+      ...args,
+      reuse.instanceId,
+      home,
+      login,
+      environmentTokenOf(usageInput),
+    ];
+    const hash = createHash("sha256");
+    // A separator no path or argument holds keeps two part lists from hashing alike.
+    for (const part of parts) hash.update(`${String(part)}\u0000`);
+    return hash.digest("hex");
   },
   (effect, reuse) =>
     effect.pipe(
