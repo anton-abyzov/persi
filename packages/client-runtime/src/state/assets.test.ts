@@ -386,10 +386,12 @@ describe("asset URL retries", () => {
   const missing = new AssetWorkspaceAssetNotFoundError({ resource });
   const minted: AssetCreateUrlResult = { relativeUrl: "/api/assets/chart.png", expiresAt: 999999 };
 
+  type Refusal = AssetWorkspaceAssetInspectionError | AssetWorkspaceAssetNotFoundError;
+
   /** Asks the remote environment for one URL; `reply` answers each of its requests in turn. */
   const startQuery = Effect.fn("TestAssetRetry.startQuery")(function* (
-    reply: (requestNumber: number) => Effect.Effect<AssetCreateUrlResult, unknown>,
-    localReply?: Effect.Effect<AssetCreateUrlResult, unknown>,
+    reply: (requestNumber: number) => Effect.Effect<AssetCreateUrlResult, Refusal>,
+    localReply?: Effect.Effect<AssetCreateUrlResult, Refusal>,
   ) {
     let remoteRequests = 0;
     // One entry per remote request, so a test moves the clock only once a request was made.

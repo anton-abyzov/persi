@@ -310,8 +310,7 @@ describe("AssetAccess", () => {
       expect(response.headers["cache-control"]).toBe("no-store");
       expect(yield* response.text).toBe("Unavailable");
     }).pipe(
-      Effect.provide(Layer.mock(GitHubCredentials.GitHubCredentials)({})),
-      Effect.provide(layerTest),
+      Effect.provide(Layer.mergeAll(Layer.mock(GitHubCredentials.GitHubCredentials)({}), layerTest)),
     ),
   );
 
