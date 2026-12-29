@@ -7,7 +7,10 @@
  *   PASSWORD, PASSWD, AUTH or CREDENTIAL, as an argument of its own, inside
  *   one (`bash -c "GITHUB_TOKEN=... pnpm test"`) or in a URL query;
  * - the argument after a flag such as `--token`, `--password` or `--api-key`,
- *   camelCase ones (`--accessToken`, `--apiKey`) included;
+ *   camelCase ones (`--accessToken`, `--apiKey`) included, and ones with the
+ *   word in the middle (`--token-value`);
+ * - the value of a header or JSON field with such a name (`X-Api-Key: value`,
+ *   `{"token":"value"}`);
  * - any token that starts with a known secret prefix (`ghp_`, `gho_`, `ghs_`,
  *   `github_pat_`, `sk-`, `xoxb-`, `AIza` and a few relatives);
  * - the user and password of a URL (`https://user:pass@host`).
@@ -20,7 +23,7 @@ const SECRET_NAME = /token|key|secret|passw(?:or)?d|auth|credential/i;
 
 /** Flags whose next argument is the secret: `--token`, `--api-key`, `--github-token`. */
 const SECRET_FLAG =
-  /^-{1,2}(?:[a-z0-9_-]*[-_])?(?:token|password|passwd|secret|api[-_]?key|key|auth|credentials?)$/i;
+  /^-{1,2}(?:[a-z0-9_-]*[-_])?(?:token|password|passwd|secret|api[-_]?key|key|auth|credentials?)(?:[-_][a-z0-9_-]*)?$/i;
 
 /** `--accessToken` reads as `--access-Token`, so camelCase flags match too. */
 const isSecretFlag = (flag: string) =>
@@ -32,11 +35,26 @@ const QUOTED = String.raw`"(?:[^"\\]|\\.)*"|'[^']*'`;
 const SECRET_PREFIX =
   /(?<![A-Za-z0-9_-])(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|sk-[A-Za-z0-9_-]{8,}|xox[abeoprs]-[A-Za-z0-9-]{8,}|AIza[A-Za-z0-9_-]{8,})/g;
 
-/** `NAME=value`, where value may be quoted; group 2 is NAME, group 3 the value. */
+/**
+ * `NAME=value`; group 2 is NAME, group 3 the value as a shell reads it: quoted
+ * parts, `$(...)` and escaped characters belong to it, spaces in them included.
+ */
 const ASSIGNMENT = new RegExp(
-  String.raw`(^|[^A-Za-z0-9_.-])(-{0,2}[A-Za-z_][A-Za-z0-9_.-]*)=(${QUOTED}|[^\s"'&;|]+)`,
+  String.raw`(^|[^A-Za-z0-9_.-])(-{0,2}[A-Za-z_][A-Za-z0-9_.-]*)=((?:${QUOTED}|\$\([^)]*\)|\\.|[^\s"'&;|\\])+)`,
   "g",
 );
+
+/** `"name": value` in JSON, its quotes escaped or not; group 2 is the name. */
+const JSON_FIELD =
+  /(\\?")([A-Za-z_][A-Za-z0-9_.-]*)(\\?"\s*:\s*)(?:\\"[^"\\]*\\"|"(?:[^"\\]|\\.)*"|[^\s,}\]"\\]+)/g;
+
+/** `Name: value` up to the quote or line end; a scheme such as `Bearer` stays. */
+const HEADER =
+  /(^|[\s"'=])([A-Za-z_][A-Za-z0-9_.-]*)(:[ \t]+(?:(?:Bearer|Basic|Digest|Token)[ \t]+)?)[^"'\r\n]+/gi;
+
+/** The argument of `-H`, where the space after the colon is optional. */
+const HEADER_FLAG = /^(?:-H|--header)$/;
+const TIGHT_HEADER = /^([A-Za-z_][A-Za-z0-9_.-]*):(?=\S)/;
 
 /** `--flag value` inside one argument; group 2 is the flag, group 4 the value. */
 const FLAG_VALUE = new RegExp(
@@ -52,6 +70,12 @@ export function redactCommandText(text: string): string {
     .replace(URL_CREDENTIALS, `$1${REDACTED}@`)
     .replace(ASSIGNMENT, (whole, lead: string, name: string, value: string) =>
       SECRET_NAME.test(name) && value !== REDACTED ? `${lead}${name}=${REDACTED}` : whole,
+    )
+    .replace(JSON_FIELD, (whole, open: string, name: string, colon: string) =>
+      SECRET_NAME.test(name) ? `${open}${name}${colon}${REDACTED}` : whole,
+    )
+    .replace(HEADER, (whole, lead: string, name: string, colon: string) =>
+      SECRET_NAME.test(name) ? `${lead}${name}${colon}${REDACTED}` : whole,
     )
     .replace(FLAG_VALUE, (whole, lead: string, flag: string, gap: string) =>
       isSecretFlag(flag) ? `${lead}${flag}${gap}${REDACTED}` : whole,
@@ -76,6 +100,9 @@ export function redactArgv(argv: ReadonlyArray<string>): Array<string> {
   return argv.map((arg, index) => {
     const previous = index > 0 ? argv[index - 1] : undefined;
     if (previous !== undefined && isSecretFlag(previous) && !arg.startsWith("-")) return REDACTED;
+    const header =
+      previous !== undefined && HEADER_FLAG.test(previous) ? TIGHT_HEADER.exec(arg) : null;
+    if (header !== null && SECRET_NAME.test(header[1]!)) return `${header[1]}:${REDACTED}`;
     const assignment = WHOLE_ASSIGNMENT.exec(arg);
     const shellText = previous !== undefined && SHELL_TEXT_FLAG.test(previous);
     if (assignment !== null && !shellText && SECRET_NAME.test(assignment[1]!))

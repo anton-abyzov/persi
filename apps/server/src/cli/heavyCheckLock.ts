@@ -440,7 +440,7 @@ export async function acquireHeavyCheckLock(options: AcquireOptions): Promise<Ac
 
   const startedAt = processStartTime(process.pid);
   const cwd = options.cwd ?? process.cwd();
-  const label = options.label ?? null;
+  const label = redactLabel(options.label);
   const threadId = env[THREAD_ID_ENV]?.trim() || null;
   const host = NodeOS.hostname();
   const identity = machineIdentity();
@@ -539,7 +539,7 @@ export function tryAcquireHeavyCheckLock(
     startedAt: processStartTime(process.pid),
     host: NodeOS.hostname(),
     ...(identity === undefined ? {} : { machineIdentity: identity }),
-    label: options.label ?? null,
+    label: redactLabel(options.label),
     command: redactArgv(options.command),
     cwd: options.cwd ?? process.cwd(),
     threadId: (options.env ?? process.env)[THREAD_ID_ENV]?.trim() || null,
@@ -637,6 +637,11 @@ export function appendHeavyCheckRunLine(dir: string, line: HeavyCheckRunLine): v
   } catch {
     // A full disk or a read-only folder: the run itself already finished.
   }
+}
+
+/** A label is free text and may quote a command, so it is redacted like one. */
+function redactLabel(label: string | null | undefined): string | null {
+  return label === null || label === undefined ? null : redactCommandText(label);
 }
 
 const seconds = (ms: number) => `${Math.round(ms / 1000)} s`;
@@ -765,11 +770,7 @@ export async function runUnderHeavyCheckGate(options: RunOptions): Promise<RunRe
     const command = redactArgv(options.command).join(" ");
     appendHeavyCheckRunLine(paths.dir, {
       lane: paths.lane,
-      // A label is free text and may quote a command, so it is redacted like one.
-      label:
-        options.label === null || options.label === undefined
-          ? null
-          : redactCommandText(options.label),
+      label: redactLabel(options.label),
       command: command.length > 200 ? `${command.slice(0, 197)}...` : command,
       cwd: options.cwd ?? process.cwd(),
       threadId: env[THREAD_ID_ENV]?.trim() || null,
