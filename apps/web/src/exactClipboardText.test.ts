@@ -37,7 +37,7 @@ describe("exactPathText", () => {
   });
 
   it("removes zero-width joiners a path never holds", () => {
-    expect(exactPathText(`/Users/me/a‍‌.png`)).toBe("/Users/me/a.png");
+    expect(exactPathText("/Users/me/a\u200d\u200c.png")).toBe("/Users/me/a.png");
   });
 });
 

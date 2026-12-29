@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { ProjectConnection } from "@specweave-studio/contracts";
-import { SERVICE_PRESETS, serviceRowState } from "./assistantServices";
+import { SERVICE_PRESETS, serviceRowState, serviceStatusText } from "./assistantServices";
 
 const connection = (over: Partial<ProjectConnection>) =>
   ({ status: "configured", allowedTools: [], ...over }) as ProjectConnection;

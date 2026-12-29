@@ -71,6 +71,7 @@ describe("asset collection keys", () => {
 describe("createAssetEnvironmentAtoms", () => {
   it.effect.each([
     { name: "missing video", path: "/tmp/clip.mp4", fallback: true },
+    { name: "literal filename characters", path: "/tmp/frame#one?two.png", fallback: true },
     { name: "windows path", path: "C:\\Users\\demo\\clip.mp4", fallback: true },
     { name: "inspection failure", path: "/tmp/clip.mp4", error: "inspection", fallback: true },
     { name: "foreign thread", path: "/tmp/clip.mp4", error: "context", fallback: true },
@@ -80,6 +81,7 @@ describe("createAssetEnvironmentAtoms", () => {
     { name: "primary reconnect", path: "/tmp/frame.png", primary: "reconnecting" },
     { name: "same environment", path: "/tmp/clip.mp4", primary: "same" },
     { name: "non-media", path: "/tmp/report.html" },
+    { name: "non-media behind a media-like name", path: "/tmp/frame.png?report.html" },
     { name: "authorization failure", path: "/tmp/clip.mp4", error: "auth" },
   ])("uses the correct environment for $name", (scenario) =>
     Effect.gen(function* () {

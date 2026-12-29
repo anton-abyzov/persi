@@ -4,6 +4,7 @@ import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  decodeHtmlEntities,
   describeLocalServerPage,
   extractHtmlTitle,
   isSpecWithCodeDocument,
@@ -11,6 +12,14 @@ import {
 } from "./localServerPage.ts";
 
 const encoder = new TextEncoder();
+
+describe("decodeHtmlEntities", () => {
+  it("leaves unknown and invalid references alone", () => {
+    expect(decodeHtmlEntities("&bogus; &#0; &#xD800; &lt;ok&gt;")).toBe(
+      "&bogus; &#0; &#xD800; <ok>",
+    );
+  });
+});
 
 describe("extractHtmlTitle", () => {
   it("reads and trims the head title", () => {
@@ -50,12 +59,6 @@ describe("isSpecWithCodeDocument", () => {
   it("recognises the application-name marker under either name", () => {
     expect(isSpecWithCodeDocument('<meta content="Persi" name="application-name">', null)).toBe(
       true,
-    );
-  });
-
-  it("leaves unknown and invalid references alone", () => {
-    expect(decodeHtmlEntities("&bogus; &#0; &#xD800; &lt;ok&gt;")).toBe(
-      "&bogus; &#0; &#xD800; <ok>",
     );
   });
 

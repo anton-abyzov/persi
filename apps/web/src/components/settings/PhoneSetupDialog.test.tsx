@@ -73,19 +73,21 @@ it("names what to turn on and offers the button that does it", () => {
   const onTurnOnNetworkAccess = vi.fn();
   const onShowAccessSettings = vi.fn();
   const r = render({ address: null, onTurnOnNetworkAccess, onShowAccessSettings });
-  expect(text(r)).toContain("Your phone needs an address for this computer.");
   expect(text(r)).toContain("Network access, for a phone on the same Wi-Fi or network.");
   expect(text(r)).toContain("Tailscale HTTPS, for a phone on your Tailscale network, anywhere.");
   expect(buttons(r)).toEqual(["Set up Tailscale HTTPS", "Turn on Network access"]);
   act(() => button(r, "Turn on Network access").props.onClick());
   expect(onTurnOnNetworkAccess).toHaveBeenCalledTimes(1);
+  expect(onShowAccessSettings).not.toHaveBeenCalled();
   act(() => button(r, "Set up Tailscale HTTPS").props.onClick());
   expect(onShowAccessSettings).toHaveBeenCalledTimes(1);
+  expect(onTurnOnNetworkAccess).toHaveBeenCalledTimes(1);
 });
 
 it("says where to go in a window that has no such switches", () => {
   const r = render({ address: null, hasAccessControls: false });
-  expect(text(r)).toContain("Open SpecWithCode on this computer");
+  expect(text(r)).toContain("This window cannot change how this computer is reached.");
+  expect(text(r)).toContain("Open Persi on this computer");
   expect(buttons(r)).toEqual([]);
 });
 

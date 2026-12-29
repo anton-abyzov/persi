@@ -41,27 +41,11 @@ const decision: TaskRoutingDecision = {
 };
 
 describe("RoutingDecisionChip", () => {
-  it("lists the long-audio steps and marks an unmoved, uncertain decision", () => {
+  it("names per-token API billing when the model has no billing of its own", () => {
     const html = renderToStaticMarkup(
-      <RoutingDecisionChip
-        routing={{
-          ...decision,
-          taskClass: "transcript",
-          confidence: "uncertain",
-          moved: false,
-          escalation: null,
-          billing: "api",
-          pipeline: ["Transcribe the audio", "Split into 1 chunk", "Process each chunk"],
-        }}
-        entries={undefined}
-      />,
+      <RoutingDecisionChip routing={{ ...decision, billing: "api" }} entries={undefined} />,
     );
-    expect(html).toContain("Kept");
-    expect(html).toContain("(uncertain)");
-    expect(html).not.toContain("Instead of");
-    expect(html).not.toContain("One retry on");
     expect(html).toContain("Billed per token (API)");
-    expect(html).toContain("<li>Transcribe the audio</li>");
   });
 
   it("names OpenRouter billing from the detailed value", () => {

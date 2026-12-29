@@ -281,7 +281,16 @@ describe("BrowserExtensionCard", () => {
     };
     await render();
     expect(text()).toContain("Loaded by hand, so it does not update itself.");
-    expect(text().match(/browser-extension-hand-loaded/g)).toHaveLength(1);
+    const marked = (testId: string, within = renderer.root) =>
+      within.findAll(
+        (node) => typeof node.type === "string" && node.props["data-testid"] === testId,
+      );
+    // Only the profile that did not come from the store carries the warning.
+    expect(
+      marked("browser-extension-profile").map(
+        (row) => marked("browser-extension-hand-loaded", row).length,
+      ),
+    ).toEqual([1, 0]);
   });
 
   it("hides the pairing code until revealed, and resets only after confirm", async () => {

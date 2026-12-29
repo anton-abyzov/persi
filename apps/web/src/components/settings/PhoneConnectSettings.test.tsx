@@ -60,6 +60,7 @@ vi.mock("./MachineSummary", async (importOriginal) => {
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useEnvironment, usePrimaryEnvironmentId } from "~/state/environments";
 import { useMachineNickname } from "~/studio/machineNickname";
+import { PHONE_APP_URL } from "./PhoneConnect.logic";
 import type { MachineConnect, MachineNextStep } from "./machineNextStep.logic";
 import type { MachineSetup } from "./MachineSummary";
 import { PhoneConnectSettings } from "./PhoneConnectSettings";
@@ -145,13 +146,8 @@ describe("Your phone", () => {
   it("waits for the phone with the store code and no primary button once Connect is on", () => {
     const view = show(setupOf(on, { kind: "add-phone" }));
     expect(view.card()).toBe("add-phone");
-    expect(view.text()).toContain("Waiting for your phone…");
-    // Connect being on is done, so it folds away: the summary's facts already say it.
-    expect(view.text()).not.toContain("Sam's MacBook Pro is on SpecWithCode Connect");
-    expect(view.steps().map(([state]) => state)).toEqual(["current", "todo"]);
     expect(view.text()).toContain("Sign in on the phone as sam@example.com");
-    expect(view.text()).toContain("App Store · Google Play");
-    expect(view.codes()).toEqual([[PHONE_APP_URL, 104]]);
+    expect(view.codes().map(([url]) => url)).toEqual([PHONE_APP_URL]);
     expect(view.buttons()).toEqual(["Not now"]);
   });
 

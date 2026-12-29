@@ -64,11 +64,11 @@ describe("CommandLineToolView", () => {
   });
 
   it("names another specwithcode earlier on PATH", () => {
-    expect(
-      render({ install: "installed", shadowedBy: "/opt/homebrew/bin/specwithcode" }),
-    ).toContain(
+    const html = render({ install: "installed", shadowedBy: "/opt/homebrew/bin/specwithcode" });
+    expect(html).toContain(
       "A different specwithcode at /opt/homebrew/bin/specwithcode comes first on your PATH",
     );
+    expect(html).toContain("The app did not change it.");
   });
 
   it("refuses from a disk image with the reason and no button", () => {

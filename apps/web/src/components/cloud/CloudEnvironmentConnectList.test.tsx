@@ -81,6 +81,7 @@ vi.mock("../ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 vi.mock("../devices/ownDeviceId", () => ({ useOwnDeviceShortId: () => "R2DK" }));
 
 import { inlineCodeShown } from "../devices/inlineApprovalCode";
+import { toastManager } from "../ui/toast";
 import {
   CloudEnvironmentConnectRows,
   type SavedCloudEnvironmentConnection,
@@ -430,18 +431,7 @@ describe("cloud onboarding discovery", () => {
   });
 });
 
-describe("a machine waiting to approve this device (1416)", () => {
-  const waitingOn = (
-    connection: SavedCloudEnvironmentConnection["connection"],
-  ): SavedCloudEnvironmentConnection => ({
-    environmentId: newMachineId,
-    relayManaged: true,
-    connection,
-  });
-  const text = () => JSON.stringify(renderer!.toJSON());
-  const paragraphs = () =>
-    renderer!.root.findAllByType("p").flatMap((paragraph) => paragraph.children);
-
+describe("adding Connect to a machine saved another way", () => {
   it("says Connect is another way in that leaves agents alone", async () => {
     discovery.listEnvironments.mockResolvedValue(linkedMachines);
     vi.mocked(toastManager.add).mockClear();
@@ -462,9 +452,22 @@ describe("a machine waiting to approve this device (1416)", () => {
       type: "success",
       title: "Another way to reach Work laptop",
       description:
-        "This app can now also open Work laptop through SpecWithCode Connect. It doesn't change what agents can do.",
+        "This app can now also open Work laptop through Persi. It doesn't change what agents can do.",
     });
   });
+});
+
+describe("a machine waiting to approve this device (1416)", () => {
+  const waitingOn = (
+    connection: SavedCloudEnvironmentConnection["connection"],
+  ): SavedCloudEnvironmentConnection => ({
+    environmentId: newMachineId,
+    relayManaged: true,
+    connection,
+  });
+  const text = () => JSON.stringify(renderer!.toJSON());
+  const paragraphs = () =>
+    renderer!.root.findAllByType("p").flatMap((paragraph) => paragraph.children);
 
   it("shows the code, the machine and this device's ID instead of Reconnecting", async () => {
     discovery.listEnvironments.mockResolvedValue(linkedMachines);

@@ -24,7 +24,12 @@ describe("claudeAccountPlan", () => {
   });
 
   it("falls back to a plain name when the label has no letters or digits", () => {
-    expect(claudeAccountPlan("!!!", {}).homePath).toBe("~/.claude-account");
+    expect(claudeAccountPlan("!!!", {})).toMatchObject({
+      instanceId: "claudeAgent_account",
+      homePath: "~/.claude-account",
+    });
+    // The home lands unquoted in a shell command, so no other character may stay.
+    expect(claudeAccountPlan("../;id", {}).homePath).toBe("~/.claude-id");
   });
 
   it("signs in to exactly that home", () => {

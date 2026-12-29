@@ -919,12 +919,15 @@ describe("review round 1, Windows", () => {
     expect(fake.windowsPath()).toMatchObject({ raw: "C:\\Tools", kind: "Binary" });
   });
 
-  it("falls back to the profile's AppData when LOCALAPPDATA is empty", async () => {
-    const fake = windows("", "ExpandString", { LOCALAPPDATA: "" });
-    expect((await inspect(fake.host)).binDirectory).toBe(
-      "C:\\Users\\Ada\\AppData\\Local\\SpecWithCode\\bin",
-    );
-  });
+  it.each(["", "..\\evil"])(
+    "falls back to the profile's AppData when LOCALAPPDATA is empty or relative: %j",
+    async (LOCALAPPDATA) => {
+      const fake = windows("", "ExpandString", { LOCALAPPDATA });
+      expect((await inspect(fake.host)).binDirectory).toBe(
+        "C:\\Users\\Ada\\AppData\\Local\\SpecWithCode\\bin",
+      );
+    },
+  );
 
   it("passes the command path to cmd through a variable, so % in it survives", async () => {
     const fake = windows("");

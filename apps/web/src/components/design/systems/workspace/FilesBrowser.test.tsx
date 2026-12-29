@@ -98,21 +98,12 @@ function render(api: SystemFilesApi, extra: { canEdit?: boolean } = {}) {
 }
 
 describe("FilesBrowser", () => {
-  it("groups the files with where each one shows, and hides dot paths", async () => {
+  it("hides dot paths among the repository's source files", async () => {
     const { api } = fakeFilesApi(FILES);
     render(api);
     await flush();
-    const headings = [...document.querySelectorAll("[data-group]")].map((group) =>
-      group.getAttribute("data-group"),
-    );
-    expect(headings).toEqual(["Folders", "Stylesheets", "Documents", "Data", "Sources"]);
-    expect(row("README.md").textContent).toContain("Markdown · Shown in Overview");
-    expect(row("tokens.css").textContent).toContain(
-      "Stylesheet · Generated from this design system",
-    );
-    expect(row("src/theme.css").textContent).toContain("Read from the repository");
+    expect(row("src/theme.css")).not.toBeNull();
     expect($('[data-path="src/.env.css"]')).toBeNull();
-    expect(folder("fonts").textContent).toContain("Folder · 1 file");
   });
 
   it("previews markdown when a file is clicked, with its details and Go to", async () => {

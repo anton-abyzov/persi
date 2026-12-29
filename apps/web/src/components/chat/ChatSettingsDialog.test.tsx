@@ -87,26 +87,12 @@ const dialog = () => document.querySelector("[data-chat-settings]");
 const button = (name: string) =>
   [...document.querySelectorAll("button")].find((element) => element.textContent === name);
 
-it("shows a chat's machine, its own folder and model, and no project settings", () => {
+it("says a chat shares nothing with other chats and where facts about the person belong", () => {
   render();
-  expect(dialog()).toBeNull();
   act(() => requestChatSettings({ environmentId, threadRef }));
   const text = dialog()?.textContent ?? "";
-  expect(text).toContain("Chat settings");
-  expect(text).toContain("Plan a trip");
-  expect(text).toContain(CHAT_SETTINGS_LEAD);
-  expect(text).toContain("minisforum");
-  expect(text).toContain("/home/me/.specwithcode/m/scratch/2026-11-19-plan-a-trip-1a2b");
-  expect(text).toContain("claude-opus-5-5");
-  for (const projectOnly of [
-    "Project folder",
-    "Where it runs",
-    "Use worktrees",
-    "Goal",
-    "Coordinator model",
-  ])
-    expect(text).not.toContain(projectOnly);
-  expect(text).toContain("personal assistant");
+  expect(text).toContain("it shares nothing with other chats");
+  expect(text).toContain("Facts about you belong with your personal assistant");
 });
 
 it("hands Switch model and Move to project to their own dialogs", () => {

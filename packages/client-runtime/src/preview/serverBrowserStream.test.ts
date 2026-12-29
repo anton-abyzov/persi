@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import {
   createPreviewStreamClient,
+  previewStreamControlAction,
+  previewStreamControlLabel,
   previewStreamHostSetupMessage,
   type PreviewStreamControl,
 } from "./serverBrowserStream.ts";
@@ -146,9 +148,9 @@ describe("preview stream control", () => {
   });
 });
 
-describe("preview stream downloads", () => {
-  beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
-  afterEach(() => vi.unstubAllGlobals());
+describe("preview stream control copy", () => {
+  const control = (controller: PreviewStreamControl["controller"], canOperate = true) =>
+    ({ canOperate, controller, generation: 1, dialog: null }) satisfies PreviewStreamControl;
 
   it("says who is driving the tab", () => {
     expect(previewStreamControlLabel(null)).toBe("Connecting...");
@@ -165,6 +167,11 @@ describe("preview stream downloads", () => {
     expect(previewStreamControlAction(control("agent")).hint).toMatch(/Pause the agent/);
     expect(previewStreamControlAction(control("unclaimed")).label).toBe("Take over");
   });
+});
+
+describe("preview stream downloads", () => {
+  beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
+  afterEach(() => vi.unstubAllGlobals());
 
   it("offers a download at a URL carrying the stream's ticket", () => {
     const onDownload = vi.fn();

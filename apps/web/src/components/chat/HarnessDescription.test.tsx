@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
+import { renderToStaticMarkup } from "react-dom/server";
 import { ProviderDriverKind } from "@specweave-studio/contracts";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
   describeHarness,
   describeModelFacts,
   describeProviderRow,
+  HarnessDescription,
   modelBillingNote,
 } from "./HarnessDescription";
 
@@ -74,6 +76,7 @@ describe("HarnessDescription", () => {
     expect(text).toContain("HTTP API and event stream");
     expect(text).toContain("does not prove subscription access or a free turn");
   });
+
   it("preserves an actionable probe failure instead of saying runtime ready", () => {
     const result = describeHarness(
       entry({

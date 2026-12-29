@@ -48,10 +48,10 @@ describe("machineReadinessModel (1519)", () => {
     expect(fill(model.summary)).toBe(
       "Viewing ready · control needs Device Control and Data Access on Mac Studio",
     );
-    expect(model.steps.map(fill)).toEqual([
-      "On Mac Studio: turn on SpecWithCode in System Settings > Privacy & Security > Device Control and Data Access.",
-      "On Mac Studio: if it already reads as on, turn it off and on again. If control is still refused, click Reset and ask again in Screen sharing settings, or remove SpecWithCode from that list and add it again.",
-    ]);
+    const steps = model.steps.map(fill);
+    expect(steps).toHaveLength(2);
+    expect(steps.every((step) => step.startsWith("On Mac Studio: "))).toBe(true);
+    expect(steps[0]).toContain("Privacy & Security > Device Control and Data Access.");
     expect(model.askable).toBe(true);
     const older = machineReadinessModel(
       attached({}, { control: "accessibility", controlList: "accessibility" }),

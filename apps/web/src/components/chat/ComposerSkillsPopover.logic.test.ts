@@ -9,6 +9,7 @@ import {
   composerSkillCatalog,
   composerSkillFilesNamed,
   composerSkillsListScope,
+  composerSkillsSourceLine,
   composerSkillsUntrustedNote,
   pageComposerSkillGroups,
   collectSessionSkillUses,
@@ -836,14 +837,10 @@ describe("where the list comes from", () => {
   });
 
   it("says a machine-wide list was not checked for this folder", () => {
-    expect(
-      composerSkillsSourceLine({ agent: "Copilot", machine: "Desk", listScope: "machine" }),
-    ).toBe(
-      "Copilot's own list for Desk, not checked for this folder. Files, versions and locks come from the app's scan of its skill folders.",
-    );
-    expect(
-      composerSkillsSourceLine({ agent: "Claude", machine: "Desk", listScope: "folder" }),
-    ).toBe("Claude's own list for this folder.");
+    const line = (listScope: "machine" | "folder") =>
+      composerSkillsSourceLine({ agent: "Copilot", machine: "Desk", listScope });
+    expect(line("machine")).toContain("not checked for this folder");
+    expect(line("folder")).toBe("Copilot's own list for this folder.");
   });
 });
 

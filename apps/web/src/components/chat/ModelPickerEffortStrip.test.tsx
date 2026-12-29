@@ -9,7 +9,11 @@ import {
   type ProviderOptionSelection,
   type ServerProviderModel,
 } from "@specweave-studio/contracts";
-import { adjacentEffort, type ModelPickerEffort } from "./ModelPickerEffortStrip";
+import {
+  adjacentEffort,
+  ModelPickerEffortStrip,
+  type ModelPickerEffort,
+} from "./ModelPickerEffortStrip";
 import { useTraitsEffortControl } from "./TraitsPicker";
 
 const effort = (value: string | null, locked: string | null = null): ModelPickerEffort => ({
@@ -123,25 +127,22 @@ describe("useTraitsEffortControl", () => {
     await act(async () =>
       root.render(
         <ModelPickerEffortStrip
-          modelLabel="GPT"
+          modelLabel="Claude"
           effort={{
             options: [],
             value: null,
             locked: null,
             select: () => {},
-            fast: {
-              on: false,
-              toggle: () => {},
-              description: "Up to 2.5x faster at a higher cost per token",
-            },
+            fast: { on: false, toggle: () => {}, description: CLAUDE_FAST_MODE_DESCRIPTION },
           }}
         />,
       ),
     );
-    const fast = container.querySelector("[data-model-picker-fast]")!;
-    expect(fast.getAttribute("title")).toBe("Up to 2.5x faster at a higher cost per token");
-    expect(fast.getAttribute("aria-description")).toBe(
-      "Up to 2.5x faster at a higher cost per token",
+    expect(
+      container.querySelector("[data-model-picker-fast]")!.getAttribute("aria-description"),
+    ).toBe(CLAUDE_FAST_MODE_DESCRIPTION);
+    expect(container.querySelector("[data-model-picker-fast-cost]")?.textContent).toContain(
+      CLAUDE_FAST_MODE_DESCRIPTION,
     );
   });
 });

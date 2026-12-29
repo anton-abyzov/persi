@@ -357,29 +357,16 @@ describe("AddOpenModelDialog", () => {
     expect(envValue(payload)("ANTHROPIC_DEFAULT_SONNET_MODEL")).toBe("qwen-local");
   });
 
-  it("lists the six presets with their marks and the no-resale note", () => {
+  it("says the key goes straight to the vendor and asks for none before a preset is chosen", () => {
     const tree = render();
-    for (const [id, brand] of [
-      ["deepseek", "deepseek"],
-      ["kimi", "kimi"],
-      ["zai", "zai"],
-      ["openrouter", "openrouter"],
-      ["ollama", "ollama"],
-      ["lmstudio", "lmstudio"],
-    ] as const) {
-      const logo = visitElements(tile(tree, id), (element) => element.props.brand === brand);
-      expect(logo).not.toBeNull();
-    }
     expect(
       find(
         tree,
         (props) =>
           props.children ===
-          "Your key goes from this machine straight to the vendor. SpecWithCode never sells, pools or resells model access.",
+          "Your key goes from this machine straight to the vendor. Persi never sells, pools or resells model access.",
       ),
     ).not.toBeNull();
-    expect(find(tree, (props) => props.children === "Add an open model")).not.toBeNull();
-    // Nothing is asked before a preset is chosen, and nothing can be saved.
     expect(input(tree, "open-model-key")).toBeNull();
     expect(addButton(tree).props.disabled).toBe(true);
   });

@@ -113,7 +113,7 @@ describe("Open in Terminal", () => {
     const shells = ["/bin/sh", ...(NodeFS.existsSync("/bin/zsh") ? ["/bin/zsh"] : [])];
     for (const [index, shell] of shells.entries()) {
       const markerFile = NodePath.join(root, `exec-ran-${index}`);
-      await prepareTerminalAppRun({
+      const command = await prepareTerminalAppRun({
         command: `exec /bin/sh -c 'printf replaced > "${markerFile}"'`,
         cwd,
         dir: root,
@@ -122,12 +122,16 @@ describe("Open in Terminal", () => {
         shell,
         openPath: fakeOpen,
       });
+      expect(sh(command).status).toBe(0);
       const file = NodePath.join(root, `run-exec-${index}.command`);
+      const handoff = NodePath.join(root, `run-exec-${index}.handoff`);
       expect(NodeFS.existsSync(file)).toBe(true);
+      expect(NodeFS.existsSync(handoff)).toBe(true);
       const ran = NodeChildProcess.spawnSync(file, [], { encoding: "utf8" });
       expect(ran.status).toBe(0);
       expect(NodeFS.readFileSync(markerFile, "utf8")).toBe("replaced");
       expect(NodeFS.existsSync(file)).toBe(false);
+      expect(NodeFS.existsSync(handoff)).toBe(false);
     }
   });
 

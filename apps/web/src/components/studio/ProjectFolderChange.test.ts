@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { nestedProjectsSummary, planningSummary, repositorySummary } from "./ProjectFolderChange";
+import {
+  nestedProjectsSummary,
+  planningSummary,
+  refusalSummary,
+  repositorySummary,
+} from "./ProjectFolderChange";
 
 describe("folder check summaries", () => {
   it("asks for confirmation only when plan cards would read other increments", () => {
@@ -40,8 +45,8 @@ describe("folder check summaries", () => {
 
   it("falls back to a plain reason when a refusal has no detail", () => {
     expect(refusalSummary({})).toBeNull();
-    expect(refusalSummary({ refusal: { reason: "folder_not_directory", detail: " " } })).toBe(
-      "This path is a file, not a folder.",
+    expect(refusalSummary({ refusal: { reason: "folder_protected", detail: " " } })).toBe(
+      "This folder is protected and cannot be a project folder.",
     );
   });
 

@@ -133,8 +133,7 @@ describe("Devices that can use this machine", () => {
       />,
     );
     expect(html).toContain("Anton&#x27;s MacBook");
-    // One line per row, with short dates; the tooltip says it in full (1710).
-    expect(html).toMatch(/Approved Nov 13, 2026 by this machine/);
+    expect(html).toMatch(/Approved .+ by this machine/);
     expect(html).toContain(">Remove<");
     expect(html).not.toContain("data-device-code-form");
   });

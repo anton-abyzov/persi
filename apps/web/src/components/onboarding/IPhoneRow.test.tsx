@@ -1,7 +1,15 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { act } from "react";
+import { create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { IPHONE_PROVEN_EXAMPLES, IPHONE_STOP_SENTENCE } from "../../onboarding/iphoneExamples";
-import { iphoneRowState, openIphoneMirroring } from "./IPhoneRow";
+import {
+  IPHONE_MIRRORING_SUPPORT_URL,
+  iphoneRowState,
+  IPhoneRowView,
+  openIphoneMirroring,
+  type IPhoneRowState,
+} from "./IPhoneRow";
 
 describe("iphoneRowState", () => {
   it.each([
@@ -21,38 +29,60 @@ describe("iphoneRowState", () => {
   });
 });
 
-afterEach(() => {
+let renderer: ReactTestRenderer | undefined;
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+});
+afterEach(async () => {
+  await act(() => renderer?.unmount());
+  renderer = undefined;
   vi.unstubAllGlobals();
 });
 
-describe("openIphoneMirroring", () => {
-  it("is ready to try once Mac apps are allowed", async () => {
+const view = async (state: IPhoneRowState, open = false) => {
+  await act(() => {
+    renderer = create(
+      <IPhoneRowView
+        state={state}
+        open={open}
+        onOpenChange={() => {}}
+        onOpenMirroring={() => {}}
+        onRetry={() => {}}
+        examples={[]}
+      />,
+    );
+  });
+};
+const text = () => JSON.stringify(renderer!.toJSON());
+
+describe("IPhoneRowView", () => {
+  it("is ready to try only once Mac apps are allowed", async () => {
     await view("ready");
     expect(text()).toContain("Ready to try");
     expect(text()).not.toContain("Needs Mac apps first");
+    await act(() => renderer!.unmount());
+    await view("needs-mac-apps");
+    expect(text()).toContain("Needs Mac apps first");
+    expect(text()).not.toContain("Ready to try");
   });
 
-  it("open, it shows the button, the three steps, the stop line and the limits", async () => {
-    await view("needs-mac-apps", { open: true });
+  it("open, it names the approvals, the pause on pick-up and Apple's own page", async () => {
+    await view("needs-mac-apps", true);
     for (const line of [
-      "Open iPhone Mirroring and enter your iPhone's passcode once.",
       "Allow Mac apps above.",
       "Ask an agent, and approve the access card for iPhone Mirroring the first time.",
-      "Tell the agent where to stop. These examples do.",
-      "One Mac and one iPhone at a time.",
-      "Not available in the EU.",
-      "Latin text only.",
       "It pauses when you pick the phone up.",
     ]) {
       expect(text()).toContain(line);
     }
-    const link = renderer.root.find(
-      (node) => node.type === "a" && node.props.href === IPHONE_MIRRORING_SUPPORT_URL,
-    );
+    const link = renderer!.root.findByType("a");
+    expect(link.props.href).toBe(IPHONE_MIRRORING_SUPPORT_URL);
     expect(link.props.target).toBe("_blank");
-    expect(text()).not.toMatch(/asks? (you )?before posting/i);
+    expect(link.props.rel).toBe("noreferrer");
   });
+});
 
+describe("openIphoneMirroring", () => {
   it("is false without the bridge or when the call fails", async () => {
     vi.stubGlobal("window", { desktopBridge: undefined });
     await expect(openIphoneMirroring()).resolves.toBe(false);

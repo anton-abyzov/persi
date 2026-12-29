@@ -132,19 +132,15 @@ describe("Node runtime selection", () => {
   );
 
   // Windows reports a hard link's identity differently; the symlink case below still runs there.
-  it.effect.skipIf(process.platform === "win32")(
+  it.effect.skipIf(HostProcessPlatform.defaultValue() === "win32")(
     "rejects a hard-linked node alias pointing back at the standalone app",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const directory = yield* fs.makeTempDirectoryScoped();
-        const platform = yield* HostProcessPlatform;
-        const executable = path.join(
-          directory,
-          platform === "win32" ? "specweave-studio.exe" : "specweave-studio",
-        );
-        const node = path.join(directory, platform === "win32" ? "node.exe" : "node");
+        const executable = path.join(directory, "specweave-studio");
+        const node = path.join(directory, "node");
         yield* fs.writeFileString(executable, "standalone executable fixture");
         yield* fs.chmod(executable, 0o755);
         yield* fs.link(executable, node);

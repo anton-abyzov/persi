@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   bannerHtml,
+  bannerPosition,
   displayName,
   parseWindowAction,
   promptHtml,
@@ -109,24 +110,25 @@ describe("the banner page", () => {
     expect(html).toContain(
       'Work &#60;laptop&#62;</span><span id="fixed"> (ID 7F3A) is viewing this screen',
     );
-    expect(html).toContain('id="stop"');
+    expect(html).toContain('<button id="stop">Stop</button>');
     expect(html).toContain('data-started="1795000000000"');
     expect(html).not.toContain("<script");
   });
 
-  it("is wide enough for a machine's name, its detail and its ID", () => {
-    expect(SCREEN_SHARE_BANNER_SIZE.width).toBeGreaterThanOrEqual(620);
-    // A longer line ends in an ellipsis; Stop stays on the bar.
-    expect(bannerHtml({ label: "x", shortId: "7F3A", startedAt: 0 })).toContain(
-      "text-overflow: ellipsis",
+  it("cuts a long name short, never the device ID or Stop", () => {
+    const html = bannerHtml({ label: "x", shortId: "7F3A", startedAt: 0 });
+    expect(html).toMatch(
+      /#name \{[^}]*min-width: 0;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/,
     );
+    expect(html).toMatch(/#fixed \{[^}]*flex-shrink: 0;/);
+    expect(html).toMatch(/#elapsed, #stop \{[^}]*flex-shrink: 0;/);
   });
 
   it("sits at the top centre of the work area", () => {
     expect(bannerPosition({ x: 0, y: 38, width: 1512 }, { width: 520 })).toEqual({ x: 496, y: 46 });
-    expect(bannerPosition({ x: 1512, y: 0, width: 2560 }, { width: 520 })).toEqual({
+    expect(bannerPosition({ x: 1512, y: 1080, width: 2560 }, { width: 520 })).toEqual({
       x: 2532,
-      y: 8,
+      y: 1088,
     });
   });
 });

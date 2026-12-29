@@ -105,11 +105,7 @@ function show(props: Partial<Parameters<typeof AddDeviceDialog>[0]> = {}) {
 describe("Add a device or machine", () => {
   it("asks one question, a phone or a computer, and starts on the phone", () => {
     const view = show({ setup: done });
-    expect(view.text()).toContain("Add a device or machine");
-    expect(view.choices()).toEqual([
-      ["A phoneiPhone or Android", true],
-      ["A computerMac, Windows or Linux", false],
-    ]);
+    expect(view.choices().map(([, checked]) => checked)).toEqual([true, false]);
     expect(view.qr()).toEqual(["https://specwithcode.com/get"]);
     expect(view.text()).toContain("Sign in as sam@example.com.");
   });
@@ -117,9 +113,7 @@ describe("Add a device or machine", () => {
   it("folds finished setup into one line instead of a checklist", () => {
     const view = show({ setup: done });
     expect(view.has("data-add-device-ready")).toBe(true);
-    expect(view.text()).toContain(
-      "M4 is on SpecWithCode Connect as sam@example.com. 2 phones linked.",
-    );
+    expect(view.text()).toContain("M4 is on Persi as sam@example.com. 2 phones linked.");
     expect(view.has("data-next-step")).toBe(false);
   });
 

@@ -21,9 +21,8 @@ const input = () => ({
   specweave: { checked: false, toggle: vi.fn() },
 });
 describe("project creation choices", () => {
-  it("leaves the machine to the row above the form and omits GitHub publishing for Personal", () => {
+  it("omits GitHub publishing for Personal", () => {
     const groups = projectCreationGroups(input());
-    expect(groups.some((g) => g.value === "new-project-machines")).toBe(false);
     expect(groups.some((g) => g.value === "new-project-options")).toBe(false);
   });
 

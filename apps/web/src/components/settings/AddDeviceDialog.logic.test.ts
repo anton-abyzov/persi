@@ -2,20 +2,24 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { addDevicePlan } from "./AddDeviceDialog.logic";
 
+const on = { kind: "on", account: "sam@example.com" } as const;
 const machine = "M4";
 
 describe("addDevicePlan", () => {
   it("folds finished setup into one line that counts the phones", () => {
     expect(addDevicePlan({ choice: "phone", connect: on, phones: 1, machine }).ready?.text).toBe(
-      "{machine} is on SpecWithCode Connect as {account}. 1 phone linked.",
+      "{machine} is on Persi as {account}. 1 phone linked.",
     );
     expect(addDevicePlan({ choice: "phone", connect: on, phones: 3, machine }).ready).toEqual({
-      text: "{machine} is on SpecWithCode Connect as {account}. {count} phones linked.",
+      text: "{machine} is on Persi as {account}. {count} phones linked.",
       values: { machine, account: "sam@example.com", count: 3 },
     });
     expect(
-      addDevicePlan({ choice: "phone", connect: on, phones: "loading", machine }).ready?.text,
-    ).toBe("{machine} is on SpecWithCode Connect as {account}.");
+      addDevicePlan({ choice: "phone", connect: on, phones: "loading", machine }).ready,
+    ).toEqual({
+      text: "{machine} is on Persi as {account}.",
+      values: { machine, account: "sam@example.com" },
+    });
   });
 
   it("asks for Connect first while this machine is signed out or off", () => {

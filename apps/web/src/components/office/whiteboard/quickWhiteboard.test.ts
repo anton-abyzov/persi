@@ -63,13 +63,14 @@ describe("whiteboard.new shortcut", () => {
   });
 });
 
-describe("?open=<path>", () => {
-  it("is kept on a project page, and nothing else is", () => {
-    expect(parseProjectWorkspaceSearch({ new: "whiteboard" })).toEqual({ new: "whiteboard" });
+describe("?new=whiteboard", () => {
+  it("creates nothing for any other value in the link", () => {
     expect(parseProjectWorkspaceSearch({ new: "sheet" })).toEqual({});
     expect(parseProjectWorkspaceSearch({ new: ["whiteboard"] })).toEqual({});
   });
+});
 
+describe("?open=<path>", () => {
   it("keeps a project-relative whiteboard path and refuses any way out of the project", () => {
     const open = (value: unknown) => parseProjectWorkspaceSearch({ open: value }).open;
     expect(open(".specweave/artifacts/team/q4/checkout flow #2.excalidraw")).toBe(

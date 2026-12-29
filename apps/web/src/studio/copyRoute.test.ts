@@ -2,7 +2,7 @@ import type { FolderCopyOfferInput, FolderCopyStatus } from "@specweave-studio/c
 import { describe, expect, it } from "vite-plus/test";
 
 import { syncOfferInput } from "../components/studio/useSyncOffer";
-import { copyRouteOf } from "./copyProgress";
+import { COPY_ROUTE_TEXT, copyRouteOf } from "./copyProgress";
 
 const transport = (path: "lan" | "connect" | "mixed", bytesLan: number, bytesConnect: number) =>
   ({ transport: { path, bytesLan, bytesConnect } }) as Pick<FolderCopyStatus, "transport">;
@@ -15,11 +15,9 @@ describe("the route a copy took", () => {
 
   it("names the local network, Connect, or both", () => {
     expect(COPY_ROUTE_TEXT[copyRouteOf(transport("lan", 10, 0))!]).toBe("Over your local network");
-    expect(COPY_ROUTE_TEXT[copyRouteOf(transport("connect", 0, 10))!]).toBe(
-      "Over SpecWithCode Connect",
-    );
+    expect(COPY_ROUTE_TEXT[copyRouteOf(transport("connect", 0, 10))!]).toBe("Over Persi");
     expect(COPY_ROUTE_TEXT[copyRouteOf(transport("mixed", 4, 6))!]).toBe(
-      "Partly over your local network, the rest over SpecWithCode Connect",
+      "Partly over your local network, the rest over Persi",
     );
   });
 });

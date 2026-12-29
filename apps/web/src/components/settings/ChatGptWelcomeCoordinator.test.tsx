@@ -136,6 +136,8 @@ describe("ChatGptWelcomeCoordinator", () => {
     ]);
     render();
     act(() => noteChatGptSignInStarted("env-m4", "codex"));
+    // M5 is already connected; its account is not the one this window is signing in.
+    expect(shown()).toBe(false);
     presentations = new Map([
       ["env-m4", machine("M4", "m4-profile")],
       ["env-m5", machine("M5", "m5-profile")],

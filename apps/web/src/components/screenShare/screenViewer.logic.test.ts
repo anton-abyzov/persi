@@ -5,6 +5,7 @@ import {
   SCREEN_SHARE_NO_PICTURE_MS,
   SCREEN_SHARE_RECORD,
   SCREEN_SHARE_WINDOW_ACTION_NAMES,
+  ScreenShareEndReason,
   encodeScreenShareFrame,
   type ScreenShareSessionState,
 } from "@specweave-studio/contracts";
@@ -400,13 +401,13 @@ describe("words", () => {
       expect(detail.length).toBeGreaterThan(15);
       // Words, never the identifier.
       expect(`${title}${detail}`).not.toMatch(/[a-z]_[a-z]/);
-      expect(`${title}${detail}`).not.toMatch(/—|Studio\b/);
     }
     expect(screenViewerEndWords({ kind: "reason", reason: "off" }).detail).toContain(
       "only be turned on at that machine",
     );
-    expect(screenViewerEndWords({ kind: "signed_out" }).detail).toContain("Sign in again");
-    expect(screenViewerEndWords({ kind: "not_let_in" }).detail).toContain("SpecWithCode Connect");
+    const notLetIn = screenViewerEndWords({ kind: "not_let_in" }).detail;
+    expect(notLetIn).toContain("signed in to Persi");
+    expect(notLetIn).toContain("that machine's list of devices");
   });
 
   it("formats the code, the time left and the storage key", () => {

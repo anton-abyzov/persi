@@ -4,6 +4,7 @@ import {
   assertAcceptance,
   assertNativeFixture,
   assertTutorialRpc,
+  captionsVtt,
   captureEnvironment,
   ORIGIN,
 } from "./tutorial-capture.mjs";
@@ -112,6 +113,7 @@ test("captions preserve action order and reject overlapping or injected markup",
   assert.throws(() => captionsVtt([{ ...beats[0], end: -1 }]));
   assert.throws(() => captionsVtt([beats[0], { ...beats[1], start: 2 }]));
   assert.throws(() => captionsVtt([{ ...beats[0], caption: "<script>unsafe</script>" }]));
+  assert.throws(() => captionsVtt([{ ...beats[0], caption: "a\nb" }]));
 });
 test("Personal setup is limited to the named project with disabled providers and scoped reads", () => {
   const scope = {

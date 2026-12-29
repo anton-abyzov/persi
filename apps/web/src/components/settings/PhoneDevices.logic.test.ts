@@ -33,19 +33,6 @@ describe("visiblePhones", () => {
     const removed = phone({ deviceId: "removed" });
     expect(visiblePhones([kept, removed], new Set(["removed"]))).toEqual([kept]);
   });
-
-  it("says what removing does and how to undo it", () => {
-    expect(removePhoneDialogCopy(phone())).toEqual({
-      title: "Remove Anton's iPhone?",
-      description:
-        "It stops getting alerts and can no longer reach your computers. To use it again, sign in to SpecWithCode Connect on that phone.",
-    });
-  });
-
-  it("confirms the removal, or that the phone was already gone", () => {
-    expect(removedPhoneToast(phone(), { removed: true }).title).toBe("Phone removed");
-    expect(removedPhoneToast(phone(), { removed: false }).title).toBe("Phone already removed");
-  });
 });
 
 const duo = (overrides: Partial<RelayPhoneRecord> = {}): RelayPhoneRecord =>
@@ -192,6 +179,25 @@ describe("countPhones", () => {
       ]),
     ).toBe(2);
     expect(countPhones([])).toBe(0);
+  });
+});
+
+describe("removing a phone", () => {
+  it("says what removing does and how to undo it", () => {
+    expect(removePhoneDialogCopy(phone()).description).toBe(
+      "It stops getting alerts and can no longer reach your computers. To use it again, sign in to Persi on that phone.",
+    );
+  });
+
+  it("confirms the removal, or that the phone was already gone", () => {
+    expect(removedPhoneToast(phone(), { removed: true })).toEqual({
+      title: "Phone removed",
+      description: "Anton's iPhone is signed out and can no longer reach your computers.",
+    });
+    expect(removedPhoneToast(phone(), { removed: false })).toEqual({
+      title: "Phone already removed",
+      description: "Anton's iPhone is no longer on your account.",
+    });
   });
 });
 

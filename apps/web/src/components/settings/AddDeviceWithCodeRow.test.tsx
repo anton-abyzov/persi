@@ -28,7 +28,7 @@ vi.mock("../account/SignInAnotherDeviceDialog", () => ({
 
 import type { EnvironmentId } from "@specweave-studio/contracts";
 
-import { useCanAddDeviceWithCode } from "./AddDeviceWithCodeRow";
+import { AddDeviceWithCodeRow, useCanAddDeviceWithCode } from "./AddDeviceWithCodeRow";
 
 async function mount(element: React.ReactElement) {
   let renderer: ReturnType<typeof create> | null = null;
@@ -46,6 +46,16 @@ beforeEach(() => {
 });
 
 describe("Add a device with a code, in Settings > Machines", () => {
+  it("opens the code dialog for this machine from its button", async () => {
+    state.acceptsBrowsers = false;
+    const renderer = await mount(<AddDeviceWithCodeRow />);
+    const dialog = () => renderer.root.findByProps({ "data-dialog": "" });
+    expect(dialog().props["data-open"]).toBe("false");
+    expect(dialog().props["data-accepts"]).toBe("false");
+    await act(async () => renderer.root.findByType("button").props.onClick());
+    expect(dialog().props["data-open"]).toBe("true");
+  });
+
   it("is offered only for the machine this window is served from, to a window that may approve", async () => {
     const answers: boolean[] = [];
     function Probe({ id }: { id: string | null }) {
