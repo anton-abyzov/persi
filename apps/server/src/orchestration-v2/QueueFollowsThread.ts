@@ -15,6 +15,7 @@ import {
   LIMIT_FALLBACK_MESSAGE_PREFIX,
   PROVIDER_FALLBACK_MESSAGE_PREFIX,
 } from "./providerOpenFailure.ts";
+import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import { PROVIDER_RETRY_MESSAGE_PREFIX } from "./unopenableFallback.ts";
 
 /**
@@ -107,18 +108,10 @@ export function queuedRunStartSelection(
 export function selectionAfterQueue(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages" | "runs">,
 ): ModelSelection {
-  let last: OrchestrationV2Run | undefined;
-  for (const run of projection.runs) {
-    if (run.status !== "queued") continue;
+  const last = queuedRunsInDeliveryOrder(projection).findLast((run) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
-    if (message !== undefined && followsThreadSelection(message)) continue;
-    if (
-      last === undefined ||
-      (run.queuePosition ?? run.ordinal) > (last.queuePosition ?? last.ordinal)
-    ) {
-      last = run;
-    }
-  }
+    return message === undefined || !followsThreadSelection(message);
+  });
   return last?.modelSelection ?? projection.thread.modelSelection;
 }
 

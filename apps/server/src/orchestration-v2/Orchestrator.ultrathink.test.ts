@@ -161,7 +161,12 @@ it.effect("keeps an Ultrathink an agent asked for as the thread's effort", () =>
 it.effect("puts back the effort of the message queued before it, not the thread's older one", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const queued = (name: string, saved: ModelSelection, picks: ReadonlyArray<ModelSelection>) =>
+    const queued = (
+      name: string,
+      saved: ModelSelection,
+      picks: ReadonlyArray<ModelSelection>,
+      type: "queue_after_active" | "start_immediately" = "queue_after_active",
+    ) =>
       Effect.gen(function* () {
         const threadId = ThreadId.make(`thread:${name}`);
         yield* sendOne({ name, saved, picked: saved });
@@ -174,7 +179,7 @@ it.effect("puts back the effort of the message queued before it, not the thread'
             text: `Queued ${index}`,
             attachments: [],
             modelSelection,
-            dispatchMode: { type: "queue_after_active" },
+            dispatchMode: { type },
             createdBy: "user",
             creationSource: "mobile",
           });
@@ -189,6 +194,11 @@ it.effect("puts back the effort of the message queued before it, not the thread'
       low,
       low,
     ]);
+    // A phone that has not seen the running turn asks for an immediate start, which queues too.
+    assert.deepEqual(
+      yield* queued("late-start", selection("high"), [low, ultrathink], "start_immediately"),
+      [low, low],
+    );
     // The thread's own older Ultrathink is replaced by the queued pick too.
     assert.deepEqual(yield* queued("queued-legacy", ultrathink, [low, ultrathink]), [low, low]);
     const other = selection("low", "claude-sonnet-5-5", false);
@@ -199,5 +209,42 @@ it.effect("puts back the effort of the message queued before it, not the thread'
       ]),
       [other, other],
     );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps the thread's effort when the message starts ahead of a held queue", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:held");
+    const high = selection("high");
+    yield* sendOne({ name: "held", saved: high, picked: high });
+    const send = (name: string, modelSelection: ModelSelection) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`held:${name}`),
+        threadId,
+        messageId: MessageId.make(`held:${name}`),
+        text: name,
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "mobile",
+      });
+    yield* send("queued", selection("low"));
+    yield* orchestrator.dispatch({
+      type: "run.interrupt",
+      commandId: CommandId.make("held:stop"),
+      threadId,
+      runId: (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.id,
+      holdQueue: true,
+    });
+    // Nothing runs now, so this starts first, whatever mode the phone asked for.
+    yield* send("now", selection("ultrathink"));
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    const run = projection.runs.find((candidate) => candidate.userMessageId === "held:now");
+    assert.notEqual(run?.status, "queued");
+    assert.deepEqual(run?.modelSelection, high);
+    assert.deepEqual(projection.thread.modelSelection, high);
   }).pipe(Effect.provide(layerTest)),
 );
