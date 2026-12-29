@@ -2336,7 +2336,7 @@
       "name": "Persi Jarvis",
       "benefit": "Talk or type to your Mac and it looks at the screen, points, opens apps, clicks and types for you.",
       "area": "personal-assistant-and-voice",
-      "where": "Persi Jarvis button beside your account in the sidebar; File > Persi Jarvis…; Control+Option+H from any app; settings in Settings > Persi Jarvis",
+      "where": "Persi Jarvis beside your account in the sidebar, Control+Option+H or Settings > Persi Jarvis. In the File menu, choose Talk to Persi Jarvis or Type a request to Persi Jarvis… (classic uses Persi Jarvis…)",
       "platforms": ["mac"],
       "lead": true,
       "guide": "computer-use#persi-jarvis-on-mac",
@@ -2352,7 +2352,7 @@
       "area": "personal-assistant-and-voice",
       "where": "Settings > Persi Jarvis > Use classic Persi Jarvis, then click the Persi Jarvis button before setup is complete",
       "platforms": ["mac"],
-      "guide": "computer-use"
+      "guide": "computer-use#try-your-voice-first"
     },
     {
       "id": "jarvis-model-choice",
@@ -2371,8 +2371,7 @@
       "where": "Approve on the Persi Jarvis bar; Settings > Persi Jarvis > Advanced > Action risk check",
       "platforms": ["mac"],
       "lead": true,
-      "status": "off",
-      "guide": "computer-use"
+      "guide": "computer-use#approve-a-step-or-a-message"
     },
     {
       "id": "jarvis-privacy",
@@ -3092,7 +3091,7 @@
       "name": "Web links",
       "benefit": "Lets someone open your shared files from a link that ends after 1 hour to 90 days; a private link also needs a passcode.",
       "area": "pages-documents-and-design",
-      "where": "Turn on Web links in Settings > Integrations > Sharing, or when creating a link in Share files or Share with a person",
+      "where": "Turn on Web links in Settings > Integrations > Sharing. You can also turn it on when creating a link in Share files or Share with a person.",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
       "status": "off",
