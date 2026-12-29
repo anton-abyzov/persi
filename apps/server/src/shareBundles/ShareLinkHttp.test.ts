@@ -225,7 +225,6 @@ const setupWith = (extra: number, compare?: Parameters<typeof makeRoutes>[0], la
       headers: Record<string, string> = {},
       method = "GET",
       body?: string | ReadableStream<Uint8Array>,
-      policy: "same-origin" | null = "same-origin",
     ) =>
       Effect.promise(async () => {
         const response = await handler(
@@ -242,9 +241,8 @@ const setupWith = (extra: number, compare?: Parameters<typeof makeRoutes>[0], la
           }),
         );
         expect(response.headers.get("cache-control")).toBe("private, no-store, no-transform");
-        // Every answer on a link, refusals and the passcode page included. A test
-        // names the one exception: a page's own image, media, script or style.
-        expect(response.headers.get("cross-origin-resource-policy")).toBe(policy);
+        // Every answer on a link: files, refusals and the passcode page.
+        expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
         expect(response.headers.has("content-encoding")).toBe(false);
         const bytes = Buffer.from(await response.arrayBuffer());
         return {
@@ -317,7 +315,7 @@ it.effect("shares inline entries through the sandbox only and hides disabled or 
     expect(entry.headers.get("content-security-policy")).toContain("sandbox allow-scripts");
     expect(entry.headers.get("content-security-policy")).toContain("frame-ancestors 'self'");
     const image = { "sec-fetch-dest": "image", "sec-fetch-mode": "no-cors" };
-    expect((yield* request(url + "f/z.png", image, "GET", undefined, null)).status).toBe(200);
+    expect((yield* request(url + "f/z.png", image)).status).toBe(200);
     expect((yield* request(file, image)).status).toBe(200);
     expect((yield* request(file, frame, "POST")).status).toBe(405);
     const missing = yield* request(site + "/s");

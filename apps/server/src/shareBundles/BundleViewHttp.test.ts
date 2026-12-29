@@ -60,7 +60,6 @@ const entryFields = (base: string, mime: string, scripts = false, disposition = 
     "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self' studio://app studio-dev://app";
   return {
     ...commonHeaders,
-    vary: "Sec-Fetch-Dest, Sec-Fetch-Mode",
     "access-control-allow-origin": "null",
     "content-type": mime,
     "content-disposition": disposition,
@@ -413,7 +412,7 @@ it.live(
   check(async ({ request, base }) => {
     const spy = vi.spyOn(Media, "streamMediaFile");
     try {
-      const response = await request(base + "f/large.mp4", dest);
+      const response = await request(base + "f/large.mp4", { "sec-fetch-dest": "video" });
       const reader = response.body!.getReader();
       const first = await reader.read();
       expect(first.value!.length).toBeLessThan(2000000);
@@ -424,6 +423,45 @@ it.live(
     } finally {
       spy.mockRestore();
     }
+  }),
+);
+it.live(
+  "sends the same-origin resource policy on every answer, whatever asks and however",
+  check(async ({ request, base, enabled, manifest }) => {
+    const paths = ["", "?open=a.png", "zip", "nothing", "f/missing.png", "f/%2e"];
+    for (const { path } of manifest.entries)
+      paths.push("f/" + path.split("/").map(encodeURIComponent).join("/"));
+    const dests = ["iframe", "document", "image", "style", "script", "video", "audio", "font"];
+    for (const prefix of [base, enabled, base.replace(".0.", ".1.")])
+      for (const path of paths) {
+        for (const to of [...dests, "empty", "worker", undefined])
+          for (const mode of ["no-cors", "cors", "navigate", undefined]) {
+            const response = await request(prefix + path, {
+              ...(to ? { "sec-fetch-dest": to } : {}),
+              ...(mode ? { "sec-fetch-mode": mode } : {}),
+            });
+            const asked = [path, to, mode, response.status].join(" ");
+            expect(response.headers.get("cross-origin-resource-policy"), asked).toBe("same-origin");
+            await response.body?.cancel();
+          }
+        for (const [method, range] of [
+          ["HEAD", ""],
+          ["POST", ""],
+          ["OPTIONS", ""],
+          ["GET", "bytes=0-1"],
+          ["GET", "bytes=99999999-"],
+        ] as const) {
+          const response = await request(
+            prefix + path,
+            { "sec-fetch-dest": "video", "sec-fetch-mode": "no-cors", ...(range && { range }) },
+            method,
+          );
+          expect(response.headers.get("cross-origin-resource-policy"), method + path).toBe(
+            "same-origin",
+          );
+          await response.body?.cancel();
+        }
+      }
   }),
 );
 it.live(
@@ -521,13 +559,6 @@ it.live(
       expect(await response.text()).toBe(path + payload);
     }
     state.own = false;
-    const policy = async (path: string, dest: string, mode: string) =>
-      (
-        await request(enabled + "f/" + path, { "sec-fetch-dest": dest, "sec-fetch-mode": mode })
-      ).headers.get("cross-origin-resource-policy");
-    expect(await policy("a.png", "image", "no-cors")).toBeNull();
-    expect(await policy("a.png", "image", "cors")).toBe("same-origin");
-    expect(await policy("index.html", "image", "no-cors")).toBe("same-origin");
     state.own = true;
     const wrapper = await request(own);
     expect(Object.fromEntries(wrapper.headers)).toEqual(wrapperFields(own));
@@ -567,7 +598,11 @@ it.live(
       const response = await request(entry, { "sec-fetch-dest": destination });
       expect(response.status).toBe(200);
       expect(response.headers.has("location")).toBe(false);
-      expect(await response.text()).toBe("a.mp4" + payload);
+      const text = await response.text();
+      // Opened in the frame, a video gets a page that asks for it with CORS.
+      if (destination === "iframe")
+        expect(text).toContain(`crossorigin="anonymous" src="${site}${base}f/a.mp4"`);
+      else expect(text).toBe("a.mp4" + payload);
     }
     await empty(await request(entry), 403);
   }),

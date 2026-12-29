@@ -68,6 +68,11 @@ Open the link in a browser. For a private link, enter the passcode and choose **
 
 Every page a link shows says **Shared from Persi**. The files themselves come from the sender, not from Persi.
 
+A shared page is locked away from every other site, and other sites cannot embed its files. To let the page still load its own images, styles, scripts and media, Persi adjusts its HTML and CSS while serving them. The files in the ZIP stay exactly as the sender shared them. Two limits follow:
+
+- An image or font named in CSS travels inside the page or style sheet, up to 32 MiB for each. What does not fit is not shown.
+- An image that a script adds through a style sheet rule at run time is not shown. Images, styles, scripts and media that a script adds in the usual ways work.
+
 PDF viewing was verified in Chrome and the Mac desktop app. Other browsers may show their own fallback. The built-in PDF viewer runs outside the HTML sandbox. A link inside a PDF can open an external site. Check the destination before clicking a PDF link.
 
 If the sender allows copies, choose **Download zip** to save the signed ZIP or **Open in Persi** to review the download in the desktop app.

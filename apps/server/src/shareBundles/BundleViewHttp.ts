@@ -20,10 +20,11 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { appAncestors } from "../artifactSnapshots/snapshotPolicy.ts";
-import { openMediaFile } from "../assets/MediaFile.ts";
+import { openMediaFile, type OpenMediaFile } from "../assets/MediaFile.ts";
 import * as ServerConfig from "../config.ts";
 import { BundleStore, shareBundleRootHash } from "./BundleStore.ts";
 import { canonicalJson, verifyManifest } from "./BundleSigning.ts";
@@ -34,11 +35,22 @@ import {
   entryDestination,
   entryHeaders,
   openAddress,
+  scriptsOn,
   wrapperDocument,
   wrapperHeaders,
   type Viewing,
 } from "./bundlePolicy.ts";
 import { bundleType } from "./bundleTypes.ts";
+import {
+  encodePath,
+  lengthOf,
+  PAGE_LIMITS,
+  pageOf,
+  playerOf,
+  sendPieces,
+  stylesOf,
+  type PageSource,
+} from "./pageFiles.ts";
 import { byteRange, rangeResponse } from "./rangeStream.ts";
 import { canonicalBlobStore, readBlobs } from "./ZipWriter.ts";
 import { topFolder, zipLayout, type ZipLayout } from "./zipLayout.ts";
@@ -278,6 +290,67 @@ function* linkWrapperChunks(html: Iterable<string>) {
   if (used) yield buffer.subarray(0, used);
 }
 
+// Two pages at a time are read and parsed. Only the finished pieces outlive that.
+const parsing = Semaphore.makeUnsafe(2);
+/**
+ * The form in which a page or a style sheet can load the bundle's files, or null to
+ * serve the stored bytes. Only a frame and a style sheet request get it. A script's
+ * fetch reads the file as stored.
+ */
+const pagePieces = (
+  request: HttpServerRequest.HttpServerRequest,
+  { root, blobPath }: Awaited<ReturnType<typeof canonicalBlobStore>>,
+  manifest: ShareBundleManifest,
+  view: Viewing,
+  entry: ShareBundleManifest["entries"][number],
+  file: OpenMediaFile,
+) => {
+  const dest = request.headers["sec-fetch-dest"];
+  const { contentType } = bundleType(entry.path, scriptsOn(view), view.permission);
+  const prefix = view.files + "/f/";
+  if (dest === "iframe" && /^(?:audio|video)\//.test(contentType))
+    return Effect.succeed(
+      request.headers.range === undefined
+        ? playerOf(prefix + encodePath(entry.path), contentType)
+        : null,
+    );
+  const page = dest === "iframe" && contentType.startsWith("text/html");
+  if (!page && !(dest === "style" && contentType.startsWith("text/css")))
+    return Effect.succeed(null);
+  if (entry.size > (page ? PAGE_LIMITS.html : PAGE_LIMITS.css)) return Effect.succeed(null);
+  const entries = new Map(manifest.entries.map((e) => [e.path, e]));
+  const source: PageSource = {
+    prefix,
+    // The rules of a direct request: the manifest, the type, the permission and scripts off.
+    find: (path) => {
+      const found = entries.get(path);
+      const type = found && bundleType(path, scriptsOn(view), view.permission);
+      return type?.allowed ? { ...found!, contentType: type.contentType } : undefined;
+    },
+    intact: async ({ sha256, size }) => {
+      const path = blobPath(sha256);
+      if (!path || !path.startsWith(root + NodePath.sep)) return false;
+      const info = await NodeFSP.lstat(path).catch(() => null);
+      return !!info?.isFile() && info.size === size && (await realPath(path)) === path;
+    },
+    read: async ({ sha256, size }) =>
+      Buffer.concat(await Array.fromAsync(readBlobs(blobPath)(sha256, 0, size, size))),
+  };
+  const helper =
+    scriptsOn(view) &&
+    manifest.entries.some(
+      (e) =>
+        e.path !== entry.path &&
+        /^(?:image|audio|video|font)\/|^text\/(?:css|javascript)/.test(
+          bundleType(e.path, true, view.permission).contentType,
+        ),
+    );
+  return Effect.tryPromise(async () => {
+    const bytes = await file.handle.readFile();
+    return page ? pageOf(bytes, entry.path, source, helper) : stylesOf(bytes, entry.path, source);
+  }).pipe(parsing.withPermits(1));
+};
+
 /** Shared after the caller has checked its own capability and local provenance. */
 export const serveBundle = (
   request: HttpServerRequest.HttpServerRequest,
@@ -360,11 +433,31 @@ export const serveBundle = (
     if (!blob) return unavailable();
     const file = yield* openMediaFile(blob);
     if (!file || file.info.size !== BigInt(entry.size)) return unavailable();
-    const headers = entryHeaders(view, type, entry.path, {
-      dest: request.headers["sec-fetch-dest"],
-      mode: request.headers["sec-fetch-mode"],
-    });
-    return rangeResponse(request, headers, manifest.rootHash, {
+    const pieces = yield* pagePieces(request, { root, blobPath }, manifest, view, entry, file);
+    if (pieces) {
+      const player = /^(?:audio|video)\//.test(type.contentType);
+      const options = {
+        status: 200,
+        headers: {
+          ...entryHeaders(
+            view,
+            player ? bundleType("player.html", true, "view") : type,
+            entry.path,
+          ),
+          etag: '"' + manifest.rootHash + '"',
+          "content-length": String(lengthOf(pieces)),
+        },
+      };
+      if (request.method === "HEAD") return HttpServerResponse.empty(options);
+      return HttpServerResponse.stream(
+        Stream.fromAsyncIterable(
+          sendPieces(pieces, readBlobs(blobPath)),
+          () => new Error("Bundle unavailable."),
+        ),
+        options,
+      );
+    }
+    return rangeResponse(request, entryHeaders(view, type, entry.path), manifest.rootHash, {
       file,
       ranged: type.ranged,
     });
