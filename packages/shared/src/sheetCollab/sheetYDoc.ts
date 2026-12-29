@@ -198,6 +198,21 @@ function continues(before: SheetTab, after: SheetTab): boolean {
   return most === 0 || kept * 2 >= most;
 }
 
+/** Whether a workbook still holds at least half of what another had, in tabs of the same names. */
+export function sheetContinues(before: SheetDocument, after: SheetDocument): boolean {
+  const named = new Map(after.tabs.map((tab) => [tab.name.trim().toLowerCase(), tab]));
+  let held = 0;
+  let kept = 0;
+  for (const tab of before.tabs) {
+    const now = named.get(tab.name.trim().toLowerCase());
+    for (const [key, value] of Object.entries(tab.cells)) {
+      held += 1;
+      if (now !== undefined && same(value, now.cells[key])) kept += 1;
+    }
+  }
+  return kept * 2 >= held;
+}
+
 /**
  * Pair each tab of `after` with the tab of `before` it continues, by name, then by place.
  * `fromFile`: `after` is a file someone else wrote, where a tab in a removed tab's place may
@@ -263,8 +278,8 @@ export function writeSheetChange(
   origin: unknown,
   /** `after` is a file read from disk, not an edit made to `before`. */
   fromFile = false,
-  /** Ids to give the tabs of a sheet written whole, by place: those it had in an earlier document. */
-  wholeTabIds?: ReadonlyArray<string>,
+  /** The id each tab of `after` has or is to get, by place, where that is known. */
+  tabIds?: ReadonlyArray<string>,
 ): ReadonlyArray<string> {
   const { sheet, order, tabs } = roots(doc);
   const afterIds: string[] = [];
@@ -274,7 +289,13 @@ export function writeSheetChange(
       if (after.designSystem === undefined) sheet.delete("designSystem");
       else sheet.set("designSystem", after.designSystem);
     }
-    const matches = matchTabs(before, after, fromFile);
+    const matches =
+      tabIds === undefined
+        ? matchTabs(before, after, fromFile)
+        : tabIds.map((id) => {
+            const index = before?.tabIds.indexOf(id) ?? -1;
+            return index < 0 ? null : index;
+          });
     const kept = new Set(matches.filter((match): match is number => match !== null));
     const removed = new Set<string>();
     before?.tabIds.forEach((id, index) => {
@@ -297,8 +318,7 @@ export function writeSheetChange(
         if (target instanceof Y.Map) writeTab(target, before!.document.tabs[match], tab);
         return;
       }
-      const held = before === null ? wholeTabIds?.[index] : undefined;
-      const id = held ?? newTabId(doc, tabs, used);
+      const id = tabIds?.[index] ?? newTabId(doc, tabs, used);
       const target = new Y.Map<unknown>();
       tabs.set(id, target);
       writeTab(target, undefined, tab);
@@ -487,7 +507,7 @@ export function restartSheetYDoc(
   const doc = createSheetYDoc();
   writeSheetChange(doc, null, saved.document, origin, false, saved.tabIds);
   const savedState = encodeSheetState(doc);
-  writeSheetChange(doc, saved, current.document, origin);
+  writeSheetChange(doc, saved, current.document, origin, false, current.tabIds);
   return { doc, savedState };
 }
 

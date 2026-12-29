@@ -397,6 +397,16 @@ it.layer(layerTest, { excludeTestServices: true })("DocumentSession", (it) => {
       expect(again.epoch).toBe(other.first.epoch);
       expect(again.epoch).not.toBe(window.first.epoch);
       expect(readSheetYDoc(other.doc).tabIds).toEqual(readSheetYDoc(window.doc).tabIds);
+      // A change made on the old document waits for the new one, which is already on its way.
+      const late = yield* sessions
+        .update({
+          ...target,
+          sessionKey: "window-aaaa",
+          epoch: window.first.epoch,
+          update: window.edit(put("A5", "Late")),
+        })
+        .pipe(Effect.flip);
+      expect(late.code).toBe("started_over");
       // Edits go on, and the log and the file have them.
       yield* other.send(put("A4", "After"));
       const loaded = loadSheet(BUDGET, logOf(file).text, "new-epoch");
@@ -757,6 +767,38 @@ it.layer(layerTest, { excludeTestServices: true })("DocumentSession", (it) => {
       }),
     );
 
+    it.effect("merges with a tool that saves by replacing the file", () =>
+      Effect.gen(function* () {
+        const { target, file, cells, read } = yield* project;
+        const sessions = yield* DocumentSession.DocumentSession;
+        const window = yield* openWindow(target, "window-aaaa");
+        const replace = (document: SheetDocument) => {
+          const text = serializeSheetDocument(document);
+          NodeFS.writeFileSync(`${file}.tmp`, text);
+          NodeFS.renameSync(`${file}.tmp`, file);
+          return text;
+        };
+        // Twice, since a save of this session replaces the file too.
+        for (const [mine, theirs] of [
+          ["A4", "B2"],
+          ["A5", "B4"],
+        ] as const) {
+          yield* window.send(put(mine, "Unsaved"));
+          replace(setCells(sheet(JSON.parse(read())), 0, [[at(theirs), 2000]]));
+          yield* sessions.settleAll;
+          expect(cells()).toMatchObject({ [mine]: "Unsaved", [theirs]: 2000 });
+        }
+        // A workbook that reads unlike this one is not a save of it.
+        yield* window.send(put("A6", "Not theirs"));
+        const other = replace(
+          sheet({ title: "Other", tabs: [{ name: "Plan", cells: { A1: "Name", B1: "Age" } }] }),
+        );
+        yield* sessions.settleAll;
+        expect((yield* window.nextOf("closed")).reason).toContain("replaced by another file");
+        expect(read()).toBe(other);
+      }),
+    );
+
     it.effect("refuses edits to a file its machine would not save", () =>
       Effect.gen(function* () {
         // The administrator may write any file.
@@ -781,10 +823,13 @@ it.layer(layerTest, { excludeTestServices: true })("DocumentSession", (it) => {
         expect(agent.detail).toContain("read-only");
         const viewer = yield* openWindow(target, "window-viewer", "view");
         expect(viewer.cells()).toEqual(BUDGET.tabs[0]!.cells);
-        const opened = yield* sessions
-          .open({ ...target, sessionKey: "window-bbbb", access: "edit" })
-          .pipe(Stream.runDrain, Effect.flip);
-        expect(opened.detail).toContain("read-only");
+        // Asked to edit, a window may look, and is told why it can do no more.
+        const opened = yield* openWindow(target, "window-bbbb");
+        expect(opened.first.access).toBe("view");
+        expect(opened.first.unsaved).toContain("read-only");
+        // The save itself is refused as well.
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        yield* files.writeFile({ ...target, contents: "{}" }).pipe(Effect.flip);
         expect(read()).toBe(TEXT);
         expect(NodeFS.existsSync(sheetSidecarPath(file))).toBe(false);
       }),

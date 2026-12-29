@@ -7,10 +7,12 @@ import {
 import {
   applySheetUpdate,
   encodeSheetState,
+  onSheetUpdate,
   readSheetYDoc,
   sheetUpdateFromBase64,
   sheetUpdateToBase64,
   sheetYDocFrom,
+  writeSheetChange,
 } from "@specweave-studio/shared/sheetCollab";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -47,7 +49,9 @@ function home(start: SheetDocument) {
   >();
   let refuseNext: LiveSheetSendResult | null = null;
   const everyone = () => [...windows.values()].map((entry) => entry.participant);
+  let held: DocumentSessionEvent[] | null = null;
   const send = (event: DocumentSessionEvent) => {
+    if (held !== null) return void held.push(event);
     for (const entry of windows.values()) entry.store.receive(event);
   };
   const snapshot = (id: string) => {
@@ -70,6 +74,26 @@ function home(start: SheetDocument) {
     startOver(file: SheetDocument) {
       doc = sheetYDocFrom(file, "file");
       epoch = "e2";
+    },
+    /** Hold back what the windows are sent; the returned function delivers it, in order. */
+    holdBack() {
+      const events: DocumentSessionEvent[] = [];
+      held = events;
+      return () => {
+        held = null;
+        events.forEach(send);
+      };
+    },
+    /** A change someone else made on the home machine's own document. */
+    write(id: string, name: string, value: string) {
+      const before = readSheetYDoc(doc);
+      const stop = onSheetUpdate(doc, (update) =>
+        send({ type: "update", update: sheetUpdateToBase64(update) }),
+      );
+      const [tab, ...rest] = before.document.tabs;
+      const next = { ...tab!, cells: { ...tab!.cells, [name]: value } };
+      writeSheetChange(doc, before, { ...before.document, tabs: [next, ...rest] }, id);
+      stop();
     },
     restarts: [] as string[],
     refuse(result: LiveSheetSendResult) {
@@ -307,6 +331,28 @@ describe("a change the home machine does not take", () => {
     });
     expect(cells(first)).toEqual({ A1: "Item", C1: "Written elsewhere", A2: "Rent" });
     expect(first.getState().problem).toBeNull();
+  });
+
+  it("keeps someone else's later value when the sheet started over behind unseen changes", async () => {
+    const machine = home(sheet({ A1: "Item" }));
+    const first = machine.join("w1", "edit");
+    const second = machine.join("w2", "edit");
+    const deliver = machine.holdBack();
+    edit(first, "A1", "Draft");
+    await settle();
+    // Theirs is made on the draft, and wins.
+    machine.write("w2", "A1", "Final");
+    machine.startOver(readSheetYDoc(machine.doc).document);
+    machine.refuse("started_over");
+    edit(first, "B1", "Mine");
+    await settle();
+    expect(machine.restarts).toEqual([]);
+    deliver();
+    machine.restart("w1");
+    await settle();
+    expect(cells(first)).toEqual({ A1: "Final", B1: "Mine" });
+    expect(readSheetYDoc(machine.doc).document.tabs[0]!.cells).toEqual({ A1: "Final", B1: "Mine" });
+    second.dispose();
   });
 
   it("keeps an edit in a tab of its own when its tab is gone from the sheet the home machine started over from", async () => {

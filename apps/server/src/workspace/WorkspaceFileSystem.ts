@@ -177,7 +177,7 @@ export class WorkspaceFileSystem extends Context.Service<
     >;
     /**
      * Why `writeFile` would refuse an Office file there however often it is asked: a
-     * protected place, a folder no project owns, or a file or folder this user may not
+     * protected place, outside the folder, a folder no project owns, or a file or folder this user may not
      * write. Null when a save may go ahead, also when it could fail for a passing reason.
      */
     readonly officeWriteRefusal: (input: {
@@ -800,11 +800,17 @@ export const make = Effect.gen(function* () {
         return "This file is protected on its machine and cannot be saved from here.";
       }
       return yield* Effect.promise(async () => {
-        if (Option.isSome(officeWriteRoots)) {
-          const folder = await NodeFSP.realpath(input.cwd).catch(() => null);
-          if (folder === null || !(await officeWriteRoots.value.isProjectFolder(folder))) {
-            return officeWriteRefusalText(input.cwd);
-          }
+        const folder = await NodeFSP.realpath(input.cwd).catch(() => null);
+        const inside = folder === null ? ".." : NodePath.relative(folder, destination);
+        if (
+          folder === null ||
+          inside === ".." ||
+          inside.startsWith(`..${NodePath.sep}`) ||
+          NodePath.isAbsolute(inside) ||
+          (Option.isSome(officeWriteRoots) &&
+            !(await officeWriteRoots.value.isProjectFolder(folder)))
+        ) {
+          return officeWriteRefusalText(input.cwd);
         }
         // A save puts a new file in the place of the old one, so it needs both.
         for (const path of [destination, NodePath.dirname(destination)]) {
@@ -819,8 +825,7 @@ export const make = Effect.gen(function* () {
         return null;
       });
     },
-    // A path outside the folder is reported by the read or the write itself.
-    (effect) => effect.pipe(Effect.orElseSucceed(() => null)),
+    (effect) => effect.pipe(Effect.catch((error) => Effect.succeed(error.message))),
   );
 
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(

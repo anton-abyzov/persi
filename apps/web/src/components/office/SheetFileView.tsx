@@ -179,6 +179,8 @@ export function SheetFileView(props: {
   // until it is opened again, so an edit begun in the old session is not saved by revision
   // into whatever is under the name now.
   const ended = live !== null && live.state.status === "closed" && live.state.problem !== null;
+  /** Saved by revision, without a session. */
+  const savable = binding === null && !joining && !ended && canWrite && relativePath !== null;
   const title =
     binding?.document.title ??
     path
@@ -193,7 +195,7 @@ export function SheetFileView(props: {
         title={title}
         presence={binding === null ? [] : (live?.presence ?? [])}
         activity={binding === null ? [] : (live?.state.activity ?? [])}
-        access={(binding === null ? canWrite && !ended : binding.editable) ? "edit" : "view"}
+        access={(binding === null ? savable : binding.editable) ? "edit" : "view"}
       />
       {ended ? (
         // Why live editing ended, which may say where unsaved changes were kept.
@@ -223,11 +225,7 @@ export function SheetFileView(props: {
         themeSource={themeSource}
         onDesignSystem={setSystemId}
         onReload={reload}
-        onSave={
-          binding === null && !joining && !ended && canWrite && relativePath !== null
-            ? save
-            : undefined
-        }
+        onSave={savable ? save : undefined}
         live={binding ?? undefined}
       />
     </div>

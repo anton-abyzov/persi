@@ -419,6 +419,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       const refusal = (relativePath: string) => files.officeWriteRefusal({ cwd, relativePath });
       expect(yield* refusal(".specwithcode/userdata/budget.sheet.json")).toContain("protected");
       expect(yield* refusal("budget.sheet.json")).toBeNull();
+      expect(yield* refusal("../budget.sheet.json")).not.toBeNull();
+      const elsewhere = yield* makeTempDir;
+      const fileSystem = yield* FileSystem.FileSystem;
+      yield* fileSystem.symlink(elsewhere, `${cwd}/linked`);
+      expect(yield* refusal("linked/budget.sheet.json")).not.toBeNull();
     }),
   );
 
