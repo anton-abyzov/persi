@@ -317,26 +317,30 @@ export function takesRecommendedOptions(policy: {
   return policy.runtimeMode === "full-access" && policy.interactionMode !== "plan";
 }
 
+const CONCISE_RESPONSE_STYLE = `<response_style mode="concise">
+- Lead with the result. Skip narration, restating the request and closing recaps.
+- Lead numeric breakdowns with a chart, then 1-3 sentences. No duplicate tables or lists. Give full detail when asked.
+- For a coordinator or parent thread, give a few plain sentences and the path or link that proves it; put more in a file, never compressed. Label paragraphs (**Outcome:**, **Evidence:**) only when needed.
+- ${REPORT_RULES}
+- Ask workers and subagents you brief to report the same way.
+</response_style>`;
+
+const DETAILED_RESPONSE_STYLE = `<response_style mode="detailed">
+- Lead with the result. Lead numeric breakdowns with a chart. Give evidence, trade-offs, open questions and verification steps. Use short headers or lists.
+- Reporting to a coordinator or parent thread, write the result as paragraphs that open with bold labels (**Outcome:**, **Evidence:**).
+- ${REPORT_RULES}
+- Ask workers and subagents you brief to report the same way.
+</response_style>`;
+
 /**
  * How every Persi agent writes, whatever its provider: the user's reply,
  * a worker's report to its coordinator, and the briefs it writes. Concise
  * follows Claude Code's Concise output style. Include the shared writing and
  * formatting blocks in both constants: Pi embeds these directly.
  */
-export const STUDIO_CONCISE_RESPONSE_STYLE_INSTRUCTIONS = `<response_style mode="concise">
-- Lead with the result. Skip narration, restating the request and closing recaps.
-- Lead numeric breakdowns with a chart, then 1-3 sentences. No duplicate tables or lists. Give full detail when asked.
-- For a coordinator or parent thread, give a few plain sentences and the path or link that proves it; put more in a file, never compressed. Label paragraphs (**Outcome:**, **Evidence:**) only when needed.
-- ${REPORT_RULES}
-- Ask workers and subagents you brief to report the same way.
-</response_style>\n\n${STUDIO_PRESENTATION_INSTRUCTIONS}\n\n${STUDIO_REPORTS_INSTRUCTIONS}\n\n${STUDIO_WRITING_INSTRUCTIONS}\n\n${STUDIO_OUTPUT_FORMATTING_INSTRUCTIONS}`;
+export const STUDIO_CONCISE_RESPONSE_STYLE_INSTRUCTIONS = `${CONCISE_RESPONSE_STYLE}\n\n${STUDIO_PRESENTATION_INSTRUCTIONS}\n\n${STUDIO_REPORTS_INSTRUCTIONS}\n\n${STUDIO_WRITING_INSTRUCTIONS}\n\n${STUDIO_OUTPUT_FORMATTING_INSTRUCTIONS}`;
 
-export const STUDIO_DETAILED_RESPONSE_STYLE_INSTRUCTIONS = `<response_style mode="detailed">
-- Lead with the result. Lead numeric breakdowns with a chart. Give evidence, trade-offs, open questions and verification steps. Use short headers or lists.
-- Reporting to a coordinator or parent thread, write the result as paragraphs that open with bold labels (**Outcome:**, **Evidence:**).
-- ${REPORT_RULES}
-- Ask workers and subagents you brief to report the same way.
-</response_style>\n\n${STUDIO_PRESENTATION_INSTRUCTIONS}\n\n${STUDIO_REPORTS_INSTRUCTIONS}\n\n${STUDIO_WRITING_INSTRUCTIONS}\n\n${STUDIO_OUTPUT_FORMATTING_INSTRUCTIONS}`;
+export const STUDIO_DETAILED_RESPONSE_STYLE_INSTRUCTIONS = `${DETAILED_RESPONSE_STYLE}\n\n${STUDIO_PRESENTATION_INSTRUCTIONS}\n\n${STUDIO_REPORTS_INSTRUCTIONS}\n\n${STUDIO_WRITING_INSTRUCTIONS}\n\n${STUDIO_OUTPUT_FORMATTING_INSTRUCTIONS}`;
 
 /**
  * A Markdown image or video shows inline on every device, through the thread's
@@ -351,6 +355,11 @@ export function responseStyleInstructions(style: ResponseStyle = "concise"): str
   return style === "detailed"
     ? STUDIO_DETAILED_RESPONSE_STYLE_INSTRUCTIONS
     : STUDIO_CONCISE_RESPONSE_STYLE_INSTRUCTIONS;
+}
+
+/** The reply style for one prompt, when the system prompt or an earlier prompt named another. */
+export function messageResponseStyleInstructions(style: ResponseStyle): string {
+  return `Reply style for this message. It replaces every other <response_style>, in your system prompt and in earlier messages.\n${style === "detailed" ? DETAILED_RESPONSE_STYLE : CONCISE_RESPONSE_STYLE}`;
 }
 
 /**
