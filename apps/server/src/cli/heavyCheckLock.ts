@@ -278,8 +278,15 @@ function readText(path: string): string | null {
   }
 }
 
+/** A label is free text and may quote a command, so it is redacted like one. */
+const redactLabel = (label: string | null | undefined): string | null =>
+  label === null || label === undefined ? null : redactCommandText(label);
+
+/** A label from a file, which an older build may have written as typed. */
+const readLabel = (label: unknown) => (typeof label === "string" ? redactLabel(label) : null);
+
 /**
- * A record read back, its command redacted again: one written before
+ * A record read back, its command and label redacted again: one written before
  * redaction existed (or by an older build) never reaches `checks status`.
  */
 function parseRecord(raw: string): HeavyCheckRecord | null {
@@ -294,7 +301,11 @@ function parseRecord(raw: string): HeavyCheckRecord | null {
     const command = Array.isArray(value.command)
       ? value.command.filter((arg): arg is string => typeof arg === "string")
       : [];
-    return { ...(value as HeavyCheckRecord), command: redactArgv(command) };
+    return {
+      ...(value as HeavyCheckRecord),
+      label: readLabel(value.label),
+      command: redactArgv(command),
+    };
   } catch {
     return null;
   }
@@ -324,7 +335,8 @@ export function readQueue(
     if (raw === null) continue;
     let ticket: HeavyCheckTicket;
     try {
-      ticket = { ...(JSON.parse(raw) as HeavyCheckTicket), name };
+      const value = JSON.parse(raw) as HeavyCheckTicket;
+      ticket = { ...value, name, label: readLabel(value.label) };
     } catch {
       continue;
     }
@@ -440,7 +452,7 @@ export async function acquireHeavyCheckLock(options: AcquireOptions): Promise<Ac
 
   const startedAt = processStartTime(process.pid);
   const cwd = options.cwd ?? process.cwd();
-  const label = options.label ?? null;
+  const label = redactLabel(options.label);
   const threadId = env[THREAD_ID_ENV]?.trim() || null;
   const host = NodeOS.hostname();
   const identity = machineIdentity();
@@ -539,7 +551,7 @@ export function tryAcquireHeavyCheckLock(
     startedAt: processStartTime(process.pid),
     host: NodeOS.hostname(),
     ...(identity === undefined ? {} : { machineIdentity: identity }),
-    label: options.label ?? null,
+    label: redactLabel(options.label),
     command: redactArgv(options.command),
     cwd: options.cwd ?? process.cwd(),
     threadId: (options.env ?? process.env)[THREAD_ID_ENV]?.trim() || null,
@@ -645,10 +657,11 @@ const seconds = (ms: number) => `${Math.round(ms / 1000)} s`;
 export function describeHolder(record: HeavyCheckRecord, now = Date.now()): string {
   // Redacted again: a record written before redaction existed may still hold a secret.
   const command = redactArgv(record.command).join(" ");
+  const label = redactLabel(record.label);
   const shown = command.length > 120 ? `${command.slice(0, 117)}...` : command;
   const held = now - Date.parse(record.acquiredAt);
   return [
-    record.label === null ? `"${shown}"` : `${record.label} ("${shown}")`,
+    label === null ? `"${shown}"` : `${label} ("${shown}")`,
     `in ${record.cwd}`,
     ...(record.threadId === null ? [] : [`thread ${record.threadId}`]),
     `PID ${record.pid}`,
@@ -765,11 +778,7 @@ export async function runUnderHeavyCheckGate(options: RunOptions): Promise<RunRe
     const command = redactArgv(options.command).join(" ");
     appendHeavyCheckRunLine(paths.dir, {
       lane: paths.lane,
-      // A label is free text and may quote a command, so it is redacted like one.
-      label:
-        options.label === null || options.label === undefined
-          ? null
-          : redactCommandText(options.label),
+      label: redactLabel(options.label),
       command: command.length > 200 ? `${command.slice(0, 197)}...` : command,
       cwd: options.cwd ?? process.cwd(),
       threadId: env[THREAD_ID_ENV]?.trim() || null,

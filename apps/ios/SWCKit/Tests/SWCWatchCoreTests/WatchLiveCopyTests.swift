@@ -9,6 +9,7 @@ import SWCWire
     let text = WatchLiveCopy.message(.lockedDisabled)
     #expect(text.contains("turn on Talk while locked in Persi on your iPhone"))
     #expect(text.contains("Talk while your iPhone is locked in Persi’s voice settings on your Mac"))
+    #expect(!text.contains("greyed out"), "The iPhone switch stays tappable since 1841")
   }
 
   @Test func lockedOffNamesTheMacSwitch() {

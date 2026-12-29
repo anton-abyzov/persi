@@ -61,7 +61,7 @@ public enum WatchLiveCopy {
     // Each says what to do; built-in Talk on Home still works (1702 T-08).
     // The iPhone cannot tell a switch never turned on from one the Mac
     // turned off, so this names both.
-    case .lockedDisabled: "\(phoneSwitch) is off. Unlock your iPhone, or turn on \(phoneSwitch) in Persi on your iPhone. If it’s greyed out, first turn on \(macSwitch) in Persi’s voice settings on your Mac."
+    case .lockedDisabled: "\(phoneSwitch) is off. Unlock your iPhone, or turn on \(phoneSwitch) in Persi on your iPhone. That also needs \(macSwitch) in Persi’s voice settings on your Mac."
     case .lockedOff: "\(macSwitch) is off on your Mac. Unlock your iPhone, or turn it on in Persi’s voice settings on your Mac."
     case .needsUnlock: "\(phoneSwitch) needs renewing. Unlock your iPhone and open Persi once."
     case .phoneSuspended: "Your iPhone paused live voice in the background. Start again to continue."

@@ -146,17 +146,19 @@ public final class VoiceSettings {
     if explicit, !status.lockedPhoneVoice, worksWhenLocked { worksWhenLocked = false }
   }
 
-  public func refresh(from source: (any VoiceStatusSource)?) async {
+  /// `decides` is false when another machine answers for the voice machine
+  /// while that one is offline: its "no" is not the voice machine's (1795 AC-02).
+  public func refresh(from source: (any VoiceStatusSource)?, decides: Bool = true) async {
     guard let source else { return apply(.unavailable, explicit: false) }
     let answer = await source.voiceAnswer()
     guard !Task.isCancelled else { return }
-    take(answer)
+    take(answer, decides: decides)
   }
 
-  /// Takes one answer to a status read.
-  public func take(_ answer: VoiceStatusAnswer) {
+  /// Takes one answer to a status read; `decides` as in `refresh`.
+  public func take(_ answer: VoiceStatusAnswer, decides: Bool = true) {
     switch answer {
-    case let .answered(status): apply(status)
+    case let .answered(status): apply(status, explicit: decides)
     // A failed call is not a "no" from the owner: keep the switch.
     case .failed: apply(.unavailable, explicit: false)
     // Offline for a moment is not a "no": keep the owner's settings.

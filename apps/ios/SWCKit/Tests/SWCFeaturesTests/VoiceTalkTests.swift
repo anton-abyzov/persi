@@ -96,6 +96,7 @@ import SWCWire
 @MainActor final class ScriptedVoiceRpc: VoiceRpc {
   var methods: [String] = []
   var live = true
+  var lockedPhoneVoice = true
   var streams: [AsyncThrowingStream<JSONValue, Error>.Continuation] = []
   var startedSurface: String?
   var duringStart: (() throws -> Void)?
@@ -114,7 +115,7 @@ import SWCWire
     switch method {
     case VoiceMethod.status:
       if statusNeverAnswers { await withCheckedContinuation { waitingStatus.append($0) } }
-      return try .from(VoiceStatus(liveKeySaved: true, liveAvailable: live, monthlySpentUsd: 1, monthlyCapUsd: 10, sessionLimitMinutes: 20, lockedPhoneVoice: true))
+      return try .from(VoiceStatus(liveKeySaved: true, liveAvailable: live, monthlySpentUsd: 1, monthlyCapUsd: 10, sessionLimitMinutes: 20, lockedPhoneVoice: lockedPhoneVoice))
     case VoiceMethod.liveStart:
       try duringStart?()
       startedSurface = payload["surface"]?.stringValue
@@ -413,6 +414,35 @@ import SWCWire
     #expect(!talk.isRunning)
   }
 
+  /// A refused voice login names the switch only where the phone was locked (1795 AC-05).
+  @Test(arguments: [true, false]) func aRefusedLoginSaysHowToRenewOnlyWhileLocked(locked: Bool) async throws {
+    let rpc = ScriptedVoiceRpc()
+    let talk = talk(rpc, audio: SilentLiveAudio())
+    talk.settings.worksWhenLocked = true
+    talk.isLocked = { locked }
+    talk.lockedRoute = { _ in rpc }
+    talk.lockedEnded = { _, _ in }
+    let said = spoken(talk)
+    _ = await talk.talk(model: await model())
+    for _ in 0..<1000 where rpc.streams.isEmpty { await Task.yield() }
+    rpc.streams[0].yield(try .from(LiveDownlink.ended(reason: LiveUnavailable.needsUnlock.rawValue)))
+    await talk.waitUntilDone()
+    #expect(said().contains(VoiceLockedPhone.renewNotice) == locked)
+    #expect(said().contains(VoiceLockedPhone.unlockNotice) == !locked)
+  }
+
+  /// A tap reads the status too: only the voice machine's own "no" counts (1795 AC-02).
+  @Test(arguments: [true, false]) func aTapTurnsTalkWhileLockedOffOnlyOnTheVoiceMachinesNo(decides: Bool) async {
+    let rpc = ScriptedVoiceRpc()
+    rpc.lockedPhoneVoice = false
+    let talk = talk(rpc, audio: SilentLiveAudio())
+    talk.settings.worksWhenLocked = true
+    talk.liveRouteDecides = { _ in decides }
+    _ = await talk.talk(model: await model())
+    #expect(talk.settings.worksWhenLocked == !decides)
+    talk.stop()
+  }
+
   /// The switch off ends a voice-only session with `notSetUp`: say it is off, not "not set up".
   @Test func aLockedSessionEndedAsNotSetUpSaysTheSwitchIsOff() async throws {
     let voice = ScriptedVoiceRpc()
@@ -661,6 +691,15 @@ import SWCWire
     print("1702 cold locked start: words sent after \(toAsk.map { "\($0)" } ?? "never")")
     #expect(toAsk.map { $0 < .seconds(1) } == true)
     _ = said
+  }
+
+  /// 1795 AC-02: only the voice machine itself may turn Talk while locked off.
+  @Test func persisOwnMachineDoesNotDecideForAnOfflineVoiceMachine() {
+    let members = ["own", "m4"]
+    #expect(VoiceTalk.answersForItself(picked: "m4", asked: "m4", members: members))
+    #expect(!VoiceTalk.answersForItself(picked: "m4", asked: "own", members: members))
+    #expect(VoiceTalk.answersForItself(picked: nil, asked: "own", members: members))
+    #expect(VoiceTalk.answersForItself(picked: "gone", asked: "own", members: members), "It left Persi")
   }
 
   /// 1719: Persi's own machine wins when ready; a slow machine is waited for

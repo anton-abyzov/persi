@@ -425,7 +425,7 @@ struct VoiceSettingsCard: View {
     }
     .task(id: request) {
       guard checking else {
-        await settings.refresh(from: source)
+        await settings.refresh(from: source, decides: VoiceTalk.voiceMachineAnswers(model))
         return
       }
       defer { checking = false }
