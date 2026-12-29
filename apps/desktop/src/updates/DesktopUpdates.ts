@@ -1170,7 +1170,7 @@ export const make = Effect.gen(function* () {
       if (restaged && (yield* waitForStaging)) return true;
       yield* logUpdaterInfo("staging the downloaded update before installing it");
       yield* electronUpdater.setAutoInstallOnAppQuit(true);
-      const finished = yield* differentialDownloads.apply.pipe(
+      const finished = yield* differentialDownloads.applyKeepingWaiting.pipe(
         Effect.andThen(electronUpdater.downloadUpdate),
         Effect.timeoutOption(DOWNLOAD_STALL_LIMIT),
       );
@@ -2022,7 +2022,7 @@ export const make = Effect.gen(function* () {
       yield* electronUpdater.setAutoDownload(false);
       yield* activation.applyActivation;
       yield* applyAutoUpdaterChannel(settings.updateChannel);
-      yield* differentialDownloads.applyAtStartup;
+      yield* differentialDownloads.applyKeepingWaiting;
 
       if (isArm64HostRunningIntelBuild(environment.runtimeInfo)) {
         yield* logUpdaterInfo(

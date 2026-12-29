@@ -4569,11 +4569,17 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       const chunkPath = path.join(distDirs.serverDist, chunkName);
       const chunk = yield* fs.readFileString(chunkPath);
       let scan = findInlinedExternalPackages(chunk);
-      // Minified chunks carry no module comments; their source maps list the same modules.
-      if (scan.regionCount === 0 && (yield* fs.exists(`${chunkPath}.map`))) {
-        scan = findInlinedExternalPackages(
+      // Minified chunks carry no module comments; their source maps list the same modules. The
+      // map is read whenever there is one: a string in the chunk can look like a module comment.
+      if (yield* fs.exists(`${chunkPath}.map`)) {
+        const mapped = findInlinedExternalPackages(
           moduleMarkersFromSourceMap(yield* fs.readFileString(`${chunkPath}.map`)),
         );
+        scan = {
+          regionCount: scan.regionCount + mapped.regionCount,
+          inlined: [...scan.inlined, ...mapped.inlined],
+          inlinedPackages: [...scan.inlinedPackages, ...mapped.inlinedPackages],
+        };
       } else if (scan.regionCount === 0 && chunk.length > 4096) {
         // Only re-export stubs come without a map; a real chunk without one cannot be scanned.
         return yield* new InlinedExternalPackageError({

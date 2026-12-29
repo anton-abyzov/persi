@@ -283,8 +283,11 @@ export function makeDifferentialDownloads(deps: {
       );
       yield* prepareBase(false);
     }),
-    /** When the updater is configured at startup. */
-    applyAtStartup: Effect.gen(function* () {
+    /**
+     * At startup, and before the waiting download is fetched again from the cache to stage it:
+     * its base stays, so MacUpdater does not copy the whole zip a second time.
+     */
+    applyKeepingWaiting: Effect.gen(function* () {
       yield* prepareBase(false);
       yield* deps.setDisableDifferentialDownload(differentialDownloadDisabled(yield* input));
     }),

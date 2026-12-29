@@ -4,7 +4,7 @@
 // Windows (NSIS) and the AppImage; the .deb has scripts/linux-update-proof.mjs.
 //
 //   node scripts/release/update-timing-proof.mjs fetch --kind nsis|appimage|deb-arm64|deb-amd64 \
-//     --version X.Y.Z --candidate-dir dir --previous-dir dir [--run-id id]
+//     --version X.Y.Z --candidate-dir dir --previous-dir dir
 //   node scripts/release/update-timing-proof.mjs run --kind nsis|appimage \
 //     --candidate-dir dir --previous-dir dir --evidence dir [--runner label]
 //
@@ -89,38 +89,36 @@ function fetchAssets() {
   mkdirSync(candidateDir, { recursive: true });
   mkdirSync(previousDir, { recursive: true });
 
-  if (arg("run-id", "") === "") {
-    const assets = gh(
-      "release",
-      "view",
-      `v${version}`,
-      "-R",
-      REPOSITORY,
-      "--json",
-      "assets",
-      "--jq",
-      ".assets[].name",
-    ).split("\n");
-    const name = assetNames(kindName, version).find((n) => assets.includes(n));
-    if (name === undefined) return skip(`v${version} has no ${kind.suffix}`);
-    if (!assets.includes(kind.feed)) return skip(`v${version} has no ${kind.feed}`);
-    const patterns = [
-      name,
-      kind.feed,
-      ...(assets.includes(`${name}.blockmap`) ? [`${name}.blockmap`] : []),
-    ];
-    gh(
-      "release",
-      "download",
-      `v${version}`,
-      "-R",
-      REPOSITORY,
-      "--clobber",
-      "-D",
-      candidateDir,
-      ...patterns.flatMap((p) => ["-p", p]),
-    );
-  }
+  const assets = gh(
+    "release",
+    "view",
+    `v${version}`,
+    "-R",
+    REPOSITORY,
+    "--json",
+    "assets",
+    "--jq",
+    ".assets[].name",
+  ).split("\n");
+  const name = assetNames(kindName, version).find((n) => assets.includes(n));
+  if (name === undefined) return skip(`v${version} has no ${kind.suffix}`);
+  if (!assets.includes(kind.feed)) return skip(`v${version} has no ${kind.feed}`);
+  const patterns = [
+    name,
+    kind.feed,
+    ...(assets.includes(`${name}.blockmap`) ? [`${name}.blockmap`] : []),
+  ];
+  gh(
+    "release",
+    "download",
+    `v${version}`,
+    "-R",
+    REPOSITORY,
+    "--clobber",
+    "-D",
+    candidateDir,
+    ...patterns.flatMap((p) => ["-p", p]),
+  );
 
   // The newest published release below the candidate with this kind's file; read one at a time.
   const below = gh(
@@ -183,7 +181,13 @@ const until = async (what, timeoutMs, read, everyMs = 1_000) => {
   let last;
   while (Date.now() < deadline) {
     try {
-      last = await read();
+      // A read that never settles (a window that went away mid-call) must not outlive the wait.
+      last = await Promise.race([
+        read(),
+        sleep(deadline - Date.now() + everyMs).then(() => {
+          throw new Error("the last read never answered");
+        }),
+      ]);
       if (last) return last;
     } catch (error) {
       last = String(error);
@@ -195,7 +199,10 @@ const until = async (what, timeoutMs, read, everyMs = 1_000) => {
 
 /** Evaluates in the app's window over the DevTools protocol. Rejects when the app goes away. */
 const evaluate = async (expression, timeoutMs = 60_000) => {
-  const targets = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`)).json();
+  const listed = await fetch(`http://127.0.0.1:${CDP_PORT}/json`, {
+    signal: AbortSignal.timeout(10_000),
+  });
+  const targets = await listed.json();
   const page = targets.find((target) => target.type === "page");
   if (!page) fail("no window yet");
   const socket = new WebSocket(page.webSocketDebuggerUrl);
@@ -445,7 +452,10 @@ async function run() {
         `${error.message} (on disk: ${onDiskAt !== null}, old app gone: ${quitAt !== null}, new window: ${upAt !== null})`,
       ),
     );
-    await answered;
+    // The new app is up, so the install was accepted. On Linux the old window can go away
+    // without closing this connection, and the answer then never comes (1.3.51, AppImage).
+    const outcome = await Promise.race([answered.catch(() => null), sleep(5_000).then(() => null)]);
+    if (outcome === null) log("the old window never answered the install request");
     platform.verify();
 
     const timing = {

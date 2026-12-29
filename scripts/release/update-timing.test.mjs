@@ -295,11 +295,17 @@ describe("update timing", () => {
   it("keeps the timing workflow off every release path", () => {
     const timing = read("../../.github/workflows/update-timing.yml");
     const release = read("../../.github/workflows/release-windows-linux.yml");
-    expect(release).not.toContain("update-timing");
-    expect(timing).toMatch(
-      /workflow_run:\n\s+workflows: \["Release Windows and Linux"\]\n\s+types: \[completed\]/,
+    // The release only starts it, in the last step of its publish job, which may fail freely.
+    const mentions = release.split("\n").filter((line) => line.includes("update-timing"));
+    expect(mentions.filter((line) => !line.trim().startsWith("#"))).toHaveLength(1);
+    expect(
+      mentions.some((line) => /gh workflow run update-timing\.yml .* -f version=/.test(line)),
+    ).toBe(true);
+    expect(release).toMatch(
+      /continue-on-error: true\n(?:\s+.*\n){1,5}\s+run: gh workflow run release-train\.yml/,
     );
-    expect(timing).not.toMatch(/^\s+(?:pull_request|push|schedule):/m);
+    // GitHub starts no workflow_run for the release run, which the Actions token dispatched.
+    expect(timing).not.toMatch(/^\s+(?:pull_request|push|schedule|workflow_run):/m);
     expect(timing).not.toContain("workflow_call");
     // Each measuring job is allowed to fail without failing the run.
     const jobBody = (job) => timing.split(`\n  ${job}:\n`)[1]?.split(/\n {2}\S/)[0] ?? "";
@@ -313,7 +319,7 @@ describe("update timing", () => {
       );
     }
     // The compression comparison runs only when asked for.
-    expect(jobBody("deb-compression")).toContain("if: inputs.deb_compression &&");
+    expect(jobBody("deb-compression")).toContain("if: inputs.deb_compression\n");
     // Only runner kinds the repository already uses.
     const runners = [...timing.matchAll(/runs-on: (\S+)/g)].map((m) => m[1]);
     expect(new Set(runners)).toEqual(
