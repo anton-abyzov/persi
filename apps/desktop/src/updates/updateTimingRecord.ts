@@ -59,6 +59,8 @@ interface PendingUpdate {
   readonly verifyMs: number | null;
   readonly stopWorkMs: number | null;
   readonly quitAt: number | null;
+  /** True when the quit was the updater's own (Restart to update), false for an ordinary quit. */
+  readonly quitToInstall: boolean;
 }
 
 interface UpdateTimingsFile {
@@ -102,6 +104,7 @@ export function parseUpdateTimings(raw: string): UpdateTimingsFile {
               verifyMs: finite(pending.verifyMs),
               stopWorkMs: finite(pending.stopWorkMs),
               quitAt: finite(pending.quitAt),
+              quitToInstall: pending.quitToInstall === true,
             }
           : null,
       updates: updates.slice(-UPDATE_TIMINGS_KEPT),
@@ -120,16 +123,40 @@ export function downloadKind(
   return bytesDownloaded <= bytesTotal * DIFFERENTIAL_SHARE ? "differential" : "full";
 }
 
-/** The size of the update file an `update-downloaded` event names, when it names one. */
+const baseName = (value: string): string => {
+  const path = value.split(/[?#]/)[0] ?? value;
+  return decodeURIComponent(
+    path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1),
+  );
+};
+
+/**
+ * The size of the update file an `update-downloaded` event is about. A feed
+ * lists several files (an AppImage and a deb, an x64 and an arm64 installer),
+ * so the one that was downloaded is found by its name; without a match the
+ * downloaded file itself is measured, and only then the first listed size.
+ */
 export function updateFileBytes(info: unknown): number | null {
   if (info === null || typeof info !== "object") return null;
-  const files = (info as { files?: unknown }).files;
-  if (!Array.isArray(files)) return null;
-  const sizes = files
-    .map((file) => finite((file as { size?: unknown } | null)?.size))
-    .filter((size): size is number => size !== null && size > 0);
-  // The feed may list several files (a zip and a dmg); the updater fetches the first.
-  return sizes[0] ?? null;
+  const listed = (info as { files?: unknown }).files;
+  const files = (Array.isArray(listed) ? listed : []).flatMap((file) => {
+    const size = finite((file as { size?: unknown } | null)?.size);
+    const url = text((file as { url?: unknown } | null)?.url);
+    return size !== null && size > 0 ? [{ size, name: url === null ? null : baseName(url) }] : [];
+  });
+  const downloadedFile = text((info as { downloadedFile?: unknown }).downloadedFile);
+  if (downloadedFile !== null) {
+    const name = baseName(downloadedFile);
+    const match = files.find((file) => file.name === name);
+    if (match !== undefined) return match.size;
+    try {
+      const size = NodeFS.statSync(downloadedFile).size;
+      if (size > 0) return size;
+    } catch {
+      // The file may already be handed to the installer.
+    }
+  }
+  return files[0]?.size ?? null;
 }
 
 interface Recorder {
@@ -143,8 +170,10 @@ interface Recorder {
 // One updater per process, so one recorder and one download in flight.
 let recorder: Recorder | null = null;
 let downloadStartedAt: number | null = null;
-let lastProgress: { transferred: number; at: number } | null = null;
-let stopWorkMs: number | null = null;
+let lastProgress: { transferred: number; total: number | null; at: number } | null = null;
+/** A stop of running work counts for a quit only this long after it. */
+const STOP_WORK_TTL_MS = 10 * 60_000;
+let stopWork: { ms: number; at: number } | null = null;
 /** The record of the install this process came out of, until the window is ready. */
 let arriving: { pending: PendingUpdate; backendReadyMs: number | null } | null = null;
 
@@ -222,17 +251,25 @@ export function configureUpdateTiming(input: {
   recorder = active;
   downloadStartedAt = null;
   lastProgress = null;
-  stopWorkMs = null;
+  stopWork = null;
   arriving = null;
   const pending = read(active.path).pending;
   if (pending === null || pending.quitAt === null) return;
   if (active.processStartedAt - pending.quitAt > PENDING_QUIT_TTL_MS) {
     // The app was started much later, by a person or a login: not a timed install.
-    write(active.path, { ...read(active.path), pending: { ...pending, quitAt: null } });
+    write(active.path, {
+      ...read(active.path),
+      pending: { ...pending, quitAt: null, quitToInstall: false },
+    });
     return;
   }
   if (pending.to === active.runningVersion) {
     arriving = { pending, backendReadyMs: null };
+    return;
+  }
+  if (pending.from === active.runningVersion && !pending.quitToInstall) {
+    // An ordinary quit that installed nothing: the download still waits.
+    write(active.path, { ...read(active.path), pending: { ...pending, quitAt: null } });
     return;
   }
   if (pending.from === active.runningVersion) {
@@ -259,7 +296,8 @@ export function noteDownloadProgress(progress: unknown, now: number = Date.now()
   const transferred = finite((progress as { transferred?: unknown }).transferred);
   if (transferred === null) return;
   if (downloadStartedAt === null) downloadStartedAt = now;
-  lastProgress = { transferred, at: now };
+  const total = finite((progress as { total?: unknown }).total);
+  lastProgress = { transferred, total: total !== null && total > 0 ? total : null, at: now };
 }
 
 /** An `update-downloaded` event from the updater: saves what the download cost. */
@@ -280,11 +318,13 @@ export function noteUpdateDownloaded(info: unknown, now: number = Date.now()): v
           from: active.runningVersion,
           to,
           bytesDownloaded: lastProgress?.transferred ?? null,
-          bytesTotal: updateFileBytes(info),
+          // A full download reports the file's size as its total; a feed without sizes has only that.
+          bytesTotal: updateFileBytes(info) ?? lastProgress?.total ?? null,
           downloadMs: downloadStartedAt === null ? null : Math.max(0, now - downloadStartedAt),
           verifyMs: lastProgress === null ? null : Math.max(0, now - lastProgress.at),
           stopWorkMs: null,
           quitAt: null,
+          quitToInstall: false,
         };
   downloadStartedAt = null;
   lastProgress = null;
@@ -292,9 +332,9 @@ export function noteUpdateDownloaded(info: unknown, now: number = Date.now()): v
 }
 
 /** How long stopping running work took before this restart. */
-export function noteStopWork(ms: number | undefined): void {
+export function noteStopWork(ms: number | undefined, now: number = Date.now()): void {
   if (recorder === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return;
-  stopWorkMs = Math.round(ms);
+  stopWork = { ms: Math.round(ms), at: now };
 }
 
 /** The app is about to quit and install `to`. */
@@ -314,8 +354,38 @@ export function noteInstallQuit(to: string | null, now: number = Date.now()): vo
           verifyMs: null,
           stopWorkMs: null,
           quitAt: null,
+          quitToInstall: false,
         };
-  write(active.path, { ...file, pending: { ...base, stopWorkMs, quitAt: now } });
+  // A stop that belonged to a service update or a refused restart is not this quit's.
+  const stopWorkMs =
+    stopWork !== null && now - stopWork.at <= STOP_WORK_TTL_MS ? stopWork.ms : null;
+  stopWork = null;
+  write(active.path, {
+    ...file,
+    pending: { ...base, stopWorkMs, quitAt: now, quitToInstall: true },
+  });
+}
+
+/**
+ * The app is quitting in the ordinary way. A downloaded update installs on
+ * such a quit too, so the quit is noted; the next start tells whether it did.
+ */
+export function noteAppQuit(now: number = Date.now()): void {
+  const active = recorder;
+  if (active === null) return;
+  const file = read(active.path);
+  if (file.pending === null || file.pending.quitToInstall) return;
+  write(active.path, { ...file, pending: { ...file.pending, quitAt: now } });
+}
+
+/** The install did not go through and the app keeps running: forget the quit. */
+export function clearInstallQuit(): void {
+  const active = recorder;
+  stopWork = null;
+  if (active === null) return;
+  const file = read(active.path);
+  if (file.pending === null || file.pending.quitAt === null) return;
+  write(active.path, { ...file, pending: { ...file.pending, quitAt: null, quitToInstall: false } });
 }
 
 /** The backend of the new process answers. */
@@ -335,8 +405,9 @@ export function noteWindowReady(now: number = Date.now()): void {
     arrived.pending,
     "installed",
     {
+      // After an ordinary quit a person reopened the app, so that gap is not the swap.
       swapMs:
-        arrived.pending.quitAt === null
+        arrived.pending.quitAt === null || !arrived.pending.quitToInstall
           ? null
           : Math.max(0, active.processStartedAt - arrived.pending.quitAt),
       backendReadyMs: arrived.backendReadyMs,
@@ -351,6 +422,6 @@ export function resetUpdateTiming(): void {
   recorder = null;
   downloadStartedAt = null;
   lastProgress = null;
-  stopWorkMs = null;
+  stopWork = null;
   arriving = null;
 }

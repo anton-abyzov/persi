@@ -19,6 +19,7 @@ import {
   versionReached,
 } from "./installAttempt.ts";
 import {
+  clearInstallQuit,
   configureUpdateTiming,
   noteDownloadProgress,
   noteInstallQuit,
@@ -1271,6 +1272,7 @@ export const make = Effect.gen(function* () {
     yield* releaseQuitHolds();
     yield* removeUpdateRestartMarker;
     yield* removeInstallAttempt;
+    yield* Effect.sync(clearInstallQuit);
     const failedVersion = (yield* Ref.get(updateStateRef)).downloadedVersion;
     if (failedVersion !== null) {
       yield* recordInstallFailure({

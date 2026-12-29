@@ -11,6 +11,8 @@ import {
   noteBackendReady,
   noteDownloadProgress,
   noteDownloadStarted,
+  clearInstallQuit,
+  noteAppQuit,
   noteInstallQuit,
   noteStopWork,
   noteUpdateDownloaded,
@@ -50,7 +52,7 @@ function oldAppUpdates(quitAt: number, transferred = 68_000_000) {
   noteDownloadProgress({ transferred: 1_000_000, total: 200_000_000 }, 11_000);
   noteDownloadProgress({ transferred, total: 200_000_000 }, 40_000);
   noteUpdateDownloaded({ version: "2.0.0", files: [{ size: 200_000_000 }] }, 42_500);
-  noteStopWork(12_345.6);
+  noteStopWork(12_345.6, quitAt - 3_000);
   noteInstallQuit("2.0.0", quitAt);
   resetUpdateTiming();
 }
@@ -183,6 +185,103 @@ describe("update timing record", () => {
     noteInstallQuit("2.0.0", 4);
     noteWindowReady(5);
     expect(NodeFS.existsSync(NodePath.join(dir, UPDATE_TIMINGS_FILE))).toBe(false);
+  });
+
+  it("records an update that installed on an ordinary quit, without a swap time", () => {
+    start("1.0.0", 1_000);
+    noteDownloadStarted(10_000);
+    noteDownloadProgress({ transferred: 9 }, 11_000);
+    noteUpdateDownloaded({ version: "2.0.0" }, 12_000);
+    noteAppQuit(50_000);
+    resetUpdateTiming();
+    start("2.0.0", 80_000, 79_000);
+    noteWindowReady(84_000);
+    expect(file().updates[0]).toMatchObject({
+      outcome: "installed",
+      phases: { swapMs: null, windowReadyMs: 5_000 },
+    });
+  });
+
+  it("keeps the download waiting when an ordinary quit installed nothing", () => {
+    start("1.0.0", 1_000);
+    noteUpdateDownloaded({ version: "2.0.0" }, 12_000);
+    noteAppQuit(50_000);
+    resetUpdateTiming();
+    start("1.0.0", 60_000, 59_000);
+    noteWindowReady(64_000);
+    expect(file().updates).toEqual([]);
+    expect(file().pending).toMatchObject({ to: "2.0.0", quitAt: null });
+  });
+
+  it("does not note an ordinary quit when nothing was downloaded, or over the updater's own quit", () => {
+    start("1.0.0", 1_000);
+    noteAppQuit(5_000);
+    expect(NodeFS.existsSync(NodePath.join(dir, UPDATE_TIMINGS_FILE))).toBe(false);
+    noteInstallQuit("2.0.0", 50_000);
+    noteAppQuit(51_000);
+    expect(file().pending).toMatchObject({ quitAt: 50_000, quitToInstall: true });
+  });
+
+  it("forgets the quit of an install that did not go through", () => {
+    start("1.0.0", 1_000);
+    noteStopWork(9_000, 49_000);
+    noteInstallQuit("2.0.0", 50_000);
+    clearInstallQuit();
+    expect(file().pending).toMatchObject({ to: "2.0.0", quitAt: null, quitToInstall: false });
+    resetUpdateTiming();
+    start("1.0.0", 60_000, 59_000);
+    noteWindowReady(61_000);
+    expect(file().updates).toEqual([]);
+  });
+
+  it("does not carry a stop of running work into a later, unrelated quit", () => {
+    start("1.0.0", 1_000);
+    noteStopWork(9_000, 10_000);
+    noteInstallQuit("2.0.0", 10_000 + 11 * 60_000);
+    expect(file().pending?.stopWorkMs).toBeNull();
+
+    noteStopWork(7_000, 2_000_000);
+    noteInstallQuit("2.0.0", 2_001_000);
+    expect(file().pending?.stopWorkMs).toBe(7_000);
+    noteInstallQuit("2.0.0", 2_002_000);
+    expect(file().pending?.stopWorkMs).toBeNull();
+  });
+
+  it("sizes the file that was downloaded, not the first one the feed lists", () => {
+    const feed = {
+      files: [
+        { url: "Persi-2.0.0-x86_64.AppImage", size: 199 },
+        { url: "https://example.test/dl/Persi-2.0.0-amd64.deb?x=1", size: 172 },
+      ],
+    };
+    expect(
+      updateFileBytes({ ...feed, downloadedFile: "/cache/pending/Persi-2.0.0-amd64.deb" }),
+    ).toBe(172);
+    const real = NodePath.join(dir, "update.bin");
+    NodeFS.writeFileSync(real, Buffer.alloc(321));
+    expect(updateFileBytes({ ...feed, downloadedFile: real })).toBe(321);
+    expect(updateFileBytes({ ...feed, downloadedFile: NodePath.join(dir, "gone.bin") })).toBe(199);
+
+    start("1.0.0", 1_000);
+    noteDownloadStarted(10_000);
+    noteDownloadProgress({ transferred: 172, total: 172 }, 11_000);
+    noteUpdateDownloaded(
+      { version: "2.0.0", ...feed, downloadedFile: "/cache/pending/Persi-2.0.0-amd64.deb" },
+      12_000,
+    );
+    noteInstallQuit("2.0.0", 20_000);
+    resetUpdateTiming();
+    start("2.0.0", 22_000, 21_000);
+    noteWindowReady(23_000);
+    expect(file().updates[0]).toMatchObject({ bytesTotal: 172, download: "full" });
+  });
+
+  it("takes the file size from the download itself when the feed names none", () => {
+    start("1.0.0", 1_000);
+    noteDownloadStarted(10_000);
+    noteDownloadProgress({ transferred: 500, total: 500 }, 11_000);
+    noteUpdateDownloaded({ version: "2.0.0" }, 12_000);
+    expect(file().pending).toMatchObject({ bytesDownloaded: 500, bytesTotal: 500 });
   });
 
   it("reads the update file size and tells full from differential", () => {

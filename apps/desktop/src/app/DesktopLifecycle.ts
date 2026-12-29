@@ -25,6 +25,7 @@ import { isExtraAccount, markOwnQuit } from "../accounts/accountRole.ts";
 import { DesktopAccounts } from "../accounts/DesktopAccounts.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as QuickEntry from "../quickEntry/QuickEntryWindow.ts";
+import { noteAppQuit } from "../updates/updateTimingRecord.ts";
 
 export class DesktopLifecycleRelaunchError extends Schema.TaggedError<DesktopLifecycleRelaunchError>()(
   "DesktopLifecycleRelaunchError",
@@ -135,6 +136,7 @@ function handleBeforeQuit(
   allowQuit: () => boolean,
   markQuitAllowed: () => void,
 ): void {
+  noteAppQuit();
   if (allowQuit()) {
     void runEffect(
       Effect.gen(function* () {

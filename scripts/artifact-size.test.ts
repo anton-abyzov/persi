@@ -157,6 +157,9 @@ describe("artifact size budget", () => {
       "server/darwin-arm64.tar.gz",
       "server/linux-x64.tar.gz",
       "server/linux-arm64.tar.gz",
+      "server-unpacked/darwin-arm64",
+      "server-unpacked/linux-x64",
+      "server-unpacked/linux-arm64",
     ]) {
       expect(ceilings[key], key).toBeGreaterThan(100_000_000);
     }
