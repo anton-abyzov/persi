@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import type { EnvironmentId, ThreadId } from "@specweave-studio/contracts";
+import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@specweave-studio/contracts";
 
 import { useViewerOverlay, useViewerOverlayStore } from "~/viewerOverlayStore";
 
@@ -27,8 +27,9 @@ vi.mock("./chat/ViewerLinkedPane", () => ({
 const confirmDiscard = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
 vi.mock("../confirmDialog", () => ({ requestConfirmDialog: confirmDiscard }));
 vi.mock("./chat/ArtifactViewer", () => ({
-  ArtifactViewer: ({ onClose }: { onClose: () => void }) => {
-    const slots = useViewerOverlay({ open: true, title: "Storyboard", kind: "Report", onClose });
+  // Like the real viewer, it names its thread; without one the host drops it.
+  ArtifactViewer: (props: { threadRef: ScopedThreadRef; onClose: () => void }) => {
+    const slots = useViewerOverlay({ ...props, open: true, title: "Storyboard", kind: "Report" });
     return slots ? <div data-picked="true" /> : null;
   },
 }));
