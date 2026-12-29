@@ -829,6 +829,19 @@ describe("captures recovered from a closed window", () => {
     }
   });
 
+  it("offers the capture again when deleting it fails", async () => {
+    const app = await mountCoordinator([{ ...routedCapture, recovered: true }]);
+    try {
+      app.acknowledgeSnapShot.mockRejectedValueOnce(new Error("Could not remove the snapshot."));
+      await app.run(() => press(app.offers()[0]?.data?.secondaryActionProps));
+      expect(app.errors()).toHaveLength(1);
+      expect(app.offers()).toHaveLength(2);
+      expect(attached()).toEqual([]);
+    } finally {
+      await app.unmount();
+    }
+  });
+
   it("offers one at a time and leaves a closed offer on disk for the next launch", async () => {
     const app = await mountCoordinator([
       { ...routedCapture, recovered: true },
