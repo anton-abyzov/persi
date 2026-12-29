@@ -17,6 +17,13 @@ describe("storage reclaim offers", () => {
         detail: "It holds a signed build.",
       }),
     ).toBe("It holds a signed build.");
+    // An old scratch folder kept for files of its own, such as scripts or notes.
+    expect(describeStorageReclaimOffer({ reasons: ["own-files"], detail: "It holds files." })).toBe(
+      "Files of its own",
+    );
+    expect(describeStorageReclaimOffer({ reasons: ["machine-scratch"], detail: "Old work." })).toBe(
+      "In a machine's scratch folder",
+    );
   });
 
   it("lists offer-only rows after the categories, and none from an older server", () => {

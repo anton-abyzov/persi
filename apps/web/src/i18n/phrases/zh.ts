@@ -482,8 +482,8 @@ export const zh: PhraseCatalog = {
   "Creates this project's worktrees from the latest matching branch on origin instead of the local branch.":
     "从 origin 上最新的匹配分支创建此项目的工作树，而不是从本地分支创建。",
   "Current version of the application.": "应用的当前版本。",
-  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
-    "删除临时文件夹中这么多天未变动的文件夹，默认 14 天。会话、项目、智能体会话、终端或运行中的进程正在使用的文件夹始终保留。包含媒体、大文件或未保存 Git 工作的文件夹永远不会被自动删除，而是列在“释放空间”下由你决定。机器自己的临时文件夹中的旧文件夹同样永远不会被自动删除，也会列在那里。删除的文件夹不会被复制到任何地方。",
+  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Only a folder that holds nothing but dependency installs, or a clean, pushed Git clone with its installs and build output, is deleted. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder with files of its own, such as scripts, notes, media or unsaved Git work, is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
+    "删除临时文件夹中这么多天未变动的文件夹，默认 14 天。只有仅包含已安装依赖的文件夹，或带有其安装内容和构建输出、干净且已推送的 Git 克隆，才会被删除。会话、项目、智能体会话、终端或运行中的进程正在使用的文件夹始终保留。包含自有文件（如脚本、笔记、媒体或未保存 Git 工作）的文件夹永远不会被自动删除，而是列在“释放空间”下由你决定。机器自己的临时文件夹中的旧文件夹同样永远不会被自动删除，也会列在那里。删除的文件夹不会被复制到任何地方。",
   "Delete inactive rotated log files after this many days. Current logs are kept.":
     "这么多天后删除不活跃的轮转日志文件。当前日志会保留。",
   "Delete saved browser captures after this many days. Older capture links will no longer open.":

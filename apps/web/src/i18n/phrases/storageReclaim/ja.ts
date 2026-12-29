@@ -5,6 +5,8 @@ export const storageReclaimJa: PhraseCatalog = {
   "Could not be checked": "確認できませんでした",
   "Database copies made before updates": "アップデート前のデータベースのコピー",
   "Dependency installs in idle worktrees": "使われていないワークツリーの依存関係",
+  "Files of its own": "独自のファイル",
+  "In a machine's scratch folder": "マシンの作業用フォルダー内",
   "Finished worktrees": "完了したワークツリー",
   "Holds media": "メディアを含む",
   "Holds {size}.": "{size} を使用しています。",

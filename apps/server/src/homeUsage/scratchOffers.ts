@@ -14,11 +14,18 @@
  * more than 500 MB there or one file over 100 MB, a bare repository, or a Git
  * checkout with work that exists nowhere else: uncommitted, untracked or
  * ignored files (outside rebuildable folders), files Git is told not to
- * watch, a stash, commits on no remote (a remote that is a local folder in
+ * watch, a stash, commits on no remote from any branch, tag or other ref,
+ * its own or a submodule Git folder's (a remote that is a local folder in
  * the scratch folder, or gone, does not count), or linked worktrees outside
  * the folder. Every check fails closed: a walk that hits its limits, a read
  * that fails, a Git command that fails, times out or answers in a form not
  * understood, or a `.git` entry Git does not answer for, offers the folder.
+ *
+ * In the home's own scratch folder, where the automatic pass removes whole
+ * folders, `inspectScratchFolderForRemoval` also offers a folder holding
+ * anything outside Git checkouts besides package installs and empty folders
+ * (reason `own-files`): scripts, prompts, notes and config backups there may
+ * be the only copy.
  *
  * @module homeUsage/scratchOffers
  */
@@ -34,6 +41,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { contentOutsideInstalls } from "../rebuildableContent.ts";
 import { DAY_MS, isOpaqueFolder, SCRATCH_PRUNE_MIN_AGE_MS } from "../scratchPrune.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { decideScratchRetention } from "./scratchRetention.ts";
@@ -48,10 +56,14 @@ export const ScratchOfferReason = Schema.Literals([
   "git-work",
   "check-failed",
   "machine-scratch",
+  "own-files",
 ]);
 export type ScratchOfferReason = typeof ScratchOfferReason.Type;
-/** What an inspection can find. `machine-scratch` comes from where the folder is, not from what it holds. */
-export type ScratchInspectionReason = Exclude<ScratchOfferReason, "machine-scratch">;
+/**
+ * What `inspectScratchFolder` can find. `machine-scratch` comes from where the
+ * folder is, and `own-files` only from `inspectScratchFolderForRemoval`.
+ */
+export type ScratchInspectionReason = Exclude<ScratchOfferReason, "machine-scratch" | "own-files">;
 
 export const ScratchOffer = Schema.Struct({
   /** The folder's real path, a direct child of one of the scratch roots. */
@@ -400,6 +412,50 @@ const worktreeElsewhere = Effect.fn("ScratchOffers.worktreeElsewhere")(function*
   return null;
 });
 
+/** Submodule Git folders checked per clone; more offers the folder. */
+const SUBMODULE_GIT_DIRS_MAX = 100;
+
+/**
+ * The Git folders of submodules under `<commonDir>/modules`, nested ones
+ * included. A submodule removed with `git submodule deinit` keeps its Git
+ * folder, and its commits, only there. Null when the folder cannot be read,
+ * holds something other than Git folders, or holds too many.
+ */
+async function submoduleGitDirs(commonDir: string): Promise<ReadonlyArray<string> | null> {
+  const found: Array<string> = [];
+  let visited = 0;
+  // A folder holding `HEAD` is a Git folder; its own `modules` is searched too.
+  const visit = async (dir: string): Promise<boolean> => {
+    visited += 1;
+    if (visited > SUBMODULE_GIT_DIRS_MAX) return false;
+    const entries = await NodeFS.promises.readdir(dir, { withFileTypes: true });
+    if (entries.some((entry) => entry.name === "HEAD")) {
+      found.push(dir);
+      const nested = entries.find((entry) => entry.name === "modules");
+      if (nested === undefined) return true;
+      return nested.isDirectory() && (await visit(NodePath.join(dir, nested.name)));
+    }
+    for (const entry of entries) {
+      if (entry.name === ".DS_Store" && entry.isFile()) continue;
+      if (!entry.isDirectory()) return false;
+      if (!(await visit(NodePath.join(dir, entry.name)))) return false;
+    }
+    return true;
+  };
+  const top = NodePath.join(commonDir, "modules");
+  try {
+    const stat = await NodeFS.promises.lstat(top);
+    if (!stat.isDirectory()) return null;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? [] : null;
+  }
+  try {
+    return (await visit(top)) ? found : null;
+  } catch {
+    return null;
+  }
+}
+
 interface RepositoryCheck {
   readonly work: ReadonlyArray<string>;
   readonly failed: string | null;
@@ -516,18 +572,32 @@ const checkRepository = Effect.fn("ScratchOffers.checkRepository")(function* (
     const stash = yield* run("stash", ["stash", "list"]);
     if (stash === null || stash.exitCode !== 0) return failed("its stash could not be read");
     if (stash.stdoutTruncated || stash.stdout.trim() !== "") work.push("a stash");
-    const branches = yield* run("branches", [
-      "log",
-      "--branches",
-      "--not",
-      "--remotes",
-      "-1",
-      "--format=%H",
-    ]);
-    if (branches === null || branches.exitCode !== 0)
-      return failed("its branches could not be compared with the remotes");
-    if (branches.stdoutTruncated || branches.stdout.trim() !== "")
-      work.push("a branch with commits on no remote");
+    // Every ref counts, not only branches: a local tag, note or other ref
+    // can be the only thing that keeps a commit.
+    const refs = yield* run("refs", ["log", "--all", "--not", "--remotes", "-1", "--format=%H"]);
+    if (refs === null || refs.exitCode !== 0)
+      return failed("its branches and tags could not be compared with the remotes");
+    if (refs.stdoutTruncated || refs.stdout.trim() !== "")
+      work.push("a branch, tag or other ref with commits on no remote");
+    const modules = yield* Effect.promise(() => submoduleGitDirs(commonDirReal));
+    if (modules === null) return failed("its submodule Git folders could not be read");
+    for (const module of modules) {
+      const name = NodePath.relative(commonDirReal, module);
+      const moduleRefs = yield* run("submoduleRefs", [
+        "--git-dir",
+        module,
+        "log",
+        "--all",
+        "--not",
+        "--remotes",
+        "-1",
+        "--format=%H",
+      ]);
+      if (moduleRefs === null || moduleRefs.exitCode !== 0)
+        return failed(`its submodule Git folder ${name} could not be read`);
+      if (moduleRefs.stdoutTruncated || moduleRefs.stdout.trim() !== "")
+        work.push(`a submodule Git folder with commits on no remote (${name})`);
+    }
     // Linked worktrees outside this folder lose their Git folder with it.
     const worktrees = yield* run(
       "worktrees",
@@ -548,6 +618,11 @@ export interface ScratchInspection {
   readonly detail: string;
   /** Newest change the walk saw (outside rebuildable folders and `.git`). */
   readonly newestMs: number | null;
+  /**
+   * Real paths of the checkouts the Git checks ran on and found nothing in
+   * that exists only here. A `.git` anywhere else was never asked about.
+   */
+  readonly checkouts: ReadonlyArray<string>;
 }
 
 /** Decides whether `folder` is removed or offered. Never fails. */
@@ -572,6 +647,7 @@ export const inspectScratchFolder = Effect.fn("ScratchOffers.inspect")(function*
       reasons: ["check-failed"],
       detail: `${scanned}.`,
       newestMs: null,
+      checkouts: [],
     } satisfies ScratchInspection;
   const scan = scanned;
   if (scan.incomplete !== null) {
@@ -593,6 +669,7 @@ export const inspectScratchFolder = Effect.fn("ScratchOffers.inspect")(function*
   }
   const folderReal = yield* realOrNull(folder);
   const scratchRoot = yield* realOrNull(NodePath.dirname(folder));
+  const checkouts: Array<string> = [];
   for (const repository of scan.repositories) {
     const where = NodePath.relative(folder, repository.dir) || "The folder";
     if (repository.kind === "odd") {
@@ -619,13 +696,73 @@ export const inspectScratchFolder = Effect.fn("ScratchOffers.inspect")(function*
       reasons.add("git-work");
       details.push(`${where}: ${check.work.join(", ")}.`);
     }
+    if (check.failed === null && check.work.length === 0) {
+      const real = yield* realOrNull(repository.dir);
+      if (real !== null) checkouts.push(real);
+    }
   }
   return {
     reasons: [...reasons],
     detail: details.join(" "),
     newestMs: scan.newestMs,
+    checkouts,
   } satisfies ScratchInspection;
 });
+
+/** What the automatic pass reads before it removes a folder. */
+export interface ScratchPassInspection extends Omit<ScratchInspection, "reasons"> {
+  readonly reasons: ReadonlyArray<Exclude<ScratchOfferReason, "machine-scratch">>;
+}
+
+/**
+ * `inspectScratchFolder`, plus, when that finds no reason, a reason to keep
+ * `folder` when it holds anything besides package installs, empty folders and
+ * Git checkouts the Git checks above cover: outside a repository no ignore
+ * rule proves a file is generated, so it may be the only copy. A walk that
+ * cannot finish keeps the folder too. For the automatic pass in the home's
+ * own scratch folder, the only pass that removes whole folders. Never fails.
+ */
+export const inspectScratchFolderForRemoval = Effect.fn("ScratchOffers.inspectForRemoval")(
+  function* (git: GitVcsDriver.GitVcsDriver["Service"], folder: string) {
+    const inspection = yield* inspectScratchFolder(git, folder);
+    // Already offered for what it holds: the walk would add nothing that matters.
+    if (inspection.reasons.length > 0) return inspection satisfies ScratchPassInspection;
+    const own = yield* Effect.try(() =>
+      contentOutsideInstalls(folder, { verified: new Set(inspection.checkouts) }),
+    ).pipe(Effect.orElseSucceed(() => ({ text: "its contents could not be read", example: null })));
+    if (own === null) return inspection satisfies ScratchPassInspection;
+    return {
+      reasons: [own.example === null ? "check-failed" : "own-files"],
+      detail:
+        own.example === null
+          ? `Not fully checked for files of its own: ${own.text}.`
+          : `It holds files of its own that may be the only copy, such as ${own.example}, so it is never removed automatically.`,
+      newestMs: inspection.newestMs,
+      checkouts: inspection.checkouts,
+    } satisfies ScratchPassInspection;
+  },
+);
+
+/**
+ * The walk of `inspectScratchFolderForRemoval` alone, read again right
+ * before a removal: why `folder` keeps, or null. Only the checkouts that
+ * inspection verified (`checkouts`) are passed over, and only when nothing
+ * in them or their Git folders changed after `unchangedSince` (see
+ * `CheckedCheckouts`). Never fails.
+ */
+export const scratchOwnFilesNow = (
+  folder: string,
+  checks: { readonly checkouts: ReadonlyArray<string>; readonly unchangedSince: number },
+): Effect.Effect<string | null> =>
+  Effect.try(() =>
+    contentOutsideInstalls(folder, {
+      verified: new Set(checks.checkouts),
+      unchangedSince: checks.unchangedSince,
+    }),
+  ).pipe(
+    Effect.map((own) => (own === null ? null : `it now ${own.text}`)),
+    Effect.orElseSucceed(() => "its contents could not be read again"),
+  );
 
 /** The recorded offers; a missing or unreadable file reads as none. */
 export const readScratchOffers = Effect.fn("ScratchOffers.read")(function* (stateDir: string) {

@@ -6,6 +6,8 @@ export const storageReclaimFr: PhraseCatalog = {
   "Database copies made before updates":
     "Copies de la base de données faites avant les mises à jour",
   "Dependency installs in idle worktrees": "Dépendances installées dans les worktrees inactifs",
+  "Files of its own": "Ses propres fichiers",
+  "In a machine's scratch folder": "Dans le dossier temporaire d'une machine",
   "Finished worktrees": "Worktrees terminés",
   "Holds media": "Contient des médias",
   "Holds {size}.": "Occupe {size}.",

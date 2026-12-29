@@ -37,6 +37,8 @@ const OFFER_REASONS: Readonly<Record<string, string>> = {
   large: "Large files",
   "git-work": "Unsaved Git work",
   "check-failed": "Could not be checked",
+  "own-files": "Files of its own",
+  "machine-scratch": "In a machine's scratch folder",
   "open-chat": "A chat still records it",
   "no-worktree": "No Git worktree left",
   "slow-rebuild": "Unreal Engine rebuilds it; a rebuild can take hours",
