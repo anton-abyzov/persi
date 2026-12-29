@@ -38,6 +38,7 @@ import {
   SCREEN_SHARE_WORD_MAX,
   SCREEN_SHARE_ACCESS_MAX,
   SCREEN_SHARE_ACCESS_WAIT_MS,
+  SCREEN_SHARE_TAKE_BACKS_MAX,
   ScreenShareAccessDevice,
   type ScreenShareHostSilence,
   type ScreenShareTakeBackResult,
@@ -197,8 +198,8 @@ interface Host<Standing> {
 
 /** How long the relay leaves a host alone that could not save a take-back, before it asks again. */
 export const TAKE_BACK_RETRY_MS = 30_000;
-/** The most questions about access that may wait on a host at once. */
-const ACCESS_WAITS_MAX = 32;
+/** The most questions about access that may wait on a host at once: every take-back, and room for people's own. */
+const ACCESS_WAITS_MAX = SCREEN_SHARE_TAKE_BACKS_MAX + 32;
 
 const readAccessDevice = Schema.decodeUnknownOption(ScreenShareAccessDevice);
 
