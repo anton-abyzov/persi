@@ -1,6 +1,6 @@
 import * as Data from "effect/Data";
 import { stringifyJson } from "../json.ts";
-import type { HandoffPeerError } from "../handoff/handoffPeers.ts";
+import { failedCallMessage, type MessageCall } from "./coordinatorMessageRefusals.ts";
 import type { ProjectServiceError } from "./ProjectService.ts";
 import type { CoordinatorMessageStoreError } from "./CoordinatorMessageStore.ts";
 /** Durable outgoing messages. A retry keeps both ids, including after a lost reply. */
@@ -360,7 +360,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { HandoffPeers } from "../handoff/handoffPeers.ts";
+import { HandoffPeerError, HandoffPeers } from "../handoff/handoffPeers.ts";
+import { labelsOf } from "../mcp/workGrantAccess.ts";
 import { readReportPage } from "../mcp/toolkits/coordinatorMessage/reportRead.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { CoordinatorMessageStore, layer as storeLayer } from "./CoordinatorMessageStore.ts";
@@ -399,7 +400,38 @@ export const layer = Layer.effect(
     const store = yield* CoordinatorMessageStore;
     const projects = yield* ProjectService;
     const peers = yield* HandoffPeers;
-    const self = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+    const environment = yield* ServerEnvironment.ServerEnvironment;
+    const self = yield* environment.getEnvironmentId;
+    // The fleet list and nicknames as this layer was built with them, as on the receiver.
+    const context = yield* Effect.context<never>();
+    /** Every failed call to another machine, said with both machines' names (AC-12). */
+    const namingBoth =
+      (peer: EnvironmentId, asked: MessageCall) =>
+      <A>(call: Effect.Effect<A, HandoffPeerError>) =>
+        call.pipe(
+          Effect.catch((error) =>
+            Effect.gen(function* () {
+              const labels = yield* labelsOf.pipe(
+                Effect.provideContext(context),
+                Effect.orElseSucceed(() => new Map<string, string>()),
+              );
+              const own =
+                labels.get(self) ??
+                (yield* environment.getDescriptor.pipe(
+                  Effect.map((descriptor) => descriptor.label),
+                  Effect.orElseSucceed(() => "this machine"),
+                ));
+              const receiver =
+                labels.get(peer) ??
+                (yield* peers.targets).find((target) => target.environmentId === peer)?.label ??
+                "the other machine";
+              return yield* new HandoffPeerError({
+                ...error,
+                message: failedCallMessage(error, asked, receiver, own),
+              });
+            }),
+          ),
+        );
     const threads = Option.getOrUndefined(
       yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService),
     );
@@ -439,7 +471,10 @@ export const layer = Layer.effect(
         destination(row.projectId, row.peerEnvironmentId, row.logicalProjectId).pipe(
           Effect.map((member) => member?.projectId),
         ),
-      deliver: (row, request) => peers.coordinatorMessage(row.peerEnvironmentId, request),
+      deliver: (row, request) =>
+        peers
+          .coordinatorMessage(row.peerEnvironmentId, request)
+          .pipe(namingBoth(row.peerEnvironmentId, "send")),
       receipt: (row) =>
         Effect.gen(function* () {
           const member = yield* destination(
@@ -725,14 +760,16 @@ export const layer = Layer.effect(
               message: "This project is no longer linked to that machine.",
             }),
           );
-        const page = yield* peers.coordinatorMessageRead(row.peerEnvironmentId, {
-          capabilities: [COORDINATOR_MESSAGE_CAPABILITY],
-          logicalProjectId: row.logicalProjectId,
-          projectId: member.projectId,
-          messageId: row.externalId,
-          path: input.path,
-          offset: input.offset,
-        });
+        const page = yield* peers
+          .coordinatorMessageRead(row.peerEnvironmentId, {
+            capabilities: [COORDINATOR_MESSAGE_CAPABILITY],
+            logicalProjectId: row.logicalProjectId,
+            projectId: member.projectId,
+            messageId: row.externalId,
+            path: input.path,
+            offset: input.offset,
+          })
+          .pipe(namingBoth(row.peerEnvironmentId, "read"));
         const currentMember = yield* destination(
           row.projectId,
           row.peerEnvironmentId,

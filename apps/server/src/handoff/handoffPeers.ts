@@ -238,9 +238,10 @@ export class HandoffPeerError extends Data.TaggedError("HandoffPeerError")<{
    */
   readonly local?: boolean | undefined;
   /**
-   * For a local `needs_grant` from this machine's own grant there: "none" when
-   * it holds none (never allowed, or the owner stopped it here), otherwise
-   * whether the grant it held was revoked there or expired.
+   * For a `needs_grant` about this machine's own grant there: "none" when it
+   * holds none (never allowed, or the owner stopped it here), otherwise whether
+   * the grant it held was revoked there or expired. The destination's 401 reads
+   * as "revoked": it takes this machine's sign-in no longer.
    */
   readonly grant?: "none" | "revoked" | "expired" | undefined;
   /** The destination answered, in a form this version cannot read. Still in doubt, but not silent. */
@@ -757,6 +758,7 @@ export const make = Effect.gen(function* () {
           message: `${target.label}: this machine's work grant there was revoked`,
           check: "grant",
           uncertain: false,
+          grant: "revoked",
         });
       }
       const json = yield* Effect.tryPromise({
