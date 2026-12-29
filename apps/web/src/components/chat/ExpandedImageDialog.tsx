@@ -1,4 +1,4 @@
-import { requestConfirmDialog } from "../../confirmDialog";
+import { protectVideoSession } from "../media/protectVideoSession";
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
 import {
@@ -52,6 +52,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   useKeepViewerFocus,
   useViewerContentKeys,
+  useViewerOverlayStore,
   useViewerOverlay,
   viewerExtensionBadge,
 } from "~/viewerOverlayStore";
@@ -292,17 +293,13 @@ function ExpandedMediaOverlay({
         <Button
           size="sm"
           variant="outline"
-          onClick={async () => {
-            if (
-              editing &&
-              slots.content.querySelector("[data-unsaved-video]") &&
-              !(await requestConfirmDialog(
-                "Close the editor and discard this session? Save your review and export first.",
-                { confirmLabel: "Discard session", variant: "destructive" },
-              ))
-            )
+          onClick={() => {
+            if (!editing) {
+              setEditing(true);
               return;
-            setEditing(!editing);
+            }
+            const { active } = useViewerOverlayStore.getState();
+            if (active) protectVideoSession(active.key, () => setEditing(false));
           }}
         >
           {editing ? "Close editor" : "Edit video"}
@@ -386,9 +383,8 @@ function ExpandedMediaOverlay({
             {openFile ? (
               <MenuItem
                 disabled={!canReadMedia}
-                onClick={() => {
-                  // Out of the overlay first, or the file opens in it as it closes.
-                  stepOutOfViewerOverlay();
+                onClick={async () => {
+                  if (!(await stepOutOfViewerOverlay())) return;
                   openFile();
                   onClose();
                 }}

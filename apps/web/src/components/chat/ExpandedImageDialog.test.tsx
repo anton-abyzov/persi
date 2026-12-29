@@ -17,7 +17,10 @@ vi.mock("~/viewerOverlayStore", () => ({
 }));
 const calls = vi.hoisted(() => [] as string[]);
 vi.mock("~/lib/openInFront", () => ({
-  stepOutOfViewerOverlay: () => calls.push("step out"),
+  stepOutOfViewerOverlay: () => {
+    calls.push("step out");
+    return true;
+  },
 }));
 vi.mock("react-dom", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-dom")>()),

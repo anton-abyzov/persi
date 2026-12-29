@@ -1952,9 +1952,9 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     ...(reference ? { reference } : {}),
     ...(relativePath && (resource._tag === "media-file" || resource._tag === "workspace-file")
       ? {
-          onOpenFile: () => {
+          onOpenFile: async () => {
             // The side panel is behind the viewer overlay; step out so it shows.
-            stepOutOfViewerOverlay();
+            if (!(await stepOutOfViewerOverlay())) return;
             useRightPanelStore
               .getState()
               .openFile(
@@ -3285,11 +3285,11 @@ function useChatMarkdownState({
                   threadRef &&
                   fileLinkMeta.line !== undefined &&
                   MARKDOWN_DOCUMENT_PATTERN.test(fileLinkMeta.basename)
-                ? () => {
+                ? async () => {
                     // Both rendered Markdown readers lack source lines. The file
                     // panel reveals a line even when rendered view is preferred.
                     claimWorkspaceBasenameLookup();
-                    stepOutOfViewerOverlay();
+                    if (!(await stepOutOfViewerOverlay())) return;
                     useRightPanelStore
                       .getState()
                       .openFile(

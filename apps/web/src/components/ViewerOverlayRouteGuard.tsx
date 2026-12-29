@@ -1,8 +1,7 @@
 import { useBlocker, useLocation } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 
-import { mayDiscardVideo } from "./media/protectVideoSession";
-import { useViewerOverlayStore } from "~/viewerOverlayStore";
+import { mayDiscardVideo, useViewerOverlayStore } from "~/viewerOverlayStore";
 
 // The search keys that name what a page shows: the project pane's thread, the
 // machine it runs on and the checkout. Other keys are view preferences.

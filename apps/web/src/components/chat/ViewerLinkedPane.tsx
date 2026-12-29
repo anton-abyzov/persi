@@ -223,8 +223,8 @@ function LinkedFile(props: {
             type="button"
             size="xs"
             variant="ghost"
-            onClick={() => {
-              stepOutOfViewerOverlay();
+            onClick={async () => {
+              if (!(await stepOutOfViewerOverlay())) return;
               useRightPanelStore.getState().openFile(threadRef, target.path, target.line);
             }}
           >

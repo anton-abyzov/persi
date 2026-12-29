@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { EnvironmentId, ThreadId } from "@specweave-studio/contracts";
 
-import { useViewerOverlayStore } from "~/viewerOverlayStore";
+import { useViewerOverlay, useViewerOverlayStore } from "~/viewerOverlayStore";
 
 vi.mock("@tanstack/react-router", () => ({
   useParams: () => ({}),
@@ -27,7 +27,10 @@ vi.mock("./chat/ViewerLinkedPane", () => ({
 const confirmDiscard = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
 vi.mock("../confirmDialog", () => ({ requestConfirmDialog: confirmDiscard }));
 vi.mock("./chat/ArtifactViewer", () => ({
-  ArtifactViewer: () => <div data-picked="true" />,
+  ArtifactViewer: ({ onClose }: { onClose: () => void }) => {
+    const slots = useViewerOverlay({ open: true, title: "Storyboard", kind: "Report", onClose });
+    return slots ? <div data-picked="true" /> : null;
+  },
 }));
 vi.mock("./chat/ThreadArtifacts", () => ({
   ThreadArtifactStrip: ({ onOpen }: { onOpen: (key: string) => void }) => (

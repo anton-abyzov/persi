@@ -529,7 +529,6 @@ function ViewerOverlayDialog(props: {
   const linkedHistory = useViewerOverlayStore((state) => state.linkedHistory);
   const closeLinked = useViewerOverlayStore((state) => state.closeLinked);
   const popLinkedTo = useViewerOverlayStore((state) => state.popLinkedTo);
-  const clearLinked = useViewerOverlayStore((state) => state.clearLinked);
   const [linkedActions, setLinkedActions] = useState<HTMLElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const open = active !== null;
@@ -610,8 +609,15 @@ function ViewerOverlayDialog(props: {
             hidden={linked !== null}
           />
           {linked ? <ViewerLinkedPane target={linked} actionsSlot={linkedActions} /> : null}
-          {hasThread && !collapsed ? (
-            <aside className="viewer-overlay-thread" aria-label="Thread">
+          {/* A dialog opened from the side conversation portals its video into
+              the main slot. Unmounting the conversation destroys that editor. */}
+          {hasThread ? (
+            <aside
+              className="viewer-overlay-thread"
+              aria-label="Thread"
+              hidden={collapsed}
+              style={collapsed ? { display: "none" } : undefined}
+            >
               <InViewerOverlay value>
                 <ThreadArtifactStrip
                   threadRef={threadRef}
@@ -637,16 +643,13 @@ function ViewerOverlayDialog(props: {
                     }
                     // The picked artifact replaces whatever a link opened in front.
                     if (!active || !artifact) return;
-                    protectVideoSession(active.key, () => {
-                      clearLinked();
-                      setPicked(key);
-                    });
+                    setPicked(key);
                   }}
                 />
                 <div className="viewer-overlay-thread-main">
                   {renderThread(threadRef, { transcriptOnly: coordinator })}
                 </div>
-                {coordinator ? (
+                {coordinator && !collapsed ? (
                   <div
                     ref={setThreadComposerSlot}
                     className="viewer-overlay-thread-composer"

@@ -10,9 +10,9 @@ import { scopedThreadKey } from "@specweave-studio/client-runtime/environment";
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { create } from "zustand";
 
-import { mayDiscardVideo } from "../components/media/protectVideoSession";
 import { type RightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import {
+  mayDiscardVideo,
   useViewerOverlayStore,
   type ViewerFileTarget,
   type ViewerPullRequestTarget,
@@ -321,11 +321,12 @@ export function openFileInFront(target: ViewerFileTarget, opener?: HTMLElement |
  * the sheet, on request. The overlay closes, the reader takes focus, and
  * closing the tab returns focus to the link that first opened the file.
  */
-export function moveFocusedFileToPanel(): void {
+export async function moveFocusedFileToPanel(): Promise<void> {
   const { file, from } = useFocusedFileStore.getState();
   if (file === null || file.threadRef === null) return;
+  const allowed = stepOutOfViewerOverlay();
+  if (allowed !== true && !(await allowed)) return;
   useFocusedFileStore.setState({ file: null, from: null });
-  stepOutOfViewerOverlay();
   openInPanel(file.threadRef, file, from);
 }
 
@@ -358,7 +359,10 @@ export function stepOutOfViewerOverlay(): boolean | Promise<boolean> {
 }
 
 /** Moves a pull request from the overlay to the thread's side panel, which it reveals. */
-export function openPullRequestInPanel(panel: NonNullable<ViewerPullRequestTarget["panel"]>): void {
-  stepOutOfViewerOverlay();
+export async function openPullRequestInPanel(
+  panel: NonNullable<ViewerPullRequestTarget["panel"]>,
+): Promise<void> {
+  const allowed = stepOutOfViewerOverlay();
+  if (allowed !== true && !(await allowed)) return;
   useRightPanelStore.getState().openPullRequest(panel.ref as ScopedThreadRef, panel.target);
 }
