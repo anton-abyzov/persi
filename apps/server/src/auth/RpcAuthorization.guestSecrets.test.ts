@@ -76,6 +76,7 @@ const call = (
         undefined,
         undefined,
         undefined,
+        undefined,
         mayReceiveSecrets,
       ),
     ),

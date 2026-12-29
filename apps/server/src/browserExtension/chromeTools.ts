@@ -333,11 +333,10 @@ export class ChromeTools {
         `Tab ${target} is closed. Call chrome_tabs for current tabs.`,
       );
     }
-    const holder =
-      found?.openerTabId === undefined ? undefined : profile.personTabs.get(found.openerTabId);
-    if (holder !== undefined) {
-      this.hub.holdForPerson(profile, target, holder, found!.openerTabId);
-      throw unavailableTab(target);
+    // A tab that a held tab opened, directly or through another popup, is held too (1488).
+    if (found?.openerTabId !== undefined && profile.personTabs.size > 0) {
+      await this.hub.adoptPopups(profile);
+      if (this.hub.heldForPerson(profile, target)) throw unavailableTab(target);
     }
     await this.attach(profile, target);
     profile.agentTabs.add(target);
@@ -399,12 +398,7 @@ export class ChromeTools {
     const profile = this.hub.resolveProfile(profileName);
     const tabs = (await this.hub.call(profile.id, "chrome.tabs.query", [{}])) as ChromeTab[];
     // A tab a held tab opened is held too, even when its creation was never reported (1488).
-    for (const tab of Array.isArray(tabs) ? tabs : []) {
-      const holder =
-        tab.openerTabId === undefined ? undefined : profile.personTabs.get(tab.openerTabId);
-      if (tab.id !== undefined && holder !== undefined)
-        this.hub.holdForPerson(profile, tab.id, holder, tab.openerTabId);
-    }
+    if (Array.isArray(tabs)) this.hub.holdPopups(profile, tabs);
     return {
       profile: profile.label,
       tabs: (Array.isArray(tabs) ? tabs : []).flatMap((tab) => {

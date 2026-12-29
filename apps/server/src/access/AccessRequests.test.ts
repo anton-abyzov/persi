@@ -270,14 +270,18 @@ it.effect("a sign-in card records allowed and leaves no grant behind (1488)", ()
     withService(
       ({ service, dispatched }) =>
         Effect.gen(function* () {
-          yield* service.answer(
-            {
-              threadId,
-              turnItemId,
-              answer: { type: "allow", scope: "machine" },
-            },
-            person,
-          );
+          const allow = {
+            threadId,
+            turnItemId,
+            answer: { type: "allow", scope: "machine" },
+          } as const;
+          // A window that counts as a person but may not open the view leaves the card up.
+          for (const mayOpen of [undefined, Effect.succeed(false)]) {
+            const refused = yield* service.answer(allow, person, mayOpen).pipe(Effect.flip);
+            assert.include(refused, { refusal: "person_only" });
+          }
+          assert.equal(dispatched.length, 0);
+          yield* service.answer(allow, person, Effect.succeed(true));
           assert.include(recorded(dispatched)[0] as object, { accessStatus: "allowed" });
           assert.isFalse(yield* service.isAllowed(threadId, "sign-in:sign-in-abc"));
           assert.isFalse(yield* service.hasAnyGrant(threadId, "sign-in"));

@@ -5,7 +5,7 @@ import * as LooseFileGrants from "./project/LooseFileGrants.ts";
 import { SharedProjectPathResolver } from "./project/SharedProjectPathResolver.ts";
 import { bindContinuationSession } from "./project/personalContinuationSession.ts";
 import * as AuthSessions from "./persistence/AuthSessions.ts";
-import { approvedNameFrom, isOwnAppSession } from "./auth/personDevice.ts";
+import { approvedNameFrom, isOwnAppSession, isPersonHere } from "./auth/personDevice.ts";
 import * as OfficeWriteRoots from "./workspace/OfficeWriteRoots.ts";
 import { officeWriteRefusalOf } from "./workspace/OfficeWriteRoots.ts";
 import { forgetOfficeScans } from "./project/ProjectLibrary.ts";
@@ -1711,6 +1711,8 @@ const layerWsRpc = (
   answeredBy: Effect.Effect<CardAnswerProvenance>,
   /** The files this connection has read, which are the ones it may follow for changes (1728). */
   fileWatches: ConnectionFileWatches,
+  /** Whether this connection may open a sign-in view (1488), so also whether it may allow one. */
+  personHere: Effect.Effect<boolean>,
   /** Whether the machine behind this connection may be given the owner's secrets now (1296). */
   mayReceiveSecrets: Effect.Effect<boolean>,
 ) =>
@@ -2884,7 +2886,7 @@ const layerWsRpc = (
         [WS_METHODS.accessAnswerRequest]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(answeredBy),
-            Effect.flatMap((provenance) => accessRequests.answer(input, provenance)),
+            Effect.flatMap((provenance) => accessRequests.answer(input, provenance, personHere)),
           ),
         [WS_METHODS.accessListGrants]: (_input) => accessRequests.listMachineGrants,
         [WS_METHODS.accessRevokeGrant]: (input) => accessRequests.revokeMachineGrant(input.key),
@@ -4378,6 +4380,7 @@ const inferredWebSocketLayer = Layer.unwrap(
         const fileWatches = makeConnectionFileWatches(fileWatchDeps);
         // The desktop app's own session, straight from this machine: only it uses loose-file grants.
         const ownAppHere = isOwnAppSession(session) && client.arrivedFromThisMachine;
+        const personHere = isPersonHere(session, ownAppHere, approvedNameFrom(deviceTrust));
         const mayReceiveSecrets = sessionMayReceiveSecrets(workGrants, session);
         return Effect.gen(function* () {
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
@@ -4396,6 +4399,7 @@ const inferredWebSocketLayer = Layer.unwrap(
                     : session.subject === "mcp-client"
                       ? { kind: "worker", sessionId: session.sessionId }
                       : undefined,
+                  personHere,
                   mayReceiveSecrets,
                 ),
                 rpcDeadlineLayer,
@@ -4418,6 +4422,7 @@ const inferredWebSocketLayer = Layer.unwrap(
               designLayers,
               answerProvenanceOf(session, client.arrivedFromThisMachine),
               fileWatches,
+              personHere,
               mayReceiveSecrets,
             ).pipe(
               Layer.merge(ComposerDrafts.layerRpcHandlers),

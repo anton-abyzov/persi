@@ -41,6 +41,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { RpcInstrumentation } from "../observability/RpcInstrumentation.ts";
 import { EXTENSION_VERSION } from "./extensionVersion.generated.ts";
 import { chromeInstalled } from "../browserBridge/chromeBridgeFacts.ts";
+import { filePersonHoldStore } from "./personHolds.ts";
 import {
   BrowserRelayError,
   BrowserRelayHub,
@@ -318,6 +319,7 @@ export function makeBrowserExtension(options: {
   const machine = options.machineName ?? NodeOS.hostname().replace(/\.local$/, "");
   const relayUrl = `ws://127.0.0.1:${options.port}${BROWSER_RELAY_PATH}`;
   const hub = new BrowserRelayHub({
+    personHoldStore: filePersonHoldStore(NodePath.join(options.stateDir, BROWSER_EXTENSION_DIR)),
     verifyToken: (token) => {
       const ok = tokensEqual(store.read(), token);
       if (ok) store.markConnected();
