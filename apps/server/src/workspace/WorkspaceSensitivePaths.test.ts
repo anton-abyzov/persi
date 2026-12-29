@@ -2410,7 +2410,7 @@ describe("makeSensitivePathGuard", () => {
       withBusyHome(async ({ busyDir, ordinary, newGuard }) => {
         const ordinaryStat = await NodeFS.promises.stat(ordinary, { bigint: true });
         const { state } = churn(busyDir);
-        for (const platform of [process.platform, "linux"] as const) {
+        for (const platform of [NodeOS.platform(), "linux"] as const) {
           const before = state.listings;
           const guard = newGuard(platform);
           expect(await guard.matchesProtectedIdentity(ordinary)).toBe(false);
