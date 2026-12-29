@@ -50,17 +50,6 @@ const isSecretLabel = (name: string) => {
   return last !== "auth" && LAST_WORDS.has(last);
 };
 
-/** The end of `$(...)` whose `(` is at `open`: nested ones count, unclosed runs to the end. */
-function parenEnd(text: string, open: number): number {
-  let depth = 0;
-  for (let at = open; at < text.length; at += 1) {
-    if (text[at] === "\\") at += 1;
-    else if (text[at] === "(") depth += 1;
-    else if (text[at] === ")" && --depth === 0) return at + 1;
-  }
-  return text.length;
-}
-
 /** The end of the quote that opens at `open`, or null when it never closes. */
 function quoteEnd(text: string, open: number): number | null {
   const quote = text[open]!;
@@ -71,64 +60,113 @@ function quoteEnd(text: string, open: number): number | null {
   return null;
 }
 
+/** The end of `$(...)` whose `(` is at `open`: nested ones count, unclosed runs to the end. */
+function parenEnd(text: string, open: number): number {
+  let depth = 0;
+  for (let at = open; at < text.length; at += 1) {
+    const char = text[at];
+    if (char === "\\") at += 1;
+    else if (char === '"' || char === "'") at = (quoteEnd(text, at) ?? at + 1) - 1;
+    else if (char === "(") depth += 1;
+    else if (char === ")" && --depth === 0) return at + 1;
+  }
+  return text.length;
+}
+
 /**
- * Where the shell word that starts at `start` ends. An escaped quote opens a
- * quoted part too (a script inside a script). A quote that never closes ends
- * the word when it follows something: it belongs to the text around it.
+ * For places asked in rising order: where the quoted part around each one
+ * closes, or the text's end when it is in none. Reads the text once.
  */
-function wordEnd(text: string, start: number): number {
+function outerQuoteEnds(text: string): (place: number) => number {
+  let at = 0;
+  let close = -1;
+  return (place) => {
+    while (at < place) {
+      if (text[at] === "\\") at += 2;
+      else if (text[at] === '"' || text[at] === "'") {
+        const end = quoteEnd(text, at);
+        // A stray apostrophe: nothing after it can be told, so nothing is a close.
+        at = end ?? Infinity;
+        close = end === null ? -1 : end - 1;
+      } else at += 1;
+    }
+    return close >= place ? close : text.length;
+  };
+}
+
+/**
+ * Where the shell word that starts at `start` ends, `limit` at the latest: the
+ * close of the quoted part it stands in. An escaped quote opens a quoted part
+ * too (a script inside a script). One that does not close in time is a letter.
+ */
+function wordEnd(text: string, start: number, limit: number): number {
+  // An empty quoted value, or a stray apostrophe before it: hide what follows.
+  const last = limit === start ? text.length : limit;
   let at = start;
-  while (at < text.length) {
+  while (at < last) {
     const char = text[at]!;
     if (/[\s;&|]/.test(char)) return at;
     if (char === '"' || char === "'" || char === "`") {
       const end = quoteEnd(text, at);
-      if (end === null) return at === start ? text.length : at;
-      at = end;
+      if (end !== null && end <= last) at = end;
+      else if (at === start && last === text.length) return last;
+      else at += 1;
     } else if (char === "$" && text[at + 1] === "(") at = parenEnd(text, at + 1);
     else if (char === "\\" && text[at + 1] === '"') {
       const end = text.indexOf('\\"', at + 2);
       at = end === -1 ? at + 2 : end + 2;
     } else at += char === "\\" ? 2 : 1;
   }
-  return text.length;
+  return Math.min(at, last);
 }
 
 /**
- * The end of a JSON value. A string opened by n backslashes and a quote closes
- * at the next quote with that many, whatever is escaped inside it.
+ * The end of a JSON string opened by `depth` backslashes and the quote at
+ * `quote`: the next quote with that many, whatever is escaped inside it.
  */
+function jsonStringEnd(text: string, quote: number, depth: number): number {
+  let slashes = 0;
+  for (let at = quote + 1; at < text.length; at += 1) {
+    if (text[at] === "\\") slashes += 1;
+    else if (text[at] === '"' && slashes % (2 * depth + 2) === depth) return at + 1;
+    else slashes = 0;
+  }
+  return text.length;
+}
+
+/** The end of a JSON value: a string, an array or object, or a bare word. */
 function jsonValueEnd(text: string, start: number): number {
-  const open = /^(\\*)"/.exec(text.slice(start, start + 16));
-  if (open !== null) {
-    const depth = open[1]!.length;
-    let slashes = 0;
-    for (let at = start + depth + 1; at < text.length; at += 1) {
-      if (text[at] === "\\") slashes += 1;
-      else if (text[at] === '"' && slashes % (2 * depth + 2) === depth) return at + 1;
-      else slashes = 0;
+  let nested = 0;
+  let slashes = 0;
+  for (let at = start; at < text.length; at += 1) {
+    const char = text[at]!;
+    if (char === "\\") {
+      slashes += 1;
+      continue;
     }
-    return text.length;
+    if (char === '"') {
+      // Closes the string around the field, as in `"{token: x}"`.
+      if (nested === 0 && at - slashes > start) return at - slashes;
+      at = jsonStringEnd(text, at, slashes) - 1;
+      if (nested === 0) return at + 1;
+    } else if (char === "[" || char === "{") nested += 1;
+    else if (char === "]" || char === "}") {
+      if (nested === 0) return at;
+      nested -= 1;
+      if (nested === 0) return at + 1;
+    } else if (nested === 0 && /[\s,]/.test(char)) return at;
+    slashes = 0;
   }
-  if (text[start] === "[" || text[start] === "{") {
-    let nested = 0;
-    for (let at = start; at < text.length; at += 1) {
-      if (text[at] === "[" || text[at] === "{") nested += 1;
-      else if ((text[at] === "]" || text[at] === "}") && --nested === 0) return at + 1;
-    }
-    return text.length;
-  }
-  let at = start;
-  while (at < text.length && !/[\s,}\]"\\]/.test(text[at]!)) at += 1;
-  return at;
+  return text.length;
 }
 
 /** Replaces the value after each match of `head`; `end` is null for one that is no secret. */
 function redactAfter(
   text: string,
   head: RegExp,
-  end: (match: RegExpExecArray, valueStart: number) => number | null,
+  end: (match: RegExpExecArray, valueStart: number, quoteClose: () => number) => number | null,
 ): string {
+  const quoteClose = outerQuoteEnds(text);
   let shown = "";
   let from = 0;
   head.lastIndex = 0;
@@ -136,7 +174,7 @@ function redactAfter(
     const start = match.index + match[0].length;
     // Hidden by an earlier pass or an earlier write: nothing more to hide.
     if (text.startsWith(REDACTED, start)) continue;
-    const stop = end(match, start);
+    const stop = end(match, start, () => quoteClose(start));
     if (stop === null || stop <= start) continue;
     shown += `${text.slice(from, start)}${REDACTED}`;
     from = stop;
@@ -171,16 +209,14 @@ const FLAG = /(?<!\S)(-{1,2}[A-Za-z][A-Za-z0-9_-]*)\s+(?!-)/g;
 /** Redacts the secrets inside one argument or command text. */
 export function redactCommandText(text: string): string {
   let shown = text.replace(URL_CREDENTIALS, `$1${REDACTED}@`);
-  shown = redactAfter(shown, ASSIGNMENT, (match, start) =>
-    SECRET_NAME.test(match[1]!) ? wordEnd(shown, start) : null,
-  );
+  // Headers and JSON first: their quotes say exactly where a value ends.
   shown = redactAfter(shown, JSON_FIELD, (match, start) =>
     SECRET_NAME.test(match[1]!) ? jsonValueEnd(shown, start) : null,
   );
-  shown = redactAfter(shown, HEADER, (match, start) => {
+  shown = redactAfter(shown, HEADER, (match, start, quoteClose) => {
     if (!SECRET_NAME.test(match[2]!)) return null;
     const quote = match[1]!;
-    if (quote === "") return wordEnd(shown, start);
+    if (quote === "") return wordEnd(shown, start, quoteClose());
     // The quote is already open: the value runs to its close, which stays.
     if (quote.length === 2) {
       const close = shown.indexOf(quote, start);
@@ -192,11 +228,14 @@ export function redactCommandText(text: string): string {
     }
     return shown.length;
   });
-  shown = redactAfter(shown, BARE_FIELD, (match, start) =>
-    isSecretLabel(match[1]!) ? wordEnd(shown, start) : null,
+  shown = redactAfter(shown, BARE_FIELD, (match, start, quoteClose) =>
+    isSecretLabel(match[1]!) ? wordEnd(shown, start, quoteClose()) : null,
   );
-  shown = redactAfter(shown, FLAG, (match, start) =>
-    isSecretFlag(match[1]!) ? wordEnd(shown, start) : null,
+  shown = redactAfter(shown, ASSIGNMENT, (match, start, quoteClose) =>
+    SECRET_NAME.test(match[1]!) ? wordEnd(shown, start, quoteClose()) : null,
+  );
+  shown = redactAfter(shown, FLAG, (match, start, quoteClose) =>
+    isSecretFlag(match[1]!) ? wordEnd(shown, start, quoteClose()) : null,
   );
   return shown.replace(SECRET_PREFIX, REDACTED);
 }

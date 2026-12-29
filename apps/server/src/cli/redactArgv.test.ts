@@ -238,14 +238,32 @@ describe("redactArgv", () => {
     [["-c", 'tool --token ab"cd plain" pnpm'], `tool --token ${REDACTED} pnpm`],
     [["-c", "TOKEN=$(echo $(echo plain) tail) pnpm"], `TOKEN=${REDACTED} pnpm`],
     [["-c", "TOKEN=`echo plain tail` pnpm"], `TOKEN=${REDACTED} pnpm`],
-    [
-      ["-c", String.raw`bash -c "TOKEN=\"plain tail\" pnpm"`],
-      `bash -c "TOKEN=${REDACTED} pnpm"`,
-    ],
+    [["-c", String.raw`bash -c "TOKEN=\"plain tail\" pnpm"`], `bash -c "TOKEN=${REDACTED} pnpm"`],
     [
       ["-c", String.raw`curl -d "{\"password\":\"a\\b plain\"}" x`],
       String.raw`curl -d "{\"password\":` + `${REDACTED}}" x`,
     ],
+    // A quoted part that ends with a secret, and another one after it.
+    [
+      ["-c", 'curl -d "id=1&client_secret=plain" -H "Authorization: Basic plain" https://x.dev'],
+      `curl -d "id=1&client_secret=${REDACTED}" -H "Authorization: Basic ${REDACTED}" https://x.dev`,
+    ],
+    [
+      ["-c", 'curl -H "Cookie: token=plain" -H "X-Api-Key: plain"'],
+      `curl -H "Cookie: token=${REDACTED}" -H "X-Api-Key: ${REDACTED}"`,
+    ],
+    [
+      ["-d", '{"url":"https://x.dev?token=plain", "password": "my plain", "ok": true}'],
+      `{"url":"https://x.dev?token=${REDACTED}", "password": ${REDACTED}, "ok": true}`,
+    ],
+    [
+      ["-c", `docker run -e "API_KEY=it's" -e 'TOKEN=plain' -e "OTHER=val" img`],
+      `docker run -e "API_KEY=${REDACTED}" -e 'TOKEN=${REDACTED}' -e "OTHER=val" img`,
+    ],
+    [["-d", '{"tokens":["a]plain","b"],"page":2}'], `{"tokens":${REDACTED},"page":2}`],
+    [["-d", '{"auth":{"k":"x}y","v":"plain"},"page":2}'], `{"auth":${REDACTED},"page":2}`],
+    [["-c", "don't; TOKEN='my plain' pnpm"], `don't; TOKEN=${REDACTED} pnpm`],
+    [["-c", 'TOKEN=$(echo "a) plain") pnpm'], `TOKEN=${REDACTED} pnpm`],
   ])("hides the whole value in %j", (argv, shown) => {
     assert.strictEqual(redactArgv(argv).at(-1), shown);
     assert.deepStrictEqual(redactArgv(redactArgv(argv)), redactArgv(argv), "stable when read back");
@@ -276,11 +294,14 @@ describe("redactArgv", () => {
       'token=a" '.repeat(20_000),
       '"token":"'.repeat(20_000),
       '-H "token: '.repeat(20_000),
+      `"${"TOKEN=a ".repeat(20_000)}"`,
+      `don't ${"TOKEN=a ".repeat(20_000)}`,
       "a".repeat(200_000),
     ]) {
       redactCommandText(text);
       redactArgv([text, text]);
     }
+    // oxlint-disable-next-line studio/no-wall-clock-in-tests -- 2 s budget for all hostile inputs; quadratic reading takes over 10 s for one.
     assert.isBelow(performance.now() - began, 2_000);
   });
 });
