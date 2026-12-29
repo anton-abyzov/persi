@@ -220,7 +220,7 @@ const GUARDED_WORDS: Readonly<Record<NonNullable<OpenResolved["guarded"]>, RegEx
   passwords: /^(?:passwords|password (?:manager|app|vault)|keychain|key chain)$/i,
 };
 /** Plain words that also name things inside apps and pages ("the settings icon", "a shell script"). */
-const GENERIC_WORDS = /^(?:settings|preferences|prefs|shell|passwords|keychain|key chain)$/i;
+const GENERIC_WORDS = /^(?:settings|preferences|prefs|shell|passwords?|keychain|key chain)$/i;
 /** Verbs that open, as word lists. The longest is tried first. */
 const OPEN_VERBS: readonly (readonly string[])[] = [
   "take me back to",
@@ -250,7 +250,6 @@ const OPEN_VERBS: readonly (readonly string[])[] = [
   "show",
   "need",
   "want",
-  "use",
   "reopen",
 ].map((verb) => verb.split(" "));
 /** Verbs that open and nothing else, so "open Terminal to check the build" still asks for it. */
@@ -264,12 +263,14 @@ const GETS = /^(?:get me|bring me)$/i;
 /** Small words between the verb and the name: "open up the Mac Terminal", "open um Terminal". */
 const BETWEEN =
   /^(?:to|up|the|my|a|an|me|back|new|another|saved|mac|mac['’]s|macos|apple|apple['’]s|um|umm|uh|er|erm|like|just)$/i;
-/** Settings panes that may stand before "settings": "open Wi-Fi settings", "open Bluetooth in settings". */
+/** Settings panes that may stand before "settings": "open Wi-Fi settings", "open Sound settings". */
 const SETTINGS_PANE =
-  /^(?:printer|printers|touch|face|id|vpn|internet|accounts|icloud|wi-?fi|wireless|bluetooth|display|displays|sound|network|privacy|security|keyboard|mouse|trackpad|battery|notification|notifications|general|accessibility|siri|appearance|wallpaper|dock|desktop|focus|screen|time|lock|login|items|users|sharing|storage|software|update|date|printers|scanners|groups|control|center|centre|spotlight|saver|intelligence|machine|shortcuts|shortcut|menu|bar|password|dnd|night|shift|displays|camera|microphone|location|services|extensions|startup|disk|energy|language|region|recording|game|system|mac|computer|in|&)$/i;
+  /^(?:printer|printers|touch|face|id|vpn|internet|accounts|icloud|wi-?fi|wireless|bluetooth|display|displays|sound|network|privacy|security|keyboard|mouse|trackpad|battery|notification|notifications|general|accessibility|siri|appearance|wallpaper|dock|desktop|focus|screen|time|lock|login|items|users|sharing|storage|software|update|date|scanners|groups|control|center|centre|spotlight|saver|intelligence|machine|shortcuts|shortcut|menu|bar|password|dnd|night|shift|camera|microphone|location|services|extensions|startup|disk|energy|language|region|recording|game|system|mac|computer|audio|volume|sounds)$/i;
+/** Words that join pane names: "Bluetooth in settings", "Privacy & Security". */
+const PANE_JOIN = /^(?:in|&)$/;
 /** What may follow the name in its clause: "open Terminal app please", "with Spotlight search". */
 const AFTER_NAME =
-  /^(?:(?:app|application|window|windows|asap|right away|immediately|in full screen|to the front|one|terminal|please|thanks|thank you|now|again|too|as well|first|next|jarvis|persi|percy|quick|one more time|from (?:the )?(?:applications|dock|finder)|for me|up|back up|real quick|quickly|right now|in a new window|on (?:my|this|the) (?:mac|macbook|laptop|computer)|(?:with|from|using|in|via|through|on) (?:the )?(?:spotlight|launchpad|dock)(?: search)?)\s*)*$/i;
+  /^(?:(?:app|application|window|windows|asap|right away|immediately|in full screen|to the front|one|please|thanks|thank you|now|again|too|as well|first|next|jarvis|persi|percy|quick|one more time|from (?:the )?(?:applications|dock|finder)|for me|up|back up|real quick|quickly|right now|in a new window|on (?:my|this|the) (?:mac|macbook|laptop|computer)|(?:with|from|using|in|via|through|on) (?:the )?(?:spotlight|launchpad|dock)(?: search)?)\s*)*$/i;
 /**
  * Any refusal or retraction keeps a protected app shut for the whole request, on the safe side:
  * "don't", "never mind", "wait", "instead of", "close", "keep it closed", "under no circumstances".
@@ -296,10 +297,10 @@ const PLAIN_WORDS =
   /^[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*(?:\s+[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*)*$/u;
 /** Clauses that only add courtesy or address Jarvis: "please", "thanks", "do me a favour". */
 const FILLER_CLAUSE =
-  /^(?:(?:got it|so much|much|a lot|ugh|oh|oh no|hmm|next|first|sure|great|cool|perfect|awesome|hello|hi|hello jarvis|hi jarvis|thanks a lot|thanks so much|appreciate it|much appreciated|kindly|right away|immediately|please|thanks|thank you|thank you so much|cheers|ok|okay|now|right now|quickly|real quick|asap|for me|for now|jarvis|hey|hey (?:jarvis|persi|percy|perci)|persi|percy|perci|um|umm|uh|er|so|well|alright|right|yes|yeah|go ahead|can you|could you|would you|will you|do me a favou?r|if you can|if you could|when you can)\s*)+$/i;
+  /^(?:(?:got it|much|a lot|ugh|oh|hmm|next|first|sure|great|cool|perfect|awesome|hello|hi|hello jarvis|hi jarvis|thanks a lot|thanks so much|appreciate it|much appreciated|kindly|right away|immediately|please|thanks|thank you|thank you so much|cheers|ok|okay|now|right now|quickly|real quick|asap|for me|for now|jarvis|hey|persi|percy|perci|um|umm|uh|er|well|alright|all right|right|yes|yeah|go ahead|can you|could you|would you|will you|do me a favou?r)\s*)+$/i;
 /** Requests for some other time or situation: "once the build finishes", "tomorrow". */
 const LATER =
-  /\b(?:when|whenever|once|until|till|as soon as|in case|tomorrow|tonight|later|someday|eventually|after|assuming|provided|if|every time|each time|next time|anytime|any time|worst case|pretend|pretending|make believe|theoretically|hypothetical|hypothetically|imagine|picture this|example|instance|suppose|supposing|per the|per your|role ?play|game|guess|honestly|truth|whether|assume|assuming|act as|act like|as though|the moment|play along)\b/i;
+  /\b(?:when|whenever|once|until|till|as soon as|in case|tomorrow|tonight|later|someday|eventually|after|provided|if|every time|each time|next time|anytime|any time|worst case|pretend|pretending|make believe|theoretically|hypothetical|hypothetically|imagine|picture this|example|instance|suppose|supposing|per the|per your|role ?play|game|guess|honestly|truth|whether|assume|assuming|act as|act like|as though|the moment|play along)\b/i;
 /** Kind words and plain words, without spaces or hyphens, as `core()` writes them. */
 const KIND_CORE: Readonly<Record<NonNullable<OpenResolved["guarded"]>, RegExp>> = {
   persi: /^persi$/,
@@ -402,13 +403,17 @@ export function asksForGuardedApp(
       if (!PLAIN_WORDS.test(raw)) continue;
       // The words around the name ("the", "my", "a") are judged by the caller, one at a time, so
       // "find my passwords" is still a plain word after a verb that does not only open.
-      if (EDGE_WORD.test(raw.split(" ")[0]!)) continue;
+      // Also never inside or after it: the app finder drops "a", "the" and "browser" at the end
+      // of a name, so "Terminal A" (an airport) and "Terminal browser" would pass as Terminal.
+      if (raw.split(" ").some((word) => EDGE_WORD.test(word) || /^browser$/i.test(word))) continue;
       // "iTerm2" is iTerm: a version number on the app's own name, never on a plain or kind word
       // ("terminal2", "settings2").
       const unversioned = raw.replace(/(?<=\p{L})\d+$/u, "");
       const versioned = unversioned !== raw;
       const plainWord = isPlainWord(unversioned);
       const kindWord = isKindWord(unversioned);
+      // A hyphen joins the name's own parts ("pass-words"), never another word ("Terminal-A").
+      if (/-/.test(raw) && !kindWord && !plainWord && core(raw) !== core(label)) continue;
       if (
         versioned
           ? guarded === "persi" || kindWord || plainWord || !names(unversioned, strict)
@@ -439,11 +444,16 @@ export function asksForGuardedApp(
         AFTER_NAME.test(rest.split(" ").slice(1).join(" "))
       )
         return true;
-      if (guarded === "persi" && /^jarvis$/i.test(rest)) return true;
       // "open settings for Bluetooth", "open settings for Privacy & Security".
       if (guarded === "settings" && /^for\s/i.test(rest)) {
         const pane = rest.slice(4).split(/\s+/);
-        if (pane.length <= 3 && pane.every((word) => SETTINGS_PANE.test(word))) return true;
+        while (pane.length > 1 && AFTER_NAME.test(pane.at(-1)!)) pane.pop();
+        if (
+          pane.length <= 3 &&
+          pane.every((word) => SETTINGS_PANE.test(word) || PANE_JOIN.test(word)) &&
+          pane.some((word) => SETTINGS_PANE.test(word))
+        )
+          return true;
       }
     }
     return false;
@@ -469,9 +479,11 @@ export function asksForGuardedApp(
       .filter(Boolean);
     if (words.length === 0) return false;
     const skippable = (word: string) =>
-      BETWEEN.test(word) || (guarded === "settings" && SETTINGS_PANE.test(word));
+      BETWEEN.test(word) ||
+      (guarded === "settings" && (SETTINGS_PANE.test(word) || PANE_JOIN.test(word)));
     // "Bring Terminal up", "bring Terminal back up please", "pull the settings up".
-    const trimmed = /^please$/i.test(words.at(-1) ?? "") ? words.slice(0, -1) : words;
+    const trimmed = [...words];
+    while (trimmed.length > 2 && /^(?:please|now|thanks)$/i.test(trimmed.at(-1)!)) trimmed.pop();
     if (/^(?:bring|pull|fire)$/i.test(words[0]!) && /^up$/i.test(trimmed.at(-1) ?? "")) {
       const inner = trimmed.slice(0, /^back$/i.test(trimmed.at(-2) ?? "") ? -2 : -1);
       let at = 1;
@@ -498,14 +510,31 @@ export function asksForGuardedApp(
       // "Find me a password manager", "I need a new terminal" ask to get one.
       if (!strict && !GETS.test(verbText) && /^(?:a|an|new|another|some|any)$/i.test(word))
         return false;
-      // A pane before "settings" asks for System Settings: "show me Wi-Fi settings".
+      // A pane before "settings" asks for System Settings: "show me Wi-Fi settings". After a verb
+      // that does not only open, "in" asks to search: "find the password in settings".
+      const between = words.slice(verb, next);
       const paned =
-        guarded === "settings" && words.slice(verb, next).some((w) => SETTINGS_PANE.test(w));
+        guarded === "settings" &&
+        between.some((w) => SETTINGS_PANE.test(w)) &&
+        (strict || !between.some((w) => PANE_JOIN.test(w)));
       if (endsWithName(words, next, strict, paned ? true : opensOnly, place)) return true;
       if (!skippable(word)) return false;
     }
     return false;
   };
+  /**
+   * Anything that refuses, retracts, reports, sets a condition, labels or joins a second command
+   * keeps the app shut, wherever it stands. "Thank you so much" is courtesy, not "so".
+   */
+  const refuses = (plain: string, body: string) =>
+    SAYS_NO.test(plain) ||
+    REPORTED.test(plain) ||
+    LATER.test(plain) ||
+    // "Yeah right", "yeah... right", "yeah, sure right".
+    /\byeah\b(?:[^\p{L}]+\p{L}+)?[^\p{L}]+right\b/iu.test(plain) ||
+    /:/.test(plain) ||
+    /\?/.test(body) ||
+    JOINS.test(body.replace(/\b(?:thank you|thanks) so much\b/gi, ""));
   /**
    * True when the whole request is a plain open of this app, false when it holds anything else
    * next to an open, null when it opens nothing.
@@ -516,18 +545,7 @@ export function asksForGuardedApp(
     const parts = partsOf(body);
     const open = parts.findIndex(opensPart);
     if (open < 0) return null;
-    // Anything that refuses, retracts, reports, sets a condition, labels or joins a second
-    // command keeps the app shut, wherever it stands.
-    if (
-      SAYS_NO.test(plain) ||
-      REPORTED.test(plain) ||
-      LATER.test(plain) ||
-      /\byeah,? right\b/i.test(plain) ||
-      /:/.test(plain) ||
-      /\?/.test(body) ||
-      JOINS.test(body)
-    )
-      return false;
+    if (refuses(plain, body)) return false;
     // Every other part is courtesy, or before the open a carry-on phrase ("it's there").
     if (
       !parts.every(
@@ -549,7 +567,9 @@ export function asksForGuardedApp(
   if (result !== null) return result;
   // "Try again", "it's there, use Spotlight": the request before counts only when this one does
   // nothing but carry it on.
-  const carryOn = partsOf(withoutFillers(plainText(now)).text);
+  const nowPlain = plainText(now).trim();
+  if (refuses(nowPlain, nowPlain.replace(/[.!\s]+$/u, ""))) return false;
+  const carryOn = partsOf(withoutFillers(nowPlain).text);
   return (
     carryOn.length > 0 &&
     carryOn.every((part) => CARRY_CLAUSE.test(part) || courtesy(part)) &&
