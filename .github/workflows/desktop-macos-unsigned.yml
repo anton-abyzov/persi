@@ -1,37 +1,34 @@
 name: Desktop macOS unsigned build
 
-# Manual, unsigned Apple silicon build of the desktop app on a GitHub-hosted
-# runner. It needs no secrets and publishes nothing: the dmg and zip are kept
-# as a workflow artifact for testing. Unsigned apps open only after
-# right-click > Open (or `xattr -dr com.apple.quarantine`) on the test Mac.
-# Signed and notarized builds come from release-macos.yml, which
-# scripts/release/release.sh runs for each release.
+# Temporary 1453 test build. Only the workflow comes from this branch.
+# Build the reviewed app commit with public Connect settings, without signing or publishing.
 
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch, tag or commit to build
+        description: Reviewed app commit for the Connect return test
         required: true
-        default: main
+        default: "318d82ae2ab51791966e83918234f4f3d965cc18"
         type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: desktop-macos-unsigned-${{ inputs.ref }}
-  cancel-in-progress: true
+  group: desktop-macos-unsigned-connect-1453
+  cancel-in-progress: false
 
 jobs:
   build:
-    name: Build unsigned dmg (arm64)
-    runs-on: macos-15
+    name: Build unsigned Connect test zip (arm64)
+    runs-on: macos-26
     timeout-minutes: 45
     env:
-      # Hosted relay, telemetry and self-update stay off in this build.
       STUDIO_DESKTOP_SIGNED: "false"
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      STUDIO_DESKTOP_TEST_OFFSCREEN: "1"
+      STUDIO_SMOKE_TIMEOUT_MS: "180000"
     steps:
       # checkout's credential cleanup runs submodule foreach even with
       # submodules disabled, which fails on the orphaned gitlinks in the
@@ -44,12 +41,20 @@ jobs:
           GIT_TERMINAL_PROMPT: "0"
         run: |
           set -euo pipefail
+          test "$CHECKOUT_REF" = "318d82ae2ab51791966e83918234f4f3d965cc18"
           git init .
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64)"
           git -c http.extraheader="$auth" fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git -c checkout.workers=0 checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$CHECKOUT_REF"
+          echo "Reviewed app commit: $CHECKOUT_REF" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Require the public Connect configuration
+        env:
+          CONFIGURED: ${{ startsWith(vars.STUDIO_CLERK_PUBLISHABLE_KEY, 'pk_live_') && vars.STUDIO_CLERK_JWT_TEMPLATE != '' && vars.STUDIO_CLERK_CLI_OAUTH_CLIENT_ID != '' && startsWith(vars.STUDIO_RELAY_URL, 'https://') }}
+        run: test "$CONFIGURED" = true
 
       - name: Setup Vite+
         env:
@@ -69,18 +74,33 @@ jobs:
       - name: Install desktop dependencies
         run: vp install --filter=@specweave-studio/desktop... --filter=specweave-studio... --filter=@specweave-studio/web... --filter=@specweave-studio/scripts...
 
-      - name: Build unsigned dmg
-        run: node scripts/build-desktop-artifact.ts --platform mac --target dmg --arch arm64
+      - name: Build unsigned zip with Connect
+        env:
+          STUDIO_CLERK_PUBLISHABLE_KEY: ${{ vars.STUDIO_CLERK_PUBLISHABLE_KEY }}
+          STUDIO_CLERK_JWT_TEMPLATE: ${{ vars.STUDIO_CLERK_JWT_TEMPLATE }}
+          STUDIO_CLERK_CLI_OAUTH_CLIENT_ID: ${{ vars.STUDIO_CLERK_CLI_OAUTH_CLIENT_ID }}
+          STUDIO_RELAY_URL: ${{ vars.STUDIO_RELAY_URL }}
+          STUDIO_ENABLE_HOSTED_SERVICES: "true"
+          VITE_STUDIO_ENABLE_HOSTED_SERVICES: "true"
+        run: node scripts/build-desktop-artifact.ts --platform mac --target zip --arch arm64
 
-      - name: Smoke test the packaged main process
-        run: node apps/desktop/scripts/smoke-test.mjs
+      - name: Check the packaged app and smoke test it offscreen
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/connect-1453"
+          mkdir -p "$dir"
+          ditto -x -k release/*-arm64.zip "$dir"
+          app="$dir/Persi.app/Contents"
+          for marker in 'persi_state' 'no matching sign-in' 'ElectronManagedAuthShell' 'resolveDesktopClerkFrontendApiHostname("pk_live_'; do
+            LC_ALL=C grep -aFq "$marker" "$app/Resources/app.asar"
+          done
+          STUDIO_SMOKE_EXECUTABLE="$app/MacOS/Persi" STUDIO_SMOKE_RESULT="$RUNNER_TEMP/connect-1453.json" \
+            node apps/desktop/scripts/smoke-test.mjs
 
       - name: Upload build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: specweave-studio-macos-arm64-unsigned
-          path: |
-            release/*.dmg
-            release/*.zip
+          name: persi-connect-1453-318d82a-arm64
+          path: release/*-arm64.zip
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
