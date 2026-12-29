@@ -117,6 +117,8 @@ export const DocumentSessionOpenInput = Schema.Struct({
   ...DocumentSessionTarget,
   /** Chosen by the window; names it in `update` and `presence`. */
   sessionKey,
+  /** The key this window last had the document open under, when it opens again by itself. */
+  continues: Schema.optionalKey(sessionKey),
   /** "edit" needs filesystem:write, like saving the file. */
   access: DocumentSessionAccess,
 });

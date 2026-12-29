@@ -96,6 +96,8 @@ function home(start: SheetDocument) {
       stop();
     },
     restarts: [] as string[],
+    /** Why the session ended, told to a window that joins again by itself. */
+    ended: null as string | null,
     refuse(result: LiveSheetSendResult) {
       refuseNext = result;
     },
@@ -103,6 +105,7 @@ function home(start: SheetDocument) {
     /** The window's subscription starts again, as after a lost connection. */
     restart: (id: string) => snapshot(id),
     join(id: string, access: "edit" | "view"): LiveSheetStore {
+      const machine = this;
       const restarts = this.restarts;
       const answer = async (update: string): Promise<LiveSheetSendResult> => {
         const entry = windows.get(id)!;
@@ -130,9 +133,10 @@ function home(start: SheetDocument) {
             entry.participant = place === null ? rest : { ...rest, place };
             send({ type: "presence", participants: everyone() });
           },
-          restart: () => {
+          restart: (anew = false) => {
             restarts.push(id);
-            snapshot(id);
+            if (anew || machine.ended === null) return snapshot(id);
+            store.receive({ type: "closed", reason: machine.ended });
           },
         },
         MESSAGES,
@@ -455,6 +459,24 @@ describe("a session that ends", () => {
     await settle();
     expect(first.getState().status).toBe("live");
     expect(first.getState().problem).toBeNull();
+    expect(cells(first)).toEqual({ A1: "Another sheet" });
+    expect(readSheetYDoc(machine.doc).document.tabs[0]!.cells).toEqual({ A1: "Another sheet" });
+    expect(machine.sent("w1")).toBe(1);
+  });
+
+  it("makes no edit again when the refusal arrives before the reason the session ended", async () => {
+    const machine = home(sheet({ A1: "Item" }));
+    const first = machine.join("w1", "edit");
+    machine.refuse("not_open");
+    machine.startOver(sheet({ A1: "Another sheet" }));
+    machine.ended = "The sheet was replaced by another file.";
+    expect(edit(first, "A2", "Rent")).toBe(true);
+    await settle();
+    expect(machine.restarts).toEqual(["w1"]);
+    expect(first.getState()).toMatchObject({ status: "closed", problem: machine.ended });
+    // Opened again by a person, it is the other sheet, without the edit.
+    first.reopen();
+    await settle();
     expect(cells(first)).toEqual({ A1: "Another sheet" });
     expect(readSheetYDoc(machine.doc).document.tabs[0]!.cells).toEqual({ A1: "Another sheet" });
     expect(machine.sent("w1")).toBe(1);

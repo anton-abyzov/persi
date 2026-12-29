@@ -54,8 +54,12 @@ export interface LiveSheetTransport {
   readonly update: (update: string, epoch: string | null) => Promise<LiveSheetSendResult>;
   /** Say where this window is; null when it is nowhere on the sheet. */
   readonly presence: (place: DocumentSessionPlace | null) => void;
-  /** The home machine refused a change this window already shows: start over from its state. */
-  readonly restart: () => void;
+  /**
+   * Join again: the home machine refused a change this window already shows, or
+   * never got one. `anew` when a person opens the sheet again after its session
+   * ended, and nothing of that session goes along.
+   */
+  readonly restart: (anew?: boolean) => void;
 }
 
 export interface LiveSheetMessages {
@@ -431,7 +435,7 @@ export class LiveSheetStore {
     this.#undelivered = false;
     this.#discard = false;
     this.#set({ ...INITIAL, draft: this.#state.draft });
-    this.#transport.restart();
+    this.#transport.restart(true);
   }
 
   /** The kept sheet was saved somewhere, or is not wanted. */

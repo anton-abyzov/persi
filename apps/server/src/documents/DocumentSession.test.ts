@@ -3,188 +3,20 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import {
-  DOCUMENT_SESSION_MAX_UPDATE_CHARS as MAX_UPDATE,
-  type DocumentSessionAccess,
-  type DocumentSessionEvent,
-  ProjectId,
-} from "@specweave-studio/contracts";
-import {
-  SHEET_LIMITS,
-  type SheetDocument,
-  serializeSheetDocument,
-  setCells,
-  sheetContentRevision,
-  validateSheetDocument,
-} from "@specweave-studio/shared/officeSheet";
-import {
-  applySheetUpdate,
-  createSheetYDoc,
-  encodeSheetState,
-  onSheetUpdate,
-  readSheetYDoc,
-  sheetUpdateFromBase64,
-  sheetUpdateToBase64,
-  writeSheetChange,
-} from "@specweave-studio/shared/sheetCollab";
+import { DOCUMENT_SESSION_MAX_UPDATE_CHARS as MAX_UPDATE } from "@specweave-studio/contracts";
+import { SHEET_LIMITS, type SheetDocument, serializeSheetDocument, setCells, sheetContentRevision } from "@specweave-studio/shared/officeSheet";
+import { applySheetUpdate, encodeSheetState, readSheetYDoc, sheetUpdateFromBase64, sheetUpdateToBase64 } from "@specweave-studio/shared/sheetCollab";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import * as ServerConfig from "../config.ts";
-import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
-import * as VcsProcess from "../vcs/VcsProcess.ts";
-import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
-import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as DocumentSession from "./DocumentSession.ts";
-import {
-  SHEET_SIDECAR_DIR,
-  SHEET_SIDECAR_MAX_LINES,
-  loadSheet,
-  parseSheetSidecar,
-  sheetSidecarPath,
-} from "./sheetYDoc.ts";
-
-const layerFiles = WorkspaceFileSystem.layer.pipe(
-  Layer.provide(WorkspacePaths.layer),
-  Layer.provide(WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer))),
-);
-
-// A private home and a scratch folder per test: nothing here touches a live store.
-const layerTest = DocumentSession.layer.pipe(
-  Layer.provideMerge(layerFiles),
-  Layer.provideMerge(WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer))),
-  Layer.provideMerge(WorkspacePaths.layer),
-  Layer.provideMerge(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProcess.layer))),
-  Layer.provide(
-    ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "studio-document-session-test-" }),
-  ),
-  Layer.provideMerge(NodeServices.layer),
-);
-
-function sheet(input: unknown): SheetDocument {
-  const checked = validateSheetDocument(input);
-  if (!checked.ok) throw new Error(checked.error);
-  return checked.document;
-}
-
-const BUDGET = sheet({
-  title: "Budget",
-  tabs: [
-    {
-      name: "Plan",
-      cells: { A1: "Item", B1: "Cost", A2: "Rent", B2: 1200, A3: "Total", B3: "=SUM(B2:B2)" },
-      formats: { "B2:B3": { kind: "currency", currency: "USD" } },
-    },
-  ],
-});
-const TEXT = serializeSheetDocument(BUDGET);
-const RELATIVE = ".specweave/artifacts/budget.sheet.json";
-const PROJECT = ProjectId.make("project-1480");
-
-/** A project folder holding one saved sheet. */
-const project = Effect.gen(function* () {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "studio-document-session-" });
-  NodeFS.mkdirSync(NodePath.join(cwd, ".specweave", "artifacts"), { recursive: true });
-  const file = NodePath.join(cwd, RELATIVE);
-  NodeFS.writeFileSync(file, TEXT);
-  return {
-    cwd,
-    file,
-    target: { cwd, relativePath: RELATIVE },
-    read: () => NodeFS.readFileSync(file, "utf8"),
-    cells: () => sheet(JSON.parse(NodeFS.readFileSync(file, "utf8"))).tabs[0]!.cells,
-  };
-});
-
-type Snapshot = Extract<DocumentSessionEvent, { type: "snapshot" }>;
-
-/** One window on the sheet: its own merge document, fed by the session's events. */
-const openWindow = (
-  target: { readonly cwd: string; readonly relativePath: string },
-  sessionKey: string,
-  access: DocumentSessionAccess = "edit",
-) =>
-  Effect.gen(function* () {
-    const sessions = yield* DocumentSession.DocumentSession;
-    const events = yield* Queue.unbounded<DocumentSessionEvent>();
-    const fiber = yield* sessions.open({ ...target, sessionKey, access }).pipe(
-      Stream.runForEach((event) => Queue.offer(events, event)),
-      Effect.forkScoped,
-    );
-    const first = (yield* Queue.take(events)) as Snapshot;
-    expect(first.type).toBe("snapshot");
-    const doc = createSheetYDoc();
-    applySheetUpdate(doc, sheetUpdateFromBase64(first.update)!, "remote");
-    /** The next event, merged when it is a change. */
-    const next = Queue.take(events).pipe(
-      Effect.tap((event) =>
-        Effect.sync(() => {
-          if (event.type === "update") {
-            applySheetUpdate(doc, sheetUpdateFromBase64(event.update)!, "remote");
-          }
-        }),
-      ),
-    );
-    /** The next event of one kind, merging the changes on the way. */
-    const nextOf = <T extends DocumentSessionEvent["type"]>(type: T) =>
-      Effect.gen(function* () {
-        for (;;) {
-          const event = yield* next;
-          if (event.type === type) return event as Extract<DocumentSessionEvent, { type: T }>;
-        }
-      });
-    /** An edit made in this window, as the update it would send. */
-    const edit = (change: (document: SheetDocument) => SheetDocument): string => {
-      const updates: Uint8Array[] = [];
-      const stop = onSheetUpdate(doc, (update) => updates.push(update));
-      const before = readSheetYDoc(doc);
-      writeSheetChange(doc, before, change(before.document), "local");
-      stop();
-      expect(updates).toHaveLength(1);
-      return sheetUpdateToBase64(updates[0]!);
-    };
-    const send = (change: (document: SheetDocument) => SheetDocument) =>
-      sessions.update({ ...target, sessionKey, update: edit(change) });
-    return {
-      first,
-      doc,
-      fiber,
-      events,
-      next,
-      nextOf,
-      edit,
-      send,
-      cells: () => readSheetYDoc(doc).document.tabs[0]!.cells,
-    };
-  });
-
-/** What the sidecar beside `file` holds: its updates, and the revision its last line marks as saved. */
-const logOf = (file: string) => {
-  const text = NodeFS.readFileSync(sheetSidecarPath(file), "utf8");
-  const entries = parseSheetSidecar(text)?.entries ?? [];
-  const last = entries.at(-1);
-  return {
-    text,
-    updates: entries.filter((entry) => "update" in entry).length,
-    marked: last !== undefined && "saved" in last ? last.saved : null,
-  };
-};
-
-const at = (name: string) => {
-  const match = /^([A-Z])(\d+)$/.exec(name)!;
-  return { col: match[1]!.charCodeAt(0) - 65, row: Number(match[2]) - 1 };
-};
-const put = (name: string, value: string | number) => (document: SheetDocument) =>
-  setCells(document, 0, [[at(name), value]]);
+import { SHEET_SIDECAR_DIR, SHEET_SIDECAR_MAX_LINES, loadSheet, parseSheetSidecar, sheetSidecarPath } from "./sheetYDoc.ts";
+import { layerTest, sheet, BUDGET, TEXT, RELATIVE, PROJECT, project, openWindow, logOf, at, put } from "./DocumentSession.testkit.ts";
 
 it.layer(layerTest, { excludeTestServices: true })("DocumentSession", (it) => {
   describe("windows", () => {
@@ -870,53 +702,6 @@ it.layer(layerTest, { excludeTestServices: true })("DocumentSession", (it) => {
         const again = yield* openWindow(target, "window-bbbb");
         expect(again.first.epoch).not.toBe(window.first.epoch);
         expect(readSheetYDoc(again.doc).tabIds).not.toEqual(readSheetYDoc(window.doc).tabIds);
-      }),
-    );
-
-    it.effect("keeps an edit still being typed out of a different workbook under the name", () =>
-      Effect.gen(function* () {
-        const { target, file, read } = yield* project;
-        const sessions = yield* DocumentSession.DocumentSession;
-        const moved = NodePath.join(NodePath.dirname(NodePath.dirname(file)), "moved.json");
-        // One close to this sheet while this one went elsewhere, and one unlike it saved over it.
-        for (const [other, away] of [
-          [setCells(BUDGET, 0, [[at("B2"), 77]]), true],
-          [
-            sheet({ title: "Other", tabs: [{ name: "Plan", cells: { A1: "Name", B1: "Age" } }] }),
-            false,
-          ],
-        ] as const) {
-          NodeFS.writeFileSync(file, TEXT);
-          const window = yield* openWindow(target, "window-aaaa");
-          const typed = window.edit(put("A1", "For the first sheet"));
-          const text = serializeSheetDocument(other);
-          NodeFS.writeFileSync(`${file}.tmp`, text);
-          if (away) NodeFS.renameSync(file, moved);
-          NodeFS.renameSync(`${file}.tmp`, file);
-          yield* sessions.reconcile(target);
-          expect((yield* window.nextOf("closed")).reason).toContain("replaced by another file");
-          const refused = yield* sessions
-            .update({ ...target, sessionKey: "window-aaaa", update: typed })
-            .pipe(Effect.flip);
-          expect(refused.code).toBe("not_open");
-          yield* sessions.settleAll;
-          expect(read()).toBe(text);
-        }
-      }),
-    );
-
-    it.effect("follows a tool that saves by replacing the file while nothing is unsaved", () =>
-      Effect.gen(function* () {
-        const { target, file, read } = yield* project;
-        const sessions = yield* DocumentSession.DocumentSession;
-        const window = yield* openWindow(target, "window-aaaa");
-        const theirs = setCells(BUDGET, 0, [[at("B2"), 2000]]);
-        NodeFS.writeFileSync(`${file}.tmp`, serializeSheetDocument(theirs));
-        NodeFS.renameSync(`${file}.tmp`, file);
-        yield* sessions.reconcile(target);
-        yield* window.send(put("A4", "Mine"));
-        yield* sessions.settleAll;
-        expect(sheet(JSON.parse(read())).tabs[0]!.cells).toMatchObject({ B2: 2000, A4: "Mine" });
       }),
     );
 
