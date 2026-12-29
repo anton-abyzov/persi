@@ -93,7 +93,6 @@ describe("device approval copy", () => {
 });
 
 describe("Devices that can use this machine", () => {
-
   it("lists waiting devices apart from allowed ones, with one code box and IDs (1406)", () => {
     const twoPhones = snapshot({
       devices: [{ ...snapshot().devices[0]!, label: "iPhone", shortId: "ABCD" }],
