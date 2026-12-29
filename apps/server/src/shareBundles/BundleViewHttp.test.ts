@@ -467,6 +467,14 @@ it.live(
         }
       }
     // The addresses without a capability, asked the way a page on another site asks first.
+    // A broken escape reaches no route, so only the server can label that answer.
+    for (const path of ["/token/%ZZ", "/token/%80"])
+      for (const method of ["OPTIONS", "GET"]) {
+        const headers = { origin: "https://other.example", "access-control-request-method": "GET" };
+        const response = await request("/api/share-bundles/view" + path, headers, method);
+        expect(response.status).toBe(404);
+        expect(response.headers.get("access-control-allow-origin"), method + path).toBeNull();
+      }
     for (const path of ["", "/", "/x", "?x", "//"])
       for (const method of ["OPTIONS", "GET", "HEAD", "PUT"]) {
         const response = await request(
@@ -513,6 +521,17 @@ it("changes only a page or sheet that a browser loads next to other files", () =
   ])
     expect(stored).toBeNull();
 });
+it.live(
+  "keeps its headers when a request fails in a way nobody foresaw",
+  check(async ({ base, request }) => {
+    const open = vi.spyOn(Media, "openMediaFile").mockImplementation(() => Effect.die("synthetic"));
+    try {
+      await empty(await request(base + "f/a.png", { "sec-fetch-dest": "image" }), 500);
+    } finally {
+      open.mockRestore();
+    }
+  }),
+);
 it.live("labels the answers given outside the routes", () =>
   Effect.promise(async () => {
     const node = NodeHttp.createServer();
@@ -524,10 +543,10 @@ it.live("labels the answers given outside the routes", () =>
     const { port } = server.address() as NodeNet.AddressInfo;
     const sockets: NodeNet.Socket[] = [];
     try {
-      const ask = (path: string) =>
+      const ask = (path: string, more = "", method = "GET") =>
         new Promise<string>((done, fail) => {
           const socket = NodeNet.connect(port, "127.0.0.1", () =>
-            socket.write(`GET ${path} HTTP/1.1\r\nHost: a\r\n\r\n`),
+            socket.write(`${method} ${path} HTTP/1.1\r\nHost: a\r\n${more}\r\n`),
           );
           sockets.push(socket.on("error", fail));
           socket.once("data", (data) => done(data.toString().toLowerCase()));
@@ -537,13 +556,21 @@ it.live("labels the answers given outside the routes", () =>
       const refused = await ask("/s/token/f/a.png");
       expect(refused).toContain("503 service unavailable");
       expect(refused).toContain("cross-origin-resource-policy: same-origin");
+      const unexpected = await ask("/s/token/", "Expect: 100-other\r\n");
+      expect(unexpected).toContain("417 expectation failed");
+      expect(unexpected).toContain("cross-origin-resource-policy: same-origin");
       expect(await ask("/api/other")).not.toContain("cross-origin-resource-policy");
       // A route that dies: Node's own headers and the policy, nothing else.
       server.on("request", (_, response) => response.writeHead(500).end());
       for (const answer of await Promise.all(
-        held.slice(0, 1).concat(ask("/api/share-bundles/view/x")),
+        held.slice(0, 1).concat(ask("/api/share-bundles/view/x"), ask("/s/token/%ZZ")),
       ))
         expect(answer).toContain("cross-origin-resource-policy: same-origin");
+      // CONNECT asks for a tunnel, and Node closes it without an answer.
+      for (const method of NodeHttp.METHODS.filter((name) => name !== "CONNECT"))
+        expect(await ask("/s/token/", "", method), method).toContain(
+          "cross-origin-resource-policy: same-origin",
+        );
     } finally {
       for (const socket of sockets) socket.destroy();
       server.closeAllConnections();

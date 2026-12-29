@@ -294,6 +294,8 @@ export const makeRoutes = (compare?: Parameters<typeof makeLinkLimits>[1]) =>
           });
         }).pipe(
           Effect.catch(() => Effect.succeed(unavailable())),
+          // A failure nobody foresaw keeps the headers of every other answer.
+          Effect.catchDefect(failed),
           Effect.withTracerEnabled(false),
         );
       // HttpRouter expands this wildcard to include bare /s.

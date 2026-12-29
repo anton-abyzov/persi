@@ -283,6 +283,9 @@ const replaced = ({ from, end, quote }: Attribute, value: string): Edit => {
   return { start: from, end, text: quote + text + quote };
 };
 
+/** A mark that makes a browser read UTF-16, whatever the headers say. This reads UTF-8. */
+const utf16 = (bytes: Buffer) => /^(?:\xff\xfe|\xfe\xff)/.test(bytes.toString("latin1", 0, 2));
+
 /** Null means: serve the stored bytes. */
 export async function pageOf(
   bytes: Buffer,
@@ -291,6 +294,7 @@ export async function pageOf(
   /** Give scripts the helper: they are on and the bundle holds files a page can load. */
   helper: boolean,
 ): Promise<Piece[] | null> {
+  if (utf16(bytes)) return null;
   const context = makeContext(source, true);
   const html = bytes.toString("latin1");
   const edits: Edit[] = [];
@@ -405,6 +409,7 @@ export async function pageOf(
 
 /** Null means: serve the stored bytes. */
 export async function stylesOf(bytes: Buffer, path: string, source: PageSource) {
+  if (utf16(bytes)) return null;
   const context = makeContext(source, false);
   context.left.css -= bytes.length;
   const text = bytes.toString().replace(/^\ufeff/, "");

@@ -1,7 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- the type of the server whose answers are labelled.
 import type * as NodeHttp from "node:http";
 import * as FindMyWay from "effect/http/FindMyWay";
-import type { HttpMethod } from "effect/http/HttpMethod";
 import * as Mime from "effect/http/Mime";
 import {
   AuthOrchestrationOperateScope,
@@ -356,12 +355,12 @@ const routeMatcher = (paths: ReadonlyArray<`/${string}`>) => {
     ),
   );
   for (const path of all) router.all(path, true);
-  return (request: Pick<HttpServerRequest.HttpServerRequest, "method" | "url">): boolean => {
+  return (request: Pick<HttpServerRequest.HttpServerRequest, "url">): boolean => {
     try {
-      return (
-        router.find(request.method, request.url) !== undefined ||
-        (request.method === "HEAD" && router.find("GET", request.url) !== undefined)
-      );
+      // The router answers a broken escape with no route at all, without a word.
+      decodeURIComponent(request.url.split(/[?#]/, 1)[0]!);
+      // The paths hold for every method, those the router has never heard of too.
+      return router.find("GET", request.url) !== undefined;
     } catch {
       return true;
     }
@@ -387,12 +386,18 @@ const isShareRequest = routeMatcher(SHARE_ROUTES);
 
 /**
  * Puts the resource policy on every answer to a shared-bundle address, the ones given
- * outside the routes too: while they are still being built, or after one of them fails.
+ * outside the routes too: while they are still being built, when no route takes the
+ * address, or when Node refuses what the request expects.
  */
 export function guardShareAnswers<T extends NodeHttp.Server>(server: T): T {
-  server.on("request", ({ method = "GET", url = "/" }, response) => {
-    if (isShareRequest({ method: method as HttpMethod, url }))
-      response.setHeader("cross-origin-resource-policy", "same-origin");
+  const label = ({ url = "/" }: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse) => {
+    if (isShareRequest({ url })) response.setHeader("cross-origin-resource-policy", "same-origin");
+  };
+  server.on("request", label);
+  // Node's own answer, given here because a listener replaces it.
+  server.on("checkExpectation", (request, response) => {
+    label(request, response);
+    response.writeHead(417).end();
   });
   return server;
 }

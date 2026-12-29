@@ -136,6 +136,9 @@ export const unavailable = (status = 404) =>
     headers: { ...refusalHeaders, ...(status === 405 ? { allow: "GET, HEAD" } : {}) },
   });
 
+export const failed = () =>
+  Effect.logError("shareBundles.route.failed").pipe(Effect.as(unavailable(500)));
+
 // Match openMediaFile's JS realpath (the native binding expands Windows
 // short names differently). Resolve only the configured root, never a member.
 const realPath = NodeUtil.promisify(NodeFS.realpath);
@@ -263,7 +266,11 @@ export const makeLayer = (now: Effect.Effect<number>) =>
             permission: "copy",
           };
           return yield* serveBundle(request, { root, blobPath }, manifest, view, parsed);
-        }).pipe(Effect.catch(() => Effect.succeed(unavailable()))),
+        }).pipe(
+          Effect.catch(() => Effect.succeed(unavailable())),
+          // A failure nobody foresaw keeps the headers of every other answer.
+          Effect.catchDefect(failed),
+        ),
       );
     }),
   );

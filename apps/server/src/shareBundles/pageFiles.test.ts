@@ -292,6 +292,17 @@ it("keeps the page's structure, whatever an imported sheet or an address holds",
   expect(await page("<img/src=a.png>")).toBe("<img crossorigin/src=a.png>");
 });
 
+it("leaves UTF-16 files as they are", async () => {
+  const { source } = bundle({ "a.png": "p", "a.css": "a{}" });
+  const text = '<img src=a.png><style>@import "a.css";</style>';
+  const little = Buffer.from("\ufeff" + text, "utf16le");
+  for (const bytes of [little, Buffer.from(little).swap16()])
+    for (const file of [bytes, Buffer.concat([bytes.subarray(0, 2), Buffer.from(text)])]) {
+      expect(await pageOf(file, "index.html", source, true)).toBeNull();
+      expect(await stylesOf(file, "b.css", source)).toBeNull();
+    }
+});
+
 it("reads markup the way a browser does", async () => {
   const { page, css } = bundle({
     "a.png": "p",
