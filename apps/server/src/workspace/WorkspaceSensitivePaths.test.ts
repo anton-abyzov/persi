@@ -2484,9 +2484,12 @@ describe("makeSensitivePathGuard", () => {
           Array.from(
             { length: 8_200 },
             (_, index) =>
-              Object.create(entries.find((entry) => entry.isFile())!, {
-                name: { value: `made-up-${listing}-${index}.json` },
-              }) as NodeFS.Dirent,
+              Object.create(
+                entries.find((entry) => entry.isFile())!,
+                {
+                  name: { value: `made-up-${listing}-${index}.json` },
+                },
+              ) as NodeFS.Dirent,
           ),
         );
         expect(await newGuard("linux").protectedIdentityStatus(ordinary)).toEqual({
