@@ -79,7 +79,7 @@ vi.mock("../../state/use-orchestration-command", () => ({
 
 // The draft store first: loading lib/utils first meets an import cycle.
 import "../../composerDraftStore";
-import { TraitsMenuContent, TraitsPicker } from "./TraitsPicker";
+import { TraitsMenuContent, TraitsPicker, useTraitsEffortControl } from "./TraitsPicker";
 import { renderProviderTraitsPicker } from "./composerProviderState";
 
 const CODEX = ProviderDriverKind.make("codex");
@@ -205,4 +205,47 @@ describe("renderProviderTraitsPicker", () => {
       }),
     ).toBeNull();
   });
+});
+
+it("puts a picked Ultrathink in this message only and leaves the saved effort alone", () => {
+  const onPromptChange = vi.fn();
+  const onModelOptionsChange = vi.fn();
+  let effort: ReturnType<typeof useTraitsEffortControl> = null;
+  function Probe() {
+    effort = useTraitsEffortControl({
+      ...base,
+      provider: ProviderDriverKind.make("claudeAgent"),
+      prompt: "Find the bug",
+      onPromptChange,
+      onModelOptionsChange,
+      model: "claude",
+      modelOptions: [{ id: "effort", value: "low" }],
+      models: [
+        {
+          slug: "claude",
+          name: "Claude",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "effort",
+                label: "Reasoning",
+                type: "select",
+                options: [
+                  { id: "low", label: "Low" },
+                  { id: "ultrathink", label: "Ultrathink" },
+                ],
+                promptInjectedValues: ["ultrathink"],
+              },
+            ],
+          },
+        } as never,
+      ],
+    });
+    return null;
+  }
+  act(() => void create(<Probe />));
+  effort!.select("ultrathink");
+  expect(onPromptChange).toHaveBeenCalledExactlyOnceWith("Ultrathink:\nFind the bug");
+  expect(onModelOptionsChange).not.toHaveBeenCalled();
 });

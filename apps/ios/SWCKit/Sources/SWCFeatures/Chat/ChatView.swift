@@ -1506,7 +1506,7 @@ private struct ChatScreen: View {
     let previousSent = router.sentModels[target]
     var sent: SentModel?
     if modelBase != nil, let selection {
-      sent = SentModel(selection: selection, threadWas: threadSummary?.modelSelection, runStartedBefore: threadSummary?.latestRunStartedAt)
+      sent = SentModel(selection: ModelTraits.repeating(selection), threadWas: threadSummary?.modelSelection, runStartedBefore: threadSummary?.latestRunStartedAt)
       router.sentModels[target] = sent
     }
     router.optionDrafts[target] = nil

@@ -12,6 +12,7 @@ import {
   NO_FOLDER_BRANCH_REFUSAL,
 } from "./ThreadLaunchFolder.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import { ultrathinkForOneMessage } from "@specweave-studio/shared/model";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import {
   CommandId,
@@ -241,6 +242,25 @@ export interface ThreadLaunchInput {
   };
   readonly createdBy: OrchestrationV2Actor;
   readonly creationSource: OrchestrationV2CreationSource;
+}
+
+/**
+ * An Ultrathink picked for a new thread's first message goes with that message
+ * and is not saved on the thread. A reused thread has a saved effort of its
+ * own, which the message dispatch puts back.
+ */
+function withOneMessageUltrathink(input: ThreadLaunchInput): ThreadLaunchInput {
+  if (input.initialMessage === undefined || input.reuseExistingThread === true) return input;
+  const { text, modelSelection } = ultrathinkForOneMessage(
+    {
+      text: input.initialMessage.text,
+      modelSelection: input.modelSelection,
+      createdBy: input.createdBy,
+      creationSource: input.creationSource,
+    },
+    null,
+  );
+  return { ...input, modelSelection, initialMessage: { ...input.initialMessage, text } };
 }
 
 /** What workspace preparation reads from a launch; a retry rebuilds it from the run. */
@@ -1313,7 +1333,7 @@ const make = Effect.gen(function* () {
 
   const launch: ThreadLaunchService["Service"]["launch"] = Effect.fn("ThreadLaunchService.launch")(
     function* (requested) {
-      const input = yield* withEmptyThreadFolder(requested);
+      const input = withOneMessageUltrathink(yield* withEmptyThreadFolder(requested));
       yield* ProjectCloneTracker.rejectCommandsDuringClone(cloneTracker, {
         type: "thread.create",
         projectId: input.projectId,

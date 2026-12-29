@@ -115,6 +115,13 @@ data class ModelTraits(
             }
         }
 
+        /**
+         * A sent selection as later messages repeat it. Ultrathink is for the one message it was
+         * picked for, so it is not repeated.
+         */
+        fun repeating(sent: ModelSelection): ModelSelection =
+            sent.copy(options = sent.options?.filterNot { it.id == "effort" && it.value == ModelOption.Value.Text("ultrathink") }?.ifEmpty { null })
+
         /** The thread's selection with the options chosen on the phone laid over it. */
         fun merging(base: ModelSelection, chosen: List<ModelOption>): ModelSelection {
             val options = (base.options ?: emptyList()).toMutableList()

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Ultrathink is for one message, on every device.** Picking **Ultrathink** in the iPhone or Android app used to save it as the thread's effort, so every later message carried it. It now goes with the message you picked it for, right away even while background work runs, and the thread keeps the effort you had. The desktop app and the web already worked this way.
+
 - **Machines shows who can start work where.** Connect app opens a machine’s projects. Agent access lists each direction separately and marks the other direction as optional. Allow now checks whether access actually started, including when an older machine reports an expired session as renewable. Pending changes show progress and block repeat clicks.
 
 - **The Status page shows Persi's own services.** A new **Persi services** section has the overall state, the Connect relay, sign-in and the update feeds, read from the public status page, with a link to [status.persi.dev](https://status.persi.dev/). When that page cannot be read or its data is out of date, the section says so and shows no state. Persi only downloads the public file: your machine names, project names and errors are not sent.

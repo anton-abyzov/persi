@@ -137,7 +137,7 @@ import {
   type TurnItemId,
 } from "@specweave-studio/contracts";
 import { isReviewThread } from "@specweave-studio/shared/adversarialReview";
-import { modelSelectionsEqual } from "@specweave-studio/shared/model";
+import { modelSelectionsEqual, ultrathinkForOneMessage } from "@specweave-studio/shared/model";
 import {
   teamRulesCarriedRefusal,
   workerPickerCeiling,
@@ -6258,12 +6258,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
 
   const dispatchMessage = (
-    command: Extract<OrchestrationV2ServerCommand, { readonly type: "message.dispatch" }>,
+    requested: Extract<OrchestrationV2ServerCommand, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) =>
     Effect.gen(function* () {
-      let projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+      let projection = yield* getProjectionWithPendingEvents(requested.threadId, events);
+      const command = ultrathinkForOneMessage(requested, projection.thread.modelSelection);
       // A thread moved to another project would work in the wrong project's
       // folder and memory, whatever starts the turn: a send, a wake or an
       // answer to a question it asked. Its replacement thread takes the work.
