@@ -131,13 +131,51 @@ describe("update timing record", () => {
     });
   });
 
-  it("does not time a start that came long after the quit", () => {
+  it("records an install found long after the quit, without a swap time", () => {
     oldAppUpdates(100_000);
     const later = 100_000 + 31 * 60_000;
     start("2.0.0", later, later);
     noteWindowReady(later + 5_000);
+    expect(file().pending).toBeNull();
+    expect(file().updates).toHaveLength(1);
+    expect(file().updates[0]).toMatchObject({
+      outcome: "installed",
+      phases: { swapMs: null, windowReadyMs: 5_000 },
+    });
+    // The finished record does not come back on a later quit and start.
+    noteAppQuit(later + 60_000);
+    resetUpdateTiming();
+    start("2.0.0", later + 70_000, later + 69_000);
+    noteWindowReady(later + 72_000);
+    expect(file().updates).toHaveLength(1);
+  });
+
+  it("keeps the download waiting when the old version starts long after a quit", () => {
+    oldAppUpdates(100_000);
+    const later = 100_000 + 31 * 60_000;
+    start("1.0.0", later, later);
+    noteWindowReady(later + 5_000);
     expect(file().updates).toEqual([]);
-    expect(file().pending).toMatchObject({ to: "2.0.0", quitAt: null });
+    expect(file().pending).toMatchObject({
+      to: "2.0.0",
+      stopWorkMs: null,
+      quitAt: null,
+      quitToInstall: false,
+    });
+  });
+
+  it("reads a file name it cannot decode and a long path without failing", () => {
+    expect(updateFileBytes({ files: [{ url: "bad%E0%A4%A.deb", size: 5 }] })).toBe(5);
+    const long = `/cache/${"d/".repeat(300)}Persi-2.0.0-amd64.deb`;
+    expect(
+      updateFileBytes({
+        files: [
+          { url: "a.AppImage", size: 9 },
+          { url: "Persi-2.0.0-amd64.deb", size: 7 },
+        ],
+        downloadedFile: long,
+      }),
+    ).toBe(7);
   });
 
   it("records a quit to install even when this process saw no download", () => {
@@ -227,7 +265,12 @@ describe("update timing record", () => {
     noteStopWork(9_000, 49_000);
     noteInstallQuit("2.0.0", 50_000);
     clearInstallQuit();
-    expect(file().pending).toMatchObject({ to: "2.0.0", quitAt: null, quitToInstall: false });
+    expect(file().pending).toMatchObject({
+      to: "2.0.0",
+      stopWorkMs: null,
+      quitAt: null,
+      quitToInstall: false,
+    });
     resetUpdateTiming();
     start("1.0.0", 60_000, 59_000);
     noteWindowReady(61_000);

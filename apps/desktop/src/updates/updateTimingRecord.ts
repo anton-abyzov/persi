@@ -125,10 +125,16 @@ export function downloadKind(
 
 const baseName = (value: string): string => {
   const path = value.split(/[?#]/)[0] ?? value;
-  return decodeURIComponent(
-    path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1),
-  );
+  const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
 };
+/** A path or address: longer than a version, still bounded. */
+const location = (value: unknown): string | null =>
+  typeof value === "string" && value.length > 0 && value.length <= 4_096 ? value : null;
 
 /**
  * The size of the update file an `update-downloaded` event is about. A feed
@@ -141,10 +147,10 @@ export function updateFileBytes(info: unknown): number | null {
   const listed = (info as { files?: unknown }).files;
   const files = (Array.isArray(listed) ? listed : []).flatMap((file) => {
     const size = finite((file as { size?: unknown } | null)?.size);
-    const url = text((file as { url?: unknown } | null)?.url);
+    const url = location((file as { url?: unknown } | null)?.url);
     return size !== null && size > 0 ? [{ size, name: url === null ? null : baseName(url) }] : [];
   });
-  const downloadedFile = text((info as { downloadedFile?: unknown }).downloadedFile);
+  const downloadedFile = location((info as { downloadedFile?: unknown }).downloadedFile);
   if (downloadedFile !== null) {
     const name = baseName(downloadedFile);
     const match = files.find((file) => file.name === name);
@@ -254,17 +260,29 @@ export function configureUpdateTiming(input: {
   stopWork = null;
   arriving = null;
   const pending = read(active.path).pending;
-  if (pending === null || pending.quitAt === null) return;
-  if (active.processStartedAt - pending.quitAt > PENDING_QUIT_TTL_MS) {
-    // The app was started much later, by a person or a login: not a timed install.
-    write(active.path, {
-      ...read(active.path),
-      pending: { ...pending, quitAt: null, quitToInstall: false },
-    });
+  if (pending === null) return;
+  if (pending.to === active.runningVersion) {
+    // This process runs the downloaded version, so it was installed, however
+    // long ago the old app quit. Only a quit the updater made shortly before
+    // this start gives a swap time; a start long after it was a person's.
+    const timed =
+      pending.quitAt !== null &&
+      pending.quitToInstall &&
+      active.processStartedAt - pending.quitAt <= PENDING_QUIT_TTL_MS;
+    arriving = {
+      pending: timed ? pending : { ...pending, quitAt: null, quitToInstall: false },
+      backendReadyMs: null,
+    };
     return;
   }
-  if (pending.to === active.runningVersion) {
-    arriving = { pending, backendReadyMs: null };
+  if (pending.quitAt === null) return;
+  if (active.processStartedAt - pending.quitAt > PENDING_QUIT_TTL_MS) {
+    // The old version was started much later, by a person or a login: the
+    // download still waits, and that quit says nothing about an install.
+    write(active.path, {
+      ...read(active.path),
+      pending: { ...pending, stopWorkMs: null, quitAt: null, quitToInstall: false },
+    });
     return;
   }
   if (pending.from === active.runningVersion && !pending.quitToInstall) {
@@ -385,7 +403,10 @@ export function clearInstallQuit(): void {
   if (active === null) return;
   const file = read(active.path);
   if (file.pending === null || file.pending.quitAt === null) return;
-  write(active.path, { ...file, pending: { ...file.pending, quitAt: null, quitToInstall: false } });
+  write(active.path, {
+    ...file,
+    pending: { ...file.pending, stopWorkMs: null, quitAt: null, quitToInstall: false },
+  });
 }
 
 /** The backend of the new process answers. */
